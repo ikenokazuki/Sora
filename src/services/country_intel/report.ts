@@ -16,7 +16,7 @@ import { LIMITS, cappedProviderIds, inapplicableProviderIds, planCountryResearch
 import { runProviderPass, type AcquiredItem, type CountryIntelProvider, type EnrichBudget, type ProviderCache } from './provider_registry.js';
 import type { ProviderRun } from './types.js';
 import { countWriteFailure } from '../../db.js';
-import { getCountryContext, getVerifiedCountrySources, latestHotSnapshots, pruneHotObservations, queryBaselineObservations, saveCountryContext, saveEvidenceDetails, saveHotObservations, saveMetricObservations } from './db.js';
+import { getCountryContext, latestHotSnapshots, pruneHotObservations, queryBaselineObservations, saveCountryContext, saveHotObservations } from './db.js';
 import { HOT_CONTEXT_PROVIDERS, buildRecentContext } from './recent_context.js';
 import { toHotObservationInputs } from './hot_collector.js';
 import { buildDomainContext, evidenceToFacts } from './domain_details.js';
@@ -349,11 +349,10 @@ export async function researchCountryContext(
     } catch {}
   }
 
-  // Pass 2: 検証済み source (今回 + 過去の地域 source + 依存注入) のみで深掘りする。
-  const storedVerified = getVerifiedCountrySources(region.id);
+  // Pass 2: 検証済み source (今回 + 依存注入) のみで深掘りする。
   const injectedVerified = (dependencies.sources ?? []).filter((source) => source.verificationStatus === 'verified');
   const pass2Queries = planCountryResearchPass2(request, region, capabilities, {
-    verifiedSources: [...newlyVerified, ...storedVerified, ...injectedVerified],
+    verifiedSources: [...newlyVerified, ...injectedVerified],
   });
   const pass2Plan = { ...pass1Plan, pass1: [], pass2: pass2Queries };
   // 追加検索は残り時間以内に収める。残り1秒は応答生成用に確保する。
@@ -440,7 +439,6 @@ export async function researchCountryContext(
   const polls = acquisition.items.flatMap((wrapped) => (wrapped.item.poll ? [wrapped.item.poll] : []));
   const calendar = acquisition.items.flatMap((wrapped) => (wrapped.item.calendar ? [wrapped.item.calendar] : []));
   const temporalMetrics = acquisition.items.flatMap((wrapped) => (wrapped.item.metric ? [wrapped.item.metric] : []));
-  const sources = acquisition.items.flatMap((wrapped) => (wrapped.item.source ? [wrapped.item.source] : []));
 
   // 詳細は代表IDへ寄せて重複を除く。構造化日時はイベント抽出に渡す。
   const detailByEvidence = new Map<string, EvidenceDetail>();
@@ -516,17 +514,7 @@ export async function researchCountryContext(
     window: request.period,
     observedAt: nowDate.toISOString(),
   }, calendarsInWindow, relevantIds);
-  saveMetricObservations(observations.map((observation) => ({
-    regionId: observation.regionId,
-    metricKey: observation.metricKey,
-    metricKind: observation.metricKind,
-    window: observation.window,
-    observedAt: observation.observedAt,
-    currentValue: observation.currentValue,
-    origin: observation.origin,
-    providerIds: observation.providerIds,
-    evidenceIds: observation.evidenceIds,
-  })));
+  // 問い合わせのたびの観測（ad_hoc）は、基準（baseline）に使わないので保存しない
   const signals: IntelligenceSignal[] = observations.map((observation) =>
     deriveIntelligenceSignal({
       metricKey: observation.metricKey,
@@ -761,14 +749,6 @@ export async function researchCountryContext(
     recentContext,
   } satisfies CountryContextReport);
 
-  saveCountryContext(report, {
-    providerRuns: acquisition.runs,
-    evidence,
-    events: keyEvents,
-    polls,
-    calendar,
-    sources,
-  });
-  saveEvidenceDetails(contextId, finalDetails);
+  saveCountryContext(report, finalDetails);
   return report;
 }

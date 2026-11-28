@@ -109,6 +109,10 @@ export interface Limits {
   countryIntelQueueWaitMs: number;
   /** 1 人の利用者が 1 分に国の情報の提供元へ出せる取得の回数（キャッシュは数えない。再試行も 1 回と数える）。超えたら断る。0 は制限なし */
   countryIntelBudgetPerMinute: number;
+  /** 国の情報の保存した報告（intel_reports）と、その根拠の詳細の容量の上限（報告の JSON と、根拠の本文・構造化データの UTF-8 のバイト数の合計）。保存のたびに、超えていたら、作った時刻の古い報告から、その根拠ごと消す（いま保存した報告は消さない） */
+  countryIntelStoreMaxBytes: number;
+  /** 1 つの tenant が持てる、保存した報告の容量の、全体（countryIntelStoreMaxBytes）に対する割合（1〜100 のパーセント。掛けて切り捨て）。超えたら、その tenant の古い報告から消す。100 は制限なし */
+  countryIntelStoreTenantSharePercent: number;
   /** 住所データの構築（address_data.ts）の順番を待つ構築の数の上限。tenant ごと（その tenant が新しく頼んだ構築。実行中は数えない）。超えたら、待たせずに断る（429）。1 回の問い合わせが頼む構築は、最大で 15 件（逆ジオコーディング。全国の 3 件と、最大 4 市区町村 × 町字・番地・街区の 3 種） */
   addressQueuePerTenant: number;
   /** 住所データの構築の順番を待つ構築の数の上限。全体（tenant の合計。システムの事前取得は数えない）。超えたら、待たせずに断る（429） */
@@ -218,6 +222,8 @@ export const STANDARD_LIMITS: Readonly<Limits> = Object.freeze({
   countryIntelQueueTotal: 300,
   countryIntelQueueWaitMs: 30_000,
   countryIntelBudgetPerMinute: 0,
+  countryIntelStoreMaxBytes: 512 * MB,
+  countryIntelStoreTenantSharePercent: 100,
   addressQueuePerTenant: 100,
   addressQueueTotal: 300,
   addressBudgetPerMinute: 0,
@@ -293,6 +299,8 @@ export const STRICT_LIMITS: Readonly<Limits> = Object.freeze({
   countryIntelQueueTotal: 120,
   countryIntelQueueWaitMs: 10_000,
   countryIntelBudgetPerMinute: 120,
+  countryIntelStoreMaxBytes: 128 * MB,
+  countryIntelStoreTenantSharePercent: 10,
   addressQueuePerTenant: 30,
   addressQueueTotal: 120,
   addressBudgetPerMinute: 60,

@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDb } from '../../db.js';
+import { closeDb, getDb } from '../../db.js';
+import * as intelDb from './db.js';
 import { normalizeEvidence } from './evidence.js';
 import { ProviderHttpError, type CountryIntelProvider } from './provider_registry.js';
 import { getPersistedCountryContext, researchCountryContext } from './report.js';
@@ -90,14 +91,30 @@ describe('country report', () => {
   });
 
   test('assembles and persists a comprehensive evidence-backed report', async () => {
-    const report = await researchCountryContext(
-      { region: 'South Korea' },
-      { providers: [evidenceProvider('gdelt', 'Meeting on trade agreement in Seoul')], now, cache: null },
-    );
+    const saveObservations = spyOn(intelDb, 'saveMetricObservations');
+    let report: Awaited<ReturnType<typeof researchCountryContext>>;
+    try {
+      report = await researchCountryContext(
+        { region: 'South Korea' },
+        { providers: [evidenceProvider('gdelt', 'Meeting on trade agreement in Seoul')], now, cache: null },
+      );
+      // 問い合わせのたびの観測（ad_hoc）は、基準に使わないので書かない（書いても直後の掃除で消えるので、行の数では見分けられない）
+      expect(saveObservations).not.toHaveBeenCalled();
+    } finally {
+      saveObservations.mockRestore();
+    }
     expect(report.region.countryCode).toBe('KR');
     expect(report.keyEvents.length).toBeGreaterThan(0);
     expect(report.evidence.length).toBeGreaterThan(0);
     expect(getPersistedCountryContext(report.contextId)).toEqual(report);
+    // 報告の時計（now）が古くても、保存した時刻から 90 日は読める。持ち主と大きさを記録し、読まない表には書かない
+    const row = getDb().query('SELECT tenant_id, size, expires_at - created_at AS kept FROM intel_reports WHERE context_id = ?').get(report.contextId) as { tenant_id: string; size: number; kept: number };
+    expect(row.tenant_id).toBe('legacy');
+    expect(row.size).toBeGreaterThan(Buffer.byteLength(JSON.stringify(report)) - 1);
+    expect(row.kept).toBe(90 * 86_400_000);
+    for (const table of ['intel_metric_observations', 'intel_evidence', 'intel_events', 'intel_provider_runs', 'country_sources']) {
+      expect([table, (getDb().query(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n]).toEqual([table, 0]);
+    }
   });
   test('returns partial report when a provider returns 429', async () => {
     const failing: CountryIntelProvider = {

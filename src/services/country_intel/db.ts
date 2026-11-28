@@ -1,46 +1,44 @@
 import type { Database } from 'bun:sqlite';
 import { statSync } from 'fs';
-import { applyMigrations, getDb } from '../../db.js';
-import { COUNTRY_INTEL_MIGRATIONS } from './migrations.js';
+import { applyCountryIntelMigrations, countWriteFailure, getDb } from '../../db.js';
+import { currentCaller } from '../../security/caller.js';
+import { type Limits, limits } from '../../security/limits.js';
 import { isBaselineEligible } from '../intelligence/observations.js';
 import type { MetricKind, ObservationOrigin } from '../intelligence/types.js';
-import type {
-  CalendarEvent,
-  CountryContextReport,
-  CountryEvidence,
-  CountrySource,
-  IntelEvent,
-  PollObservation,
-  ProviderRun,
-  TemporalMetric,
-} from './types.js';
+import type { ContextChange, ContextUpdates, EvidenceDetail, EvidencePage } from './detail.js';
+import { EvidenceDetailSchema } from './detail.js';
+import type { CountryContextReport } from './types.js';
 
 const DAY = 86_400_000;
+/** 報告と、その根拠の詳細を持つ期間（保存した時刻から）。根拠の詳細は、それを使う報告がすべて消えたときに消す */
 const REPORT_RETENTION = 90 * DAY;
-const EVIDENCE_RETENTION = 180 * DAY;
 
-export interface DailyMetricRecord {
-  regionId: string;
-  observedAt: string | number;
-  metric: TemporalMetric;
-}
-
-export interface CountryContextRecords {
-  sources?: readonly CountrySource[];
-  providerRuns?: readonly ProviderRun[];
-  evidence?: readonly CountryEvidence[];
-  events?: readonly IntelEvent[];
-  polls?: readonly PollObservation[];
-  calendar?: readonly CalendarEvent[];
-  dailyMetrics?: readonly DailyMetricRecord[];
-}
+/**
+ * 読まない表。前の版は、報告の JSON と同じ中身（根拠・出来事・世論調査・日程・日ごとの指標・提供元ごとの実行）や、
+ * 見つけた候補の情報源（読むのは確認済みだけで、候補は読まない）を、報告のたびに書いていた。いまは書かない。
+ * 表は残し、前の版が書いた行を、保存のたびの掃除で消す（子の表から順に）
+ */
+const UNREAD_TABLES = [
+  'intel_event_evidence', 'intel_events', 'intel_poll_observations', 'intel_calendar_events',
+  'intel_evidence', 'intel_provider_runs', 'intel_daily_metrics', 'country_sources',
+] as const;
 
 export interface CountryIntelPruneResult {
+  /** 消した報告の数 */
   reports: number;
-  evidenceExcerpts: number;
-  events: number;
-  dailyMetrics: number;
+  /** 消した根拠の詳細の数 */
   details: number;
+}
+
+type StoreLimits = Pick<Limits, 'countryIntelStoreMaxBytes' | 'countryIntelStoreTenantSharePercent'>;
+
+export interface SaveCountryContextOptions {
+  /** 報告の持ち主（容量の割り当てに数える）。既定は、いま呼んでいる利用者 */
+  tenantId?: string;
+  /** 保存した時刻（期限と、古い順の基準）。既定は今 */
+  savedAt?: number;
+  /** 容量の上限。既定は、SORA_ISOLATION の水準の値 */
+  limits?: StoreLimits;
 }
 
 export interface CountryIntelDbMetrics {
@@ -64,284 +62,130 @@ function json(value: unknown): string | null {
   return value === undefined ? null : JSON.stringify(value);
 }
 
-function addCalendarYears(timestamp: number, years: number): number {
-  const date = new Date(timestamp);
-  date.setUTCFullYear(date.getUTCFullYear() + years);
-  return date.getTime();
-}
-
-function uniqueEvents(report: CountryContextReport): IntelEvent[] {
-  const relations = report.foreignRelations.flatMap((relation) => [
-    ...relation.officialEvents, ...relation.protestEvents, ...relation.tradeEvents,
-    ...relation.businessEvents, ...relation.culturalEvents, ...relation.violenceEvents,
-  ]);
-  const events = [...report.keyEvents, ...report.elections, ...relations];
-  return [...new Map(events.map((item) => [item.id, item])).values()];
-}
-
 export function runMigrations(db: Database): void {
-  applyMigrations(db, COUNTRY_INTEL_MIGRATIONS.map(({ version, name, statements }) => ({
-    version,
-    name,
-    up(database) {
-      for (const statement of statements) database.run(statement);
-    },
-  })));
+  applyCountryIntelMigrations(db);
 }
 
+/** 根拠の詳細を書き、報告とのつながりを付ける。書いた本文（blocks）と構造化データの UTF-8 のバイト数を返す（報告の大きさに数える） */
+function writeEvidenceDetails(db: Database, contextId: string, details: readonly EvidenceDetail[], expiresAt: number): number {
+  let bytes = 0;
+  details.forEach((raw, index) => {
+    const detail = EvidenceDetailSchema.parse(raw);
+    const retrievedAt = epoch(detail.retrievedAt);
+    if (retrievedAt === null) throw new TypeError('Invalid retrievedAt');
+    const blocks = JSON.stringify(detail.blocks);
+    const structured = detail.structuredData ? JSON.stringify(detail.structuredData) : null;
+    bytes += Buffer.byteLength(blocks) + (structured === null ? 0 : Buffer.byteLength(structured));
+    db.query('INSERT INTO intel_evidence_details(' + 'evidence_id, provider_id, provider_item_id, source_record_url, content_kind, language, blocks_json, structured_json, occurred_at, published_at, updated_at, retrieved_at, valid_from, valid_until, time_basis, geography_basis, source_status, content_truncated, expires_at' + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(evidence_id) DO UPDATE SET provider_id = excluded.provider_id, provider_item_id = excluded.provider_item_id, source_record_url = excluded.source_record_url, content_kind = excluded.content_kind, language = excluded.language, blocks_json = excluded.blocks_json, structured_json = excluded.structured_json, occurred_at = excluded.occurred_at, published_at = excluded.published_at, updated_at = excluded.updated_at, retrieved_at = excluded.retrieved_at, valid_from = excluded.valid_from, valid_until = excluded.valid_until, time_basis = excluded.time_basis, geography_basis = excluded.geography_basis, source_status = excluded.source_status, content_truncated = excluded.content_truncated, expires_at = excluded.expires_at').run(detail.evidenceId, detail.providerId, detail.providerItemId, detail.sourceRecordUrl, detail.contentKind, detail.language ?? null, blocks, structured, epoch(detail.occurredAt), epoch(detail.publishedAt), epoch(detail.updatedAt), retrievedAt, epoch(detail.validFrom), epoch(detail.validUntil), detail.timeBasis, detail.geographyBasis, detail.sourceStatus, detail.contentTruncated ? 1 : 0, expiresAt);
+    db.query('INSERT INTO intel_context_evidence(context_id, evidence_id, sort_key) VALUES (?, ?, ?) ON CONFLICT(context_id, evidence_id) DO UPDATE SET sort_key = excluded.sort_key').run(contextId, detail.evidenceId, String(index).padStart(6, '0'));
+  });
+  return bytes;
+}
+
+/**
+ * 報告と、その根拠の詳細を、1 つのトランザクションで保存する。期限は、保存した時刻から 90 日（報告の asOf ではない）。
+ * 保存のあと、期限切れの報告と、読まない表の行を消し、容量の上限（1 人の割合と全体）を超えていれば、作った時刻の古い報告から、
+ * その根拠ごと消す。掃除の失敗は、保存を巻き込まない（DB の書き込みの失敗として数える。sora_db_write_failures_total）
+ */
 export function saveCountryContext(
   report: CountryContextReport,
-  records: CountryContextRecords = {},
+  details: readonly EvidenceDetail[] = [],
+  options: SaveCountryContextOptions = {},
 ): void {
   const db = getDb();
-  const reportTimestamp = epoch(report.asOf)!;
-  const providerRuns = records.providerRuns ?? report.providerCoverage;
-  const evidence = records.evidence ?? report.evidence;
-  const events = records.events ?? uniqueEvents(report);
-  const polls = records.polls ?? report.polls;
-  const calendarEvents = records.calendar ?? report.calendar;
-  const dailyMetrics = records.dailyMetrics ?? report.temporalMetrics.map((item) => ({
-    regionId: report.region.id,
-    observedAt: reportTimestamp,
-    metric: item,
-  }));
-
-  const save = db.transaction(() => {
+  const savedAt = options.savedAt ?? Date.now();
+  const tenantId = options.tenantId ?? currentCaller();
+  const expiresAt = savedAt + REPORT_RETENTION;
+  const reportJson = JSON.stringify(report);
+  db.transaction(() => {
+    const detailBytes = writeEvidenceDetails(db, report.contextId, details, expiresAt);
     db.query(`INSERT INTO intel_reports(
-      context_id, region_id, as_of, report_json, created_at, expires_at
-    ) VALUES (?, ?, ?, ?, ?, ?)
+      context_id, region_id, as_of, report_json, created_at, expires_at, tenant_id, size
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(context_id) DO UPDATE SET
       region_id = excluded.region_id,
       as_of = excluded.as_of,
       report_json = excluded.report_json,
       created_at = excluded.created_at,
-      expires_at = excluded.expires_at`)
+      expires_at = excluded.expires_at,
+      tenant_id = excluded.tenant_id,
+      size = excluded.size`)
       .run(
         report.contextId,
         report.region.id,
-        reportTimestamp,
-        JSON.stringify(report),
-        reportTimestamp,
-        reportTimestamp + REPORT_RETENTION,
+        epoch(report.asOf)!,
+        reportJson,
+        savedAt,
+        expiresAt,
+        tenantId,
+        Buffer.byteLength(reportJson) + detailBytes,
       );
-
-    for (const item of records.sources ?? []) {
-      db.query(`INSERT INTO country_sources(
-        id, region_id, domain, source_type, discovered_at, verified_at,
-        verification_status, discovery_method
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        region_id = excluded.region_id,
-        domain = excluded.domain,
-        source_type = excluded.source_type,
-        discovered_at = excluded.discovered_at,
-        verified_at = excluded.verified_at,
-        verification_status = excluded.verification_status,
-        discovery_method = excluded.discovery_method`)
-        .run(
-          item.id, item.regionId, item.domain, item.sourceType, epoch(item.discoveredAt),
-          epoch(item.verifiedAt), item.verificationStatus, item.discoveryMethod,
-        );
-    }
-
-    db.query('DELETE FROM intel_provider_runs WHERE report_id = ?').run(report.contextId);
-    providerRuns.forEach((item, index) => {
-      db.query(`INSERT INTO intel_provider_runs(
-        id, report_id, provider, started_at, finished_at, status, item_count,
-        coverage_json, latency_ms, error_code
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(
-          `${report.contextId}:${index}`,
-          report.contextId,
-          item.provider,
-          epoch(item.startedAt),
-          epoch(item.finishedAt),
-          item.status,
-          item.itemCount,
-          json(item.coverage),
-          item.latencyMs ?? null,
-          item.errorCode ?? null,
-        );
-    });
-
-    for (const item of evidence) {
-      const retrievedAt = epoch(item.retrievedAt)!;
-      db.query(`INSERT INTO intel_evidence(
-        id, region_id, url, title, publisher, publisher_country, event_country,
-        mentioned_countries_json, source_type, language, published_at, retrieved_at,
-        excerpt, content_hash, primary_source, latency_class, event_cluster_id, excerpt_expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        region_id = excluded.region_id,
-        url = excluded.url,
-        title = excluded.title,
-        publisher = excluded.publisher,
-        publisher_country = excluded.publisher_country,
-        event_country = excluded.event_country,
-        mentioned_countries_json = excluded.mentioned_countries_json,
-        source_type = excluded.source_type,
-        language = excluded.language,
-        published_at = excluded.published_at,
-        retrieved_at = excluded.retrieved_at,
-        excerpt = excluded.excerpt,
-        content_hash = excluded.content_hash,
-        primary_source = excluded.primary_source,
-        latency_class = excluded.latency_class,
-        event_cluster_id = excluded.event_cluster_id,
-        excerpt_expires_at = excluded.excerpt_expires_at`)
-        .run(
-          item.id, item.regionId, item.url, item.title ?? null, item.publisher ?? null,
-          item.publisherCountry ?? null, item.eventCountry ?? null, json(item.mentionedCountries),
-          item.sourceType, item.language ?? null, epoch(item.publishedAt), retrievedAt,
-          item.excerpt ?? null, item.contentHash ?? null, item.primarySource ? 1 : 0,
-          item.latencyClass, item.eventClusterId ?? null, retrievedAt + EVIDENCE_RETENTION,
-        );
-    }
-
-    for (const item of events) {
-      const lastSeenAt = epoch(item.lastSeenAt)!;
-      db.query(`INSERT INTO intel_events(
-        id, report_id, region_id, type, title, occurred_at, location_json, actors_json,
-        targets_json, evidence_count, independent_source_count, primary_source_count,
-        first_seen_at, last_seen_at, confidence, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        report_id = excluded.report_id,
-        region_id = excluded.region_id,
-        type = excluded.type,
-        title = excluded.title,
-        occurred_at = excluded.occurred_at,
-        location_json = excluded.location_json,
-        actors_json = excluded.actors_json,
-        targets_json = excluded.targets_json,
-        evidence_count = excluded.evidence_count,
-        independent_source_count = excluded.independent_source_count,
-        primary_source_count = excluded.primary_source_count,
-        first_seen_at = excluded.first_seen_at,
-        last_seen_at = excluded.last_seen_at,
-        confidence = excluded.confidence,
-        expires_at = excluded.expires_at`)
-        .run(
-          item.id, report.contextId, item.regionId, item.type, item.title,
-          epoch(item.occurredAt), json(item.location), JSON.stringify(item.actors),
-          JSON.stringify(item.targets), item.evidenceCount, item.independentSourceCount,
-          item.primarySourceCount, epoch(item.firstSeenAt), lastSeenAt, item.confidence,
-          addCalendarYears(lastSeenAt, 1),
-        );
-      db.query('DELETE FROM intel_event_evidence WHERE event_id = ?').run(item.id);
-      for (const evidenceId of item.evidenceIds) {
-        db.query('INSERT INTO intel_event_evidence(event_id, evidence_id) VALUES (?, ?)')
-          .run(item.id, evidenceId);
-      }
-    }
-
-    for (const item of polls) {
-      const observedAt = epoch(item.fieldEnd) ?? reportTimestamp;
-      db.query(`INSERT INTO intel_poll_observations(
-        id, region_id, pollster, field_start, field_end, observed_at, sample_size,
-        population, mode, question, responses_json, source_url, evidence_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        region_id = excluded.region_id,
-        pollster = excluded.pollster,
-        field_start = excluded.field_start,
-        field_end = excluded.field_end,
-        observed_at = excluded.observed_at,
-        sample_size = excluded.sample_size,
-        population = excluded.population,
-        mode = excluded.mode,
-        question = excluded.question,
-        responses_json = excluded.responses_json,
-        source_url = excluded.source_url,
-        evidence_id = excluded.evidence_id`)
-        .run(
-          item.id, item.regionId, item.pollster, epoch(item.fieldStart), epoch(item.fieldEnd),
-          observedAt, item.sampleSize ?? null, item.population ?? null, item.mode ?? null,
-          item.question, JSON.stringify(item.responses), item.sourceUrl, item.evidenceId ?? null,
-        );
-    }
-
-    for (const item of calendarEvents) {
-      db.query(`INSERT INTO intel_calendar_events(
-        id, region_id, event_at, date, title, type, official,
-        related_countries_json, source_url, evidence_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(id) DO UPDATE SET
-        region_id = excluded.region_id,
-        event_at = excluded.event_at,
-        date = excluded.date,
-        title = excluded.title,
-        type = excluded.type,
-        official = excluded.official,
-        related_countries_json = excluded.related_countries_json,
-        source_url = excluded.source_url,
-        evidence_id = excluded.evidence_id`)
-        .run(
-          item.id, report.region.id, epoch(item.date), item.date, item.title, item.type,
-          item.official ? 1 : 0, json(item.relatedCountries), item.sourceUrl,
-          item.evidenceId ?? null,
-        );
-    }
-
-    for (const { regionId, observedAt: rawObservedAt, metric } of dailyMetrics) {
-      const observedAt = epoch(rawObservedAt)!;
-      db.query(`INSERT INTO intel_daily_metrics(
-        region_id, observed_at, metric_key, current_value, window, baseline_json,
-        anomaly_z, direction, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(region_id, observed_at, metric_key) DO UPDATE SET
-        current_value = excluded.current_value,
-        window = excluded.window,
-        baseline_json = excluded.baseline_json,
-        anomaly_z = excluded.anomaly_z,
-        direction = excluded.direction,
-        expires_at = excluded.expires_at`)
-        .run(
-          regionId, observedAt, metric.key, metric.current, metric.window, json(metric.baseline),
-          metric.anomalyZ ?? null, metric.direction, addCalendarYears(observedAt, 2),
-        );
-    }
-  });
-  save();
+  })();
+  try {
+    pruneCountryIntel(savedAt);
+    trimCountryReports(db, tenantId, report.contextId, options.limits ?? limits());
+  } catch {
+    countWriteFailure();
+  }
 }
 
-export function getCountryContext(contextId: string): CountryContextReport | undefined {
-  const row = getDb().query<{ report_json: string }, [string]>(
-    'SELECT report_json FROM intel_reports WHERE context_id = ?',
-  ).get(contextId);
+/** 期限内の報告か。根拠の読み出しの前に 1 回だけ見る */
+function isLiveContext(contextId: string, now: number): boolean {
+  return getDb().query('SELECT 1 FROM intel_reports WHERE context_id = ? AND expires_at > ?').get(contextId, now) !== null;
+}
+
+export function getCountryContext(contextId: string, now = Date.now()): CountryContextReport | undefined {
+  const row = getDb().query<{ report_json: string }, [string, number]>(
+    'SELECT report_json FROM intel_reports WHERE context_id = ? AND expires_at > ?',
+  ).get(contextId, now);
   return row ? JSON.parse(row.report_json) as CountryContextReport : undefined;
 }
 
-interface CountrySourceRow {
-  id: string;
-  region_id: string;
-  domain: string;
-  source_type: string;
-  discovered_at: number;
-  verified_at: number | null;
-  verification_status: CountrySource['verificationStatus'];
-  discovery_method: CountrySource['discoveryMethod'];
+/** 報告を、その根拠ごと消す（ほかの報告も使う根拠の詳細は残す）。消した根拠の詳細の数を返す */
+function deleteReport(db: Database, contextId: string): number {
+  const details = db.query(`DELETE FROM intel_evidence_details
+    WHERE evidence_id IN (SELECT evidence_id FROM intel_context_evidence WHERE context_id = ?1)
+      AND NOT EXISTS (
+        SELECT 1 FROM intel_context_evidence AS other
+        WHERE other.evidence_id = intel_evidence_details.evidence_id AND other.context_id <> ?1
+      )`).run(contextId);
+  db.query('DELETE FROM intel_context_evidence WHERE context_id = ?').run(contextId);
+  db.query('DELETE FROM intel_reports WHERE context_id = ?').run(contextId);
+  return Number(details.changes ?? 0);
 }
 
-/** 指定 region で検証済みの source を返す。pass2 計画の入力に使う。 */
-export function getVerifiedCountrySources(regionId: string): CountrySource[] {
-  const rows = getDb().query<CountrySourceRow, [string]>(
-    `SELECT id, region_id, domain, source_type, discovered_at, verified_at,
-      verification_status, discovery_method
-     FROM country_sources
-     WHERE region_id = ? AND verification_status = 'verified'
-     ORDER BY verified_at DESC`,
-  ).all(regionId);
-  return rows.map((row) => ({
-    id: row.id,
-    regionId: row.region_id,
-    domain: row.domain,
-    sourceType: row.source_type,
-    discoveredAt: new Date(row.discovered_at).toISOString(),
-    ...(row.verified_at !== null ? { verifiedAt: new Date(row.verified_at).toISOString() } : {}),
-    verificationStatus: row.verification_status,
-    discoveryMethod: row.discovery_method,
-  }));
+/**
+ * 容量の上限を超えた分を、作った時刻の古い報告から、その根拠ごと消す。tenantId を渡すと、その tenant の報告だけを数え、消す。
+ * いま保存した報告（keep）は消さない。合計と古い順は、索引（マイグレーション 5）だけで読む
+ */
+function evictOldest(db: Database, cap: number, keep: string, tenantId?: string): void {
+  const args = tenantId === undefined ? [] : [tenantId];
+  const total = db.query<{ bytes: number }, string[]>(
+    `SELECT COALESCE(SUM(size), 0) AS bytes FROM intel_reports${tenantId === undefined ? '' : ' WHERE tenant_id = ?'}`,
+  ).get(...args)!.bytes;
+  let over = total - cap;
+  const oldest = db.query<{ context_id: string; size: number }, string[]>(
+    `SELECT context_id, size FROM intel_reports WHERE ${tenantId === undefined ? '' : 'tenant_id = ? AND '}context_id <> ? ORDER BY created_at LIMIT 100`,
+  );
+  while (over > 0) {
+    const batch = oldest.all(...args, keep);
+    if (batch.length === 0) return;
+    for (const row of batch) {
+      if (over <= 0) return;
+      deleteReport(db, row.context_id);
+      over -= row.size;
+    }
+  }
+}
+
+/** 1 人の割合（100 未満のとき）、次に全体の上限を超えていれば、古い報告から消す */
+function trimCountryReports(db: Database, tenantId: string, keep: string, lim: StoreLimits): void {
+  db.transaction(() => {
+    if (lim.countryIntelStoreTenantSharePercent < 100) {
+      evictOldest(db, Math.floor(lim.countryIntelStoreMaxBytes * lim.countryIntelStoreTenantSharePercent / 100), keep, tenantId);
+    }
+    evictOldest(db, lim.countryIntelStoreMaxBytes, keep);
+  })();
 }
 
 export interface MetricObservationInput {
@@ -424,15 +268,16 @@ export function queryBaselineObservations(
   regionId: string,
   metricKey: string,
   window: string,
+  now = Date.now(),
 ): StoredMetricObservation[] {
-  const rows = getDb().query<MetricObservationRow, [string, string, string]>(
+  const rows = getDb().query<MetricObservationRow, [string, string, string, number]>(
     `SELECT region_id, metric_key, metric_kind, window, bucket_start, bucket_end,
       observed_at, current_value, origin, baseline_eligible,
       provider_ids_json, evidence_ids_json, expires_at
      FROM intel_metric_observations
-     WHERE region_id = ? AND metric_key = ? AND window = ? AND baseline_eligible = 1
+     WHERE region_id = ? AND metric_key = ? AND window = ? AND baseline_eligible = 1 AND expires_at > ?
      ORDER BY bucket_end ASC, observed_at ASC`,
-  ).all(regionId, metricKey, window);
+  ).all(regionId, metricKey, window, now);
   return rows.map((row) => ({
     regionId: row.region_id,
     metricKey: row.metric_key,
@@ -456,30 +301,19 @@ export function pruneMetricObservations(now = Date.now()): number {
   return Number(result.changes ?? 0);
 }
 
+/**
+ * 期限（保存から 90 日）の過ぎた報告を、その根拠ごと消し、読まない表の行と、基準に使わない指標の観測（問い合わせのたびの ad_hoc）・
+ * 期限の過ぎた観測を消す。報告の保存のたびに呼ぶ（報告を使わない利用者の分は、何も動かない）
+ */
 export function pruneCountryIntel(now = Date.now()): CountryIntelPruneResult {
   const db = getDb();
   return db.transaction(() => {
-    const expiredDetails = db.query<{ count: number }, [number]>('SELECT count(*) AS count FROM intel_evidence_details WHERE expires_at < ?').get(now)!.count;
-    const count = (table: string) => db.query<{ count: number }, [number]>(
-      `SELECT count(*) AS count FROM ${table} WHERE expires_at < ?`,
-    ).get(now)!.count;
-    const result = {
-      reports: count('intel_reports'),
-      evidenceExcerpts: db.query<{ count: number }, [number]>(
-        'SELECT count(*) AS count FROM intel_evidence WHERE excerpt IS NOT NULL AND excerpt_expires_at < ?',
-      ).get(now)!.count,
-      events: count('intel_events'),
-      dailyMetrics: count('intel_daily_metrics'),
-      details: expiredDetails,
-    };
-    db.query('DELETE FROM intel_context_evidence WHERE evidence_id IN (SELECT evidence_id FROM intel_evidence_details WHERE expires_at < ?)').run(now);
-    db.query('DELETE FROM intel_evidence_details WHERE expires_at < ?').run(now);
-    db.query('DELETE FROM intel_reports WHERE expires_at < ?').run(now);
-    db.query(`UPDATE intel_evidence SET excerpt = NULL
-      WHERE excerpt IS NOT NULL AND excerpt_expires_at < ?`).run(now);
-    db.query('DELETE FROM intel_events WHERE expires_at < ?').run(now);
-    db.query('DELETE FROM intel_daily_metrics WHERE expires_at < ?').run(now);
-    return result;
+    for (const table of UNREAD_TABLES) db.run(`DELETE FROM ${table}`);
+    db.query('DELETE FROM intel_metric_observations WHERE baseline_eligible = 0 OR expires_at <= ?').run(now);
+    const expired = db.query<{ context_id: string }, [number]>('SELECT context_id FROM intel_reports WHERE expires_at <= ?').all(now);
+    let details = 0;
+    for (const { context_id } of expired) details += deleteReport(db, context_id);
+    return { reports: expired.length, details };
   })();
 }
 
@@ -503,9 +337,6 @@ export function getCountryIntelDbMetrics(): CountryIntelDbMetrics {
   const shmBytes = path === ':memory:' ? 0 : fileSize(`${path}-shm`);
   return { path, mainBytes, walBytes, shmBytes, totalBytes: mainBytes + walBytes + shmBytes };
 }
-
-import type { ContextChange, ContextUpdates, EvidenceDetail, EvidencePage } from './detail.js';
-import { EvidenceDetailSchema } from './detail.js';
 
 interface EvidenceDetailRow {
   evidence_id: string;
@@ -552,22 +383,8 @@ function toEvidenceDetail(row: EvidenceDetailRow): EvidenceDetail {
   };
 }
 
-/** Saves detail rows (context-linked). */
-export function saveEvidenceDetails(contextId: string, details: readonly EvidenceDetail[]): void {
-  const db = getDb();
-  const save = db.transaction(() => {
-    details.forEach((raw, index) => {
-      const detail = EvidenceDetailSchema.parse(raw);
-      const retrievedAt = epoch(detail.retrievedAt);
-      if (retrievedAt === null) throw new TypeError('Invalid retrievedAt');
-      db.query('INSERT INTO intel_evidence_details(' + 'evidence_id, provider_id, provider_item_id, source_record_url, content_kind, language, blocks_json, structured_json, occurred_at, published_at, updated_at, retrieved_at, valid_from, valid_until, time_basis, geography_basis, source_status, content_truncated, expires_at' + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(evidence_id) DO UPDATE SET provider_id = excluded.provider_id, provider_item_id = excluded.provider_item_id, source_record_url = excluded.source_record_url, content_kind = excluded.content_kind, language = excluded.language, blocks_json = excluded.blocks_json, structured_json = excluded.structured_json, occurred_at = excluded.occurred_at, published_at = excluded.published_at, updated_at = excluded.updated_at, retrieved_at = excluded.retrieved_at, valid_from = excluded.valid_from, valid_until = excluded.valid_until, time_basis = excluded.time_basis, geography_basis = excluded.geography_basis, source_status = excluded.source_status, content_truncated = excluded.content_truncated, expires_at = excluded.expires_at').run(detail.evidenceId, detail.providerId, detail.providerItemId, detail.sourceRecordUrl, detail.contentKind, detail.language ?? null, JSON.stringify(detail.blocks), detail.structuredData ? JSON.stringify(detail.structuredData) : null, epoch(detail.occurredAt), epoch(detail.publishedAt), epoch(detail.updatedAt), retrievedAt, epoch(detail.validFrom), epoch(detail.validUntil), detail.timeBasis, detail.geographyBasis, detail.sourceStatus, detail.contentTruncated ? 1 : 0, retrievedAt + EVIDENCE_RETENTION);
-      db.query('INSERT INTO intel_context_evidence(context_id, evidence_id, sort_key) VALUES (?, ?, ?) ON CONFLICT(context_id, evidence_id) DO UPDATE SET sort_key = excluded.sort_key').run(contextId, detail.evidenceId, String(index).padStart(6, '0'));
-    });
-  });
-  save();
-}
-
-export function getEvidenceDetails(contextId: string, ids: readonly string[]): EvidenceDetail[] {
+/** 報告の根拠の詳細を、ids の順に読む（期限は呼ぶ側で見る） */
+function detailsOf(contextId: string, ids: readonly string[]): EvidenceDetail[] {
   if (ids.length === 0) return [];
   const db = getDb();
   const out: EvidenceDetail[] = [];
@@ -576,6 +393,12 @@ export function getEvidenceDetails(contextId: string, ids: readonly string[]): E
     if (row) out.push(toEvidenceDetail(row));
   }
   return out;
+}
+
+/** 報告の根拠の詳細。期限の過ぎた報告の根拠は返さない */
+export function getEvidenceDetails(contextId: string, ids: readonly string[], now = Date.now()): EvidenceDetail[] {
+  if (ids.length === 0 || !isLiveContext(contextId, now)) return [];
+  return detailsOf(contextId, ids);
 }
 
 const PAGE_CURSOR_TTL_MS = 24 * 60 * 60 * 1000;
@@ -603,33 +426,36 @@ function countContextEvidence(contextId: string): number {
   return row?.count ?? 0;
 }
 
-export function getEvidencePage(contextId: string, options: { ids?: readonly string[]; cursor?: string; limit?: number } = {}): EvidencePage {
+/** 報告の根拠のページ。期限の過ぎた報告は、根拠の無い報告と同じに見える（items は空、ids の分は missingIds） */
+export function getEvidencePage(contextId: string, options: { ids?: readonly string[]; cursor?: string; limit?: number; now?: number } = {}): EvidencePage {
+  const now = options.now ?? Date.now();
   const limit = Math.min(Math.max(options.limit ?? 40, 1), 100);
-  const totalStored = countContextEvidence(contextId);
+  const live = isLiveContext(contextId, now);
+  const totalStored = live ? countContextEvidence(contextId) : 0;
   if (options.ids) {
     // limit 件ずつ ids の窓を進める。窓の中でこの報告に無い ID は missingIds で返す。
     const ids = [...new Set(options.ids)];
     const k = Bun.hash(ids.join('\n')).toString(36);
-    const offset = options.cursor ? decodePageCursor(contextId, options.cursor, Date.now(), k) : 0;
+    const offset = options.cursor ? decodePageCursor(contextId, options.cursor, now, k) : 0;
     const batch = ids.slice(offset, offset + limit);
-    const items = getEvidenceDetails(contextId, batch);
+    const items = live ? detailsOf(contextId, batch) : [];
     const found = new Set(items.map((detail) => detail.evidenceId));
     const missingIds = batch.filter((id) => !found.has(id));
     return {
       contextId, items, totalStored,
       ...(missingIds.length > 0 ? { missingIds } : {}),
-      ...(offset + limit < ids.length ? { nextCursor: encodePageCursor(contextId, offset + limit, Date.now(), k) } : {}),
+      ...(offset + limit < ids.length ? { nextCursor: encodePageCursor(contextId, offset + limit, now, k) } : {}),
     };
   }
-  const offset = options.cursor ? decodePageCursor(contextId, options.cursor, Date.now()) : 0;
-  const rows = getDb().query<{ evidence_id: string }, [string, number, number]>('SELECT evidence_id FROM intel_context_evidence WHERE context_id = ? ORDER BY sort_key ASC, evidence_id ASC LIMIT ? OFFSET ?').all(contextId, limit + 1, offset);
+  const offset = options.cursor ? decodePageCursor(contextId, options.cursor, now) : 0;
+  const rows = live ? getDb().query<{ evidence_id: string }, [string, number, number]>('SELECT evidence_id FROM intel_context_evidence WHERE context_id = ? ORDER BY sort_key ASC, evidence_id ASC LIMIT ? OFFSET ?').all(contextId, limit + 1, offset) : [];
   const pageIds = rows.slice(0, limit).map((row) => row.evidence_id);
-  const byId = new Map(getEvidenceDetails(contextId, pageIds).map((detail) => [detail.evidenceId, detail]));
+  const byId = new Map(detailsOf(contextId, pageIds).map((detail) => [detail.evidenceId, detail]));
   return {
     contextId,
     items: pageIds.flatMap((id) => { const detail = byId.get(id); return detail ? [detail] : []; }),
     totalStored,
-    ...(rows.length > limit ? { nextCursor: encodePageCursor(contextId, offset + limit, Date.now()) } : {}),
+    ...(rows.length > limit ? { nextCursor: encodePageCursor(contextId, offset + limit, now) } : {}),
   };
 }
 
@@ -744,8 +570,16 @@ export function latestHotSnapshots(sourceId: string): { latest: HotObservation[]
   return { latest, previous };
 }
 
-/** 期限切れの熱榜観測を削除する。 */
+/**
+ * 期限切れの熱榜観測と、出どころごとに新しい 2 回より前の観測を削除する。消した行数を返す。
+ * 問い合わせのたびに 1 回分を保存するので、期限（7 日）だけでは、その間に問い合わせの回数だけ増える。読むのは新しい 2 回だけ
+ */
 export function pruneHotObservations(now = Date.now()): number {
-  const result = getDb().query('DELETE FROM intel_hot_observations WHERE expires_at < ?').run(now);
-  return Number(result.changes ?? 0);
+  const db = getDb();
+  let removed = Number(db.query('DELETE FROM intel_hot_observations WHERE expires_at < ?').run(now).changes ?? 0);
+  for (const { source_id } of db.query<{ source_id: string }, []>('SELECT DISTINCT source_id FROM intel_hot_observations').all()) {
+    const second = db.query<{ observed_at: number }, [string]>('SELECT DISTINCT observed_at FROM intel_hot_observations WHERE source_id = ? ORDER BY observed_at DESC LIMIT 1 OFFSET 1').get(source_id);
+    if (second) removed += Number(db.query('DELETE FROM intel_hot_observations WHERE source_id = ? AND observed_at < ?').run(source_id, second.observed_at).changes ?? 0);
+  }
+  return removed;
 }

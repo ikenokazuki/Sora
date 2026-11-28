@@ -37,12 +37,13 @@ export function applyMigrations(db: Database, migrations: readonly DbMigration[]
   }
 }
 
-function applyCountryIntelMigrations(db: Database): void {
-  applyMigrations(db, COUNTRY_INTEL_MIGRATIONS.map(({ version, name, statements }) => ({
+export function applyCountryIntelMigrations(db: Database): void {
+  applyMigrations(db, COUNTRY_INTEL_MIGRATIONS.map(({ version, name, statements = [], up }) => ({
     version,
     name,
     up(database) {
       for (const statement of statements) database.run(statement);
+      up?.(database);
     },
   })));
 }

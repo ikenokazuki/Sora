@@ -37,6 +37,17 @@ describe('hot observations', () => {
     expect(pruneHotObservations(T0 + 8 * DAY_MS)).toBe(1);
     expect(latestHotSnapshots('s').latest).toEqual([]);
   });
+  test('keeps only the latest two snapshots per source (one is saved per request)', () => {
+    const row = (sourceId: string, topicId: string, observedAt: number) => ({ sourceId, topicId, regionId: 'country:CN', observedAt, title: topicId, url: 'https://example.org/' + topicId });
+    for (const at of [T0, T0 + 60_000, T0 + 120_000]) saveHotObservations([row('s', 'a', at), row('s', 'b', at)]);
+    saveHotObservations([row('other', 'a', T0)]);
+    expect(pruneHotObservations(T0 + 120_000)).toBe(2);
+    const { latest, previous } = latestHotSnapshots('s');
+    expect(latest.map((item) => item.observedAt)).toEqual([new Date(T0 + 120_000).toISOString(), new Date(T0 + 120_000).toISOString()]);
+    expect(previous.map((item) => item.observedAt)).toEqual([new Date(T0 + 60_000).toISOString(), new Date(T0 + 60_000).toISOString()]);
+    expect(latestHotSnapshots('other').latest).toHaveLength(1);
+    expect(pruneHotObservations(T0 + 120_000)).toBe(0);
+  });
   test('keeps observations within the 7-day retention', () => {
     saveHotObservations([{ sourceId: 's', topicId: 'a', regionId: 'country:CN', observedAt: T0, title: 'A', url: 'https://example.org/a' }]);
     expect(pruneHotObservations(T0 + 6 * DAY_MS)).toBe(0);
