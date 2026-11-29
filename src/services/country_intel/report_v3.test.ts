@@ -434,7 +434,7 @@ describe('v3 coverage and contract', () => {
     delete legacy.enrichment;
     legacy.schemaVersion = '2';
     const { saveCountryContext } = await import('./db.js');
-    saveCountryContext(legacy, { evidence: legacy.evidence, events: legacy.keyEvents });
+    saveCountryContext(legacy);
     expect(getCountryContext(legacy.contextId)?.schemaVersion).toBe('2');
   });
 });

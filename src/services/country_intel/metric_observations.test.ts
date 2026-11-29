@@ -90,6 +90,12 @@ test('reopening database preserves observations', () => {
   expect(queryBaselineObservations('country:KR', 'protest_event_count', '7d')).toHaveLength(1);
 });
 
+test('baseline query skips observations past their expiry', () => {
+  saveMetricObservations([observation({ expiresAt: Date.parse('2026-10-01T00:00:00Z') })]);
+  expect(queryBaselineObservations('country:KR', 'protest_event_count', '7d', Date.parse('2026-10-01T00:00:00Z') - 1)).toHaveLength(1);
+  expect(queryBaselineObservations('country:KR', 'protest_event_count', '7d', Date.parse('2026-10-01T00:00:00Z'))).toEqual([]);
+});
+
 test('pruning does not delete still-valid historical baseline', () => {
   saveMetricObservations([
     observation({ origin: 'provider_historical', bucketEnd: '2026-01-01' }),

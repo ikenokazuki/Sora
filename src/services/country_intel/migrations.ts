@@ -1,7 +1,11 @@
+import type { Database } from 'bun:sqlite';
+
+/** statements を順に流してから、up があれば呼ぶ（冪等でない ALTER は、列の有無を見てから足すために up に書く） */
 export interface SqlMigration {
   version: number;
   name: string;
-  statements: readonly string[];
+  statements?: readonly string[];
+  up?: (db: Database) => void;
 }
 
 export const COUNTRY_INTEL_MIGRATIONS: readonly SqlMigration[] = [{
@@ -235,4 +239,21 @@ export const COUNTRY_INTEL_MIGRATIONS: readonly SqlMigration[] = [{
     'CREATE INDEX idx_hot_obs_source_observed ON intel_hot_observations (source_id, observed_at)',
     'CREATE INDEX idx_hot_obs_expires ON intel_hot_observations (expires_at)',
   ],
+},
+{
+  version: 5,
+  name: 'country report owner and size',
+  up(db) {
+    // 保存した報告の容量の上限（全体と、1 人の割合）のため、報告ごとの持ち主（tenant）と大きさを持つ。既存の行は消さない（移行は既存のデータを消さない規則）。
+    // 古い行は、持ち主を legacy、大きさを 0 のままにする（埋めない）: 報告の JSON は 1 件 1MB 以上あり、全行を読むと、起動が DB の大きさに比例して遅くなるため。
+    // 大きさ 0 の行は、容量の合計に数えられず、期限（作った時刻から 90 日）が来るか、作った時刻の古い順に外れるまで残る。
+    // 列の有無を先に見る（ALTER は冪等でない。並行する起動が、同じ移行を 2 回流しても失敗しない）
+    const columns = db.query<{ name: string }, []>('PRAGMA table_info(intel_reports)').all();
+    if (!columns.some((c) => c.name === 'tenant_id')) db.run("ALTER TABLE intel_reports ADD COLUMN tenant_id TEXT NOT NULL DEFAULT 'legacy'");
+    if (!columns.some((c) => c.name === 'size')) db.run('ALTER TABLE intel_reports ADD COLUMN size INTEGER NOT NULL DEFAULT 0');
+    // 索引: 合計（全体・1 人）と、作った時刻の古い順の取り出しを、索引だけで読む。size の列は、大きな report_json より後ろにあるので、索引が無いと、
+    // 報告の JSON の続きのページまで読む
+    db.run('CREATE INDEX IF NOT EXISTS idx_reports_created_size ON intel_reports(created_at, size)');
+    db.run('CREATE INDEX IF NOT EXISTS idx_reports_tenant_created_size ON intel_reports(tenant_id, created_at, size)');
+  },
 }];

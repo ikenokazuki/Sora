@@ -3,7 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeDb } from '../../db.js';
-import { getEvidenceDetails, getEvidencePage, saveEvidenceDetails } from './db.js';
+import { getEvidenceDetails, getEvidencePage, saveCountryContext } from './db.js';
+import { minimalReport } from '../../test_fixtures/country_report.js';
 import type { EvidenceDetail } from './detail.js';
 import { createIntelligenceRoutes } from '../../routes/intelligence.js';
 
@@ -22,6 +23,11 @@ afterEach(() => {
   else process.env.SORA_DB_PATH = previousPath;
   rmSync(directory, { recursive: true, force: true });
 });
+
+/** 根拠は報告の一部として保存する（報告が無い・期限の過ぎた文脈の根拠は読めない） */
+function saveWithReport(contextId: string, details: EvidenceDetail[]): void {
+  saveCountryContext(minimalReport(contextId), details);
+}
 
 function makeDetail(i: number): EvidenceDetail {
   return {
@@ -42,7 +48,7 @@ function makeDetail(i: number): EvidenceDetail {
 describe('evidence pages', () => {
   test('every stored record can be reached through evidence pages', () => {
     const details = Array.from({ length: 61 }, (_, i) => makeDetail(i));
-    saveEvidenceDetails('ctx-page-1', details);
+    saveWithReport('ctx-page-1', details);
     const first = getEvidencePage('ctx-page-1', { limit: 40 });
     expect(first.items).toHaveLength(40);
     expect(first.totalStored).toBe(61);
@@ -55,7 +61,7 @@ describe('evidence pages', () => {
   });
 
   test('foreign context ids and tampered cursors are rejected', () => {
-    saveEvidenceDetails('ctx-page-1', [makeDetail(0)]);
+    saveWithReport('ctx-page-1', [makeDetail(0)]);
     expect(getEvidenceDetails('ctx-other', ['e-000'])).toEqual([]);
     expect(getEvidencePage('ctx-other', { limit: 40 }).items).toEqual([]);
     expect(() => getEvidencePage('ctx-page-1', { cursor: 'broken' })).toThrow(RangeError);
@@ -64,8 +70,8 @@ describe('evidence pages', () => {
   });
 
   test('ids that do not belong to the report come back as missingIds', () => {
-    saveEvidenceDetails('ctx-page-1', Array.from({ length: 3 }, (_, i) => makeDetail(i)));
-    saveEvidenceDetails('ctx-other', [makeDetail(9)]);
+    saveWithReport('ctx-page-1', Array.from({ length: 3 }, (_, i) => makeDetail(i)));
+    saveWithReport('ctx-other', [makeDetail(9)]);
     const page = getEvidencePage('ctx-page-1', { ids: ['e-001', 'e-bogus', 'e-009', 'e-000', 'e-001'] });
     expect(page.items.map((item) => item.evidenceId)).toEqual(['e-001', 'e-000']);
     expect(page.missingIds).toEqual(['e-bogus', 'e-009']);
@@ -76,7 +82,7 @@ describe('evidence pages', () => {
   });
 
   test('ids beyond limit continue through nextCursor and cursor', () => {
-    saveEvidenceDetails('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
+    saveWithReport('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
     const ids = ['e-000', 'e-001', 'e-nope', 'e-002', 'e-003', 'e-004', 'e-005'];
     const first = getEvidencePage('ctx-page-1', { ids, limit: 3 });
     expect(first.items.map((item) => item.evidenceId)).toEqual(['e-000', 'e-001']);
@@ -91,7 +97,7 @@ describe('evidence pages', () => {
   });
 
   test('REST answers a stale or mismatched cursor (ids, page scan, updates) with 400, not 500', async () => {
-    saveEvidenceDetails('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
+    saveWithReport('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
     const routes = createIntelligenceRoutes();
     const ids = ['e-000', 'e-001', 'e-002', 'e-003'];
     const idsCursor = getEvidencePage('ctx-page-1', { ids, limit: 2 }).nextCursor;
@@ -111,7 +117,7 @@ describe('evidence pages', () => {
   });
 
   test('an ids cursor is bound to its ids and cannot be mixed with page scanning', () => {
-    saveEvidenceDetails('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
+    saveWithReport('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
     const ids = ['e-000', 'e-001', 'e-002', 'e-003'];
     const cursor = getEvidencePage('ctx-page-1', { ids, limit: 2 }).nextCursor;
     expect(cursor).toBeDefined();

@@ -11,14 +11,13 @@ import {
   pruneCountryIntel,
   runMigrations,
   saveCountryContext,
-  saveEvidenceDetails,
   getEvidenceDetails,
 } from './db.js';
+import { makeDetail } from '../../test_fixtures/country_report.js';
 import type {
   CalendarEvent,
   CountryContextReport,
   CountryEvidence,
-  CountrySource,
   IntelEvent,
   PollObservation,
   TemporalMetric,
@@ -187,15 +186,6 @@ function report(contextId: string, asOf: number, itemEvidence: CountryEvidence, 
   };
 }
 
-function source(timestamp: number): CountrySource {
-  return {
-    id: 'source-existing', regionId: 'country:KR', domain: 'news.example',
-    sourceType: 'international_media', discoveredAt: new Date(timestamp).toISOString(),
-    verifiedAt: new Date(timestamp).toISOString(), verificationStatus: 'verified',
-    discoveryMethod: 'manual_seed',
-  };
-}
-
 beforeEach(() => {
   closeDb();
   previousDatabasePath = process.env.SORA_DB_PATH;
@@ -294,75 +284,46 @@ test('rolls back both schema and migration record when a migration fails', () =>
   db.close();
 });
 
-test('persists every report record atomically and survives close and reopen', () => {
+const UNREAD_TABLES = [
+  'country_sources', 'intel_provider_runs', 'intel_evidence', 'intel_events',
+  'intel_event_evidence', 'intel_poll_observations', 'intel_daily_metrics', 'intel_calendar_events',
+];
+
+test('persists the report with its evidence details atomically, survives reopen, and writes no unread table', () => {
   initDatabase();
-  const now = Date.UTC(2026, 8, 21);
+  const now = Date.now();
   const itemEvidence = evidence('evidence-persisted', now);
-  const itemEvent = event('event-persisted', itemEvidence.id, now);
-  const itemReport = report('ctx_test', now, itemEvidence, itemEvent);
-  saveCountryContext(itemReport, { sources: [source(now)] });
+  const itemReport = report('ctx_test', now, itemEvidence, event('event-persisted', itemEvidence.id, now));
+  saveCountryContext(itemReport, [makeDetail(1)]);
 
   closeDb();
   const reopened = initDatabase();
   expect(reopened.query('SELECT id FROM watch_targets').get()).toEqual({ id: 'watch-existing' });
   expect(getCountryContext('ctx_test')).toEqual(itemReport);
-  for (const table of [
-    'country_sources', 'intel_provider_runs', 'intel_evidence', 'intel_events',
-    'intel_event_evidence', 'intel_poll_observations', 'intel_daily_metrics',
-    'intel_reports', 'intel_calendar_events',
-  ]) {
-    expect(reopened.query<{ count: number }, []>(`SELECT count(*) AS count FROM ${table}`).get()!.count)
-      .toBeGreaterThan(0);
+  expect(getEvidenceDetails('ctx_test', ['e-001'])).toHaveLength(1);
+  for (const table of UNREAD_TABLES) {
+    expect([table, reopened.query<{ count: number }, []>(`SELECT count(*) AS count FROM ${table}`).get()!.count]).toEqual([table, 0]);
   }
 
-  const brokenEvidence = evidence('evidence-rollback', now);
-  const brokenReport = report(
-    'ctx_rollback',
-    now,
-    brokenEvidence,
-    event('event-rollback', 'missing-evidence', now),
-  );
-  expect(() => saveCountryContext(brokenReport)).toThrow();
+  const brokenReport = { ...report('ctx_rollback', now, itemEvidence, event('event-rollback', itemEvidence.id, now)), asOf: 'not-a-date' };
+  expect(() => saveCountryContext(brokenReport, [makeDetail(2)])).toThrow();
   expect(getCountryContext('ctx_rollback')).toBeUndefined();
-  expect(reopened.query('SELECT id FROM intel_evidence WHERE id = ?').get('evidence-rollback')).toBeNull();
-  expect(reopened.query('SELECT id FROM intel_events WHERE id = ?').get('event-rollback')).toBeNull();
+  expect(reopened.query('SELECT evidence_id FROM intel_evidence_details WHERE evidence_id = ?').get('e-002')).toBeNull();
+  expect(reopened.query('SELECT context_id FROM intel_context_evidence WHERE context_id = ?').get('ctx_rollback')).toBeNull();
 });
 
-test('prunes only expired country intelligence rows and keeps retention boundaries', () => {
+test('prunes only expired reports with their evidence and leaves the other tables alone', () => {
   const db = initDatabase();
   const now = Date.UTC(2026, 8, 21);
-  const oldEvidence = evidence('evidence-expired', now - 181 * DAY);
-  const recentEvent = event('event-recent', oldEvidence.id, now - DAY);
-  const oldReport = report('ctx_expired', now - 91 * DAY, oldEvidence, recentEvent);
-  saveCountryContext(oldReport, {
-    sources: [source(now - 1_000 * DAY)],
-    dailyMetrics: [
-      { regionId: 'country:KR', observedAt: now - 730 * DAY, metric: metric('boundary') },
-      { regionId: 'country:KR', observedAt: now - 730 * DAY - 1, metric: metric('expired') },
-    ],
-  });
+  const itemEvidence = evidence('evidence-expired', now);
+  const itemEvent = event('event-recent', itemEvidence.id, now);
+  saveCountryContext(report('ctx_expired', now, itemEvidence, itemEvent), [makeDetail(1)], { savedAt: now - 91 * DAY });
+  saveCountryContext(report('ctx_recent', now, itemEvidence, itemEvent), [makeDetail(2)], { savedAt: now - DAY });
 
-  const expiredEventEvidence = evidence('evidence-old-event', now - 500 * DAY);
-  const expiredEvent = event('event-expired', expiredEventEvidence.id, now - 366 * DAY);
-  saveCountryContext(report('ctx_recent', now, expiredEventEvidence, expiredEvent));
-
-  const result = pruneCountryIntel(now);
-  expect(result).toEqual({ reports: 1, evidenceExcerpts: 2, events: 1, dailyMetrics: 1, details: 0 });
-  expect(db.query('SELECT context_id FROM intel_reports WHERE context_id = ?').get('ctx_expired')).toBeNull();
-  expect(db.query('SELECT id, report_id FROM intel_events WHERE id = ?').get('event-recent'))
-    .toEqual({ id: 'event-recent', report_id: null });
-  expect(db.query('SELECT id, excerpt FROM intel_evidence ORDER BY id').all()).toEqual([
-    { id: 'evidence-expired', excerpt: null },
-    { id: 'evidence-old-event', excerpt: null },
-  ]);
-  expect(db.query('SELECT event_id, evidence_id FROM intel_event_evidence').all())
-    .toEqual([{ event_id: 'event-recent', evidence_id: 'evidence-expired' }]);
-  expect(db.query('SELECT metric_key FROM intel_daily_metrics ORDER BY metric_key').all())
-    .toEqual([{ metric_key: 'boundary' }, { metric_key: 'media_cluster_count' }]);
-  expect(db.query('SELECT id FROM country_sources').get()).toEqual({ id: 'source-existing' });
-  expect(db.query('SELECT id FROM intel_poll_observations WHERE id = ?').get('poll-ctx_expired'))
-    .toEqual({ id: 'poll-ctx_expired' });
-  expect(db.query('SELECT id FROM watch_targets').get()).toEqual({ id: 'watch-existing' });
+  // 2 件目の保存の掃除は、その時刻（now - DAY）で動くので、ctx_expired はもう消えている
+  expect(db.query('SELECT context_id FROM intel_reports ORDER BY context_id').all()).toEqual([{ context_id: 'ctx_recent' }]);
+  expect(pruneCountryIntel(now + 89 * DAY)).toEqual({ reports: 1, details: 1 });
+  expect(db.query('SELECT context_id FROM intel_reports').all()).toEqual([]);
   expect(db.query('SELECT key FROM cache_entries').get()).toEqual({ key: 'cache-existing' });
   expect(db.query('SELECT domain FROM domain_cookies').get()).toEqual({ domain: 'cookie.example' });
   expect(db.query('SELECT domain FROM domain_storage').get()).toEqual({ domain: 'storage.example' });
@@ -371,44 +332,7 @@ test('prunes only expired country intelligence rows and keeps retention boundari
   const reopened = initDatabase();
   expect(reopened.query('SELECT id FROM watch_targets').get()).toEqual({ id: 'watch-existing' });
   expect(reopened.query('SELECT key FROM cache_entries').get()).toEqual({ key: 'cache-existing' });
-  expect(reopened.query('SELECT domain FROM domain_cookies').get()).toEqual({ domain: 'cookie.example' });
-  expect(reopened.query('SELECT domain FROM domain_storage').get()).toEqual({ domain: 'storage.example' });
-  expect(pruneCountryIntel(now)).toEqual({ reports: 0, evidenceExcerpts: 0, events: 0, dailyMetrics: 0, details: 0 });
-});
-
-test('nulls poll and calendar evidence links when evidence metadata is explicitly deleted', () => {
-  const db = initDatabase();
-  const now = Date.UTC(2026, 8, 21);
-  const itemEvidence = evidence('evidence-fk-lifecycle', now);
-  const itemEvent = event('event-fk-lifecycle', itemEvidence.id, now);
-  const itemReport = report('ctx_fk_lifecycle', now, itemEvidence, itemEvent);
-  saveCountryContext(itemReport);
-
-  db.query('DELETE FROM intel_evidence WHERE id = ?').run(itemEvidence.id);
-
-  expect(db.query('SELECT evidence_id FROM intel_poll_observations WHERE id = ?').get('poll-ctx_fk_lifecycle'))
-    .toEqual({ evidence_id: null });
-  expect(db.query('SELECT evidence_id FROM intel_calendar_events WHERE id = ?').get('calendar-ctx_fk_lifecycle'))
-    .toEqual({ evidence_id: null });
-  expect(db.query('SELECT event_id FROM intel_event_evidence WHERE event_id = ?').get(itemEvent.id)).toBeNull();
-});
-
-test('rejects fractional and out-of-range numeric epoch milliseconds atomically', () => {
-  initDatabase();
-  const now = Date.UTC(2026, 8, 21);
-  const itemEvidence = evidence('evidence-invalid-epoch', now);
-  const itemEvent = event('event-invalid-epoch', itemEvidence.id, now);
-
-  for (const [contextId, observedAt] of [
-    ['ctx_fractional_epoch', now + 0.5],
-    ['ctx_out_of_range_epoch', Number.MAX_SAFE_INTEGER],
-  ] as const) {
-    const itemReport = report(contextId, now, itemEvidence, itemEvent);
-    expect(() => saveCountryContext(itemReport, {
-      dailyMetrics: [{ regionId: 'country:KR', observedAt, metric: metric() }],
-    })).toThrow();
-    expect(getCountryContext(contextId)).toBeUndefined();
-  }
+  expect(pruneCountryIntel(now + 89 * DAY)).toEqual({ reports: 0, details: 0 });
 });
 
 test('passively checkpoints WAL and reports main WAL and SHM sizes', () => {
@@ -422,25 +346,6 @@ test('passively checkpoints WAL and reports main WAL and SHM sizes', () => {
   expect(metrics.walBytes).toBeGreaterThanOrEqual(0);
   expect(metrics.shmBytes).toBeGreaterThanOrEqual(0);
   expect(metrics.totalBytes).toBe(metrics.mainBytes + metrics.walBytes + metrics.shmBytes);
-});
-
-test('retains events for one calendar year and daily metrics for two across leap day', () => {
-  initDatabase();
-  const pruneAt = Date.UTC(2024, 1, 29, 12);
-  const itemEvidence = evidence('evidence-leap-retention', pruneAt);
-  const itemEvent = event('event-leap-retention', itemEvidence.id, Date.UTC(2023, 2, 1));
-  saveCountryContext(report('ctx_leap_retention', pruneAt, itemEvidence, itemEvent), {
-    dailyMetrics: [{
-      regionId: 'country:KR',
-      observedAt: Date.UTC(2022, 2, 1),
-      metric: metric('leap-retention'),
-    }],
-  });
-
-  expect(pruneCountryIntel(pruneAt)).toEqual({ reports: 0, evidenceExcerpts: 0, events: 0, dailyMetrics: 0, details: 0 });
-  expect(getDb().query('SELECT id FROM intel_events WHERE id = ?').get(itemEvent.id)).toEqual({ id: itemEvent.id });
-  expect(getDb().query('SELECT metric_key FROM intel_daily_metrics WHERE metric_key = ?').get('leap-retention'))
-    .toEqual({ metric_key: 'leap-retention' });
 });
 
 test('persists evidence details with context links and survives reopen', () => {
@@ -458,7 +363,9 @@ test('persists evidence details with context links and survives reopen', () => {
     sourceStatus: 'unverified' as const,
     contentTruncated: false,
   }];
-  saveEvidenceDetails('ctx-detail-1', details);
+  const now = Date.now();
+  const itemEvidence = evidence('evidence-detail', now);
+  saveCountryContext(report('ctx-detail-1', now, itemEvidence, event('event-detail', itemEvidence.id, now)), details);
   closeDb();
   expect(getEvidenceDetails('ctx-detail-1', ['evd-test-1'])).toEqual(details);
   expect(getEvidenceDetails('ctx-other', ['evd-test-1'])).toEqual([]);
