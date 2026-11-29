@@ -276,6 +276,27 @@ describe('出口のゲートウェイを使うとき（SORA_EGRESS_GATEWAY=on）
   });
 });
 
+describe('ゲートウェイを使わないとき、運用者のプロキシの資格情報は、ブラウザには渡らないことを警告する', () => {
+  const warned = (lines: string[]) => lines.filter((line) => line.startsWith(`${PREFIX} 警告: ブラウザ（Chromium）は、資格情報つきのプロキシを使えません`));
+
+  test.each([
+    { SORA_PROXY_URL: 'http://op:secret-value@proxy.example:3128' },
+    { HTTPS_PROXY: 'http://op:secret-value@proxy.example:3128' },
+    { https_proxy: 'op:secret-value@proxy.example:3128' },
+    { SORA_EGRESS_GATEWAY: 'off', ALL_PROXY: 'socks5://op:secret-value@proxy.example:1080' },
+  ])('%j は、警告して続ける（値は出さない）', (env) => {
+    const { lines, exits } = run(env);
+    expect(exits).toEqual([]);
+    expect(warned(lines)).toHaveLength(1);
+    expect(lines.join('\n')).not.toContain('secret-value');
+  });
+
+  test('資格情報の無いプロキシと、ゲートウェイを使うとき（上流に資格情報を付けて送る）は、警告しない', () => {
+    expect(run({ HTTPS_PROXY: 'http://proxy.example:3128' })).toEqual({ lines: [], exits: [], asked: [] });
+    expect(run({ SORA_EGRESS_GATEWAY: 'on', SORA_PROXY_URL: 'http://op:secret-value@proxy.example:3128' })).toEqual({ lines: [], exits: [], asked: [] });
+  });
+});
+
 describe('出口のゲートウェイの許す宛先（SORA_EGRESS_ALLOW_HOSTS）は、起動のときに検査する', () => {
   test.each(['169.254.169.254:80', 'metadata.google.internal:80', '[fe80::1]:80'])('挙げても通さない宛先 %j は、止める', (entry) => {
     const { lines, exits } = run({ SORA_EGRESS_GATEWAY: 'on', SORA_EGRESS_ALLOW_HOSTS: entry });

@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { browserProcessUsage, browserSemaphore, closeSharedBrowser, getBrowser, isSharedBrowserConnected, maybeRotateSharedBrowser, perTenantBrowsersEnabled, recordBrowserUsage, resolveChromiumPath } from './browser_engine.js';
 import { ResourceBusyError } from './errors.js';
+import { runAsCaller } from './security/caller.js';
 import { STRICT_LIMITS } from './security/limits.js';
+import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
 import { withEnv } from './test_fixtures/env.js';
 
 /**
@@ -59,6 +61,18 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
       expect(isSharedBrowserConnected()).toBe(true);
     });
   }, 90000);
+
+  test('利用者の要求の中の public の取得は、その利用者のプロセスで開く（全員で 1 つの public のプロセスに、別の利用者のページを並べない）。利用者がいなければ、public のプロセス', async () => {
+    await strict(async () => {
+      const a = await runAsCaller('name:A', () => getBrowser(undefined, 'name:A'));
+      expect((await runAsCaller('name:A', () => getBrowser(undefined, PUBLIC_TENANT_ID))).browser).toBe(a.browser);
+      const b = await runAsCaller('name:B', () => getBrowser(undefined, PUBLIC_TENANT_ID));
+      expect(b.browser).not.toBe(a.browser);
+      expect(b.browser).toBe((await getBrowser(undefined, 'name:B')).browser);
+      const background = await getBrowser(undefined, PUBLIC_TENANT_ID);
+      expect([a.browser, b.browser]).not.toContain(background.browser);
+    });
+  }, 60000);
 
   test('tenant が違えば、Cookie も別のプロセスに入る（ページの描画を破られても、ほかの tenant のプロセスに届かない）', async () => {
     await strict(async () => {

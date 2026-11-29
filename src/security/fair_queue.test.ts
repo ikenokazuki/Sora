@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ResourceBusyError } from '../errors.js';
+import { runAsCaller } from './caller.js';
 import { type QueuePolicy, SimpleSemaphore } from './fair_queue.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './metrics.js';
 
@@ -194,6 +195,34 @@ describe('待てるかの事前の確認（assertCanWait）', () => {
   });
 });
 
+
+describe('public（利用者を持たない取得）の枠は、呼んでいる利用者の分に数える', () => {
+  test('利用者の要求の中の public は、その利用者の割合の上限に入る（public を別の 1 人として、上限を超えて持てない）。ほかの利用者は、すぐ持てる', async () => {
+    const sem = new SimpleSemaphore(4, { policy: policy({ perTenant: 10, total: 10, waitMs: Infinity, sharePercent: 50 }) });
+    const own = await runAsCaller('name:a', async () => [await sem.acquire('name:a'), await sem.acquire('name:a')]);
+    let granted = false;
+    const extra = runAsCaller('name:a', () => sem.acquire('public')).then((lease) => {
+      granted = true;
+      return lease;
+    });
+    await tick();
+    expect(granted).toBe(false);
+    expect(sem.heldBy('name:a')).toBe(2);
+    expect(sem.heldBy('public')).toBe(0);
+    const other = await sem.acquire('name:b');
+    own[0]();
+    (await extra)();
+    expect(granted).toBe(true);
+    own[1](); other();
+  });
+
+  test('呼んでいる利用者がいない（裏の処理など）public は、これまでどおり、別の 1 人として数える', async () => {
+    const sem = new SimpleSemaphore(4, { policy: policy({ perTenant: 10, total: 10, sharePercent: 50 }) });
+    const lease = await sem.acquire('public');
+    expect(sem.heldBy('public')).toBe(1);
+    lease();
+  });
+});
 
 describe('heldBy（利用者ごとの、いま持っている枠の数）', () => {
   test('枠を取ると増え、手放すと減る。持っていない利用者は 0。省略は legacy', async () => {

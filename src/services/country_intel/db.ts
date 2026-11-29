@@ -129,15 +129,19 @@ export function saveCountryContext(
   }
 }
 
-/** 期限内の報告か。根拠の読み出しの前に 1 回だけ見る */
-function isLiveContext(contextId: string, now: number): boolean {
-  return getDb().query('SELECT 1 FROM intel_reports WHERE context_id = ? AND expires_at > ?').get(contextId, now) !== null;
+/** 持ち主（tenantId）の、期限内の報告か。根拠の読み出しの前に 1 回だけ見る */
+function isLiveContext(contextId: string, tenantId: string, now: number): boolean {
+  return getDb().query('SELECT 1 FROM intel_reports WHERE context_id = ? AND tenant_id = ? AND expires_at > ?').get(contextId, tenantId, now) !== null;
 }
 
-export function getCountryContext(contextId: string, now = Date.now()): CountryContextReport | undefined {
-  const row = getDb().query<{ report_json: string }, [string, number]>(
-    'SELECT report_json FROM intel_reports WHERE context_id = ? AND expires_at > ?',
-  ).get(contextId, now);
+/**
+ * 保存した報告。読めるのは、持ち主（保存した利用者。入口が、認証の tenant を渡す）だけ。ほかの利用者の報告と、期限の過ぎた報告は、
+ * 無い報告と同じに見える（報告があるかどうかも分からない）。前の版の報告の持ち主は legacy（マイグレーション 5）
+ */
+export function getCountryContext(contextId: string, tenantId: string, now = Date.now()): CountryContextReport | undefined {
+  const row = getDb().query<{ report_json: string }, [string, string, number]>(
+    'SELECT report_json FROM intel_reports WHERE context_id = ? AND tenant_id = ? AND expires_at > ?',
+  ).get(contextId, tenantId, now);
   return row ? JSON.parse(row.report_json) as CountryContextReport : undefined;
 }
 
@@ -395,9 +399,9 @@ function detailsOf(contextId: string, ids: readonly string[]): EvidenceDetail[] 
   return out;
 }
 
-/** 報告の根拠の詳細。期限の過ぎた報告の根拠は返さない */
-export function getEvidenceDetails(contextId: string, ids: readonly string[], now = Date.now()): EvidenceDetail[] {
-  if (ids.length === 0 || !isLiveContext(contextId, now)) return [];
+/** 報告の根拠の詳細。ほかの利用者の報告と、期限の過ぎた報告の根拠は返さない */
+export function getEvidenceDetails(contextId: string, tenantId: string, ids: readonly string[], now = Date.now()): EvidenceDetail[] {
+  if (ids.length === 0 || !isLiveContext(contextId, tenantId, now)) return [];
   return detailsOf(contextId, ids);
 }
 
@@ -426,11 +430,11 @@ function countContextEvidence(contextId: string): number {
   return row?.count ?? 0;
 }
 
-/** 報告の根拠のページ。期限の過ぎた報告は、根拠の無い報告と同じに見える（items は空、ids の分は missingIds） */
-export function getEvidencePage(contextId: string, options: { ids?: readonly string[]; cursor?: string; limit?: number; now?: number } = {}): EvidencePage {
+/** 報告の根拠のページ。ほかの利用者の報告と、期限の過ぎた報告は、根拠の無い報告と同じに見える（items は空、ids の分は missingIds） */
+export function getEvidencePage(contextId: string, tenantId: string, options: { ids?: readonly string[]; cursor?: string; limit?: number; now?: number } = {}): EvidencePage {
   const now = options.now ?? Date.now();
   const limit = Math.min(Math.max(options.limit ?? 40, 1), 100);
-  const live = isLiveContext(contextId, now);
+  const live = isLiveContext(contextId, tenantId, now);
   const totalStored = live ? countContextEvidence(contextId) : 0;
   if (options.ids) {
     // limit 件ずつ ids の窓を進める。窓の中でこの報告に無い ID は missingIds で返す。

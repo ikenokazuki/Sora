@@ -7,6 +7,7 @@ import { strictBrowserLaunchProblems } from './browser_engine.js';
 import { checkEnv, envError, envInt, envList, envPath, LEGACY, type Env } from './config.js';
 import { errorMessage } from './errors.js';
 import { egressGatewayOptionsFromEnv, isEgressGatewayEnabled } from './net/egress.js';
+import { getProxyConfig, withoutProxyCredentials } from './net/proxy_config.js';
 import { loadApiKeyStore } from './security/api_keys.js';
 import { isolationLevel } from './security/limits.js';
 import { strictConfigProblems } from './security/strict_config.js';
@@ -72,9 +73,16 @@ export function checkStartupEnv({
   if (errors.length === 0) {
     try {
       if (isEgressGatewayEnabled(env)) egressGatewayOptionsFromEnv(env);
-      // 許す宛先の一覧は、ゲートウェイを使うときだけ効く（使わないなら、内部の宛先には、もともと直接つなぐ）。効かない設定を、黙って抱えさせない
-      else if (envList('SORA_EGRESS_ALLOW_HOSTS', env).length > 0) {
-        warnings.push('SORA_EGRESS_ALLOW_HOSTS は、出口のゲートウェイが有効なときだけ効きます。いまは、ゲートウェイを使わないので、効きません（SORA_EGRESS_GATEWAY=on にするか、この設定を外してください。SORA_FETCH_ALLOW_PRIVATE_NETWORK=true のときも、ゲートウェイは使いません）');
+      else {
+        // 許す宛先の一覧は、ゲートウェイを使うときだけ効く（使わないなら、内部の宛先には、もともと直接つなぐ）。効かない設定を、黙って抱えさせない
+        if (envList('SORA_EGRESS_ALLOW_HOSTS', env).length > 0) {
+          warnings.push('SORA_EGRESS_ALLOW_HOSTS は、出口のゲートウェイが有効なときだけ効きます。いまは、ゲートウェイを使わないので、効きません（SORA_EGRESS_GATEWAY=on にするか、この設定を外してください。SORA_FETCH_ALLOW_PRIVATE_NETWORK=true のときも、ゲートウェイは使いません）');
+        }
+        // ブラウザには、資格情報を外したプロキシを渡す（browserProxyArgs）。プロキシが資格情報を求めるなら、ブラウザの取得は断られる。値は出さない
+        const { proxyServer } = getProxyConfig(env);
+        if (proxyServer && withoutProxyCredentials(proxyServer) !== proxyServer) {
+          warnings.push('ブラウザ（Chromium）は、資格情報つきのプロキシを使えません。プロキシの URL（SORA_PROXY_URL・HTTPS_PROXY など）の資格情報は、ブラウザには渡さないので、プロキシが資格情報を求めるなら、ブラウザの取得は断られます（SORA_EGRESS_GATEWAY=on にすると、出口のゲートウェイが、上流のプロキシに資格情報を付けて送ります）');
+        }
       }
     } catch (error) {
       errors.push(errorMessage(error) ?? String(error));

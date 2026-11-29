@@ -49,6 +49,8 @@ export interface ResearchDependencies {
   enrich?: EnrichBudget;
   /** pass1 で発見した candidate の検証器。未指定時は availability check のみ。 */
   sourceVerifier?: (source: CountrySource) => Promise<CountrySource>;
+  /** 報告の持ち主（読めるのは、この利用者だけ）。入口（REST・MCP）が、認証の tenant を渡す。省くと、いま呼んでいる利用者 */
+  tenantId?: string;
 }
 
 const RUN_SEVERITY: Record<ProviderRun['status'], number> = {
@@ -85,8 +87,9 @@ export function mergeProviderRuns(runs: readonly ProviderRun[]): ProviderRun[] {
   });
 }
 
-export function getPersistedCountryContext(contextId: string): CountryContextReport | undefined {
-  return getCountryContext(contextId);
+/** 保存した報告。読めるのは、持ち主（tenantId）だけ */
+export function getPersistedCountryContext(contextId: string, tenantId: string): CountryContextReport | undefined {
+  return getCountryContext(contextId, tenantId);
 }
 
 /** 空文字の query / topics は未指定とみなす (空値を送るクライアントの許容)。social を渡したら includeSocial は true とみなす。 */
@@ -749,6 +752,6 @@ export async function researchCountryContext(
     recentContext,
   } satisfies CountryContextReport);
 
-  saveCountryContext(report, finalDetails);
+  saveCountryContext(report, finalDetails, { tenantId: dependencies.tenantId });
   return report;
 }

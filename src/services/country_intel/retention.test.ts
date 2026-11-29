@@ -42,20 +42,20 @@ describe('期限（保存から 90 日）', () => {
   test('報告と根拠は、保存から 90 日まで読め、過ぎたら読めない', () => {
     saveCountryContext(minimalReport('ctx-a'), [makeDetail(1)], { savedAt: T0, limits: BIG });
     const last = T0 + 90 * DAY - 1;
-    expect(getCountryContext('ctx-a', last)?.contextId).toBe('ctx-a');
-    expect(getEvidenceDetails('ctx-a', ['e-001'], last)).toHaveLength(1);
-    expect(getEvidencePage('ctx-a', { now: last }).items).toHaveLength(1);
+    expect(getCountryContext('ctx-a', 'legacy', last)?.contextId).toBe('ctx-a');
+    expect(getEvidenceDetails('ctx-a', 'legacy', ['e-001'], last)).toHaveLength(1);
+    expect(getEvidencePage('ctx-a', 'legacy', { now: last }).items).toHaveLength(1);
 
     const expired = T0 + 90 * DAY;
-    expect(getCountryContext('ctx-a', expired)).toBeUndefined();
-    expect(getEvidenceDetails('ctx-a', ['e-001'], expired)).toEqual([]);
-    expect(getEvidencePage('ctx-a', { now: expired })).toEqual({ contextId: 'ctx-a', items: [], totalStored: 0 });
-    expect(getEvidencePage('ctx-a', { ids: ['e-001'], now: expired })).toEqual({ contextId: 'ctx-a', items: [], totalStored: 0, missingIds: ['e-001'] });
+    expect(getCountryContext('ctx-a', 'legacy', expired)).toBeUndefined();
+    expect(getEvidenceDetails('ctx-a', 'legacy', ['e-001'], expired)).toEqual([]);
+    expect(getEvidencePage('ctx-a', 'legacy', { now: expired })).toEqual({ contextId: 'ctx-a', items: [], totalStored: 0 });
+    expect(getEvidencePage('ctx-a', 'legacy', { ids: ['e-001'], now: expired })).toEqual({ contextId: 'ctx-a', items: [], totalStored: 0, missingIds: ['e-001'] });
   });
 
   test('期限は保存した時刻から数える（報告の asOf が古くても、保存した直後は読める）', () => {
     saveCountryContext(minimalReport('ctx-old-asof', '2020-01-01T00:00:00.000Z'), [], { savedAt: T0, limits: BIG });
-    expect(getCountryContext('ctx-old-asof', T0 + DAY)?.contextId).toBe('ctx-old-asof');
+    expect(getCountryContext('ctx-old-asof', 'legacy', T0 + DAY)?.contextId).toBe('ctx-old-asof');
   });
 
   test('保存のたびに、期限切れの報告を、その根拠ごと消す。ほかの生きた報告が使う根拠は残す', () => {
@@ -64,7 +64,7 @@ describe('期限（保存から 90 日）', () => {
     expect(reportIds()).toEqual(['ctx-new']);
     expect(linkContexts()).toEqual(['ctx-new']);
     expect(detailIds()).toEqual(['e-002', 'e-003']);
-    expect(getEvidenceDetails('ctx-new', ['e-002', 'e-003'], T0 + 90 * DAY)).toHaveLength(2);
+    expect(getEvidenceDetails('ctx-new', 'legacy', ['e-002', 'e-003'], T0 + 90 * DAY)).toHaveLength(2);
   });
 
   test('期限の直前の報告は、保存のたびの掃除で消さない', () => {
@@ -201,8 +201,8 @@ describe('掃除の失敗', () => {
     db.run(`INSERT INTO intel_evidence(id, region_id, url, source_type, retrieved_at, primary_source, latency_class, excerpt_expires_at) VALUES ('ev-1', 'KOR', 'https://example.org/', 'news', ${T0}, 0, 'delayed', ${T0})`);
     db.run("CREATE TRIGGER fail_cleanup BEFORE DELETE ON intel_evidence BEGIN SELECT RAISE(ABORT, 'database is locked'); END");
     saveCountryContext(minimalReport('ctx-a'), [makeDetail(1)], { savedAt: T0, limits: BIG });
-    expect(getCountryContext('ctx-a', T0)?.contextId).toBe('ctx-a');
-    expect(getEvidenceDetails('ctx-a', ['e-001'], T0)).toHaveLength(1);
+    expect(getCountryContext('ctx-a', 'legacy', T0)?.contextId).toBe('ctx-a');
+    expect(getEvidenceDetails('ctx-a', 'legacy', ['e-001'], T0)).toHaveLength(1);
     expect(getSecurityMetrics()['sora_db_write_failures_total']).toBe(1);
     resetSecurityMetrics();
   });
@@ -226,6 +226,6 @@ describe('マイグレーション 5（報告の持ち主と大きさ）', () =>
     expect(indexes).toEqual(expect.arrayContaining(['idx_reports_created_size', 'idx_reports_tenant_created_size']));
     const v5 = COUNTRY_INTEL_MIGRATIONS.find((m) => m.version === 5)!;
     expect(() => v5.up!(db)).not.toThrow();
-    expect(getCountryContext('ctx-prev', T0)).toEqual({ contextId: 'ctx-prev' } as never);
+    expect(getCountryContext('ctx-prev', 'legacy', T0)).toEqual({ contextId: 'ctx-prev' } as never);
   });
 });

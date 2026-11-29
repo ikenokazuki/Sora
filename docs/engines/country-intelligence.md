@@ -71,7 +71,7 @@
 - 根拠の無い分野は `coverage.missingEvidence` と `factors_missing` で示します。
 - 要求した期間を取得先が覆えないときは、`actualWindows` の `complete: false` と理由で示します。
 - 通常の応答は、分野ごとの代表の根拠に絞ります（`response_sampled`）。全件は `contextId` で取り直します。報告に無い根拠の ID は `missingIds` に入ります。
-- 保存した報告が無い `contextId` は、REST が 404 `NOT_FOUND` です。
+- 保存した報告が無い `contextId` は、REST が 404 `NOT_FOUND` です。保存した報告と根拠は、作った利用者（鍵ごとの tenant。鍵なしは `legacy`）だけが読めます。ほかの利用者には、無い `contextId` と同じ答え（404・MCP は `Country context not found`・空の根拠のページ）になります。
 
 ## 限界
 

@@ -1585,7 +1585,7 @@ describe('get_country_context: part でレポート・根拠・差分（旧 get_
       expect(res.isError).toBe(true);
       expect(textOf(res)).toBe(`Country context not found: ${CONTEXT}`);
     }
-    expect(report.mock.calls).toEqual([[CONTEXT], [CONTEXT]]);
+    expect(report.mock.calls).toEqual([[CONTEXT, 'legacy'], [CONTEXT, 'legacy']]);
     expect(evidence).not.toHaveBeenCalled();
     expect(updates).not.toHaveBeenCalled();
   });
@@ -1596,9 +1596,9 @@ describe('get_country_context: part でレポート・根拠・差分（旧 get_
     expect(res.isError, textOf(res)).toBeFalsy();
     expect(body(res)).toEqual(PAGE);
     expect(res.structuredContent).toEqual(PAGE);
-    expect(evidence.mock.calls[0]).toEqual([CONTEXT, { ids: ['evd_x'], cursor: 'c1', limit: 10 }]);
+    expect(evidence.mock.calls[0]).toEqual([CONTEXT, 'legacy', { ids: ['evd_x'], cursor: 'c1', limit: 10 }]);
     await call({ contextId: CONTEXT, part: 'evidence' });
-    expect(evidence.mock.calls[1]).toEqual([CONTEXT, {}]);
+    expect(evidence.mock.calls[1]).toEqual([CONTEXT, 'legacy', {}]);
     expect(report).not.toHaveBeenCalled();
     expect(updates).not.toHaveBeenCalled();
   });

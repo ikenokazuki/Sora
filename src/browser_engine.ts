@@ -19,6 +19,7 @@ import {
 import { type QueuePolicy, SimpleSemaphore } from './browser_semaphore.js';
 import { BrowserHandle, BrowserPool } from './browser_pool.js';
 import { reapUid } from './browser_reap.js';
+import { resourceTenant } from './security/caller.js';
 import { childEnv } from './security/child_env.js';
 import { isSensitiveHeaderName } from './security/credential_scope.js';
 import { limits, strictBrowserProcessMax } from './security/limits.js';
@@ -224,7 +225,8 @@ export async function getBrowser(overrideProxyUrl?: string, tenantId?: string): 
   }
 
   const arg: LaunchArg = { proxy: effectiveProxy, bypass: effectiveBypass };
-  const browser = perTenant ? await browserPool.get(tenantId ?? 'legacy', arg) : await sharedBrowser.get(arg);
+  // public の取得は、呼んでいる利用者のプロセスで開く（resourceTenant。枠も、その利用者の分に数えるので、使用中の判定 heldBy と鍵が揃う）
+  const browser = perTenant ? await browserPool.get(resourceTenant(tenantId ?? 'legacy'), arg) : await sharedBrowser.get(arg);
   return { browser, isDedicated: false };
 }
 
@@ -254,10 +256,18 @@ export function browserCdpMode(env?: Env, bunVersion: string = Bun.version): 'pi
   return bunAtLeast([1, 4, 4], bunVersion) ? 'pipe' : 'port';
 }
 
-/** Chromium に渡す環境変数。運用者の秘密（API キーなど）は渡さない（security/child_env.ts）。TZ は、ブラウザが名乗るタイムゾーン。 */
+const NO_PROXY_ENV = Object.fromEntries(
+  ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'].map((name) => [name, undefined]),
+);
+
+/**
+ * Chromium に渡す環境変数。運用者の秘密（API キーなど）は渡さない（security/child_env.ts）。TZ は、ブラウザが名乗るタイムゾーン。
+ * 外向きのプロキシの環境変数も渡さない（資格情報が入りうる）。Chromium は、環境からプロキシを読まず、起動引数（browserProxyArgs）で受け取る。
+ */
 export function chromiumEnv(source: Record<string, string | undefined> = process.env): Record<string, string> {
-  return childEnv({ TZ: STEALTH_TIMEZONE }, source);
+  return childEnv({ TZ: STEALTH_TIMEZONE, ...NO_PROXY_ENV }, source);
 }
+
 
 /**
  * 起動時に --user-agent へ渡す UA。ページごとの CDP の上書きは、Service Worker などには届かず

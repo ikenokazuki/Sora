@@ -428,14 +428,14 @@ describe('v3 coverage and contract', () => {
       ])],
       now, cache: null,
     });
-    expect(getCountryContext(report.contextId)).toEqual(report);
+    expect(getCountryContext(report.contextId, 'legacy')).toEqual(report);
     const legacy = JSON.parse(JSON.stringify(report));
     delete legacy.evidenceDetails;
     delete legacy.enrichment;
     legacy.schemaVersion = '2';
     const { saveCountryContext } = await import('./db.js');
     saveCountryContext(legacy);
-    expect(getCountryContext(legacy.contextId)?.schemaVersion).toBe('2');
+    expect(getCountryContext(legacy.contextId, 'legacy')?.schemaVersion).toBe('2');
   });
 });
 

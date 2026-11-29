@@ -16,7 +16,7 @@ export interface McpServerOptions {
   deferTools?: boolean;
   /** Session-scoped activation state. A fresh set is created when omitted. */
   sessionState?: McpSessionState;
-  intelResearch?: (request: unknown) => Promise<unknown>;
+  intelResearch?: (request: unknown, dependencies?: { tenantId?: string }) => Promise<unknown>;
   /** Test seam for the X post fetcher. Production uses the shared singleton. */
   xDetailProvider?: XPostDetailProvider;
 }

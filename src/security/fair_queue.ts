@@ -1,4 +1,5 @@
 import { type BusyReason, type BusyResource, ResourceBusyError } from '../errors.js';
+import { resourceTenant } from './caller.js';
 import { incrementSecurityCounter } from './metrics.js';
 
 /**
@@ -100,9 +101,10 @@ export class SimpleSemaphore {
 
   /**
    * 枠を取る。空きがあり、その tenant が割合の上限に達していなければ、すぐ得る。そうでなければ、待つ（待つ数・待ち時間の上限を超えたら、ResourceBusyError）。
-   * signal が中止されたら、待ちをやめて、その理由で失敗する
+   * signal が中止されたら、待ちをやめて、その理由で失敗する。public の取得は、呼んでいる利用者の分として数える（resourceTenant）
    */
-  acquire(tenantId = 'legacy', options: { signal?: AbortSignal } = {}): Promise<Lease> {
+  acquire(requested = 'legacy', options: { signal?: AbortSignal } = {}): Promise<Lease> {
+    const tenantId = resourceTenant(requested);
     const { signal } = options;
     if (signal?.aborted) return Promise.reject(signal.reason ?? new Error('aborted'));
     const policy = this.policy();
