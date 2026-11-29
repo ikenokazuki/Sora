@@ -9,6 +9,7 @@
  */
 import { createHash } from 'node:crypto';
 import { envBool, envError, envList, type Env } from '../config.js';
+import { resourceTenant } from '../security/caller.js';
 import { limits } from '../security/limits.js';
 import { type EgressAllowedDestination, EgressGateway, type EgressGatewayOptions, parseUpstreamProxyUrl } from './egress_gateway.js';
 import { canonicalHost, ipLiteralVersion, isAllowableInternalIp, isMetadataHostname, isPrivateIp } from './ip_policy.js';
@@ -137,7 +138,8 @@ export function isEgressGatewayStarted(): boolean {
  * ゲートウェイは、印ごとに同時の接続を数える（egressTenantSharePercent）
  */
 export function egressOwnerToken(tenantId: string): string {
-  return createHash('sha256').update(`sora-egress-owner:${tenantId}`).digest('hex').slice(0, 24);
+  // public の取得の接続は、呼んでいる利用者の分（resourceTenant）
+  return createHash('sha256').update(`sora-egress-owner:${resourceTenant(tenantId)}`).digest('hex').slice(0, 24);
 }
 
 /**

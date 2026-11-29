@@ -106,7 +106,7 @@ describe('country report', () => {
     expect(report.region.countryCode).toBe('KR');
     expect(report.keyEvents.length).toBeGreaterThan(0);
     expect(report.evidence.length).toBeGreaterThan(0);
-    expect(getPersistedCountryContext(report.contextId)).toEqual(report);
+    expect(getPersistedCountryContext(report.contextId, 'legacy')).toEqual(report);
     // 報告の時計（now）が古くても、保存した時刻から 90 日は読める。持ち主と大きさを記録し、読まない表には書かない
     const row = getDb().query('SELECT tenant_id, size, expires_at - created_at AS kept FROM intel_reports WHERE context_id = ?').get(report.contextId) as { tenant_id: string; size: number; kept: number };
     expect(row.tenant_id).toBe('legacy');

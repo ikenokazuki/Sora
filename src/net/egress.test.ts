@@ -13,7 +13,9 @@ import {
   isEgressGatewayStarted,
   stopEgressGateway,
 } from './egress.js';
+import { runAsCaller } from '../security/caller.js';
 import { childEnv } from '../security/child_env.js';
+import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
 import { withEnv } from '../test_fixtures/env.js';
 import { connectHead, createEgressTestKit, fakeResolver, readBytes } from './egress_test_kit.js';
 
@@ -263,6 +265,12 @@ describe('利用者ごとの接続の数え方（印つきの URL・ブラウザ
     expect(alice).not.toContain('alice');
   });
 
+  test('egressOwnerToken: public（利用者を持たない取得）の接続は、呼んでいる利用者の印で数える。呼んでいる利用者がいなければ、public の印', () => {
+    expect(runAsCaller('name:alice', () => egressOwnerToken(PUBLIC_TENANT_ID))).toBe(egressOwnerToken('name:alice'));
+    expect(egressOwnerToken(PUBLIC_TENANT_ID)).not.toBe(egressOwnerToken('legacy'));
+    expect(runAsCaller('name:alice', () => egressOwnerToken('name:bob'))).toBe(egressOwnerToken('name:bob')); // 渡した利用者は、そのまま
+  });
+
   test('egressProxyUrlFor: ゲートウェイの URL に、利用者の印を付ける。その URL で通した接続は、その利用者の数に入る', async () => {
     const { target, options } = await permissive({ maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
     const endpoint = await getEgressGateway(options);
@@ -435,7 +443,7 @@ describe('SORA_EGRESS_ALLOW_HOSTS: 内部の宛先を、通す宛先として挙
     },
   );
 
-  test.each(['169.254.169.254:80', 'metadata.google.internal:80', 'instance-data:80', '[fe80::1]:80', '0.0.0.0:80', '224.0.0.1:80', '[::]:80', '192.0.2.5:80', '100.100.100.200:80', '[fd00:ec2::254]:80', '[FD00:EC2:0:0:0:0:0:254]:80'])(
+  test.each(['169.254.169.254:80', 'metadata.google.internal:80', 'instance-data:80', '[fe80::1]:80', '0.0.0.0:80', '224.0.0.1:80', '[::]:80', '192.0.2.5:80', '100.100.100.200:80', '168.63.129.16:80', '[fd00:ec2::254]:80', '[FD00:EC2:0:0:0:0:0:254]:80'])(
     '挙げても通さない宛先 %j は、理由を添えたエラー（黙って、通さないまま起動しない）',
     (entry) => {
       expect(() => egressGatewayOptionsFromEnv({ SORA_EGRESS_ALLOW_HOSTS: entry })).toThrow('SORA_EGRESS_ALLOW_HOSTS に、挙げても通さない宛先があります');

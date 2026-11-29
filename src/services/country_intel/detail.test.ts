@@ -49,49 +49,49 @@ describe('evidence pages', () => {
   test('every stored record can be reached through evidence pages', () => {
     const details = Array.from({ length: 61 }, (_, i) => makeDetail(i));
     saveWithReport('ctx-page-1', details);
-    const first = getEvidencePage('ctx-page-1', { limit: 40 });
+    const first = getEvidencePage('ctx-page-1', 'legacy', { limit: 40 });
     expect(first.items).toHaveLength(40);
     expect(first.totalStored).toBe(61);
     expect(first.nextCursor).toBeDefined();
-    const second = getEvidencePage('ctx-page-1', { cursor: first.nextCursor, limit: 40 });
+    const second = getEvidencePage('ctx-page-1', 'legacy', { cursor: first.nextCursor, limit: 40 });
     const ids = [...first.items, ...second.items].map((item) => item.evidenceId);
     expect(new Set(ids).size).toBe(61);
     expect(second.nextCursor).toBeUndefined();
-    expect(getEvidenceDetails('ctx-page-1', [details[0].evidenceId])).toHaveLength(1);
+    expect(getEvidenceDetails('ctx-page-1', 'legacy', [details[0].evidenceId])).toHaveLength(1);
   });
 
   test('foreign context ids and tampered cursors are rejected', () => {
     saveWithReport('ctx-page-1', [makeDetail(0)]);
-    expect(getEvidenceDetails('ctx-other', ['e-000'])).toEqual([]);
-    expect(getEvidencePage('ctx-other', { limit: 40 }).items).toEqual([]);
-    expect(() => getEvidencePage('ctx-page-1', { cursor: 'broken' })).toThrow(RangeError);
-    const first = getEvidencePage('ctx-page-1', { limit: 40 });
-    expect(() => getEvidencePage('ctx-other', { cursor: first.nextCursor ?? 'x' })).toThrow(RangeError);
+    expect(getEvidenceDetails('ctx-other', 'legacy', ['e-000'])).toEqual([]);
+    expect(getEvidencePage('ctx-other', 'legacy', { limit: 40 }).items).toEqual([]);
+    expect(() => getEvidencePage('ctx-page-1', 'legacy', { cursor: 'broken' })).toThrow(RangeError);
+    const first = getEvidencePage('ctx-page-1', 'legacy', { limit: 40 });
+    expect(() => getEvidencePage('ctx-other', 'legacy', { cursor: first.nextCursor ?? 'x' })).toThrow(RangeError);
   });
 
   test('ids that do not belong to the report come back as missingIds', () => {
     saveWithReport('ctx-page-1', Array.from({ length: 3 }, (_, i) => makeDetail(i)));
     saveWithReport('ctx-other', [makeDetail(9)]);
-    const page = getEvidencePage('ctx-page-1', { ids: ['e-001', 'e-bogus', 'e-009', 'e-000', 'e-001'] });
+    const page = getEvidencePage('ctx-page-1', 'legacy', { ids: ['e-001', 'e-bogus', 'e-009', 'e-000', 'e-001'] });
     expect(page.items.map((item) => item.evidenceId)).toEqual(['e-001', 'e-000']);
     expect(page.missingIds).toEqual(['e-bogus', 'e-009']);
     expect(page.nextCursor).toBeUndefined();
     expect(page.totalStored).toBe(3);
     // 全部見つかれば missingIds は付けない
-    expect(getEvidencePage('ctx-page-1', { ids: ['e-000'] }).missingIds).toBeUndefined();
+    expect(getEvidencePage('ctx-page-1', 'legacy', { ids: ['e-000'] }).missingIds).toBeUndefined();
   });
 
   test('ids beyond limit continue through nextCursor and cursor', () => {
     saveWithReport('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
     const ids = ['e-000', 'e-001', 'e-nope', 'e-002', 'e-003', 'e-004', 'e-005'];
-    const first = getEvidencePage('ctx-page-1', { ids, limit: 3 });
+    const first = getEvidencePage('ctx-page-1', 'legacy', { ids, limit: 3 });
     expect(first.items.map((item) => item.evidenceId)).toEqual(['e-000', 'e-001']);
     expect(first.missingIds).toEqual(['e-nope']);
     expect(first.nextCursor).toBeDefined();
-    const second = getEvidencePage('ctx-page-1', { ids, limit: 3, cursor: first.nextCursor });
+    const second = getEvidencePage('ctx-page-1', 'legacy', { ids, limit: 3, cursor: first.nextCursor });
     expect(second.items.map((item) => item.evidenceId)).toEqual(['e-002', 'e-003', 'e-004']);
     expect(second.missingIds).toBeUndefined();
-    const third = getEvidencePage('ctx-page-1', { ids, limit: 3, cursor: second.nextCursor });
+    const third = getEvidencePage('ctx-page-1', 'legacy', { ids, limit: 3, cursor: second.nextCursor });
     expect(third.items.map((item) => item.evidenceId)).toEqual(['e-005']);
     expect(third.nextCursor).toBeUndefined();
   });
@@ -100,8 +100,8 @@ describe('evidence pages', () => {
     saveWithReport('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
     const routes = createIntelligenceRoutes();
     const ids = ['e-000', 'e-001', 'e-002', 'e-003'];
-    const idsCursor = getEvidencePage('ctx-page-1', { ids, limit: 2 }).nextCursor;
-    const scanCursor = getEvidencePage('ctx-page-1', { limit: 2 }).nextCursor;
+    const idsCursor = getEvidencePage('ctx-page-1', 'legacy', { ids, limit: 2 }).nextCursor;
+    const scanCursor = getEvidencePage('ctx-page-1', 'legacy', { limit: 2 }).nextCursor;
     const get = (query: string) => routes.request(`/intelligence/context/ctx-page-1/evidence?${query}`);
     for (const res of [
       await get(`ids=e-005,e-006,e-007,e-008&limit=2&cursor=${idsCursor}`),
@@ -119,11 +119,11 @@ describe('evidence pages', () => {
   test('an ids cursor is bound to its ids and cannot be mixed with page scanning', () => {
     saveWithReport('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
     const ids = ['e-000', 'e-001', 'e-002', 'e-003'];
-    const cursor = getEvidencePage('ctx-page-1', { ids, limit: 2 }).nextCursor;
+    const cursor = getEvidencePage('ctx-page-1', 'legacy', { ids, limit: 2 }).nextCursor;
     expect(cursor).toBeDefined();
-    expect(() => getEvidencePage('ctx-page-1', { ids: ['e-005', 'e-006', 'e-007', 'e-008'], limit: 2, cursor })).toThrow(RangeError);
-    expect(() => getEvidencePage('ctx-page-1', { limit: 2, cursor })).toThrow(RangeError);
-    const scanCursor = getEvidencePage('ctx-page-1', { limit: 2 }).nextCursor;
-    expect(() => getEvidencePage('ctx-page-1', { ids, limit: 2, cursor: scanCursor })).toThrow(RangeError);
+    expect(() => getEvidencePage('ctx-page-1', 'legacy', { ids: ['e-005', 'e-006', 'e-007', 'e-008'], limit: 2, cursor })).toThrow(RangeError);
+    expect(() => getEvidencePage('ctx-page-1', 'legacy', { limit: 2, cursor })).toThrow(RangeError);
+    const scanCursor = getEvidencePage('ctx-page-1', 'legacy', { limit: 2 }).nextCursor;
+    expect(() => getEvidencePage('ctx-page-1', 'legacy', { ids, limit: 2, cursor: scanCursor })).toThrow(RangeError);
   });
 });

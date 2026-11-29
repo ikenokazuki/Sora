@@ -13,6 +13,7 @@ import { chmodSync, chownSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { envRaw, type Env } from './config.js';
+import { withoutProxyCredentials } from './net/proxy_config.js';
 
 /** 落とし先の既定の uid・gid。distroless の `nonroot` */
 export const DEFAULT_BROWSER_UID = 65532;
@@ -194,7 +195,7 @@ export function strictLaunchProblems(options: {
  * ゲートウェイを使うときは、すべての通信をゲートウェイに通す（--proxy-server。ループバックも、--proxy-bypass-list=<-loopback> で通す）。
  * ブラウザ自身の名前解決は、ゲートウェイ以外を全部失敗させ（直接の接続の抜け道を塞ぐ）、UDP（QUIC）の直接の通信も止める。
  * 運用者のプロキシと NO_PROXY は、ゲートウェイの上流の設定として使うので、ブラウザには渡さない。
- * 使わないときは、これまでどおり、運用者のプロキシと NO_PROXY を渡す。
+ * 使わないときは、運用者のプロキシ（資格情報は外す。withoutProxyCredentials）と NO_PROXY を渡す。資格情報の要るプロキシには、ゲートウェイを使う（起動時に警告する）。
  */
 export function browserProxyArgs(options: { gateway?: { host: string; url: string }; proxy?: string; bypass?: string }): string[] {
   if (options.gateway) {
@@ -206,7 +207,7 @@ export function browserProxyArgs(options: { gateway?: { host: string; url: strin
     ];
   }
   if (!options.proxy) return [];
-  return [`--proxy-server=${options.proxy}`, ...(options.bypass ? [`--proxy-bypass-list=${options.bypass}`] : [])];
+  return [`--proxy-server=${withoutProxyCredentials(options.proxy)}`, ...(options.bypass ? [`--proxy-bypass-list=${options.bypass}`] : [])];
 }
 
 /** サンドボックスを有効にするために、起動の引数から --no-sandbox と --disable-setuid-sandbox を外す（元の配列は書き換えない）。 */

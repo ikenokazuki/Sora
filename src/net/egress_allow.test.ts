@@ -171,6 +171,17 @@ describe('挙げても通さない宛先（クラウドのメタデータ・リ�
     expect(reply.headers['x-sora-egress-deny']).toBe('private_ip');
   });
 
+  test('Azure の WireServer（168.63.129.16）は公開の範囲の中でも、挙げても断る（リテラル・名前の解決の答え）', async () => {
+    const { resolve } = fakeResolver({ 'svc.test': ['168.63.129.16'] });
+    const { port } = await startGateway({ resolve, allowDestinations: [{ host: '168.63.129.16', port: 80 }, { host: 'svc.test', port: 80 }] });
+
+    const literal = await get(port, 'http://168.63.129.16/machine?comp=goalstate');
+    const viaName = await get(port, 'http://svc.test/');
+
+    expect([literal.status, viaName.status]).toEqual([403, 403]);
+    expect([literal.headers['x-sora-egress-deny'], viaName.headers['x-sora-egress-deny']]).toEqual(['blocked_host', 'private_ip']);
+  });
+
   test('通す範囲（CGNAT・ULA）の中にある、Alibaba Cloud・AWS の IPv6 のメタデータの IP も、挙げても断る（リテラル・名前の解決の答え）', async () => {
     const { resolve } = fakeResolver({ 'svc.test': ['100.100.100.200'], 'svc6.test': ['fd00:ec2::254'] });
     const { port } = await startGateway({

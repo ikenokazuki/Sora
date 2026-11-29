@@ -8,7 +8,7 @@ import type { ToolRegistrationContext } from './registry.js';
 
 /** 🌍 Category 9: Country & Region Intelligence (モジュール: 'intel') */
 export function registerIntelTools(context: ToolRegistrationContext): void {
-  const { mcpServer, toolCatalog, sessionActivated, deferredDefault, options } = context;
+  const { mcpServer, toolCatalog, sessionActivated, deferredDefault, options, serverTenantId } = context;
   registerStructuredTool(
     mcpServer,
     toolCatalog,
@@ -29,11 +29,12 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
     CountryContextReportSchema,
     async (opts) => {
       try {
-        const research = options?.intelResearch ?? (async (request: unknown) => {
+        const research = options?.intelResearch ?? (async (request: unknown, dependencies?: { tenantId?: string }) => {
           const { researchCountryWithDefaults } = await import('../services/country_intel/runtime.js');
-          return researchCountryWithDefaults(request as never);
+          return researchCountryWithDefaults(request as never, dependencies);
         });
-        const result = (await research(opts)) as CountryContextReport;
+        // 報告の持ち主は、セッションの tenant（読めるのは持ち主だけ）
+        const result = (await research(opts, { tenantId: serverTenantId })) as CountryContextReport;
         const text = toolJson(result, opts.verbose);
         return { content: [{ type: 'text', text }], structuredContent: result as never };
       } catch (err: unknown) {
@@ -44,11 +45,12 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
   );
   // Tool: get_country_context (保存したレポート・根拠・差分。part で選ぶ) - DEFERRED
   // part ごとの取得。応答とエラーの文は、統合前の 3 ツールのまま（REST の 3 ルートと同じサービス）。
-  // 応答の形は part ごとに違うので、SDK の出力の検査は contextId だけにし、part の形はここで確かめる（旧ツールの outputSchema と同じ検査）
+  // 応答の形は part ごとに違うので、SDK の出力の検査は contextId だけにし、part の形はここで確かめる（旧ツールの outputSchema と同じ検査）。
+  // 読めるのは、セッションの tenant が持ち主の報告だけ（ほかの利用者の報告は、無い報告と同じ「見つからない」・空のページ）
   type PartArgs = { contextId: string; evidenceIds?: string[]; cursor?: string; limit?: number };
   const PARTS = {
-    report: { schema: CountryContextReportSchema, run: async ({ contextId }: PartArgs) => (await import('../services/country_intel/report.js')).getPersistedCountryContext(contextId) },
-    evidence: { schema: EvidencePageSchema, run: async ({ contextId, evidenceIds, cursor, limit }: PartArgs) => (await import('../services/country_intel/db.js')).getEvidencePage(contextId, { ids: evidenceIds, cursor, limit }) },
+    report: { schema: CountryContextReportSchema, run: async ({ contextId }: PartArgs) => (await import('../services/country_intel/report.js')).getPersistedCountryContext(contextId, serverTenantId) },
+    evidence: { schema: EvidencePageSchema, run: async ({ contextId, evidenceIds, cursor, limit }: PartArgs) => (await import('../services/country_intel/db.js')).getEvidencePage(contextId, serverTenantId, { ids: evidenceIds, cursor, limit }) },
     updates: { schema: ContextUpdatesSchema, run: async ({ contextId, cursor }: PartArgs) => (await import('../services/country_intel/db.js')).getContextUpdates(contextId, cursor) },
   };
   const CONTEXT_USAGE = '使い方: contextId（必須）を part で選んで取得する（report（既定）: 保存したレポート。evidence: 根拠をページ単位で。evidenceIds で個別に、省けば cursor・limit で順に。updates: 前回以降の差分。cursor で続きから）。';

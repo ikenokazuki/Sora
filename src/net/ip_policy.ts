@@ -64,6 +64,8 @@ export function isPrivateIpUint32(num: number): boolean {
   if (b0 === 100 && b1 >= 64 && b1 <= 127) return true;
   // 169.254.0.0/16 (Link-Local / Cloud Metadata)
   if (b0 === 169 && b1 === 254) return true;
+  // 168.63.129.16（Azure の WireServer。公開の範囲の中にあるが、VM の中からだけ届くホストの窓口）
+  if (num === 0xa83f8110) return true;
   // 172.16.0.0/12 (Private)
   if (b0 === 172 && b1 >= 16 && b1 <= 31) return true;
   // 192.0.0.0/24 (IETF Protocol Assignments: DS-Lite の AFTR・NAT64 の発見用など。公開の宛先ではない)
@@ -181,9 +183,9 @@ export function isPrivateIp(ip: string): boolean {
 /**
  * クラウドのメタデータの名前と IP。運用者が許す宛先に挙げても通さない。
  * 169.254.169.254（AWS・GCP・Azure ほか。リンクローカルなので、どのみち内部として通さない）のほかに、通す範囲の中にあるものを挙げる:
- * 100.100.100.200（Alibaba Cloud。CGNAT の範囲）と fd00:ec2::254（AWS の IPv6。ULA の範囲）
+ * 100.100.100.200（Alibaba Cloud。CGNAT の範囲）・168.63.129.16（Azure の WireServer。公開の範囲）・fd00:ec2::254（AWS の IPv6。ULA の範囲）
  */
-const METADATA_HOSTNAMES: ReadonlySet<string> = new Set(['169.254.169.254', 'metadata.google.internal', 'metadata.internal', 'instance-data', '100.100.100.200', 'fd00:ec2::254']);
+const METADATA_HOSTNAMES: ReadonlySet<string> = new Set(['169.254.169.254', 'metadata.google.internal', 'metadata.internal', 'instance-data', '100.100.100.200', '168.63.129.16', 'fd00:ec2::254']);
 
 /** ホスト名の末尾の点。後読みで、点の並びの先頭からだけ試す（無いと、長い点の並びで二乗の時間になる） */
 export const TRAILING_DOTS = /(?<!\.)\.+$/;

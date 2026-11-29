@@ -14,6 +14,8 @@ describe('isPrivateIp: 公開でない宛先は、書き方によらず true', (
     ['127.0.0.1', 'ループバック'],
     ['127.255.255.254', 'ループバックの上端'],
     ['169.254.169.254', 'クラウドのメタデータ'],
+    ['168.63.129.16', 'Azure の WireServer（公開の範囲の中）'],
+    ['0xa83f8110', 'Azure の WireServer の 16 進の 32bit'],
     ['172.16.0.1', '172.16/12 の下端'],
     ['172.31.255.255', '172.16/12 の上端'],
     ['192.0.0.1', '192.0.0/24（IETF の予約。DS-Lite の AFTR）'],
@@ -53,6 +55,8 @@ describe('isPrivateIp: 公開でない宛先は、書き方によらず true', (
     ['::ffff:127.0.0.1', 'IPv4 射影（ループバック）'],
     ['::ffff:7f00:1', 'IPv4 射影の 16 進表記'],
     ['::ffff:10.0.0.1', 'IPv4 射影（10/8）'],
+    ['::ffff:168.63.129.16', 'IPv4 射影の Azure の WireServer'],
+    ['64:ff9b::a83f:8110', 'NAT64 で Azure の WireServer'],
     ['64:ff9b::7f00:1', 'NAT64 で 127.0.0.1'],
     ['64:ff9b::a00:1', 'NAT64 で 10.0.0.1'],
     ['2002:7f00:1::', '6to4 で 127.0.0.1'],
@@ -80,6 +84,8 @@ describe('isPrivateIp: 公開の宛先は、境界のすぐ外でも false（誤
     ['198.17.255.255', '198.18/15 のすぐ下'],
     ['198.20.0.1', '198.18/15 のすぐ上'],
     ['223.255.255.255', 'マルチキャストのすぐ下'],
+    ['168.63.129.15', 'Azure の WireServer のすぐ下'],
+    ['168.63.129.17', 'Azure の WireServer のすぐ上'],
     ['2606:4700:4700::1111', 'Cloudflare（IPv6）'],
     ['2001:4860:4860::8888', 'Google DNS（IPv6）'],
     ['::ffff:8.8.8.8', 'IPv4 射影（公開）'],
@@ -175,6 +181,8 @@ describe('isAllowableInternalIp: 運用者が、許す宛先に挙げたとき�
     ['fec0::1', 'サイトローカル（非推奨）'],
     ['100.100.100.200', 'Alibaba Cloud のメタデータ（CGNAT の範囲の中）'],
     ['::ffff:100.100.100.200', 'IPv4 射影の Alibaba Cloud のメタデータ'],
+    ['168.63.129.16', 'Azure の WireServer'],
+    ['::ffff:168.63.129.16', 'IPv4 射影の Azure の WireServer'],
     ['fd00:ec2::254', 'AWS の IPv6 のメタデータ（ULA の範囲の中）'],
     ['FD00:EC2:0:0:0:0:0:254', 'AWS の IPv6 のメタデータの別の書き方'],
   ])('%s（%s）は、挙げても通さない', (ip) => {
@@ -194,11 +202,11 @@ describe('isAllowableInternalIp: 運用者が、許す宛先に挙げたとき�
 });
 
 describe('isMetadataHostname: クラウドのメタデータの名前', () => {
-  test.each(['169.254.169.254', 'metadata.google.internal', 'Metadata.Google.Internal.', 'metadata.internal', 'instance-data', '100.100.100.200', 'fd00:ec2::254', 'FD00:EC2:0:0:0:0:0:254', '[fd00:ec2:0:0:0:0:0:254]'])('%s は true（IPv6 は、書き方が違っても）', (host) => {
+  test.each(['169.254.169.254', 'metadata.google.internal', 'Metadata.Google.Internal.', 'metadata.internal', 'instance-data', '100.100.100.200', '168.63.129.16', 'fd00:ec2::254', 'FD00:EC2:0:0:0:0:0:254', '[fd00:ec2:0:0:0:0:0:254]'])('%s は true（IPv6 は、書き方が違っても）', (host) => {
     expect(isMetadataHostname(host)).toBe(true);
   });
 
-  test.each(['localhost', 'example.com', 'fxembed.internal', '10.0.0.5', 'metadata.example.com', '100.100.100.201', 'fd00:ec2::255'])('%s は false', (host) => {
+  test.each(['localhost', 'example.com', 'fxembed.internal', '10.0.0.5', 'metadata.example.com', '100.100.100.201', '168.63.129.17', 'fd00:ec2::255'])('%s は false', (host) => {
     expect(isMetadataHostname(host)).toBe(false);
   });
 });

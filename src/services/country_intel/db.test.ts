@@ -299,15 +299,15 @@ test('persists the report with its evidence details atomically, survives reopen,
   closeDb();
   const reopened = initDatabase();
   expect(reopened.query('SELECT id FROM watch_targets').get()).toEqual({ id: 'watch-existing' });
-  expect(getCountryContext('ctx_test')).toEqual(itemReport);
-  expect(getEvidenceDetails('ctx_test', ['e-001'])).toHaveLength(1);
+  expect(getCountryContext('ctx_test', 'legacy')).toEqual(itemReport);
+  expect(getEvidenceDetails('ctx_test', 'legacy', ['e-001'])).toHaveLength(1);
   for (const table of UNREAD_TABLES) {
     expect([table, reopened.query<{ count: number }, []>(`SELECT count(*) AS count FROM ${table}`).get()!.count]).toEqual([table, 0]);
   }
 
   const brokenReport = { ...report('ctx_rollback', now, itemEvidence, event('event-rollback', itemEvidence.id, now)), asOf: 'not-a-date' };
   expect(() => saveCountryContext(brokenReport, [makeDetail(2)])).toThrow();
-  expect(getCountryContext('ctx_rollback')).toBeUndefined();
+  expect(getCountryContext('ctx_rollback', 'legacy')).toBeUndefined();
   expect(reopened.query('SELECT evidence_id FROM intel_evidence_details WHERE evidence_id = ?').get('e-002')).toBeNull();
   expect(reopened.query('SELECT context_id FROM intel_context_evidence WHERE context_id = ?').get('ctx_rollback')).toBeNull();
 });
@@ -367,6 +367,6 @@ test('persists evidence details with context links and survives reopen', () => {
   const itemEvidence = evidence('evidence-detail', now);
   saveCountryContext(report('ctx-detail-1', now, itemEvidence, event('event-detail', itemEvidence.id, now)), details);
   closeDb();
-  expect(getEvidenceDetails('ctx-detail-1', ['evd-test-1'])).toEqual(details);
-  expect(getEvidenceDetails('ctx-other', ['evd-test-1'])).toEqual([]);
+  expect(getEvidenceDetails('ctx-detail-1', 'legacy', ['evd-test-1'])).toEqual(details);
+  expect(getEvidenceDetails('ctx-other', 'legacy', ['evd-test-1'])).toEqual([]);
 });

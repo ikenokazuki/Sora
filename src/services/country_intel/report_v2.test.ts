@@ -47,7 +47,7 @@ describe('report v2', () => {
     expect(report.actualWindows?.[0]?.complete).toBe(true);
     // 本文取得器なしでは抜粋のまま残し、不足として明記する。
     expect(report.limitations?.map((info) => info.code)).toEqual(['social_not_requested', 'article_enrichment_unavailable']);
-    const page = getEvidencePage(report.contextId, { limit: 40 });
+    const page = getEvidencePage(report.contextId, 'legacy', { limit: 40 });
     expect(page.totalStored).toBe(1);
     expect(page.items[0].blocks[0].text).toContain('trade agreement');
   });

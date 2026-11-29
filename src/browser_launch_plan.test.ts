@@ -343,4 +343,12 @@ describe('browserProxyArgs（Chromium の、プロキシまわりの起動引数
     expect(browserProxyArgs({})).toEqual([]);
     expect(browserProxyArgs({ bypass: 'localhost' })).toEqual([]); // プロキシが無ければ、除外の指定だけでは、何もしない（これまでと同じ）
   });
+
+  test('運用者のプロキシの資格情報は、起動引数に入れない（Chromium は資格情報つきのプロキシを使えず、起動引数は ps で誰からも見える）', () => {
+    expect(browserProxyArgs({ proxy: 'http://op:SECRET_9f@proxy.example:3128' })).toEqual(['--proxy-server=http://proxy.example:3128']);
+    expect(browserProxyArgs({ proxy: 'socks5://op@proxy.example:1080' })).toEqual(['--proxy-server=socks5://proxy.example:1080']);
+    expect(browserProxyArgs({ proxy: 'op:SECRET_9f@proxy.example:3128' })).toEqual(['--proxy-server=proxy.example:3128']); // scheme の無い書き方
+    expect(browserProxyArgs({ proxy: 'http://op:p%40ss@word@proxy.example:3128' })).toEqual(['--proxy-server=http://proxy.example:3128']); // 最後の @ までが資格情報
+    expect(browserProxyArgs({ proxy: 'http://proxy.example:3128/a@b' })).toEqual(['--proxy-server=http://proxy.example:3128/a@b']); // パスの @ は資格情報ではない
+  });
 });
