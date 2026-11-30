@@ -32,7 +32,7 @@ systemRoutes.get('/', (c) => {
     endpoints: {
       health: 'GET /health',
       metrics: 'GET /metrics',
-      docs: 'GET /docs (Scalar API Reference), GET /swagger (Swagger UI)',
+      docs: 'GET /docs (Scalar API Reference)',
       openapi: 'GET /openapi.json (OpenAPI 3.0.0 Specification)',
       tools: 'GET /tools (操作の一覧), GET /tools/<name> (1 つの操作の入力スキーマ)',
       mcp: 'POST/GET /mcp (Streamable HTTP / SSE)',
@@ -238,9 +238,18 @@ systemRoutes.get('/openapi.json', (c) => {
   return c.json(generateOpenApiDocument());
 });
 
+// API の文書の画面が読む、ただ 1 つの外のスクリプト。版を固定し、SRI で中身を確かめる（CDN や配布物が書き換えられても、Sora のオリジンで動かさない）。
+// 版を上げるときは、npm の配布物の dist/browser/standalone.js の SHA-384 に、integrity も直す
+const SCALAR_SRC = 'https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.68.0/dist/browser/standalone.js';
+const SCALAR_INTEGRITY = 'sha384-PhSzhE9ihf7z/cKeRSKAeP+oJMMzotyFv0EjvNYgL798a2ODBQVuJLTP4Klle6IB';
+// スクリプトはこのファイルだけ、接続は自分のサーバーだけ（「試す」も同じオリジンに送る）。style は、Scalar が描画の中で足すので許す。
+// eval は許さない（Scalar の中の Zod は、使えないと分かると使わない動きに切り替わる）
+const DOCS_CSP = `default-src 'none'; script-src ${SCALAR_SRC}; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
+
 // モダンな API リファレンス (Scalar UI: パラメータの意味・型・制約を初期表示で美しく一覧化)
 systemRoutes.get('/docs', (c) => {
   c.header('Cache-Control', 'no-cache');
+  c.header('Content-Security-Policy', DOCS_CSP);
   const html = `<!doctype html>
 <html lang="ja">
   <head>
@@ -289,40 +298,12 @@ systemRoutes.get('/docs', (c) => {
     <script
       id="api-reference"
       data-url="/openapi.json"
-      data-configuration='{"theme":"purple","darkMode":true,"layout":"modern","showSidebar":true}'
-      src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.68.0/dist/browser/standalone.js"
+      data-configuration='{"theme":"purple","darkMode":true,"layout":"modern","showSidebar":true,"withDefaultFonts":false,"agent":{"disabled":true},"telemetry":false}'
+      src="${SCALAR_SRC}"
+      integrity="${SCALAR_INTEGRITY}"
+      crossorigin="anonymous"
     ></script>
   </body>
-</html>`;
-  return c.html(html);
-});
-
-// 従来の Swagger UI (互換用)
-systemRoutes.get('/swagger', (c) => {
-  const html = `<!DOCTYPE html>
-<html lang="ja">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Sora API Swagger UI</title>
-  <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css" />
-</head>
-<body>
-  <div id="swagger-ui"></div>
-  <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
-  <script>
-    window.onload = () => {
-      SwaggerUIBundle({
-        url: '/openapi.json',
-        dom_id: '#swagger-ui',
-        presets: [SwaggerUIBundle.presets.apis],
-        layout: "BaseLayout",
-        defaultModelRendering: 'model',
-        defaultModelsExpandDepth: 2
-      });
-    };
-  </script>
-</body>
 </html>`;
   return c.html(html);
 });

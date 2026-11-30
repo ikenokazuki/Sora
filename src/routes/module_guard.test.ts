@@ -50,7 +50,7 @@ describe('moduleOfOperation: 経路が属するモジュール（台帳から）
   });
 
   test('app の全部の経路が、台帳にあるか、モジュールを持たない公開の文書の経路（経路を足したら、台帳にも足す。足さないと、検査をすり抜ける）', () => {
-    const documents = new Set(['/openapi.json', '/docs', '/swagger']);
+    const documents = new Set(['/openapi.json', '/docs']);
     const unknown: string[] = [];
     for (const route of app.routes) {
       if (route.method === 'ALL') continue; // 全体にかかるミドルウェアと、MCP の通り道（/mcp・/sse・/message。MCP は、ツールの登録がモジュールを見る）

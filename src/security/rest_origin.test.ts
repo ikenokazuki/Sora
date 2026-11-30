@@ -102,7 +102,7 @@ describe('既定の構成（SORA_ALLOWED_HOSTS・SORA_ALLOWED_ORIGINS 未設定�
     expect(res.status).toBe(200);
   });
 
-  test('ポートを割り当てた構成（-p 3016:8000）の同一オリジン呼び出し（/docs・/swagger の「試す」）は通る', async () => {
+  test('ポートを割り当てた構成（-p 3016:8000）の同一オリジン呼び出し（/docs の「試す」）は通る', async () => {
     const { app } = buildApp();
     const res = await send(app, '/scrape', 'POST', { host: 'localhost:3016', origin: 'http://localhost:3016', ...browser('same-origin') });
     expect(res.status).toBe(200);

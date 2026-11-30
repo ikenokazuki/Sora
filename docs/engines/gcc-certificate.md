@@ -28,7 +28,7 @@ Sora は ACE（米国税関の通関システム）にも CPSC にも、何も�
 - `url` を付けた品のうち、下書きになり、`identifier` が無い品だけ、商品ページをブラウザなしの静的な取得で読みます。1 回に付けられるのは 5 件まで、1 品 10 秒までです。
 - ページの商品データ（JSON-LD）から、番号などの候補（`suggestions`）を返すだけです。証明書には載せません。読めなかったときは、`warnings` に書いて進みます。
 
-証明者と記録の担当は、呼び出し側の値か、サーバーの環境変数 `SORA_GCC_CERTIFIER`・`SORA_GCC_CUSTODIAN`（JSON）の値を、丸ごと使います。項目ごとに混ぜません。共有のサーバーでは、設定しないでください（省いた全ての呼び出しの証明書に入るためです）。
+証明者と記録の担当は、呼び出しに渡した値だけを使います。サーバーの既定はありません（v5.0.0 で廃止しました。共有のサーバーで、省いたほかの利用者の証明書に、運用者の名前と連絡先が入るためです）。省くと、GCC を作る品は証明書にせず、`missingFields` に挙げます。
 
 ## 決め方
 
@@ -88,7 +88,7 @@ Sora は ACE（米国税関の通関システム）にも CPSC にも、何も�
 
 `allowDraft: true` なら、同じ内容を `overallStatus: "partial_or_draft"` の 200 で返し、HTML の下書きに足りない項目を示します。MCP では `isError` の応答で、同じ `code` と `details` です。
 
-エラーは、400 `INVALID_INPUT`（形の誤り・日付・ラテン文字以外・矛盾）、400 `UNVERIFIED_PLACEHOLDER_INPUT`（見本・仮置き）、422 `MISSING_REQUIRED_GCC_FIELDS` です。サーバーの環境変数 `SORA_GCC_CERTIFIER`・`SORA_GCC_CUSTODIAN` が JSON として読めないときは、GCC の品がある呼び出しだけ、500 `TRADE_ERROR` です。
+エラーは、400 `INVALID_INPUT`（形の誤り・日付・ラテン文字以外・矛盾）、400 `UNVERIFIED_PLACEHOLDER_INPUT`（見本・仮置き）、422 `MISSING_REQUIRED_GCC_FIELDS` です。
 
 ## 限界
 

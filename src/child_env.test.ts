@@ -16,7 +16,6 @@ const SECRETS = {
   SORA_TRACKING_FEDEX_CLIENT_SECRET: 'fake-secret-fedex',
   // 旧名のまま秘密を入れている環境もある（旧名も外す）
   [SETTINGS.SORA_TRACKING_FEDEX_CLIENT_SECRET.legacy[0]]: 'fake-secret-fedex-old',
-  SORA_GCC_CERTIFIER: '{"name":"fake-secret-gcc"}',
 };
 // 秘密でなくても、許可リストにない名前は渡らない
 const NOT_ALLOWED = { SORA_BROWSER_LOW_MEMORY: 'false', SORA_CHILD_ENV_MARKER: 'not-allowlisted' };

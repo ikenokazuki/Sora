@@ -6,7 +6,6 @@ import {
   envEnum,
   envError,
   envInt,
-  envJson,
   envList,
   envPath,
   envRaw,
@@ -43,6 +42,7 @@ const REFUSED: Record<string, [string, string]> = {
 const REMOVED = [
   'SORA_YAHOO_THROTTLE', 'SORA_WEB_RETRY_WAIT_MS', 'SORA_WEB_NATIVE_RANKING', 'SORA_RRF_ENABLED', 'SORA_WEB_QUERY_UNION', 'SORA_X_SOURCE_ISOLATION', 'SORA_REALTIME_ANCHOR',
   'ALLOW_LOCAL_NO_AUTH', 'TRUST_PROXY', 'SORA_AUTH_LOOPBACK_NO_KEY', 'SORA_AUTH_TRUST_PROXY', 'SORA_AUTH_PROXY_HOPS',
+  'SORA_GCC_CERTIFIER', 'SORA_GCC_CUSTODIAN',
 ];
 
 /** 旧名だけのとき警告する、改名・統合の 21 個（設計メモの対応表から手で写した）。 */
@@ -70,9 +70,9 @@ const RENAMED_WARN: Record<string, string> = {
   SORA_BLUESKY_DIDS: 'SORA_INTEL_BLUESKY_DIDS',
 };
 
-/** 秘密の 12 個（値を表示しない。子プロセスにも渡さない）。 */
+/** 秘密の 10 個（値を表示しない。子プロセスにも渡さない）。 */
 const SECRETS = [
-  'SORA_API_KEY', 'SORA_ALERT_WEBHOOK_URL', 'SORA_PROXY_URL', 'SORA_PROXY_LIST', 'SORA_GCC_CERTIFIER', 'SORA_GCC_CUSTODIAN',
+  'SORA_API_KEY', 'SORA_ALERT_WEBHOOK_URL', 'SORA_PROXY_URL', 'SORA_PROXY_LIST',
   'SORA_TRACKING_PAGE_SECRET', 'SORA_TRACKING_UPS_CLIENT_ID', 'SORA_TRACKING_UPS_CLIENT_SECRET',
   'SORA_TRACKING_FEDEX_CLIENT_ID', 'SORA_TRACKING_FEDEX_CLIENT_SECRET', 'SORA_TRACKING_DHL_API_KEY',
 ];
@@ -119,16 +119,16 @@ function fastestOf3(fn: () => unknown): number {
 }
 
 describe('registry', () => {
-  test('counts match the design (53 + 13 settings, 13 standard names, 43 old names)', () => {
-    expect(Object.keys(SETTINGS)).toHaveLength(66);
+  test('counts match the design (51 + 13 settings, 13 standard names, 45 old names)', () => {
+    expect(Object.keys(SETTINGS)).toHaveLength(64);
     expect(Object.keys(EXTERNAL)).toHaveLength(13);
-    expect(Object.keys(LEGACY)).toHaveLength(43);
+    expect(Object.keys(LEGACY)).toHaveLength(45);
     expect(Object.keys(LEGACY).filter((n) => LEGACY[n].policy === 'error').sort()).toEqual(Object.keys(REFUSED).sort());
     expect(Object.keys(LEGACY).filter((n) => !LEGACY[n].to).sort()).toEqual([...REMOVED].sort());
     for (const [old, [to]] of Object.entries(REFUSED)) expect(LEGACY[old].to).toBe(to as never);
   });
 
-  test('every old name maps to its hand-written replacement and policy (43 rows)', () => {
+  test('every old name maps to its hand-written replacement and policy (45 rows)', () => {
     expect(LEGACY as unknown).toEqual({
       ...Object.fromEntries(Object.entries(REFUSED).map(([old, [to]]) => [old, { to, policy: 'error' }])),
       ...Object.fromEntries(Object.entries(RENAMED_WARN).map(([old, to]) => [old, { to, policy: 'warn' }])),
@@ -136,7 +136,7 @@ describe('registry', () => {
     });
   });
 
-  test('exactly the 12 hand-listed settings are secret (no standard name is)', () => {
+  test('exactly the 10 hand-listed settings are secret (no standard name is)', () => {
     expect(Object.entries(all).filter(([, s]) => s.secret).map(([name]) => name).sort()).toEqual([...SECRETS].sort());
   });
 
@@ -174,7 +174,7 @@ describe('registry', () => {
       if (s.default === undefined) continue;
       const raw = Array.isArray(s.default) ? s.default.join(',') : String(s.default);
       const env = { [name]: raw };
-      const readers: Record<Setting['kind'], (name: never, env: Record<string, string>) => unknown> = { bool: envBool, int: envInt, enum: envEnum, list: envList, url: envUrl, path: envPath, str: envStr, json: envJson };
+      const readers: Record<Setting['kind'], (name: never, env: Record<string, string>) => unknown> = { bool: envBool, int: envInt, enum: envEnum, list: envList, url: envUrl, path: envPath, str: envStr };
       const value = readers[s.kind](name as never, env);
       expect(value, name).toEqual(s.default);
       expect(checkEnv(env).errors, name).toEqual([]);
@@ -227,8 +227,7 @@ describe('registry', () => {
       expect(s.doc.length > 10 && !s.doc.includes('\n')).toBe(true);
       if (s.kind === 'enum') expect(s.values?.length).toBeGreaterThan(1);
       if (s.kind === 'list') expect(typeof s.item).toBe('function');
-      if (s.kind === 'json') expect(typeof s.shape).toBe('function');
-      if (s.kind === 'list' || s.kind === 'json' || s.pattern) expect(s.form, name).toBeString();
+      if (s.kind === 'list' || s.pattern) expect(s.form, name).toBeString();
       if (s.legacy) expect(s.legacyOnly, name).toBeDefined();
     }
   });
@@ -588,21 +587,6 @@ describe('the child-process environment allowlist (src/security/child_env.ts) an
   });
 });
 
-describe('envJson', () => {
-  const party = { name: 'Example Importer LLC', street: '1 Example Way', city: 'Springfield', state: 'ZZ', country: 'US', email: 'gcc@example.test', phone: '+1-555-0100' };
-
-  test('parses and checks the shape', () => {
-    expect(envJson('SORA_GCC_CERTIFIER', { SORA_GCC_CERTIFIER: JSON.stringify(party) })).toEqual(party);
-    expect(envJson('SORA_GCC_CUSTODIAN', { SORA_GCC_CUSTODIAN: '{"name":"QA lead"}' })).toEqual({ name: 'QA lead' });
-  });
-
-  test('broken JSON or the wrong shape gives undefined', () => {
-    for (const raw of ['{name:', '[]', '"x"', 'null', '{"name":1}']) {
-      expect(envJson('SORA_GCC_CERTIFIER', { SORA_GCC_CERTIFIER: raw })).toBeUndefined();
-    }
-  });
-});
-
 describe('checkEnv', () => {
   test('an empty environment is fine (Fail-Open: no key and no anonymous flag is not an error)', () => {
     expect(checkEnv({})).toEqual({ errors: [], warnings: [] });
@@ -705,6 +689,15 @@ describe('checkEnv', () => {
     }
   });
 
+  // サーバーの既定の証明者・記録の担当は、共有のサーバーで、ほかの利用者の証明書に運用者の値を入れていた。呼び出しごとに渡す
+  test('the GCC party defaults are gone: no longer settings, only removed names', () => {
+    for (const name of ['SORA_GCC_CERTIFIER', 'SORA_GCC_CUSTODIAN']) {
+      expect(Object.keys(SETTINGS)).not.toContain(name);
+      expect(LEGACY[name]).toEqual({ policy: 'warn' });
+      expect(checkEnv({ [name]: '{"name":"Example LLC"}' }).warnings).toEqual([`${name} は v5.0.0 で廃止しました（読みません）。設定を消してください`]);
+    }
+  });
+
   test('empty old names are treated as unset', () => {
     expect(checkEnv({ API_KEY: '', ENABLED_MODULES: '  ', SORA_REALTIME_ANCHOR: '' })).toEqual({ errors: [], warnings: [] });
   });
@@ -723,7 +716,6 @@ describe('checkEnv', () => {
       ['SORA_HTS_CROSS_INDEX_SHA256', 'xyz', '64'],
       ['SORA_FETCH_MAX_CHROME_PROFILE', '0x9a', '136'],
       ['SORA_ALLOWED_HOSTS', 'https://sora.example.com', 'Host'],
-      ['SORA_GCC_CUSTODIAN', '{oops', 'JSON'],
     ];
     for (const [name, raw, form] of cases) {
       const { errors } = checkEnv({ ...partnerOf(name), [name]: raw });
@@ -744,7 +736,7 @@ describe('checkEnv', () => {
   });
 
   test('secret values are never printed', () => {
-    const secrets = { SORA_PROXY_URL: 'ftp://user:hunter2@proxy.example.test', SORA_GCC_CERTIFIER: '{"name":"hunter2"', SORA_ALERT_WEBHOOK_URL: 'hunter2-hook' };
+    const secrets = { SORA_PROXY_URL: 'ftp://user:hunter2@proxy.example.test', SORA_PROXY_LIST: 'hunter2-list', SORA_ALERT_WEBHOOK_URL: 'hunter2-hook' };
     const { errors } = checkEnv(secrets);
     expect(errors).toHaveLength(3);
     for (const message of errors) {
