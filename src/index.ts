@@ -82,10 +82,8 @@ app.use('*', async (c, next) => {
   c.header('X-Content-Type-Options', 'nosniff');
   c.header('X-Frame-Options', 'DENY');
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin');
-  const path = c.req.path;
-  if (path !== '/docs' && path !== '/swagger' && path !== '/') {
-    c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none';");
-  }
+  // 既定は何も読み込ませない。API の文書の画面（/docs）だけは、その経路が自分の CSP に置き換える
+  c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none';");
   return next();
 });
 

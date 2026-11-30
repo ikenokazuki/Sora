@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it, spyOn } from 'bun:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { app } from '../index.js';
@@ -9,19 +9,6 @@ import { GenerateGccCertificateRequestSchema } from '../types.js';
 import { type GccItemInput, type GenerateGccCertificateOptions, TradeGccIncompleteError, generateGccCertificate } from './gcc.js';
 import { GCC_ATTESTATION } from './gcc_html.js';
 import { ADULT_APPAREL_GCC_POLICY, SECTION_1610_1_D, TradeInputError } from './trade.js';
-
-// サーバーの既定（SORA_GCC_*）が手元の環境にあっても、テストは呼び出し側の値だけで始める
-const savedEnv = { certifier: process.env.SORA_GCC_CERTIFIER, custodian: process.env.SORA_GCC_CUSTODIAN };
-beforeEach(() => {
-  delete process.env.SORA_GCC_CERTIFIER;
-  delete process.env.SORA_GCC_CUSTODIAN;
-});
-afterAll(() => {
-  for (const [key, value] of [['SORA_GCC_CERTIFIER', savedEnv.certifier], ['SORA_GCC_CUSTODIAN', savedEnv.custodian]] as const) {
-    if (value === undefined) delete process.env[key];
-    else process.env[key] = value;
-  }
-});
 
 const CERTIFIER = { name: 'Acme Imports LLC', street: '100 Example Street', city: 'Anytown', state: 'CA', country: 'United States', email: 'compliance@acme-imports.test', phone: '+1-202-555-0101' };
 const CUSTODIAN = { ...CERTIFIER, name: 'Compliance Manager', email: 'records@acme-imports.test', phone: '+1-202-555-0102' };
@@ -117,21 +104,33 @@ describe('generateGccCertificate', () => {
     expect(noAge.items[0].missingFields).toContain('targetAge');
   });
 
-  it('takes each party whole from one source and never mixes the caller’s and the server’s values (review probe for I2)', async () => {
-    const prev = process.env.SORA_GCC_CERTIFIER;
-    process.env.SORA_GCC_CERTIFIER = JSON.stringify({ ...CERTIFIER, name: 'Server Default LLC', email: 'ops@server-default.test' });
+  it('takes each party only from the call: a partial certifier is reported, not filled in (review probe for I2)', async () => {
+    const mixed = await generateGccCertificate({ certifier: { name: 'Caller Brand Inc.' }, recordCustodian: CUSTODIAN, items: [HELMET], allowDraft: true });
+    expect(mixed.missingFields).toEqual(['certifier.street', 'certifier.city', 'certifier.state', 'certifier.country', 'certifier.email', 'certifier.phone']);
+  });
+
+  // v5.0.0 で廃止: 共有のサーバーで、certifier を省いたほかの利用者の証明書に、運用者の名前と連絡先が入っていた
+  it('never reads SORA_GCC_CERTIFIER or SORA_GCC_CUSTODIAN: a party comes only from the call', async () => {
+    const prev = { certifier: process.env.SORA_GCC_CERTIFIER, custodian: process.env.SORA_GCC_CUSTODIAN };
+    process.env.SORA_GCC_CERTIFIER = JSON.stringify({ ...CERTIFIER, email: 'ops@server-default.test' });
+    process.env.SORA_GCC_CUSTODIAN = JSON.stringify({ ...CUSTODIAN, email: 'records@server-default.test' });
     try {
-      const mixed = await generateGccCertificate({ certifier: { name: 'Caller Brand Inc.' }, recordCustodian: CUSTODIAN, items: [HELMET], allowDraft: true });
-      expect(mixed.missingFields).toEqual(['certifier.street', 'certifier.city', 'certifier.state', 'certifier.country', 'certifier.email', 'certifier.phone']);
-      expect(mixed.packageHtml).not.toContain('ops@server-default.test');
-      const fromEnv = await generateGccCertificate({ recordCustodian: CUSTODIAN, items: [HELMET] });
-      expect(fromEnv.items[0].status).toBe('generated');
-      expect(fromEnv.packageHtml).toContain('ops@server-default.test');
+      const fields = ['name', 'street', 'city', 'state', 'country', 'email', 'phone'];
+      const err = await generateGccCertificate({ items: [HELMET] }).catch((e) => e);
+      expect(err).toBeInstanceOf(TradeGccIncompleteError);
+      expect(err.details.missingFields).toEqual([...fields.map((f) => `certifier.${f}`), ...fields.map((f) => `recordCustodian.${f}`)]);
+      expect((await generateGccCertificate({ items: [HELMET], allowDraft: true })).packageHtml).not.toContain('server-default.test');
+      const exempt = await generateGccCertificate({ orderNumber: 'ORDER-1001', items: [TEE] });
+      expect(exempt.items[0].status).toBe('exempt_disclaim_b');
+      expect(exempt.packageHtml).not.toContain('server-default.test');
+      // 読めない値も、エラーにしない（読まないので）
       process.env.SORA_GCC_CERTIFIER = '{not json';
-      await expect(generateGccCertificate({ recordCustodian: CUSTODIAN, items: [HELMET] })).rejects.toThrow('SORA_GCC_CERTIFIER');
+      expect(await generateGccCertificate({ items: [HELMET] }).catch((e) => e)).toBeInstanceOf(TradeGccIncompleteError);
     } finally {
-      if (prev === undefined) delete process.env.SORA_GCC_CERTIFIER;
-      else process.env.SORA_GCC_CERTIFIER = prev;
+      for (const [key, value] of [['SORA_GCC_CERTIFIER', prev.certifier], ['SORA_GCC_CUSTODIAN', prev.custodian]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
   });
 
@@ -265,27 +264,6 @@ describe('generateGccCertificate', () => {
     expect(err).toBeInstanceOf(TradeGccIncompleteError);
     expect(err.details.items.map((item: { line: number }) => item.line)).toEqual([2]);
     expect(err.details.missingFields).toEqual([]);
-  });
-
-  it('uses a valid server default on an all-exempt package too (review m5)', async () => {
-    process.env.SORA_GCC_CERTIFIER = JSON.stringify({ ...CERTIFIER, email: 'ops@server-default.test' });
-    const order = await generateGccCertificate({ orderNumber: 'ORDER-1001', items: [TEE] });
-    expect(order.items[0].status).toBe('exempt_disclaim_b');
-    expect(order.packageHtml.split('ops@server-default.test').length - 1).toBe(1); // Disclaim B の紙の Declared by（表紙は名前だけ）
-    expect(order.packageHtml.split('Acme Imports LLC').length - 1).toBe(2); // 表紙と Declared by
-    expect((await generateGccCertificate({ items: [TEE] })).packageHtml).toContain('ops@server-default.test');
-  });
-
-  it('ignores a broken server default when no certificate needs it, and reports it as a server setting when one does (review m5)', async () => {
-    process.env.SORA_GCC_CERTIFIER = '{not json';
-    process.env.SORA_GCC_CUSTODIAN = '[1]';
-    const exempt = await generateGccCertificate({ orderNumber: 'ORDER-1001', items: [TEE] });
-    expect(exempt.items[0].status).toBe('exempt_disclaim_b');
-    expect(exempt.packageHtml).not.toContain('[MISSING');
-    const err = await generateGccCertificate({ recordCustodian: CUSTODIAN, items: [HELMET] }).catch((e) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect(err).not.toBeInstanceOf(TradeInputError);
-    expect(err.message).toContain('SORA_GCC_CERTIFIER');
   });
 
   it('gives the same certificate id whatever the key order of the records (review m6)', async () => {
@@ -873,17 +851,6 @@ describe('placeholder and date checks (M2, M3)', () => {
     await expect(generateGccCertificate({ ...base, certifier: { ...CERTIFIER, city: 'N/A' } })).rejects.toMatchObject({ code: 'UNVERIFIED_PLACEHOLDER_INPUT' });
     const blank = await generateGccCertificate({ ...base, allowDraft: true, certifier: { ...CERTIFIER, state: '' } });
     expect(blank.missingFields).toEqual(['certifier.state']);
-  });
-
-  it('does not check the server’s SORA_GCC_* values: an operator typo is not the caller’s 400', async () => {
-    const prev = process.env.SORA_GCC_CERTIFIER;
-    process.env.SORA_GCC_CERTIFIER = JSON.stringify({ ...CERTIFIER, email: 'ops@example.com' });
-    try {
-      expect((await generateGccCertificate({ recordCustodian: CUSTODIAN, items: [HELMET] })).items[0].status).toBe('generated');
-    } finally {
-      if (prev === undefined) delete process.env.SORA_GCC_CERTIFIER;
-      else process.env.SORA_GCC_CERTIFIER = prev;
-    }
   });
 
   it('requires YYYY-MM or YYYY-MM-DD dates that exist and are not in the future (M3)', async () => {

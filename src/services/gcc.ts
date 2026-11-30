@@ -1,10 +1,8 @@
 // 米国CPSC 一般適合証明書 (GCC: 16 CFR Part 1110) の作成と、通関の保留に出す一式。
 // 証明書に載せる値は呼び出し側が渡したものだけ。規則の判断は同梱の CPSC の一覧と HTS の桁で行い、外には取りに行かない
 import { createHash } from 'node:crypto';
-import { envError, envJson } from '../config.js';
 import { errorMessage } from '../errors.js';
 import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
-import { GccPartySchema } from '../types.js';
 import { type GccRenderItem, NO_STATE, PARTY_FIELDS, renderGccPackageHtml } from './gcc_html.js';
 import { BATTERY_CONTRADICTION, type SECTION_1610_1_D, TradeInputError, checkCpscCertificate, checkFdaRegulated, findCpscListCategory, section1610cExclusionFor } from './trade.js';
 
@@ -190,7 +188,7 @@ function isValidGccDate(date: string, dayRequired: boolean): boolean {
 
 /**
  * 呼び出し側が渡した文字列の確かめ（商品ページを読む前に行う）。見本・仮置きに見える値は 400、日付の形と未来の日付も 400。
- * サーバーの SORA_GCC_*（運営者の設定）と、注文の番号は見ない
+ * 注文の番号は見ない
  */
 function assertGccInputs(options: GenerateGccCertificateOptions): void {
   type Check = [path: string, value: string | undefined, kind?: GccValueKind];
@@ -237,18 +235,13 @@ function assertGccInputs(options: GenerateGccCertificateOptions): void {
   }
 }
 
-/** 呼び出し側の値に中身があればそれを丸ごと、無ければサーバーの環境変数を丸ごと使う（項目ごとに混ぜない）。環境変数が読めないときは、証明書に要るときだけエラーにする */
-function resolveParty(party: GccParty | undefined, envName: 'SORA_GCC_CERTIFIER' | 'SORA_GCC_CUSTODIAN', needed: boolean): GccParty | undefined {
+/**
+ * 当事者は、呼び出し側の値だけを使う（中身が無ければ無し）。サーバーの既定は持たない（v5.0.0 で、既定の環境変数を廃止した）:
+ * 共有のサーバーで、省いたほかの利用者の証明書に、運用者の名前と連絡先が入るため
+ */
+function resolveParty(party: GccParty | undefined): GccParty | undefined {
   const given = trimDeep(party);
-  if (given && PARTY_FIELDS.some((f) => given[f])) return given;
-  // 未設定と読めない値（JSON でない・形が違う）を分けるために envError を見る（値は出さない。秘密の設定）
-  const value = envJson(envName);
-  const parsed = value === undefined ? undefined : GccPartySchema.safeParse(value);
-  if (parsed?.success) return trimDeep(parsed.data);
-  if (needed && (parsed || envError(envName))) {
-    throw new Error(`${envName} を読めません（JSON のオブジェクトで name・street・city・state・country・email・phone）`);
-  }
-  return undefined;
+  return given && PARTY_FIELDS.some((f) => given[f]) ? given : undefined;
 }
 
 /**
@@ -518,8 +511,8 @@ export async function generateGccCertificate(options: GenerateGccCertificateOpti
   await Promise.all(decisions.map(readItemPage));
 
   const hasGcc = decisions.some((d) => d.gcc);
-  const certifier = resolveParty(options.certifier, 'SORA_GCC_CERTIFIER', hasGcc);
-  const recordCustodian = resolveParty(options.recordCustodian, 'SORA_GCC_CUSTODIAN', hasGcc);
+  const certifier = resolveParty(options.certifier);
+  const recordCustodian = resolveParty(options.recordCustodian);
   const missingFields = hasGcc ? [...missingPartyFields('certifier', certifier), ...missingPartyFields('recordCustodian', recordCustodian)] : [];
 
   const order = trimDeep({ orderNumber: options.orderNumber, awbNumber: options.awbNumber, carrier: options.carrier, invoiceNumber: options.invoiceNumber });

@@ -755,8 +755,8 @@ export const GccItemInputSchema = z.object({
 });
 export const GenerateGccCertificateRequestSchema = z.object({
   items: z.array(GccItemInputSchema).min(1).max(50).describe('1 件 1 製品（最大 50 件）'),
-  certifier: GccPartySchema.optional().describe('証明者（輸入品は輸入者。16 CFR 1110.7）。省くとサーバーの SORA_GCC_CERTIFIER'),
-  recordCustodian: GccPartySchema.optional().describe('試験の記録を持つ人（役職でよい。16 CFR 1110.11(a)(4)）。省くと SORA_GCC_CUSTODIAN'),
+  certifier: GccPartySchema.optional().describe('証明者（輸入品は輸入者。16 CFR 1110.7）。省くと証明書にしない（サーバーの既定は無い）'),
+  recordCustodian: GccPartySchema.optional().describe('試験の記録を持つ人（役職でよい。16 CFR 1110.11(a)(4)）。省くと証明書にしない（サーバーの既定は無い）'),
   orderNumber: z.string().optional(),
   awbNumber: z.string().optional(),
   carrier: z.string().optional(),

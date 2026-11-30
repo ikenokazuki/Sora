@@ -2441,12 +2441,6 @@ describe('Sora REST & MCP Endpoints', () => {
     const html = await docsRes.text();
     expect(html).toContain('@scalar/api-reference');
     expect(html).toContain('/openapi.json');
-
-    const swaggerRes = await app.request('/swagger');
-    expect(swaggerRes.status).toBe(200);
-    const swaggerHtml = await swaggerRes.text();
-    expect(swaggerHtml).toContain('SwaggerUIBundle');
-    expect(swaggerHtml).toContain('/openapi.json');
   });
 
   it('extractTablesFromHtml should parse HTML tables into structured JSON objects', () => {
@@ -4660,18 +4654,6 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(pkg.mode).toBe('order_package');
     expect(pkg.counts).toMatchObject({ totalItems: 2, gccGenerated: 1, disclaimBExempt: 1 });
     expect(pkg.packageHtml).toContain('ORDER-1001');
-
-    process.env.SORA_GCC_CERTIFIER = '{not json';
-    try {
-      const brokenRes = await post({ recordCustodian, items: [helmet] });
-      expect(brokenRes.status).toBe(500);
-      const broken = (await brokenRes.json()) as any;
-      expect(broken.code).toBe('TRADE_ERROR');
-      expect(broken.error).toContain('SORA_GCC_CERTIFIER');
-      expect((await post({ items: [tee] })).status).toBe(200);
-    } finally {
-      delete process.env.SORA_GCC_CERTIFIER;
-    }
   });
 
   it('convertHtmlToMarkdown should extract JSON-LD product availability (InStock), price, brand, and omit hidden sold-out badges', () => {

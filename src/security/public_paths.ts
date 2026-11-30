@@ -8,7 +8,6 @@ export const PUBLIC_PATHS: ReadonlySet<string> = new Set([
   '/metrics',
   '/openapi.json',
   '/docs',
-  '/swagger',
 ]);
 
 /**

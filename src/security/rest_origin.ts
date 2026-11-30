@@ -55,7 +55,7 @@ export function evaluateRestRequest(
   const normalized = normalizeOrigin(origin);
   if (!normalized) return { allowed: false, reason: 'origin' };
   if (config.allowedOrigins.has(normalized)) return { allowed: true, origin: normalized };
-  // 同一オリジン（Host は許可済み）。組み込みの /docs や /swagger の「試す」が、ポートを割り当てた構成でも動く
+  // 同一オリジン（Host は許可済み）。組み込みの /docs の「試す」が、ポートを割り当てた構成でも動く
   if (new URL(normalized).host === host) return { allowed: true, origin: normalized };
   return { allowed: false, reason: 'origin' };
 }

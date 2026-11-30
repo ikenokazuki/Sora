@@ -30,7 +30,6 @@ export const AREAS = {
   openpoi: 'OpenPOI',
   address: '住所',
   hts: 'HTS',
-  gcc: 'GCC',
   tracking: '追跡',
   intel: '国・地域の情報',
 } as const;
@@ -38,7 +37,7 @@ export type Area = keyof typeof AREAS;
 
 export interface Setting {
   area: Area;
-  kind: 'bool' | 'int' | 'enum' | 'list' | 'url' | 'path' | 'str' | 'json';
+  kind: 'bool' | 'int' | 'enum' | 'list' | 'url' | 'path' | 'str';
   /** README §4.3 の説明（1 行） */
   doc: string;
   /** 未設定・不正のときに読み取りが返す値（無ければ undefined。bool は false） */
@@ -62,9 +61,7 @@ export interface Setting {
   item?: (value: string) => string | undefined;
   /** list で `all` を許す */
   allowAll?: boolean;
-  /** json の形の検査 */
-  shape?: (value: unknown) => boolean;
-  /** エラー文の「正しい形」（種類から作れないとき: list・json・pattern つき） */
+  /** エラー文の「正しい形」（種類から作れないとき: list・pattern つき） */
   form?: string;
   /** 値を表示しない（「設定済み、長さ N」とだけ出す） */
   secret?: boolean;
@@ -119,12 +116,6 @@ const hostPort = (value: string): string | undefined => {
   return parseIpv4ToUint32(host) === null ? `${host}:${p}` : undefined;
 };
 
-const PARTY_FIELDS = ['name', 'street', 'city', 'state', 'country', 'email', 'phone'];
-const isParty = (value: unknown) =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-  && PARTY_FIELDS.every((f) => (value as Record<string, unknown>)[f] === undefined || typeof (value as Record<string, unknown>)[f] === 'string');
-const PARTY_FORM = 'JSON のオブジェクト（`name`・`street`・`city`・`state`・`country`・`email`・`phone` の文字列）';
-
 const MODULES_IN_ALL = MODULE_NAMES.filter((m) => !EXPLICIT_ONLY_MODULES.includes(m)).join(',');
 
 /** Sora 固有の設定（設計メモの KEEP・RENAME・MERGE の新名 53 個と、そのあとに増えた 9 個）。 */
@@ -167,7 +158,7 @@ export const SETTINGS = {
     area: 'core', kind: 'list', item: normalizeOrigin,
     form: 'カンマ区切りの Origin（例: `http://localhost:3016`。http・https で、パスは付けない）',
     defaultDoc: '`localhost`・`127.0.0.1`・`[::1]`（ポート無し／`PORT` 付き）',
-    doc: 'MCP と REST に接続してよいブラウザの Origin のカンマ区切りリスト（例: `http://localhost:3016,http://localhost:5173`）。Origin ヘッダーを送らない通常の MCP クライアント（Claude Desktop・Cursor・CLI など）や、REST の curl・サーバー間通信には影響しません。REST は、サーバー自身のページ（`/docs` など）からの同一オリジンの呼び出しを、この設定によらず許可します。別の Origin のページから呼ぶときに設定します。許可外の Origin は `403`（`code: ORIGIN_NOT_ALLOWED`）で、`/health`・`/metrics`・`/openapi.json`・`/docs`・`/swagger` と荷物ごとの表示ページ（`/t/...`）は、どの Origin からでも読めます。拒否の回数は `/metrics` の `sora_rest_origin_rejected_total` で確認できます',
+    doc: 'MCP と REST に接続してよいブラウザの Origin のカンマ区切りリスト（例: `http://localhost:3016,http://localhost:5173`）。Origin ヘッダーを送らない通常の MCP クライアント（Claude Desktop・Cursor・CLI など）や、REST の curl・サーバー間通信には影響しません。REST は、サーバー自身のページ（`/docs` など）からの同一オリジンの呼び出しを、この設定によらず許可します。別の Origin のページから呼ぶときに設定します。許可外の Origin は `403`（`code: ORIGIN_NOT_ALLOWED`）で、`/health`・`/metrics`・`/openapi.json`・`/docs` と荷物ごとの表示ページ（`/t/...`）は、どの Origin からでも読めます。拒否の回数は `/metrics` の `sora_rest_origin_rejected_total` で確認できます',
   },
 
   // --- 認証 ---
@@ -411,16 +402,6 @@ export const SETTINGS = {
     doc: 'HTS の推測に使う関税分類モデル zeiban の 3 つのファイル（`zeiban.wasm`・`zeiban.json`・`zeiban.bin`、合わせて約 62MB）を置いた場所の URL（`https://` か `file://`）。`/trade/hts-predict`・`/trade/compliance` が初めて呼ばれたときに取得し、`SORA_HTS_DIR` の `zeiban/` に保存します（初回のみ・SHA-256 を確かめる）。鏡や、外に出られない環境で手元のフォルダを指すための設定で、SHA-256 は Sora の版ごとに固定です（別の版のファイルは読みません）',
   },
 
-  // --- GCC ---
-  SORA_GCC_CERTIFIER: {
-    area: 'gcc', kind: 'json', shape: isParty, form: PARTY_FORM, secret: true,
-    doc: '`generate_gcc_certificate`・`POST /trade/gcc-generate` の証明者の既定。JSON のオブジェクト `{"name","street","city","state","country","email","phone"}`。呼び出しに `certifier` が無い（中身が空の）ときだけ丸ごと使い、呼び出し側の値と項目ごとに混ぜることはありません。**共有のサーバーでは設定しないでください**（`certifier` を省いたすべての呼び出しの証明書に、この値が入ります）。読めない値は、GCC を作る品があるときだけエラーになります。見本・仮置きの確かめはしません',
-  },
-  SORA_GCC_CUSTODIAN: {
-    area: 'gcc', kind: 'json', shape: isParty, form: PARTY_FORM, secret: true,
-    doc: '同じ形で、試験の記録を持つ人（16 CFR 1110.11(a)(4)）の既定。`recordCustodian` が無いときだけ使います。共有のサーバーでは設定しないでください',
-  },
-
   // --- 追跡 ---
   SORA_TRACKING_PAGE_SECRET: {
     area: 'tracking', kind: 'str', secret: true,
@@ -506,6 +487,9 @@ const REMOVED = [
   // 「接続元がループバック」を認証の代わりにすると、同じホストのリバースプロキシが X-Forwarded-For を足さないだけで、外からの全要求が鍵なしで通る（隔離の設計 4・E21〜E24）。
   // SORA_AUTH_* の 3 つは、v5 の開発中にだけあった名前（リリースされていない）で、イメージの latest を使った人のために残す
   'ALLOW_LOCAL_NO_AUTH', 'TRUST_PROXY', 'SORA_AUTH_LOOPBACK_NO_KEY', 'SORA_AUTH_TRUST_PROXY', 'SORA_AUTH_PROXY_HOPS',
+  // GCC の証明者・記録の担当のサーバーの既定（v4.1.0〜）。共有のサーバーで、certifier を省いたほかの利用者の証明書に、運用者の名前と連絡先が入っていた。
+  // 呼び出しごとに certifier・recordCustodian を渡す
+  'SORA_GCC_CERTIFIER', 'SORA_GCC_CUSTODIAN',
 ];
 
 /** 旧名 → 置き換え先（廃止は to が無い）と、旧名だけのときの扱い。checkEnv だけが使う（別名としては読まない）。 */
@@ -557,13 +541,6 @@ function parse(s: Setting, raw: string): unknown {
       return v;
     case 'str':
       return s.pattern && !s.pattern.test(raw) ? undefined : raw;
-    case 'json':
-      try {
-        const value: unknown = JSON.parse(v);
-        return !s.shape || s.shape(value) ? value : undefined;
-      } catch {
-        return undefined;
-      }
   }
 }
 
@@ -623,11 +600,6 @@ export function envPath<N extends NameOf<'path'>>(name: N, env: Env = process.en
 /** 文字列（値をそのまま返す。空白だけは未設定）。 */
 export function envStr<N extends NameOf<'str'>>(name: N, env: Env = process.env): Read<N, string> {
   return read(name, env) as Read<N, string>;
-}
-
-/** JSON（読んで、形を検査する）。 */
-export function envJson(name: NameOf<'json'>, env: Env = process.env): unknown {
-  return read(name, env);
 }
 
 /**
