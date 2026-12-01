@@ -112,9 +112,8 @@ import {
   decodeHtmlBuffer,
   defaultReferrerHeaders,
   fetchWithSafeRedirects,
-  MAX_RESPONSE_BODY_BYTES,
 } from './http_fetcher.js';
-import { BodyTimeoutError, BodyTooLargeError, readBodyWithLimit, readTextWithLimit } from './net/safe_transport.js';
+import { BodyTimeoutError, BodyTooLargeError, DEFAULT_MAX_BODY_BYTES, readBodyWithLimit, readTextWithLimit } from './net/safe_transport.js';
 import { extractQueryRequirements } from './retrieval/requirements.js';
 import { settleWithDeadline } from './scrape_deadline.js';
 import { isUnusableIntegratedSearch, summarizeContextSufficiency } from './context_sufficiency.js';
@@ -930,7 +929,7 @@ export async function scrapeUrl(options: {
         // 解析の順番が来てから、本体（最大 30MB）を読む（待っている間に、本体をメモリに持たない）。断られたら、読まずに、接続を閉じる
         let parsed: Awaited<ReturnType<typeof parsePdfToMarkdown>>;
         try {
-          parsed = await parsePdfToMarkdown(() => readBodyWithLimit(response, MAX_RESPONSE_BODY_BYTES, { timeoutMs }), finalUrl, maxChars, { tenantId });
+          parsed = await parsePdfToMarkdown(() => readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }), finalUrl, maxChars, { tenantId });
         } catch (e) {
           await response.body?.cancel().catch(() => {});
           throw e;
@@ -948,7 +947,7 @@ export async function scrapeUrl(options: {
         return result;
       }
 
-      const buf = await readBodyWithLimit(response, MAX_RESPONSE_BODY_BYTES, { timeoutMs });
+      const buf = await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs });
       const html = decodeHtmlBuffer(buf, contentType);
       // 変換（onlyMainContent なら本文の抽出も）。strict と要素の多いページは別プロセスで動かす（html_convert.ts）
       const { parsed, warnings: extractionWarnings } = await convertPage(
@@ -1769,7 +1768,7 @@ interface RealtimeTrends {
   source: 'x';
   type: 'trend';
   count: number;
-  items: { rank: number; keyword: string; tweetCount?: string; url: string }[];
+  items: { rank: number; keyword: string; url: string }[];
   timestamp: string;
 }
 
@@ -1795,9 +1794,9 @@ export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): 
     throw new Error('Yahoo リアルタイムトレンドの取得に失敗しました');
   }
 
-  const html = await readTextWithLimit(res.response, MAX_RESPONSE_BODY_BYTES, { timeoutMs: TRENDS_TIMEOUT_MS });
+  const html = await readTextWithLimit(res.response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: TRENDS_TIMEOUT_MS });
   const $ = cheerio.load(html);
-  const items: { rank: number; keyword: string; tweetCount?: string; url: string }[] = [];
+  const items: { rank: number; keyword: string; url: string }[] = [];
 
   // 「トレンド」の順位つきの一覧（#atkey）だけを読む。急上昇ワード（#boost）・話題の投稿・運行情報のリンクは入れない。
   // 項目のリンクの中は、順位（span）・矢印・見出し（h1）なので、キーワードは見出し（無ければ、リンクの文字から先頭の順位を除く）

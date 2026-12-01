@@ -12,12 +12,7 @@ import {
   structuralMultiplier,
   temporalMultiplier,
 } from './retrieval/answerability.js';
-import {
-  assignBlockProvenance,
-  formatBlockAnchor,
-  computeEvidenceDiagnostics,
-  type ProvenanceBlock,
-} from './extractor/accessibility_compiler.js';
+import { computeEvidenceDiagnostics } from './extractor/accessibility_compiler.js';
 import { selectMaximalMarginalRelevance } from './extractor/information_retrieval.js';
 import {
   extractTemporalAnchors,
@@ -25,8 +20,6 @@ import {
   type TemporalAnchor,
 } from './extractor/temporal_anchor.js';
 export {
-  assignBlockProvenance,
-  formatBlockAnchor,
   computeEvidenceDiagnostics,
   selectMaximalMarginalRelevance,
   extractTemporalAnchors,
@@ -247,16 +240,6 @@ export async function sendWebhookNotification(webhookUrl?: string, payload?: any
   await deliverWebhook(webhookUrl, payload);
 }
 
-export interface ParsedSection {
-  rawHeading: string;
-  heading: string;
-  headingLevel: number;
-  paragraphs: string[];
-  fullText: string;
-  charLength: number;
-  startIndex: number;
-}
-
 // maxHighlights を指定しないときの足し方: 上位 3 件の後、合計がこの字数に収まる限り、窓で切った節を丸ごとに戻し、
 // さらに後ろの候補を足す（最大 8 件）。語を並べた検索語で答えの節が 4 位以下・窓の外になるのを拾う
 export const HIGHLIGHT_CHAR_BUDGET = 1600;
@@ -275,8 +258,6 @@ const SPLIT_CHUNK_CHARS = 300;
 const MMR_LAMBDA = 0.7;
 
 export interface QueryHighlightDetailsOptions {
-  sourceId?: string;
-  url?: string;
   publishedTime?: string;
   /** 指定すると、その件数まで選ぶ（字数の目安による追加・取りこぼしの補い・長い節の塊をしない）。選ぶ節は件数の目安を入れる前と同じ */
   maxHighlights?: number;
@@ -290,7 +271,7 @@ export interface QueryHighlightDetailsResult {
   temporalAnchors: TemporalAnchor[];
 }
 
-/** クエリ関連ハイライト詳細抽出 (Block Provenance・文脈保持パッセージ・証拠観測量・時間的文脈アンカーを統合) */
+/** クエリ関連ハイライト詳細抽出 (文脈保持パッセージ・証拠観測量・時間的文脈アンカーを統合) */
 export function extractQueryHighlightDetails(
   content: string,
   query: string,
@@ -299,7 +280,6 @@ export function extractQueryHighlightDetails(
   // 件数を指定されなければ（null も省略と同じ）、上位 3 件の後に字数の目安まで足す。REST は件数を検査しないので、端数は切り上げ、1 未満は 1 にする
   const extend = options.maxHighlights == null;
   const maxHighlights = extend ? 3 : Math.max(1, Math.ceil(options.maxHighlights as number)) || 1;
-  const sourceId = options.sourceId || 'S1';
 
   if (!query || !content) {
     return {
@@ -314,11 +294,11 @@ export function extractQueryHighlightDetails(
   // 節の切り分けは parseMarkdownSections（先頭のメタデータ・「📍 階層」「📅」の目印の行・リンク先のホストが多いリンクだけの段落（言語の一覧など）を外し、
   // リストの中の見出しも見出しとして扱う）
   const sections = parseMarkdownSections(content);
-  const rawBlocks: HeadingBlock[] = sections.map((sec) => {
+  const blocks: HeadingBlock[] = sections.map((sec) => {
     const headingPath = sec.heading ? sec.heading.split(' > ') : [];
     return { headingPath, nearestHeading: headingPath[headingPath.length - 1] ?? '', depth: sec.headingLevel, body: sec.fullText };
   });
-  if (terms.length === 0 || rawBlocks.length === 0) {
+  if (terms.length === 0 || blocks.length === 0) {
     return {
       highlights: [],
       highlightItems: [],
@@ -327,11 +307,8 @@ export function extractQueryHighlightDetails(
     };
   }
 
-  // ブロック単位の出所識別 (Block Provenance)
-  const blocks = assignBlockProvenance(rawBlocks, sourceId, options.url, options.publishedTime);
-
   interface ScoredCandidate {
-    block: ProvenanceBlock;
+    block: HeadingBlock;
     score: number;
     snippet: string;
     /** MMR の類似度を測る文: 窓で切った節は書き出しを付けない窓（選ぶ節を書き出しで変えない） */
@@ -516,9 +493,6 @@ export function extractQueryHighlightDetails(
     selectedItems.push({
       text: snippetText,
       score: Number(cand.score.toFixed(4)),
-      ref: cand.block.ref,
-      anchor: formatBlockAnchor(cand.block.ref),
-      ...(itemAnchors.length > 0 ? { temporalAnchors: itemAnchors } : {}),
     });
   }
 

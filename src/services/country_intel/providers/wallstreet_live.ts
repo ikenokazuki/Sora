@@ -68,7 +68,7 @@ export function createWallstreetLiveProvider(fetchFn?: ProviderFetch): CountryIn
     async run(input: ProviderInput, signal: AbortSignal) {
       let res: Response;
       try {
-        res = await fetchProviderResponse(WALLSTREET_LIVE_URL, { sourceId: 'wallstreet_live', timeoutMs: 8000, format: 'json', signal, fetchFn: runFetch });
+        res = await fetchProviderResponse(WALLSTREET_LIVE_URL, { timeoutMs: 8000, signal, fetchFn: runFetch });
       } catch (e) {
         rethrowIfBusy(e);
         if (signal.aborted) throw e;

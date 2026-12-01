@@ -3,7 +3,7 @@ import { isModuleActive } from './mcp/registry.js';
 import { finalizeOpenApi } from './rest_operations.js';
 import { CountryContextReportSchema, CountryContextRequestSchema } from './services/country_intel/types.js';
 import { SocialFetchInputSchema, SocialFetchResultSchema, SocialSearchInputSchema, SocialSearchResultSchema } from './services/social/types.js';
-import { ContextUpdatesSchema, EvidencePageSchema } from './services/country_intel/detail.js';
+import { EvidencePageSchema } from './services/country_intel/detail.js';
 
 /**
  * サービスのバージョン。GET / のレスポンスと OpenAPI ドキュメントで共有する。
@@ -92,17 +92,6 @@ export interface FieldEvidence {
   source: 'jsonld' | 'dom' | 'meta';
 }
 
-/** ブロック単位の出所識別メタデータ (Block Provenance) */
-export interface EvidenceBlockRef {
-  sourceId: string; // 例: "S1"
-  blockId: string;  // 例: "P4"
-  url?: string;
-  publishedTime?: string;
-  updatedTime?: string;
-  nearestHeading?: string;
-  headingPath?: string[];
-}
-
 /** 時間的文脈アンカー (Temporal Context Anchor) */
 export interface TemporalAnchor {
   expression: string;         // 例: "明日", "来週金曜日", "3日前"
@@ -116,10 +105,6 @@ export interface TemporalAnchor {
 export interface HighlightItem {
   text: string;
   score: number;
-  ref?: EvidenceBlockRef;
-  anchor?: string; // 例: "> [S1:P4 | 2026-09-01]"
-  textFragmentUrl?: string;
-  temporalAnchors?: TemporalAnchor[];
 }
 
 
@@ -200,8 +185,6 @@ export interface ScrapeResult {
   qualityReasons?: string[];
   missingFields?: string[];
   evidence?: Record<string, FieldEvidence>;
-  qualityDistribution?: Record<string, number>;
-  avgQuality?: number;
 }
 
 export interface BrowserActionStep {
@@ -388,7 +371,7 @@ export const BrowserActionTypeSchema = z.enum(['click', 'fill', 'type', 'press',
 
 /** 実装 (browser_session.ts runActionsOnPage) が解釈するアクション項目のみ。 */
 export const BrowserActionStepSchema = z.object({
-  type: BrowserActionTypeSchema.describe('アクション種別。evaluate は環境変数 SORA_BROWSER_ALLOW_EVALUATE=true のときだけ動く。screenshot は単独では画像を返さない (画像は extract.screenshot で取る)'),
+  type: BrowserActionTypeSchema.describe('アクション種別。type は fill と同じ。evaluate は環境変数 SORA_BROWSER_ALLOW_EVALUATE=true のときだけ動く。screenshot は単独では画像を返さない (画像は extract.screenshot で取る)'),
   selector: z.string().optional().describe('操作対象の CSS セレクタ'),
   text: z.string().optional().describe('入力テキスト、またはクリック対象の表示テキスト'),
   value: z.string().optional().describe('select タグで選択する値'),
@@ -397,7 +380,7 @@ export const BrowserActionStepSchema = z.object({
   script: z.string().optional().describe('evaluate で実行する JavaScript コード文字列'),
   url: z.string().optional().describe('navigate 時に遷移する URL'),
   delay: z.number().optional().describe('click は操作の後の待ち、fill・type は 1 文字ごとの間隔 (ミリ秒)。press・scroll・wait などでは読まれない'),
-  clear: z.boolean().optional().describe('fill 時に既存の入力をクリアするか (デフォルト: true)').meta({ default: true }),
+  clear: z.boolean().optional().describe('fill・type 時に既存の入力をクリアするか (デフォルト: true)').meta({ default: true }),
   distance: z.number().optional().describe('スクロール移動量 (px, デフォルト: 800)').meta({ default: 800 }),
   direction: z.enum(['down', 'up']).optional().describe('スクロール方向 (デフォルト: "down")').meta({ default: 'down' }),
 });
@@ -469,7 +452,7 @@ export const VideoSearchRequestSchema = z.object({
   page: z.number().int().min(1).max(100).optional().describe('ページ番号 (1-based, 上限: 100)。limit によらず 20 件ずつ進む。漏れなく続けるには limit を省く'),
   updated: VideoSearchUpdatedSchema.optional().describe('投稿日の期間 (デフォルト: "all")').meta({ default: 'all' }),
   platform: VideoPlatformSchema.optional().describe('動画サイト (デフォルト: "all")').meta({ default: 'all' }),
-  transcripts: z.number().int().min(0).max(5).optional().describe('上位の YouTube 動画の何本に、検索語に関係する字幕の部分を付けるか (デフォルト: 0, 最大: 5)').meta({ default: 0 }),
+  transcripts: z.number().int().min(0).max(5).optional().describe('上位の YouTube 動画の何本に、検索語に関係する字幕の部分を付けるか (デフォルト: 0, 最大: 5)。youtube モジュールが無効なら付かない').meta({ default: 0 }),
   transcriptChars: z.number().int().min(500).max(10_000).optional().describe('字幕を付ける動画 1 本あたりの最大文字数 (デフォルト: 2000)').meta({ default: 2000 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
@@ -591,13 +574,13 @@ export const INTEGRATED_SEARCH_INPUT_SHAPE = {
   formats: z.array(ScrapeFormatSchema).optional().describe('指定フォーマット配列 (例: ["markdown", "tables"])。指定時は要求形式のみを抽出し、evidenceモードでも明示要求された形式を保持します。X の投稿の結果は指定しなくても本文を残す。タイムラインのページは、realtime に同じアカウントの投稿があるときは本文を省く'),
   annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
   highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し（8 件まで）、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで'),
-  verbose: z.boolean().optional().describe('デバッグ用: 内部詳細メタデータを含めるか (デフォルト: false)').meta({ default: false }),
-  scrapeDeadlineMs: z.number().int().min(0).max(120_000).optional().describe('遅いページの打ち切り上限 (ms, 既定0=無効)。半数が揃って5秒後または上限到達で打ち切り、deadlineExceeded:true とスニペットで返す。本文のある遅いページも落ちる'),
-  videos: z.number().int().min(0).max(5).optional().describe('動画の中身が要るとき、上位の YouTube 動画の字幕を何本読むか (デフォルト: 0, 最大: 5)').meta({ default: 0 }),
+  verbose: z.boolean().optional().describe('デバッグ用: 内部詳細メタデータを含めるか (デフォルト: false)。true なら responseMode は "full" になる').meta({ default: false }),
+  scrapeDeadlineMs: z.number().int().min(0).max(120_000).optional().describe('遅いページの打ち切り上限 (ms。省略時は運用者の既定、未設定なら0=無効)。半数が揃って5秒後または上限到達で打ち切り、deadlineExceeded:true とスニペットで返す。本文のある遅いページも落ちる'),
+  videos: z.number().int().min(0).max(5).optional().describe('動画の中身が要るとき、上位の YouTube 動画の字幕を何本読むか (デフォルト: 0, 最大: 5)。youtube モジュールが無効・scrapeContent: false・query に URL があるときは 0').meta({ default: 0 }),
   maxTotalChars: z.number().int().min(1000).max(500_000).optional().describe('本文 Markdown 合計の文字数上限。上位ほど多く配分し、超過は段落境界で切り詰める (markdownTruncated 付与、highlights は残す。切り詰めのとき本文の塊を先に残し、短いリンクだけのナビの塊を先に落とす)。未指定なら無制限'),
   // 既定は evidence（ハイライト中心）。測定は docs/evaluations/response-compression/results.md。
   // 全文が要る呼び出し側は responseMode: 'full' を渡す。
-  responseMode: IntegratedSearchResponseModeSchema.optional().default('evidence').describe('返却モード (デフォルト: "evidence")。"evidence": 検索語に合う highlights を返し、安全条件を満たす結果だけ全文 Markdown を省く（highlights が本文とほぼ同じ長さの結果は highlights の代わりに全文を返す。ただし本文が maxChars で切れた結果は、highlights を切る前の全文から選ぶので、入れ替えずに highlights を返す）。日時・作詞者など局所的な事実の確認はこのままでよい。"full": 全文と周辺文脈を返す。全文要約、網羅的な列挙・調査、複数観点の比較、ページ全体の文脈が必要な場合は full を指定する。evidence で必要項目が欠ける・根拠が曖昧・ソース間で矛盾する場合は full または formats:["markdown"] で再取得する。formats:["markdown"] を明示した場合は evidence でも全文 Markdown を保持する。'),
+  responseMode: IntegratedSearchResponseModeSchema.optional().default('evidence').describe('返却モード (デフォルト: "evidence"。verbose: true なら "full")。"evidence": 検索語に合う highlights を返し、安全条件を満たす結果だけ全文 Markdown を省く（highlights が本文とほぼ同じ長さの結果は highlights の代わりに全文を返す。ただし本文が maxChars で切れた結果は、highlights を切る前の全文から選ぶので、入れ替えずに highlights を返す）。日時・作詞者など局所的な事実の確認はこのままでよい。"full": 全文と周辺文脈を返す。全文要約、網羅的な列挙・調査、複数観点の比較、ページ全体の文脈が必要な場合は full を指定する。evidence で必要項目が欠ける・根拠が曖昧・ソース間で矛盾する場合は full または formats:["markdown"] で再取得する。formats:["markdown"] を明示した場合は evidence でも全文 Markdown を保持する。'),
 };
 export const IntegratedSearchRequestSchema = z.object(INTEGRATED_SEARCH_INPUT_SHAPE);
 export const SuggestRequestSchema = z.object({
@@ -722,7 +705,7 @@ export const ProductComplianceRequestSchema = z.object({
   material: z.string().optional().describe('主な素材（例: plastic, wood, metal, cotton）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること。衣料は "100% polyester" の形（16 CFR 1610.1(d)(2)）'),
   productCategory: z.string().optional().describe('製品カテゴリ（例: toy, apparel, cosmetics, food, electronics, helmet）。推測の検索語には入るが、CPSCの判定は読まない。【推測値の入力厳禁】不明な場合は省略すること'),
   foodContact: z.boolean().optional().describe('食品・飲料に接触する用途か（true: 飲み物や食べ物を入れる/口をつける等の食品接触用途, false: 装飾等の非食品接触用途）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
-  hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か（true: ボタン電池・コイン電池またはリチウムイオン電池等を内蔵/同梱, false: 電池不使用）。trueのときだけ推測の検索語にbatteryを足す。batteryTypeがbutton_coinなら、CPSCの判定に16 CFR 1263を当て、注意書きを1行足す。falseでは何もしない（batteryType が button_coin だと 400）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
+  hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か（true: ボタン電池・コイン電池またはリチウムイオン電池等を内蔵/同梱, false: 電池不使用）。HTSの推測には使わない（電池で動く品は品名か説明に書く）。batteryTypeがbutton_coinなら、CPSCの判定に16 CFR 1263を当て、注意書きを1行足す。falseでは何もしない（batteryType が button_coin だと 400）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   batteryType: z.enum(['button_coin', 'other']).optional().describe('電池の種類（button_coin: ボタン電池・コイン電池, other: リチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など）。button_coin は hasBattery を省いても電池あり（false とは矛盾で 400）。other は true のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   ...TradeFabricFieldsShape,
 });
@@ -929,8 +912,6 @@ export const PoiSearchResultSchema = z.object({
     source: z.enum(['nominatim', 'gsi', 'abr']).optional(),
     attribution: z.string().optional().describe('座標解決の出典表示。結果を表示・公開する際に併記する'),
     needsVerification: z.boolean().describe('取得元の要確認フラグ。解決先が意図した地域か確認する'),
-    ambiguous: z.boolean().describe('互換フィールド。needsVerificationと同値で、複数候補の存在を示すものではない'),
-    candidates: z.array(z.object({ address: z.string(), lat: z.number(), lon: z.number() })).describe('互換フィールド。Nominatimは候補一覧を返さないため空配列'),
   }).optional().describe('center地名の解決結果（取得元・住所・座標・要確認フラグ）'),
   count: z.number().describe('返却件数'),
   pois: z.array(PoiItemSchema).describe('施設一覧'),
@@ -1001,19 +982,6 @@ export interface TrackingResult {
     international?: boolean;
     issuingCountry?: string;
     serviceIndicator?: string;
-  };
-  detection?: {
-    mode?: 'auto' | 'explicit';
-    verified?: boolean;
-    ambiguous?: boolean;
-    selectedCarrier?: TrackingResolvedCarrier;
-    attemptedCarriers?: CarrierCode[];
-    candidates?: Array<{
-      carrier: CarrierCode;
-      score: number;
-      strength: 'exclusive' | 'strong' | 'weak';
-      reasons: string[];
-    }>;
   };
   resolvedCarrier?: {
     code: TrackingResolvedCarrier;
@@ -1110,16 +1078,6 @@ export const FieldEvidenceSchema = z.object({
   source: z.enum(['jsonld', 'dom', 'meta']).describe('抽出ソース'),
 });
 
-export const EvidenceBlockRefSchema = z.object({
-  sourceId: z.string().describe('ソース識別子 (例: "S1")'),
-  blockId: z.string().describe('ブロック識別子 (例: "P4")'),
-  url: z.string().optional().describe('参照元URL'),
-  publishedTime: z.string().optional().describe('公開日時'),
-  updatedTime: z.string().optional().describe('更新日時'),
-  nearestHeading: z.string().optional().describe('直近の見出し'),
-  headingPath: z.array(z.string()).optional().describe('見出し階層リスト'),
-});
-
 export const TemporalAnchorSchema = z.object({
   expression: z.string().describe('検出された相対時間表現 (例: "明日", "来週金曜日")'),
   referenceDate: z.string().describe('基準日時 (例: "2026-09-01")'),
@@ -1131,10 +1089,6 @@ export const TemporalAnchorSchema = z.object({
 export const HighlightItemSchema = z.object({
   text: z.string().describe('抽出された重要文（ハイライト）本文'),
   score: z.number().describe('関連性・重要度スコア'),
-  ref: EvidenceBlockRefSchema.optional().describe('出所ブロック情報'),
-  anchor: z.string().optional().describe('出所アンカー表示文字列 (例: "> [S1:P4 | 2026-09-01]")'),
-  textFragmentUrl: z.string().optional().describe('Chrome Text Fragment URL (該当箇所へ直接スクロール)'),
-  temporalAnchors: z.array(TemporalAnchorSchema).optional().describe('時間的文脈注記'),
 });
 
 
@@ -1215,7 +1169,6 @@ export const HealthResponseSchema = z.object({
   cachedEntries: z.number().optional().describe('キャッシュエントリ数'),
   chromiumAvailable: z.boolean().optional().describe('Chromium ブラウザの利用可否'),
   yahooMcpAvailable: z.boolean().optional().describe('Yahoo MCP バイナリの利用可否'),
-  mcpConnected: z.boolean().optional().describe('MCP セッションマネージャー接続状態'),
   activeMcpSessions: z.number().optional().describe('アクティブな MCP セッション数'),
   timestamp: z.string().describe('ヘルスチェック実行日時 (ISO 8601)'),
 });
@@ -1311,8 +1264,6 @@ export const ScrapeResponseSchema = z.object({
   qualityReasons: z.array(z.string()).optional().describe('品質評価理由リスト'),
   missingFields: z.array(z.string()).optional().describe('未検出のメタデータ項目'),
   evidence: z.record(z.string(), FieldEvidenceSchema).optional().describe('各フィールドの抽出出所情報'),
-  qualityDistribution: z.record(z.string(), z.number()).optional().describe('品質スコア内訳'),
-  avgQuality: z.number().optional().describe('平均品質'),
   ...CACHE_META_SHAPE,
 });
 
@@ -1440,7 +1391,6 @@ export const RealtimeSearchResponseSchema = z.object({
 export const TrendItemSchema = z.object({
   rank: z.number().describe('トレンドランキング順位 (1-based)'),
   keyword: z.string().describe('急上昇キーワード・ハッシュタグ'),
-  tweetCount: z.string().optional().describe('ポスト件数 (例: "1.2万件")'),
   url: z.string().describe('Yahoo リアルタイム検索 URL'),
 });
 
@@ -2176,8 +2126,6 @@ export const CheckFdaRegulatedResultSchema = z.object({
 export const HtsCandidateSchema = z.object({
   htsCode: z.string().describe('HTS 10桁コード (XXXX.XX.XXXX)'),
   description: z.string().describe('USITC 公式品目解説 (英語)'),
-  generalRate: z.string().describe('基本関税率 (General Rate of Duty)'),
-  otherRate: z.string().optional().describe('特別税率・第2欄税率'),
 });
 
 export const VerifyHtsCodeResultSchema = z.object({
@@ -2373,19 +2321,6 @@ export const TrackingResultSchema = z.object({
     issuingCountry: z.string().optional().describe('UPU S10 発行国コード (ISO 2文字)'),
     serviceIndicator: z.string().optional().describe('UPU S10 サービス識別子 (例: "EE", "CP", "RA")'),
   }).optional().describe('国際郵便 (UPU S10) メタデータ'),
-  detection: z.object({
-    mode: z.enum(['auto', 'explicit']).optional().describe('検出モード'),
-    verified: z.boolean().optional().describe('強い検証に成功したか'),
-    ambiguous: z.boolean().optional().describe('複数社で競合したか'),
-    selectedCarrier: z.string().optional().describe('選定された運送会社'),
-    attemptedCarriers: z.array(z.string()).optional().describe('検証試行した運送会社一覧'),
-    candidates: z.array(z.object({
-      carrier: z.string().describe('候補運送会社'),
-      score: z.number().describe('ローカルスコア'),
-      strength: z.enum(['exclusive', 'strong', 'weak']).describe('候補強度'),
-      reasons: z.array(z.string()).describe('判定理由'),
-    })).optional().describe('ローカル判定候補一覧'),
-  }).optional().describe('自動判別・検証診断情報'),
   resolvedCarrier: z.object({
     code: z.string().describe('確定した運送会社コード'),
     name: z.string().describe('確定した運送会社名称'),
@@ -2712,7 +2647,7 @@ export function generateOpenApiDocument() {
       '/search': {
         post: {
           summary: '万能深層Web検索 (Web + X/Twitter + Clean Markdown 本文一括スクレイプ・最新事実/スケジュール調査)',
-          description: '取得した本文の回答値・対象との関連・日付整合性を用いて証拠を評価します。一律の新着順ではありません。年を省略した月日は次に到来する日付の年を仮定するため、過去の調査では年を明示してください。updated は検索プロバイダーの更新期間指定であり、イベント開催日の指定ではありません。adaptiveScrape は追加取得の明示 opt-in、verbose は診断情報の表示に使用します。応答の contextSufficiency は、取得できた本文・投稿に対して要件語の言及と回答値（時刻・金額・日付など）が揃っているかを示す信号です（no_gap_detected は十分の保証ではありません）。maxTotalChars は本文合計の上限、scrapeDeadlineMs は遅いページの打ち切り（既定は無効）で、いずれも明示指定した場合のみ働きます。応答の schedule は上位ページの予定（構造化データの Event）を日付と名称でまとめた一覧です。includeMedia: false で画像・動画の URL を省けます（既定は含める）。realtimeAnchor で X 検索で守る固有名詞（クエリ中の語）を指定できます（省略時は推定）。',
+          description: '取得した本文の回答値・対象との関連・日付整合性を用いて証拠を評価します。一律の新着順ではありません。年を省略した月日は次に到来する日付の年を仮定するため、過去の調査では年を明示してください。updated は検索プロバイダーの更新期間指定であり、イベント開催日の指定ではありません。adaptiveScrape は追加取得の明示 opt-in、verbose は診断情報の表示に使用します。応答の contextSufficiency は、取得できた本文・投稿に対して要件語の言及と回答値（時刻・金額・日付など）が揃っているかを示す信号です（no_gap_detected は十分の保証ではありません）。maxTotalChars は本文合計の上限で、明示指定した場合のみ働きます。scrapeDeadlineMs は遅いページの打ち切りで、省略時は運用者の既定（SORA_SEARCH_SCRAPE_DEADLINE_MS。未設定なら無効）です。応答の schedule は上位ページの予定（構造化データの Event）を日付と名称でまとめた一覧です。includeMedia: false で画像・動画の URL を省けます（既定は含める）。realtimeAnchor で X 検索で守る固有名詞（クエリ中の語）を指定できます（省略時は推定）。',
           requestBody: {
             content: {
               'application/json': {
@@ -4000,25 +3935,6 @@ export function generateOpenApiDocument() {
               content: {
                 'application/json': {
                   schema: zodToOpenApiSchema(EvidencePageSchema),
-                },
-              },
-            },
-          },
-        },
-      },
-      '/intelligence/context/{contextId}/updates': {
-        get: {
-          summary: '追加・訂正・削除・取得障害の差分取得',
-          parameters: [
-            { name: 'contextId', in: 'path', required: true, schema: { type: 'string' }, description: 'コンテキストID' },
-            { name: 'cursor', in: 'query', required: false, schema: { type: 'string' }, description: '差分カーソル' },
-          ],
-          responses: {
-            '200': {
-              description: 'コンテキスト差分',
-              content: {
-                'application/json': {
-                  schema: zodToOpenApiSchema(ContextUpdatesSchema),
                 },
               },
             },

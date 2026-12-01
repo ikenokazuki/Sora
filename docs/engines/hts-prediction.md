@@ -167,9 +167,9 @@ Sora の `lookup_hts` は、`htsCode` を省くと、商品名・説明（英語
 - `src/services/trade.ts`（`predictHtsCode`、`verifyHtsCode`、`crossQueriesFor`、`stripNegations`）
 - `src/services/hts_model.ts`（関税分類モデルの取得・確かめ・読み込み・呼び出し）
 - `src/services/hts_data.ts`（HTS の取得・保存・行の検索）
-- `src/services/cbp_cross.ts`（判例の照会と、照会先の切り替え）、`src/services/cross_index.ts`（手元の判例の索引）、`scripts/cross-index/build_index.py`（索引の組み立て）
+- `src/services/cbp_cross.ts`（判例の照会。照会先は手元の索引だけです）、`src/services/cross_index.ts`（手元の判例の索引）、`scripts/cross-index/build_index.py`（索引の組み立て）
 - `src/mcp/tools_trade.ts`、`src/routes/trade.ts`
-- テスト: `src/services/trade.test.ts`、`src/services/hts_data.test.ts`、`src/services/cbp_cross.test.ts`、`src/services/cross_index.test.ts`、`src/services/hts_model.test.ts`。テストの入力は、実際の関税率表と判例の応答の抜粋です（`src/test_fixtures/usitc_export_excerpt.json`、`src/test_fixtures/cross_search_excerpt.json`）。モデルは、品名ごとの決まった応答に差し替えます（`src/test_fixtures/hts_model.ts`）。本物のモデルを読むテストは、`SORA_TEST_HTS_MODEL_DIR` に 3 つのファイルのフォルダを渡したときだけ動きます。
+- テスト: `src/services/trade.test.ts`、`src/services/hts_data.test.ts`、`src/services/cross_index.test.ts`、`src/services/hts_model.test.ts`。テストの入力は、実際の関税率表と判例の応答の抜粋です（`src/test_fixtures/usitc_export_excerpt.json`、`src/test_fixtures/cross_search_excerpt.json`）。モデルは、品名ごとの決まった応答に差し替えます（`src/test_fixtures/hts_model.ts`）。本物のモデルを読むテストは、`SORA_TEST_HTS_MODEL_DIR` に 3 つのファイルのフォルダを渡したときだけ動きます。
 - 評価: `eval/hts_predict_cases.json`、`scripts/eval-hts-predict.ts`
 
 [判断エンジンの一覧に戻る](README.md)

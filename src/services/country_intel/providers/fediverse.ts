@@ -132,7 +132,7 @@ export function createFediverseProvider(fetchFn?: ProviderFetch, sources: readon
               const data = await postJson(runFetch, source.host + '/api/notes/search-by-tag', { tag, limit: 10 }, signal);
               items.push(...toItems(parseMisskeyNotes(data, source.host), 'fediverse', input, now));
             } else {
-              const res = await fetchProviderResponse(source.host + '/api/v1/timelines/tag/' + encodeURIComponent(tag) + '?limit=10', { sourceId: 'fediverse', timeoutMs: 8000, format: 'json', signal, fetchFn: runFetch });
+              const res = await fetchProviderResponse(source.host + '/api/v1/timelines/tag/' + encodeURIComponent(tag) + '?limit=10', { timeoutMs: 8000, signal, fetchFn: runFetch });
               items.push(...toItems(parseMastodonStatuses(await res.json()), 'fediverse', input, now));
             }
           } catch (error) {

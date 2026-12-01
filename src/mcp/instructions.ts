@@ -109,7 +109,7 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
   }
   if (hasIntel) {
     tier1Directives.push(
-      "8. Country & Region Intelligence (evidence-backed country context, calendars, polls, Japan projection; no sentiment or risk scores): Use 'research_country_context'; reopen a saved report, its evidence or its updates by contextId with get_country_context (part). Discovery keywords: '国地域'. Follow section 2 only when its definition is missing.",
+      "8. Country & Region Intelligence (evidence-backed country context, calendars, polls, Japan projection; no sentiment or risk scores): Use 'research_country_context'; reopen a saved report or its evidence by contextId with get_country_context (part). Discovery keywords: '国地域'. Follow section 2 only when its definition is missing.",
     );
   }
 

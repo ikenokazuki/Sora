@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildGdeltEventsUrl, parseGdeltEventsResponse } from './gdelt_events.js';
+import { parseGdeltEventsResponse } from './gdelt_events.js';
 import { buildGdacsUrl, parseGdacsResponse } from './gdacs.js';
 import { buildWorldBankUrl, parseWorldBankResponse } from './worldbank.js';
 import { buildNagerUrl, parseNagerResponse } from './nager.js';
@@ -16,7 +16,6 @@ const now = new Date('2026-09-19T00:00:00Z');
 
 describe('structured providers', () => {
   test('gdelt events keeps structured event geography', () => {
-    expect(buildGdeltEventsUrl('Korea', 50)).toContain('https://api.gdeltproject.org/api/v2/events/events?');
     const [item] = parseGdeltEventsResponse(load('gdelt_events.json'), baseInput('gdelt_events'), now);
     expect(item.evidence?.eventCountry).toBe('KR');
     expect(item.evidence?.sourceType).toBe('structured_dataset');

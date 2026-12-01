@@ -96,7 +96,7 @@ describe('evidence pages', () => {
     expect(third.nextCursor).toBeUndefined();
   });
 
-  test('REST answers a stale or mismatched cursor (ids, page scan, updates) with 400, not 500', async () => {
+  test('REST answers a stale or mismatched cursor (ids, page scan) with 400, not 500', async () => {
     saveWithReport('ctx-page-1', Array.from({ length: 10 }, (_, i) => makeDetail(i)));
     const routes = createIntelligenceRoutes();
     const ids = ['e-000', 'e-001', 'e-002', 'e-003'];
@@ -108,7 +108,6 @@ describe('evidence pages', () => {
       await get(`limit=2&cursor=${idsCursor}`),
       await get(`ids=${ids.join(',')}&limit=2&cursor=${scanCursor}`),
       await get('cursor=broken'),
-      await routes.request('/intelligence/context/ctx-page-1/updates?cursor=not-a-date'),
     ]) {
       expect(res.status).toBe(400);
       expect(((await res.json()) as { code: string }).code).toBe('INVALID_INPUT');

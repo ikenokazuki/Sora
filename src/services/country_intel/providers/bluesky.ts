@@ -94,7 +94,7 @@ export function createBlueskyProvider(fetchFn?: ProviderFetch): CountryIntelProv
       const url = buildBlueskySearchUrl(query, input.region.languages[0]);
       let res: Response;
       try {
-        res = await fetchProviderResponse(url, { sourceId: 'bluesky', timeoutMs: 8000, format: 'json', signal, fetchFn: runFetch });
+        res = await fetchProviderResponse(url, { timeoutMs: 8000, signal, fetchFn: runFetch });
       } catch (error) {
         rethrowIfBusy(error);
         if (signal.aborted) throw error;

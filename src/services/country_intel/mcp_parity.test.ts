@@ -8,7 +8,7 @@ describe('intel contract parity', () => {
     expect(doc.paths['/intelligence/country']).toBeDefined();
     expect(doc.paths['/intelligence/context/{contextId}']).toBeDefined();
     expect(doc.paths['/intelligence/context/{contextId}/evidence']).toBeDefined();
-    expect(doc.paths['/intelligence/context/{contextId}/updates']).toBeDefined();
+    expect(doc.paths['/intelligence/context/{contextId}/updates']).toBeUndefined();
     expect(buildSoraMcpInstructions()).toContain('research_country_context');
     expect(buildSoraMcpInstructions(['web'])).not.toContain('research_country_context');
   });

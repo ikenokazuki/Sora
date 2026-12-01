@@ -35,7 +35,7 @@ import { resolveRegion } from './region.js';
 import { compactCountryReport } from './response.js';
 import type { CountryContextReport, CountryContextRequest, CountrySource } from './types.js';
 
-/** 既定 provider。地域限定の取得先は capability で対象外を示す。gdelt DOC は上流復旧まで除外。 */
+/** 既定 provider。地域限定の取得先は capability で対象外を示す。GDELT の DOC とイベントの API の取得先は削除した（GDELT は書き出しのファイルを読む gdelt_export だけ）。 */
 export const defaultCountryIntelProviderIds = [
   'gdelt_export', 'gdacs', 'usgs', 'eonet', 'global_feeds', 'google_news', 'bing_news', 'wiki_current', 'baidu_hot', 'so360_search', 'weibo_hot', 'zhihu_hot', 'toutiao_hot', 'wallstreet_live', 'cctv_news', 'thepaper_hot', 'official_web', 'bluesky', 'yahoo_realtime', 'fediverse', 'social_posts', 'worldbank', 'nager', 'wikidata',
 ] as const;

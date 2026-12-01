@@ -46,7 +46,7 @@ export function createGoogleNewsProvider(fetchFn?: ProviderFetch): CountryIntelP
       const outcomes = await Promise.allSettled(queries.map(async (planned) => {
         const url = buildGoogleNewsSearchUrl(input.region, planned.query, planned.language);
         if (!url) return [] as AcquisitionItem[];
-        const res = await fetchProviderResponse(url, { sourceId: 'google_news', timeoutMs: 8000, format: 'xml', signal, fetchFn: runFetch });
+        const res = await fetchProviderResponse(url, { timeoutMs: 8000, signal, fetchFn: runFetch });
         const now = new Date();
         const entries = parseFeed(await res.text(), 'google-news')
           .filter((entry) => isRecentPublication(entry.publishedAt, now))

@@ -70,7 +70,7 @@ export function createZhihuHotProvider(fetchFn?: ProviderFetch): CountryIntelPro
       if (input.region.countryCode !== 'CN') return { items: [] as AcquisitionItem[], coverage: [] };
       let res: Response;
       try {
-        res = await fetchProviderResponse(ZHIHU_HOT_URL, { sourceId: 'zhihu_hot', timeoutMs: 8000, format: 'json', signal, fetchFn: runFetch });
+        res = await fetchProviderResponse(ZHIHU_HOT_URL, { timeoutMs: 8000, signal, fetchFn: runFetch });
       } catch (e) {
         rethrowIfBusy(e);
         if (signal.aborted) throw e;

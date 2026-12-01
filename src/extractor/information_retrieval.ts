@@ -46,18 +46,6 @@ export function extractSimilarityTokens(text: string): Set<string> {
   return words;
 }
 
-/**
- * 2つのテキスト間の語彙類似度 (0.0〜1.0) を計算。
- * Jaccard 類似度と Overlap (Simpson) 類似度の最大値を採用し、
- * 言い換えや短い文の包含関係を確実に検知する。
- */
-export function computeTextSimilarity(textA: string, textB: string): number {
-  if (!textA || !textB) return 0;
-  if (textA === textB) return 1.0;
-
-  return tokenSetSimilarity(extractSimilarityTokens(textA), extractSimilarityTokens(textB));
-}
-
 function tokenSetSimilarity(termsA: Set<string>, termsB: Set<string>): number {
   if (termsA.size === 0 || termsB.size === 0) return 0;
 

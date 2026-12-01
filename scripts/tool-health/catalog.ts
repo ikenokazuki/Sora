@@ -130,7 +130,6 @@ export const REST_MAP: RestMap = {
   get_country_context: [
     { method: 'GET', path: '/intelligence/context/:contextId' },
     { method: 'GET', path: '/intelligence/context/:contextId/evidence' },
-    { method: 'GET', path: '/intelligence/context/:contextId/updates' },
   ],
   search_tools: null,
 };

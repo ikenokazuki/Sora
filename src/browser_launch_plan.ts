@@ -30,7 +30,7 @@ export interface LaunchPlan {
 }
 
 /** 4294967295 は、uid_t の -1（変更しない）の意味なので使えない */
-const MAX_UID = 4_294_967_294;
+export const MAX_UID = 4_294_967_294;
 
 /** explicit = 数を明示した（auto・不正な値は、false） */
 function parseUid(raw: string | undefined, warnings: string[]): { uid: number; explicit: boolean } | 'off' {

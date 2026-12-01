@@ -523,7 +523,7 @@ export function normalizeDomainList(list: readonly string[] | undefined): string
   return cleaned.length > 0 ? cleaned : undefined;
 }
 
-/** Yahoo Web 検索の入力。`verbose` と `_callMcp` は呼び出し側（と試験）が差し込む内部用。 */
+/** Yahoo Web 検索の入力。`_callMcp` は試験が差し込む内部用。 */
 export interface YahooWebSearchOptions {
   query: string;
   includeDomains?: string[];
@@ -531,7 +531,6 @@ export interface YahooWebSearchOptions {
   updated?: 'all' | 'day' | 'week' | 'year';
   disableFallback?: boolean;
   noCache?: boolean;
-  verbose?: boolean;
   _callMcp?: typeof callYahooMcp;
 }
 
@@ -546,8 +545,7 @@ export interface YahooWebSearchDeps {
  * 区切りの文字が値の中にあっても、違う指定が同じキーにならないように、項目は JSON の配列にする
  */
 export function yahooWebSearchFlightKey(options: YahooWebSearchOptions): string {
-  const v = options.verbose === true ? 'verbose' : 'compact';
-  return `yahooweb:v2:${JSON.stringify([options.query, normalizeDomainList(options.includeDomains) ?? [], normalizeDomainList(options.excludeDomains) ?? [], options.updated || 'all', options.disableFallback ? 'nofb' : 'fb', v])}`;
+  return `yahooweb:v2:${JSON.stringify([options.query, normalizeDomainList(options.includeDomains) ?? [], normalizeDomainList(options.excludeDomains) ?? [], options.updated || 'all', options.disableFallback ? 'nofb' : 'fb'])}`;
 }
 
 /**
@@ -597,7 +595,6 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
   // Pressure-aware query budget (spec sections 15-17): the more loaded the provider, the fewer queries.
   const yahooPressureLevel = yahooWebPressure.getLevel();
   const yahooQueryBudget = getYahooQueryBudget(yahooPressureLevel);
-  const verboseDiag = options.verbose === true;
 
   let lastParsedData: any = { items: [], count: 0, source: 'web' };
 
@@ -730,7 +727,6 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
                     isFallback: true,
                     adaptiveUnion: true,
                     confidenceReasons: conf.reasons,
-                    ...(verboseDiag ? { pressure: yahooWebPressure.getLevel(), queryBudget: yahooQueryBudget } : {}),
                   };
                 }
               }
@@ -749,10 +745,6 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
         json.isFallback = i > 0;
         try { incrementSecurityCounter('sora_search_queries_total'); } catch {}
         if (providerErrors.length > 0) json.providerErrors = providerErrors;
-        if (verboseDiag) {
-          json.pressure = yahooWebPressure.getLevel();
-          json.queryBudget = yahooQueryBudget;
-        }
         return json;
       }
       if (json && Array.isArray(json.items)) {
@@ -791,7 +783,6 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       throttled: true,
       stopReason: 'provider_rate_limited',
       ...(providerErrors.length > 0 ? { providerErrors } : {}),
-      ...(verboseDiag ? { pressure: yahooWebPressure.getLevel(), queryBudget: yahooQueryBudget } : {}),
     };
   }
   if (providerErrors.length > 0) {

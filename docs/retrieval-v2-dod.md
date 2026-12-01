@@ -121,7 +121,7 @@ Legend: DONE (code + test), PARTIAL (code, gap noted), OPEN (needs decision/labo
   - implementation: `src/services/yahoo.ts` (native ranking; v5.0.0 removed the rollback flag and fixed this behavior)
   - tests: union/providerRank cases in `src/services/yahoo_query_union.test.ts`
 - [x] RRF only for multi-query
-  - implementation: `src/retrieval/rrf.ts`, weighted original 1.0 / fallback 0.6
+  - implementation: `reciprocalRankFusion` in `src/enrichment.ts` (called from `src/services/yahoo.ts`), weighted original 1.0 / fallback 0.6
   - tests: `src/services/yahoo_weighted_rrf.test.ts`, `reciprocalRankFusion prefers multi-hit docs`
 - [x] Duplicate provenance
   - implementation: `mergeYahooWebQueryBatches` appends `providerRanks` per occurrence
@@ -159,7 +159,7 @@ Legend: DONE (code + test), PARTIAL (code, gap noted), OPEN (needs decision/labo
   - deferred: level/spacing gauges (cumulative counters only; level visible in verbose diagnostics)
 - [x] Performance gates hold after pressure work
   - benchmark: 200 blocks adaptive p95 8.34ms (< 15ms); 800 blocks adaptive p95 11.94ms (< 40ms)
-  - bench: `scripts/bench-evidence-extraction.ts` (2026-09-28)
+  - bench: `scripts/bench-evidence-extraction.ts` (2026-09-28。当時の記録で、このスクリプトは後に削除しました)
 - [x] Live spot check post-change
   - evidence: `eval/results/live-sample-20260928.json` (4/4 healthy, 8/9/10/9 items, 0 throttled, adaptive quiet)
 - [x] Live A/B pilot for completion criteria (section 80)
@@ -199,6 +199,7 @@ Legend: DONE (code + test), PARTIAL (code, gap noted), OPEN (needs decision/labo
 - [x] Extraction escalation / recall path (sections 51-53)
   - implementation: `extractWithEscalation` in `src/rho_select_v2_adapter.ts` (precision first, relaxed recall on weak answers, ties keep precision)
   - tests: `src/rho_select_v2_escalation.test.ts` (5 pass: paths, empty, limits, time-box)
+  - 当時の記録です。rho-select は v3.0.0 で廃止し、この 2 つのファイルも削除しました
 - [x] Browser late escalation (section 52)
   - implementation: `shouldEscalateToBrowser` in `src/scraper.ts`; browser skipped only on demonstrated static answers
   - tests: skip/escalate decision cases in `scraper_selector.test.ts`
@@ -227,6 +228,6 @@ Legend: DONE (code + test), PARTIAL (code, gap noted), OPEN (needs decision/labo
   Proof: src/retrieval/answerability.test.ts.
 - [x] CPU-only, no models; performance gates measured on dev box (bun, 20 runs after warmup, total extraction incl. optimizer):
   200 blocks adaptive p95 10.60ms (gate under 15ms); 800 blocks adaptive p95 13.80ms (gate under 40ms).
-  Bench: scripts/bench-evidence-extraction.ts.
+  Bench: scripts/bench-evidence-extraction.ts（当時の記録で、このスクリプトは後に削除しました）.
 - [x] Upstream rate discipline: shared call gate, process-local breaker with cooldown, no fan-out after 429, throttled markers.
   Proof: src/services/yahoo_throttle.test.ts.

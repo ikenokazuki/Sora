@@ -44,10 +44,6 @@ export interface HtsLine {
   leaf: boolean;
 }
 
-export interface HtsSearchHit extends HtsLine {
-  score: number;
-}
-
 interface LineRecord {
   id: number;
   code: string;

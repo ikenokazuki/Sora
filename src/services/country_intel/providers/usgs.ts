@@ -56,7 +56,7 @@ export function createUsgsProvider(fetchFn?: ProviderFetch): CountryIntelProvide
     async run(input: ProviderInput, signal: AbortSignal) {
       let res: Response;
       try {
-        res = await fetchProviderResponse(USGS_FEED_URL, { sourceId: 'usgs', timeoutMs: 8000, format: 'json', signal, fetchFn: runFetch });
+        res = await fetchProviderResponse(USGS_FEED_URL, { timeoutMs: 8000, signal, fetchFn: runFetch });
       } catch (e) {
         rethrowIfBusy(e);
         if (signal.aborted) throw e;

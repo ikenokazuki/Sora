@@ -45,7 +45,7 @@ export function createWikiCurrentProvider(fetchFn?: ProviderFetch, now?: Date): 
       const params = new URLSearchParams({ action: 'parse', page, prop: 'wikitext', format: 'json' });
       let res: Response;
       try {
-        res = await fetchProviderResponse(WIKI_CURRENT_API + '?' + params.toString(), { sourceId: 'wiki_current', timeoutMs: 8000, format: 'json', signal, fetchFn: runFetch });
+        res = await fetchProviderResponse(WIKI_CURRENT_API + '?' + params.toString(), { timeoutMs: 8000, signal, fetchFn: runFetch });
       } catch (e) {
         rethrowIfBusy(e);
         if (signal.aborted) throw e;
