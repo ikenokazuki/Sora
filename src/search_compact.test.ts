@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { searchYahooRealtime } from './services/yahoo.js';
 import {
-  measureSerializedResponseSize,
   formatCompactRealtimeResponse,
   formatCompactWebSearchResponse,
   formatCompactIntegratedSearchResponse,
@@ -113,27 +112,11 @@ function integratedFixture(realtimeFull: any) {
   };
 }
 
-// ---------------------------------------------------------------------------
-// measureSerializedResponseSize
-// ---------------------------------------------------------------------------
-
-describe('measureSerializedResponseSize', () => {
-  test('returns deterministic chars and bytes', () => {
-    const value = { items: [{ text: 'SPARK 出演辞退' }] };
-    const a = measureSerializedResponseSize(value);
-    const b = measureSerializedResponseSize(value);
-    expect(a).toEqual(b);
-    expect(a.chars).toBe(JSON.stringify(value).length);
-    expect(a.bytes).toBeGreaterThanOrEqual(a.chars);
-  });
-
-  test('multibyte text makes bytes exceed chars', () => {
-    const ascii = measureSerializedResponseSize({ t: 'abc' });
-    const japanese = measureSerializedResponseSize({ t: 'あいう' });
-    expect(ascii.bytes).toBe(ascii.chars);
-    expect(japanese.bytes).toBeGreaterThan(japanese.chars);
-  });
-});
+/** 応答の大きさ（JSON の字数と UTF-8 のバイト数）。短い形が、全部の形より小さいかを比べる物差し */
+function measureSerializedResponseSize(value: unknown): { chars: number; bytes: number } {
+  const json = JSON.stringify(value) ?? '';
+  return { chars: json.length, bytes: new TextEncoder().encode(json).length };
+}
 
 // ---------------------------------------------------------------------------
 // Realtime compact

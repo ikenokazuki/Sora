@@ -75,7 +75,7 @@ beforeEach(async () => {
         failBrowser = false;
         throw new Error('ブラウザを起動できません');
       }
-      return { browser: fakeBrowser, isDedicated: false };
+      return { browser: fakeBrowser };
     }) as never),
   );
 });

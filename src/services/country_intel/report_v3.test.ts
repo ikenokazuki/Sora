@@ -519,31 +519,6 @@ describe("v3 gdelt bodies", () => {
 });
 
 describe("v3 doc rescue", () => {
-  test("gdelt doc falls back to 7d once and reports it", async () => {
-    const { createGdeltProvider } = await import("./providers/gdelt.js");
-    expect(createGdeltProvider().timeoutMs).toBe(16000);
-    let calls = 0;
-    const article = { url: "https://example.org/doc/1", title: "China trade talks advance", seendate: "20260920T120000Z", domain: "example.org", language: "en" };
-    const fetchFn = (async (url: string) => {
-      calls += 1;
-      if (calls === 1) throw new Error("provider down");
-      return Response.json({ articles: [article] });
-    }) as (url: string, init?: RequestInit) => Promise<Response>;
-    const input = { request: { region: "China", period: "30d" } as never, region: { id: "country:CN", name: "China", countryCode: "CN", languages: [], aliases: [], confidence: "high" as const }, queries: [] };
-    const result = await createGdeltProvider(fetchFn).run(input, AbortSignal.timeout(5000));
-    expect(calls).toBe(2);
-    expect(result.items).toHaveLength(1);
-    expect(result.status).toBe("partial");
-    expect(result.errorCode).toBe("GDELT_DOC_FALLBACK_7D");
-  });
-
-  test("gdelt doc keeps the original error when the fallback also fails", async () => {
-    const { createGdeltProvider } = await import("./providers/gdelt.js");
-    const { ProviderNetworkError } = await import("./provider_registry.js");
-    const fetchFn = (async () => { throw new Error("down"); }) as (url: string, init?: RequestInit) => Promise<Response>;
-    const input = { request: { region: "China", period: "30d" } as never, region: { id: "country:CN", name: "China", countryCode: "CN", languages: [], aliases: [], confidence: "high" as const }, queries: [] };
-    await expect(createGdeltProvider(fetchFn).run(input, AbortSignal.timeout(5000))).rejects.toThrow(ProviderNetworkError);
-  });
 });
 
 describe("v3 enrich ranking", () => {
@@ -570,31 +545,6 @@ describe("v3 enrich ranking", () => {
 });
 
 describe("v3 provider time budgets", () => {
-  test("gdelt doc cuts a hanging first attempt and falls back", async () => {
-    const { createGdeltProvider } = await import("./providers/gdelt.js");
-    const article = { url: "https://example.org/doc/9", title: "Hang then fallback", seendate: "20260920T120000Z", domain: "example.org" };
-    const fetchFn = (async (_url: string, init?: RequestInit) => {
-      const signal = init?.signal as AbortSignal | undefined;
-      // 初回はハングし、中断だけ受け付ける。2回目は即応答。
-      if (!fetchFnCalled.done) {
-        fetchFnCalled.done = true;
-        await new Promise((_resolve, reject) => {
-          if (signal?.aborted) reject(signal.reason);
-          else signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-        });
-        throw new Error("unreachable");
-      }
-      return Response.json({ articles: [article] });
-    }) as unknown as (url: string, init?: RequestInit) => Promise<Response>;
-    const fetchFnCalled = { done: false };
-    const input = { request: { region: "China", period: "30d" } as never, region: { id: "country:CN", name: "China", countryCode: "CN", languages: [], aliases: [], confidence: "high" as const }, queries: [] };
-    const t = Date.now();
-    const result = await createGdeltProvider(fetchFn, { firstAttemptMs: 200 }).run(input, AbortSignal.timeout(5000));
-    expect(Date.now() - t).toBeLessThan(4000);
-    expect(result.items).toHaveLength(1);
-    expect(result.errorCode).toBe("GDELT_DOC_FALLBACK_7D");
-  });
-
   test("gdacs api hang falls back to rss within budget", async () => {
     const { createGdacsProvider } = await import("./providers/gdacs.js");
     const rss = readFileSync(join(import.meta.dir, "fixtures", "live-contracts", "gdacs-rss-sample.xml"), "utf8");

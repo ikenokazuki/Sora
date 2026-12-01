@@ -1,6 +1,6 @@
 // Shared safe-transport primitives (RFC P0-SEC-03/04).
 // Call sites must validate before fetching and must never buffer
-// unbounded bodies. New outbound code should build on safeFetch.
+// unbounded bodies: read them with readBodyWithLimit, readTextWithLimit, readJsonWithLimit or writeBodyToFileWithLimit.
 import { rmSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { currentCaller } from '../security/caller.js';
@@ -35,7 +35,7 @@ async function streamBodyWithLimit(
   response: Response,
   maxBytes: number,
   options: BodyReadOptions,
-  onChunk: (chunk: Uint8Array) => void | Promise<unknown>,
+  onChunk: (chunk: Uint8Array) => unknown,
 ): Promise<number> {
   const reader = response.body?.getReader();
   if (!reader) return 0;
@@ -130,75 +130,5 @@ export async function writeBodyToFileWithLimit(response: Response, path: string,
     await file.close().catch(() => {});
     rmSync(path, { force: true });
     throw error;
-  }
-}
-
-export interface SafeFetchOptions {
-  method?: string;
-  headers?: Record<string, string>;
-  body?: BodyInit;
-  timeoutMs?: number;
-  maxBytes?: number;
-  maxRedirects?: number;
-  validate?: (url: URL) => Promise<void> | void;
-}
-
-const SENSITIVE_REDIRECT_HEADERS = new Set([
-  'authorization',
-  'proxy-authorization',
-  'cookie',
-  'x-api-key',
-  'x-auth-token',
-  'x-access-token',
-]);
-
-function stripSensitiveHeaders(headers: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(headers).filter(([k]) => !SENSITIVE_REDIRECT_HEADERS.has(k.toLowerCase())),
-  );
-}
-
-/** SSRF-checked fetch with manual redirects, credential stripping and body cap. */
-export async function safeFetch(
-  input: string,
-  options: SafeFetchOptions & { validate: (url: URL) => Promise<void> | void },
-): Promise<{ finalUrl: string; body: Uint8Array; response: Response }> {
-  const maxRedirects = options.maxRedirects ?? 5;
-  const maxBytes = options.maxBytes ?? DEFAULT_MAX_BODY_BYTES;
-  const timeoutMs = options.timeoutMs ?? 15000;
-  let currentUrl = input;
-  let headers = { ...(options.headers ?? {}) };
-  let redirects = 0;
-  for (;;) {
-    const parsed = new URL(currentUrl);
-    if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error(`Blocked protocol: ${parsed.protocol}`);
-    await options.validate(parsed);
-    const res = await fetch(currentUrl, {
-      method: options.method ?? 'GET',
-      headers,
-      body: options.body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const len = res.headers.get('content-length');
-    if (len && parseInt(len, 10) > maxBytes) {
-      incrementSecurityCounter('sora_response_size_abort_total');
-      throw new Error(`Response exceeds ${maxBytes} bytes`);
-    }
-    if ([301, 302, 303, 307, 308].includes(res.status)) {
-      const location = res.headers.get('location');
-      if (!location) return { finalUrl: currentUrl, body: await readBodyWithLimit(res, maxBytes, { timeoutMs }), response: res };
-      const next = new URL(location, currentUrl);
-      await options.validate(next);
-      if (next.origin !== parsed.origin) {
-        const before = Object.keys(headers).length;
-        headers = stripSensitiveHeaders(headers);
-        if (Object.keys(headers).length !== before) incrementSecurityCounter('sora_credential_strip_total');
-      }
-      currentUrl = next.href;
-      if (++redirects > maxRedirects) throw new Error(`Redirect limit exceeded (${maxRedirects})`);
-      continue;
-    }
-    return { finalUrl: currentUrl, body: await readBodyWithLimit(res, maxBytes, { timeoutMs }), response: res };
   }
 }

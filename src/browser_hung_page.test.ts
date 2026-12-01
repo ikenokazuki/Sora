@@ -21,7 +21,7 @@ describe.skipIf(!chromePath)('回り続けるページでも、ブラウザの�
   const prevGrace = browserDeadlineSettings.graceMs;
   const url = (path: string) => `http://127.0.0.1:${server.port}${path}?n=${Date.now()}-${Math.random()}`;
   /** 開いたままの文脈の数（既定の文脈を除く） */
-  const openContexts = async (tenantId: string) => (await getBrowser(undefined, tenantId)).browser.browserContexts().length - 1;
+  const openContexts = async (tenantId: string) => (await getBrowser(tenantId)).browser.browserContexts().length - 1;
   const released = async () => {
     await waitFor(() => browserSemaphore.activeCount === 0);
     expect(await openContexts('name:mallory')).toBe(0);

@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildGdeltDocUrl } from './providers/gdelt.js';
 import { parseGdacsResponse } from './providers/gdacs.js';
 import { parseWikidataResponse } from './providers/wikidata.js';
 import { createWorldBankProvider } from './providers/worldbank.js';
@@ -26,12 +25,6 @@ const unresolvedInput: ProviderInput = {
 };
 
 describe('provider scope and period correctness', () => {
-  test('maps requested period into GDELT timespan', () => {
-    expect(buildGdeltDocUrl('Japan', 25, '7d')).toContain('timespan=7d');
-    expect(buildGdeltDocUrl('Japan', 25, '30d')).toContain('timespan=30d');
-    expect(buildGdeltDocUrl('Japan', 25, '90d')).toContain('timespan=90d');
-  });
-
   test('keeps only events belonging to requested region', () => {
     const items = parseGdacsResponse(load('gdacs_mixed_regions.json'), koreaInput('gdacs'), now);
     expect(items).toHaveLength(1);

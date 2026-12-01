@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildGdeltDocUrl, parseGdeltDocResponse, parseGdeltSeendate } from './gdelt.js';
 import { buildGdeltEventsUrl, parseGdeltEventsResponse } from './gdelt_events.js';
 import { buildGdacsUrl, parseGdacsResponse } from './gdacs.js';
 import { buildWorldBankUrl, parseWorldBankResponse } from './worldbank.js';
@@ -16,17 +15,6 @@ const baseInput = (providerId = 'gdelt'): ProviderInput => ({ request: { region:
 const now = new Date('2026-09-19T00:00:00Z');
 
 describe('structured providers', () => {
-  test('gdelt keeps publisher geography, never event geography', () => {
-    expect(buildGdeltDocUrl('South Korea', 25)).toBe('https://api.gdeltproject.org/api/v2/doc/doc?query=South+Korea&mode=ArtList&format=json&maxrecords=25&sort=DateDesc');
-    expect(parseGdeltSeendate('20260910T083000Z')).toBe('2026-09-10T08:30:00Z');
-    const [item] = parseGdeltDocResponse(load('gdelt.json'), baseInput('gdelt'), now);
-    expect(item.evidence?.publisherCountry).toBe('US');
-    expect(item.evidence?.eventCountry).toBeUndefined();
-    expect(item.evidence?.sourceType).toBe('international_media');
-    expect(item.evidence?.latencyClass).toBe('near_realtime');
-    expect(item.evidence?.publishedAt).toBe('2026-09-10T08:30:00Z');
-    expect(item.evidence?.url).toBe('https://www.nytimes.com/2026/09/10/world/asia/korea-policy.html');
-  });
   test('gdelt events keeps structured event geography', () => {
     expect(buildGdeltEventsUrl('Korea', 50)).toContain('https://api.gdeltproject.org/api/v2/events/events?');
     const [item] = parseGdeltEventsResponse(load('gdelt_events.json'), baseInput('gdelt_events'), now);

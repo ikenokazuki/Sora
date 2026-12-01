@@ -33,7 +33,7 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
   const lease = await engine.browserSemaphore.acquire(tenantId, { signal });
   engine.recordBrowserUsage(tenantId);
   try {
-    const { browser } = await engine.getBrowser(undefined, tenantId);
+    const { browser } = await engine.getBrowser(tenantId);
     const context = await browser.createBrowserContext();
     try {
       const page = await context.newPage();

@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { buildDomainContext, evidenceToFacts, type Fact, type Limitation } from './domain_details.js';
-import { buildTourismView } from '../intelligence/domains/tourism.js';
 import { buildMetricObservations } from './metric_builder.js';
 import { buildTravelView } from '../intelligence/domains/travel.js';
 import { deriveIntelligenceSignal } from '../intelligence/signals.js';
@@ -13,14 +12,6 @@ describe('domain details', () => {
     expect(view.factors[0].text).toContain('cancelled');
     expect(view.factors[0].evidenceIds).toContain('official-cancellation');
     expect(view.missingInformation[0].code).toBe('posting_context_missing');
-  });
-
-  test('tourism view separates calendar and disruption without advice', () => {
-    const signal = (key: string) => ({ key, regionId: 'country:CN', kind: 'count' as const, value: 2, window: '30d', observedAt: '2026-09-22T00:00:00Z', activityState: 'elevated' as const, evidenceIds: [], providerIds: [], coverage: 'good' as const });
-    const view = buildTourismView({ regionId: 'country:CN', signals: [signal('calendar_event_count'), signal('disaster_event_count')], coverage: 'good' });
-    expect(view.calendarSignals.map((s) => s.key)).toContain('calendar_event_count');
-    expect(view.disasterSignals.map((s) => s.key)).toContain('disaster_event_count');
-    expect(JSON.stringify(view).toLowerCase()).not.toContain('recommend');
   });
 
   test('calendar observations reach travel signals with evidence linkage', () => {

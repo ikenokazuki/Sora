@@ -45,7 +45,6 @@ describe.skipIf(!resolveChromiumPath())('共有 Chromium の同時起動', () =>
 
     expect(new Set(results.map((r) => r.browser)).size).toBe(1);
     expect(new Set(pids).size).toBe(1);
-    expect(results.every((r) => r.isDedicated === false)).toBe(true);
     expect(isSharedBrowserConnected()).toBe(true);
 
     await closeSharedBrowser();

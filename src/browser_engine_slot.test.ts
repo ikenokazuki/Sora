@@ -84,7 +84,7 @@ describe.skipIf(CHROME_EXECUTABLE_PATH === undefined)('slot → uid', () => {
 
   test('strict: tenant ごとに、起動用バイナリへ伝える uid・gid が、基準 + 番号（65532・65533・65534）。プロファイルも、その uid の所有', async () => {
     await strict(async () => {
-      for (const tenant of ['name:A', 'name:B', 'name:C']) await getBrowser(undefined, tenant);
+      for (const tenant of ['name:A', 'name:B', 'name:C']) await getBrowser(tenant);
       expect(launches.map((launch) => launch.executablePath)).toEqual([DEFAULT_LAUNCHER, DEFAULT_LAUNCHER, DEFAULT_LAUNCHER]);
       expect(launches.map((launch) => launch.env?.SORA_LAUNCH_UID)).toEqual(['65532', '65533', '65534']);
       expect(launches.map((launch) => launch.env?.SORA_LAUNCH_GID)).toEqual(['65532', '65533', '65534']);
@@ -95,16 +95,16 @@ describe.skipIf(CHROME_EXECUTABLE_PATH === undefined)('slot → uid', () => {
 
   test('strict: SORA_BROWSER_UID に数を明示したら、それが基準', async () => {
     await strict(async () => {
-      await getBrowser(undefined, 'name:A');
-      await getBrowser(undefined, 'name:B');
+      await getBrowser('name:A');
+      await getBrowser('name:B');
       expect(launches.map((launch) => launch.env?.SORA_LAUNCH_UID)).toEqual(['70000', '70001']);
     }, { SORA_BROWSER_UID: '70000' });
   });
 
   test('standard: tenant が違っても、1 つのプロセスを、基準の uid（65532）で', async () => {
     await withEnv({ SORA_ISOLATION: 'standard', SORA_BROWSER_IDLE_TTL_MS: '0', SORA_BROWSER_UID: undefined }, async () => {
-      await getBrowser(undefined, 'name:A');
-      await getBrowser(undefined, 'name:B');
+      await getBrowser('name:A');
+      await getBrowser('name:B');
       expect(launches).toHaveLength(1);
       expect(launches[0].env?.SORA_LAUNCH_UID).toBe('65532');
     });
@@ -112,8 +112,8 @@ describe.skipIf(CHROME_EXECUTABLE_PATH === undefined)('slot → uid', () => {
 
   test('番号を手放す前の確認（reap）は、その番号の uid を渡す。閉じたら、tenant の番号の分だけ', async () => {
     await strict(async () => {
-      await getBrowser(undefined, 'name:A');
-      await getBrowser(undefined, 'name:B');
+      await getBrowser('name:A');
+      await getBrowser('name:B');
       await closeSharedBrowser();
       expect(reaped.toSorted()).toEqual([65532, 65533]);
     });
@@ -125,8 +125,8 @@ describe.skipIf(CHROME_EXECUTABLE_PATH === undefined)('slot → uid', () => {
     try {
       await strict(async () => {
         const main = await getEgressGateway();
-        await getBrowser(undefined, 'name:A');
-        await getBrowser(undefined, 'name:B');
+        await getBrowser('name:A');
+        await getBrowser('name:B');
         const [a, b] = [await egressEndpointForSlot(0, 'name:A'), await egressEndpointForSlot(1, 'name:B')];
         expect(launches.map(proxyArg)).toEqual([`--proxy-server=${a.url}`, `--proxy-server=${b.url}`]);
         expect(new Set([main.port, a.port, b.port]).size).toBe(3);
@@ -135,7 +135,7 @@ describe.skipIf(CHROME_EXECUTABLE_PATH === undefined)('slot → uid', () => {
       launches.length = 0;
       await withEnv({ SORA_ISOLATION: 'standard', SORA_BROWSER_IDLE_TTL_MS: '0', SORA_BROWSER_UID: undefined, ...gatewayEnv }, async () => {
         const main = await getEgressGateway();
-        await getBrowser(undefined, 'name:A');
+        await getBrowser('name:A');
         expect(launches.map(proxyArg)).toEqual([`--proxy-server=${main.url}`]);
       });
     } finally {
@@ -154,8 +154,8 @@ describe.skipIf(CHROME_EXECUTABLE_PATH === undefined)('slot → uid', () => {
   test('uid を分けられない環境（root でない）では、プロセスだけを分け、起動用バイナリを使わず、reap もしない', async () => {
     await strict(async () => {
       launchProbe.currentUid = () => 1000;
-      await getBrowser(undefined, 'name:A');
-      await getBrowser(undefined, 'name:B');
+      await getBrowser('name:A');
+      await getBrowser('name:B');
       expect(launches).toHaveLength(2);
       expect(launches.every((launch) => launch.env?.SORA_LAUNCH_UID === undefined)).toBe(true);
       await closeSharedBrowser();

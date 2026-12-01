@@ -211,33 +211,6 @@ export function scorePassage(
 }
 
 /**
- * 最大スコアのブロックを返す
- */
-export function extractBestPassage(
-  markdown: string,
-  terms: string[],
-  opts?: { k1?: number; gamma?: number }
-): HeadingBlock {
-  const blocks = parseBlocks(markdown);
-  if (blocks.length === 0) {
-    return { headingPath: [], nearestHeading: '', depth: 0, body: '' };
-  }
-
-  let bestBlock = blocks[0];
-  let maxScore = -Infinity;
-
-  for (const block of blocks) {
-    const score = scorePassage(block, terms, blocks, opts);
-    if (score > maxScore) {
-      maxScore = score;
-      bestBlock = block;
-    }
-  }
-
-  return bestBlock;
-}
-
-/**
  * クエリ文字列から単語分割＋形態素バイグラム (Bigram) を自動合成して抽出語リストを生成
  */
 export function extractTermsWithBigrams(query: string): string[] {
@@ -292,24 +265,7 @@ export function splitSentences(text: string): string[] {
 }
 
 /**
- * Dinkelbach法（分数計画法 / Fractional Programming）による最大情報密度区間最適化
- * 
- * 連続する文区間 [i, j] に対し、(区間に含まれるクエリスコアの総和) / (区間の文字数) の比率を
- * 最大化する最適区間 [i*, j*] を反復決定する。
- * 尺取り法（Sliding Window）が局所解（途中にスコア0の文が挟まる谷）に落ちる問題を、
- * 大域的最適解（Global Optimum）として厳密に解決する。
- */
-export function dinkelbachOptimalPassage(
-  body: string,
-  terms: string[],
-  allBlocks: HeadingBlock[],
-  opts?: { minChars?: number; maxChars?: number; alpha?: number; maxIter?: number }
-): string {
-  return dinkelbachOptimalWindow(body, terms, allBlocks, opts).passage;
-}
-
-/**
- * dinkelbachOptimalPassage の窓（passage）と、窓が節の先頭から始まらないとき節の書き出しを leadChars 字まで前に付けた形（withLead）。
+ * Dinkelbach 法で選ぶ最大情報密度の窓（passage）と、窓が節の先頭から始まらないとき節の書き出しを leadChars 字まで前に付けた形（withLead）。
  * 書き出しには定義・要約が多く、検索語の無い答えの文もここに多い。
  * 検索語の重みで窓を選んだときは、本文の中での窓の位置（span: [開始, 終了)）と書き出しの終わり（leadEnd、書き出しが無ければ 0）も返す
  */

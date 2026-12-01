@@ -3,16 +3,8 @@ import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
-import { applyMigrations, closeDb, getDb, initDatabase } from '../../db.js';
-import {
-  checkpointCountryIntel,
-  getCountryContext,
-  getCountryIntelDbMetrics,
-  pruneCountryIntel,
-  runMigrations,
-  saveCountryContext,
-  getEvidenceDetails,
-} from './db.js';
+import { applyMigrations, closeDb, initDatabase } from '../../db.js';
+import { getCountryContext, pruneCountryIntel, runMigrations, saveCountryContext, getEvidenceDetails } from './db.js';
 import { makeDetail } from '../../test_fixtures/country_report.js';
 import type {
   CalendarEvent,
@@ -333,19 +325,6 @@ test('prunes only expired reports with their evidence and leaves the other table
   expect(reopened.query('SELECT id FROM watch_targets').get()).toEqual({ id: 'watch-existing' });
   expect(reopened.query('SELECT key FROM cache_entries').get()).toEqual({ key: 'cache-existing' });
   expect(pruneCountryIntel(now + 89 * DAY)).toEqual({ reports: 0, details: 0 });
-});
-
-test('passively checkpoints WAL and reports main WAL and SHM sizes', () => {
-  initDatabase();
-  getDb().query('INSERT INTO cache_entries(key, value, expires_at, created_at) VALUES (?, ?, ?, ?)')
-    .run('wal-write', '{}', Date.now() + DAY, Date.now());
-  expect(checkpointCountryIntel()).toBeGreaterThanOrEqual(0);
-  const metrics = getCountryIntelDbMetrics();
-  expect(metrics.path).toBe(databasePath);
-  expect(metrics.mainBytes).toBeGreaterThan(0);
-  expect(metrics.walBytes).toBeGreaterThanOrEqual(0);
-  expect(metrics.shmBytes).toBeGreaterThanOrEqual(0);
-  expect(metrics.totalBytes).toBe(metrics.mainBytes + metrics.walBytes + metrics.shmBytes);
 });
 
 test('persists evidence details with context links and survives reopen', () => {

@@ -136,7 +136,7 @@ function rootCauseMessage(error: unknown): string {
 export async function verifyStrictBrowser(deps: StrictBrowserDeps = realBrowserDeps()): Promise<StrictBrowserCheck> {
   if (!deps.chromiumAvailable) return { status: 'skipped' };
   try {
-    await deps.getBrowser(undefined, STARTUP_PROBE_TENANT);
+    await deps.getBrowser(STARTUP_PROBE_TENANT);
     if (deps.sandboxStatus() !== 'on') {
       return { status: 'failed', problem: `Chromium を起動できましたが、サンドボックスが有効になっていません（状態: ${deps.sandboxStatus()}）。SORA_BROWSER_SANDBOX=on を確かめてください` };
     }

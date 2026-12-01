@@ -90,6 +90,6 @@
 ## 実装とテスト
 
 - 実装: `src/services/country_intel/`（`region.ts`、`geo_codes.ts`、`region_link.ts`、`event_extract.ts`、`event_cluster.ts`、`evidence.ts`、`query_planner.ts`、`provider_registry.ts`、`providers/`、`context.ts`、`report.ts`、`runtime.ts`、`response.ts`、`db.ts`、`official_domains.ts`）、`src/services/intelligence/`（`signals.ts`、`baseline.ts`、`metric_registry.ts`、`domains/`）。入口は `src/mcp/tools_intel.ts` と `src/routes/intelligence.ts` です。
-- テスト: `src/services/country_intel/*.test.ts`（`region`・`region_link`・`event_cluster`・`report`・`evidence`・`providers` など 36 ファイル）、`src/services/intelligence/signals.test.ts`・`baseline.test.ts`・`domains.test.ts`。実際の取得先に当たる確認は、手動の `bun run test:intel:live` です。
+- テスト: `src/services/country_intel/*.test.ts`（`region`・`region_link`・`event_cluster`・`report`・`evidence`・`providers` など 39 ファイル）、`src/services/intelligence/signals.test.ts`・`baseline.test.ts`・`domains.test.ts`。
 
 [判断エンジンの一覧に戻る](README.md)

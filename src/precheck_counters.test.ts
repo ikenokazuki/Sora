@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { promises as dnsPromises } from 'dns';
 import type { Page } from 'puppeteer-core';
-import { closeSharedBrowser, resolveChromiumPath, setupPageSecurity, validateHostIpDns } from './browser_engine.js';
+import { closeSharedBrowser, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
+import { validateHostIpDns } from './net/precheck.js';
 import { handleBrowserSessionAction } from './browser_session.js';
 import { deliverWebhook } from './enrichment.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './security/metrics.js';

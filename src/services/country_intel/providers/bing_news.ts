@@ -4,7 +4,7 @@ import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
 import { feedEntriesToAcquisition, parseFeed } from './feeds.js';
 import { isRecentPublication, planNewsQueries } from './news_queries.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 
 export const BING_NEWS_RSS_BASE = 'https://www.bing.com/news/search';
 const MAX_ITEMS_PER_QUERY = 10;
@@ -38,8 +38,8 @@ const CATALOG_ENTRY: SourceCatalogEntry = {
   pollIntervalMs: 300_000, contentPolicy: 'excerpt_only',
 };
 
-export function createBingNewsProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createBingNewsProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'bing_news', areas: AREAS, latencyClass: 'near_realtime', defaultTtlSeconds: 900,
     collectionWindowDays: 7, timeoutMs: 10_000,

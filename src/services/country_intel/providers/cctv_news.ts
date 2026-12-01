@@ -3,7 +3,7 @@ import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../pr
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
 import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
 export const CCTV_NEWS_CATEGORIES = ['china', 'society'] as const;
@@ -71,8 +71,8 @@ export function parseCctvNewsJsonp(text: string, category: string): CctvNewsEntr
   return entries;
 }
 
-export function createCctvNewsProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createCctvNewsProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'cctv_news', areas: ['media_activity', 'current_events'], regions: ['CN'], latencyClass: 'near_realtime', defaultTtlSeconds: 600,
     collectionWindowDays: 1,

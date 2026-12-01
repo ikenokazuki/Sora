@@ -3,7 +3,7 @@ import { inferCountryCodesFromText } from '../place_country.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
 export function buildEonetUrl(limit = 50, days = 30): string {
@@ -44,8 +44,8 @@ export function parseEonetResponse(fixture: EonetFixture, input: ProviderInput, 
   });
 }
 
-export function createEonetProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createEonetProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'eonet', areas: ['disasters'], latencyClass: 'near_realtime', defaultTtlSeconds: 900,
     collectionWindowDays: 30,

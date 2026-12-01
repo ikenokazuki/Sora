@@ -43,8 +43,8 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
   test('水準 standard は、tenant が違っても、同じ共有ブラウザを受け取る（今までどおり）', async () => {
     await withEnv({ SORA_ISOLATION: 'standard', SORA_BROWSER_IDLE_TTL_MS: '0' }, async () => {
       expect(perTenantBrowsersEnabled()).toBe(false);
-      const a = await getBrowser(undefined, 'name:A');
-      const b = await getBrowser(undefined, 'name:B');
+      const a = await getBrowser('name:A');
+      const b = await getBrowser('name:B');
       expect(b.browser).toBe(a.browser);
     });
   }, 60000);
@@ -52,32 +52,31 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
   test('水準 strict は、tenant ごとに別の Chromium のプロセスで起動し、同じ tenant には同じブラウザを返す', async () => {
     await strict(async () => {
       expect(perTenantBrowsersEnabled()).toBe(true);
-      const a = await getBrowser(undefined, 'name:A');
-      const b = await getBrowser(undefined, 'name:B');
+      const a = await getBrowser('name:A');
+      const b = await getBrowser('name:B');
       expect(a.browser).not.toBe(b.browser);
       expect(a.browser.process()?.pid).not.toBe(b.browser.process()?.pid);
-      expect(a.isDedicated).toBe(false);
-      expect((await getBrowser(undefined, 'name:A')).browser).toBe(a.browser);
+      expect((await getBrowser('name:A')).browser).toBe(a.browser);
       expect(isSharedBrowserConnected()).toBe(true);
     });
   }, 90000);
 
   test('利用者の要求の中の public の取得は、その利用者のプロセスで開く（全員で 1 つの public のプロセスに、別の利用者のページを並べない）。利用者がいなければ、public のプロセス', async () => {
     await strict(async () => {
-      const a = await runAsCaller('name:A', () => getBrowser(undefined, 'name:A'));
-      expect((await runAsCaller('name:A', () => getBrowser(undefined, PUBLIC_TENANT_ID))).browser).toBe(a.browser);
-      const b = await runAsCaller('name:B', () => getBrowser(undefined, PUBLIC_TENANT_ID));
+      const a = await runAsCaller('name:A', () => getBrowser('name:A'));
+      expect((await runAsCaller('name:A', () => getBrowser(PUBLIC_TENANT_ID))).browser).toBe(a.browser);
+      const b = await runAsCaller('name:B', () => getBrowser(PUBLIC_TENANT_ID));
       expect(b.browser).not.toBe(a.browser);
-      expect(b.browser).toBe((await getBrowser(undefined, 'name:B')).browser);
-      const background = await getBrowser(undefined, PUBLIC_TENANT_ID);
+      expect(b.browser).toBe((await getBrowser('name:B')).browser);
+      const background = await getBrowser(PUBLIC_TENANT_ID);
       expect([a.browser, b.browser]).not.toContain(background.browser);
     });
   }, 60000);
 
   test('tenant が違えば、Cookie も別のプロセスに入る（ページの描画を破られても、ほかの tenant のプロセスに届かない）', async () => {
     await strict(async () => {
-      const a = (await getBrowser(undefined, 'name:A')).browser;
-      const b = (await getBrowser(undefined, 'name:B')).browser;
+      const a = (await getBrowser('name:A')).browser;
+      const b = (await getBrowser('name:B')).browser;
       const contextA = await a.createBrowserContext();
       const pageA = await contextA.newPage();
       await pageA.setCookie({ name: 'secret', value: 'a-only', url: 'https://example.com/' });
@@ -90,13 +89,13 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
 
   test('閉じると、すべての tenant のプロセスが終わる（残らない）。閉じたあとも、起動し直せる', async () => {
     await strict(async () => {
-      const browsers = await Promise.all(['name:A', 'name:B', 'name:C'].map((tenant) => getBrowser(undefined, tenant)));
+      const browsers = await Promise.all(['name:A', 'name:B', 'name:C'].map((tenant) => getBrowser(tenant)));
       const pids = browsers.map((entry) => entry.browser.process()?.pid);
       expect(new Set(pids).size).toBe(3);
       await closeSharedBrowser();
       expect(isSharedBrowserConnected()).toBe(false);
       expect(await waitUntilDead(pids)).toBe(true);
-      const again = await getBrowser(undefined, 'name:A');
+      const again = await getBrowser('name:A');
       expect(again.browser.connected).toBe(true);
     });
   }, 120000);
@@ -106,11 +105,11 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
       const tenants = Array.from({ length: STRICT_LIMITS.browserProcessMax }, (_, i) => `name:T${i}`);
       const entries = [];
       for (const tenant of tenants) {
-        const { browser } = await getBrowser(undefined, tenant);
+        const { browser } = await getBrowser(tenant);
         entries.push({ browser, context: await browser.createBrowserContext(), pid: browser.process()?.pid });
       }
       const startedAt = Date.now();
-      const error = await getBrowser(undefined, 'name:extra').then(() => undefined, (e: unknown) => e);
+      const error = await getBrowser('name:extra').then(() => undefined, (e: unknown) => e);
       expect(error).toBeInstanceOf(ResourceBusyError);
       expect(error).toMatchObject({ reason: 'process_limit', resource: 'browser' });
       // すぐ断らず、strict の待ち（browserProcessWaitMs = 5 秒）まで、空くのを待った
@@ -118,7 +117,7 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
       // 1 つのコンテキストを閉じると、そのプロセスは使用中でなくなり、閉じて、新しい tenant に渡す
       const freed = entries[0];
       await freed.context.close();
-      const extra = await getBrowser(undefined, 'name:extra');
+      const extra = await getBrowser('name:extra');
       expect(extra.browser.connected).toBe(true);
       expect(await waitUntilDead([freed.pid])).toBe(true);
       for (const entry of entries.slice(1)) expect(entry.browser.connected).toBe(true);
@@ -131,16 +130,16 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
       expect(STRICT_LIMITS.browserProcessMax).toBe(4);
       const held = [];
       for (const tenant of ['name:M0', 'name:M1']) {
-        const { browser } = await getBrowser(undefined, tenant);
+        const { browser } = await getBrowser(tenant);
         held.push({ browser, context: await browser.createBrowserContext() });
       }
       expect(held[0].browser.process()?.pid).not.toBe(held[1].browser.process()?.pid);
-      const error = await getBrowser(undefined, 'name:M2').then(() => undefined, (e: unknown) => e);
+      const error = await getBrowser('name:M2').then(() => undefined, (e: unknown) => e);
       expect(error).toBeInstanceOf(ResourceBusyError);
       expect(error).toMatchObject({ reason: 'process_limit', resource: 'browser' });
       for (const entry of held) await entry.context.close();
       // 空けば、渡る(使っていないものを閉じて)
-      const third = await getBrowser(undefined, 'name:M2');
+      const third = await getBrowser('name:M2');
       expect(third.browser.connected).toBe(true);
     });
   }, 120000);
@@ -149,12 +148,12 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
     await strict(async () => {
       const tenants = Array.from({ length: STRICT_LIMITS.browserProcessMax }, (_, i) => `name:H${i}`);
       const entries = [];
-      for (const tenant of tenants) entries.push({ browser: (await getBrowser(undefined, tenant)).browser });
+      for (const tenant of tenants) entries.push({ browser: (await getBrowser(tenant)).browser });
       const lease = await browserSemaphore.acquire(tenants[0]); // コンテキストは開いていないが、枠を持っている
       const others = [];
       try {
         for (const entry of entries.slice(1)) others.push(await entry.browser.createBrowserContext());
-        const error = await getBrowser(undefined, 'name:extra').then(() => undefined, (e: unknown) => e);
+        const error = await getBrowser('name:extra').then(() => undefined, (e: unknown) => e);
         expect(error).toBeInstanceOf(ResourceBusyError);
         expect(entries[0].browser.connected).toBe(true);
       } finally {
@@ -166,8 +165,8 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
 
   test('使った回数が上限（200）に達した tenant のプロセスは、全体が空いたとき（maybeRotateSharedBrowser）に閉じる。ほかの tenant のプロセスは閉じない', async () => {
     await strict(async () => {
-      const a = (await getBrowser(undefined, 'name:A')).browser;
-      const b = (await getBrowser(undefined, 'name:B')).browser;
+      const a = (await getBrowser('name:A')).browser;
+      const b = (await getBrowser('name:B')).browser;
       for (let i = 0; i < 200; i++) recordBrowserUsage('name:A');
       recordBrowserUsage('name:B');
       maybeRotateSharedBrowser();
@@ -176,19 +175,13 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
     });
   }, 90000);
 
-  test('ブラウザごとのプロキシの指定は、番号（uid）の管理の外になるので、使えない', async () => {
-    await strict(async () => {
-      await expect(getBrowser('http://proxy.invalid:8080', 'name:A')).rejects.toThrow('SORA_ISOLATION=strict');
-    });
-  });
-
   test('運用者が見る数（browserProcessUsage。設計 8）: 番号を持っているプロセスの数が、起動で増え、閉じると 0 に戻る。上限は設定に従う', async () => {
     await strict(async () => {
       expect(browserProcessUsage()).toEqual({ active: 0, max: STRICT_LIMITS.browserProcessMax });
-      await getBrowser(undefined, 'name:A');
+      await getBrowser('name:A');
       expect(browserProcessUsage().active).toBe(1);
-      await getBrowser(undefined, 'name:B');
-      await getBrowser(undefined, 'name:A'); // 同じ tenant は数えない
+      await getBrowser('name:B');
+      await getBrowser('name:A'); // 同じ tenant は数えない
       expect(browserProcessUsage().active).toBe(2);
       await closeSharedBrowser();
       expect(browserProcessUsage().active).toBe(0);

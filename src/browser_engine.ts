@@ -23,8 +23,7 @@ import { resourceTenant } from './security/caller.js';
 import { childEnv } from './security/child_env.js';
 import { isSensitiveHeaderName } from './security/credential_scope.js';
 import { limits, strictBrowserProcessMax } from './security/limits.js';
-import { trimMap } from './security/bounded_map.js';
-import { countPrecheckDenied, deniesHost } from './net/precheck.js';
+import { countPrecheckDenied, deniesHost, dnsValidated, rememberDnsValidation } from './net/precheck.js';
 import { browserResolvesLocally, egressEndpointForSlot, getEgressGateway, isEgressGatewayEnabled } from './net/egress.js';
 import { getProxyConfig } from './net/proxy_config.js';
 import { HEADER_NAME, hasControlCharacter } from './net/egress_gateway.js';
@@ -200,34 +199,12 @@ export function browserProcessUsage(): { active: number; max: number } {
  * ブラウザの取得。`standard` は共有ブラウザ。`strict` は、tenantId（省略は legacy）のブラウザ（なければ起動する）。
  * tenant ごとのときに、プロセスの数の上限に達していて、閉じてよいものが無ければ、ResourceBusyError（process_limit）
  */
-export async function getBrowser(overrideProxyUrl?: string, tenantId?: string): Promise<{ browser: Browser; isDedicated: boolean }> {
-  // ゲートウェイを使うときは、すべての通信が、1 つのゲートウェイ（と、その上流の運用者のプロキシ）を通る。ブラウザごとの別のプロキシは、
-  // 黙って無視すると、ゲートウェイを迂回したと思わせるので、エラーにする
-  if (overrideProxyUrl && isEgressGatewayEnabled()) {
-    throw new Error('SORA_EGRESS_GATEWAY=on のときは、ブラウザごとのプロキシの指定は使えない（すべての通信が、出口のゲートウェイを通る）');
-  }
+export async function getBrowser(tenantId?: string): Promise<{ browser: Browser }> {
   const config = getProxyConfig();
-  const effectiveProxy = overrideProxyUrl?.trim() || config.proxyServer;
-  const effectiveBypass = config.proxyBypassList;
-  const perTenant = perTenantBrowsersEnabled();
-
-  // overrideProxyUrl が明示的に指定され、かつ環境変数の設定と異なる場合のみ専用インスタンスを起動
-  if (overrideProxyUrl && overrideProxyUrl.trim() !== config.proxyServer) {
-    // 専用のブラウザは、呼び出し側が閉じる。tenant ごとの番号（uid）の管理の外になるので、tenant ごとのときは作らない
-    if (perTenant) {
-      throw new Error('tenant ごとにブラウザのプロセスを分けているとき（SORA_ISOLATION=strict）は、ブラウザごとのプロキシの指定は使えない');
-    }
-    if (!CHROME_EXECUTABLE_PATH) {
-      throw new Error('Chromium/Chrome が見つからないためブラウザを起動できません');
-    }
-    const dedicated = await launchStealthChromium(effectiveProxy, effectiveBypass);
-    return { browser: dedicated, isDedicated: true };
-  }
-
-  const arg: LaunchArg = { proxy: effectiveProxy, bypass: effectiveBypass };
+  const arg: LaunchArg = { proxy: config.proxyServer, bypass: config.proxyBypassList };
   // public の取得は、呼んでいる利用者のプロセスで開く（resourceTenant。枠も、その利用者の分に数えるので、使用中の判定 heldBy と鍵が揃う）
-  const browser = perTenant ? await browserPool.get(resourceTenant(tenantId ?? 'legacy'), arg) : await sharedBrowser.get(arg);
-  return { browser, isDedicated: false };
+  const browser = perTenantBrowsersEnabled() ? await browserPool.get(resourceTenant(tenantId ?? 'legacy'), arg) : await sharedBrowser.get(arg);
+  return { browser };
 }
 
 /** ブラウザが名乗るタイムゾーン。ロケール（ja-JP）と、日本の IP に合わせる。 */
@@ -571,29 +548,6 @@ export const browserSemaphore = new SimpleSemaphore(resolveBrowserConcurrency(en
   onIdle: maybeRotateSharedBrowser,
 });
 
-const dnsValidationCache = new Map<string, { addresses: string[]; expiresAt: number }>();
-const DNS_CACHE_TTL_MS = 60_000;
-
-/**
- * DNS の検証結果を覚える。別々のホストが来るたびに増えるので、上限（hostMapMaxEntries）で押さえる（設計 6。穴 24）。
- * 超えたら、期限（60 秒）を過ぎた項目を先に、次に入れた順に古い方から外す（外れたホストは、次に来たとき、名前を引き直すだけ）。
- * 書き直す項目は、入れた順の最後に動かす
- */
-export function rememberDnsValidation(host: string, addresses: string[], now: number, maxHosts: number = limits().hostMapMaxEntries): void {
-  dnsValidationCache.delete(host);
-  dnsValidationCache.set(host, { addresses, expiresAt: now + DNS_CACHE_TTL_MS });
-  trimMap(dnsValidationCache, maxHosts, (entry) => entry.expiresAt <= now);
-}
-
-/** 覚えている検証結果の数（テストと確認用） */
-export function dnsValidationCacheSize(): number {
-  return dnsValidationCache.size;
-}
-
-/** 覚えている検証結果を空にする（テスト用） */
-export function clearDnsValidationCache(): void {
-  dnsValidationCache.clear();
-}
 
 export const BLOCKED_TRACKER_DOMAINS = [
   'google-analytics.com',
@@ -608,43 +562,6 @@ export const BLOCKED_TRACKER_DOMAINS = [
   'pagead2.googlesyndication.com',
 ];
 
-/**
- * DNS 解決後の実 IP アドレスを検証（DNS Rebinding 攻撃対策＋インメモリキャッシュ）。
- * 名前を解決できないとき（失敗か、答えが空）は、これまでどおり、空を返して通す（接続のときの解決に任せる）。failClosed: true なら、遮断する。
- * Sora の手元で名前を引いて接続するとき（プロキシもゲートウェイも通さないとき）は、true にする。攻撃者が、自分の DNS で、検査のときだけ失敗させ、
- * 接続のときに内部の IP を答えると、検査を抜けられるため。名前を相手（運用者のプロキシ・出口のゲートウェイ）が解決するときは、手元の DNS が失敗するのは普通なので、通す。
- */
-export async function validateHostIpDns(hostname: string, options: { failClosed?: boolean } = {}): Promise<string[]> {
-  if (envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK')) return [];
-
-  const cleanHost = hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
-  if (deniesHost(cleanHost)) {
-    throw new Error(`プライベートネットワークまたは安全でないホストへのアクセスは遮断されています: ${hostname}`);
-  }
-
-  const now = Date.now();
-  const cached = dnsValidationCache.get(cleanHost);
-  if (cached && cached.expiresAt > now) {
-    return cached.addresses;
-  }
-
-  const addresses = await dnsPromises.lookup(cleanHost, { all: true }).catch(() => []);
-  if (addresses.length === 0) {
-    if (options.failClosed) {
-      countPrecheckDenied('dns');
-      throw new Error(`名前を解決できないため、宛先の IP を確かめられず、遮断されました: ${hostname}`);
-    }
-    return [];
-  }
-  for (const addr of addresses) {
-    if (deniesHost(addr.address)) {
-      throw new Error(`DNS Rebinding 攻撃（プライベート IP への解決）が検知されたため遮断されました: ${hostname} -> ${addr.address}`);
-    }
-  }
-  const result = addresses.map((a) => a.address);
-  rememberDnsValidation(cleanHost, result, now);
-  return result;
-}
 
 /**
  * Chromium がページの要求の書き換え（continue の headers）で断る名前（手元の 148 と、配布イメージの 156 の実測）。1 つでも混ざると、その要求が失敗する。
@@ -751,8 +668,7 @@ export async function setupPageSecurity(
 
         // キャッシュ付きホスト検証
         const now = Date.now();
-        const cached = dnsValidationCache.get(host);
-        if (cached && cached.expiresAt > now) {
+        if (dnsValidated(host, now)) {
           return await proceed();
         }
 

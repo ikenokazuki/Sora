@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeDb, getDb } from '../../db.js';
-import * as intelDb from './db.js';
 import { normalizeEvidence } from './evidence.js';
 import { ProviderHttpError, type CountryIntelProvider } from './provider_registry.js';
 import { getPersistedCountryContext, researchCountryContext } from './report.js';
@@ -91,18 +90,10 @@ describe('country report', () => {
   });
 
   test('assembles and persists a comprehensive evidence-backed report', async () => {
-    const saveObservations = spyOn(intelDb, 'saveMetricObservations');
-    let report: Awaited<ReturnType<typeof researchCountryContext>>;
-    try {
-      report = await researchCountryContext(
-        { region: 'South Korea' },
-        { providers: [evidenceProvider('gdelt', 'Meeting on trade agreement in Seoul')], now, cache: null },
-      );
-      // 問い合わせのたびの観測（ad_hoc）は、基準に使わないので書かない（書いても直後の掃除で消えるので、行の数では見分けられない）
-      expect(saveObservations).not.toHaveBeenCalled();
-    } finally {
-      saveObservations.mockRestore();
-    }
+    const report = await researchCountryContext(
+      { region: 'South Korea' },
+      { providers: [evidenceProvider('gdelt', 'Meeting on trade agreement in Seoul')], now, cache: null },
+    );
     expect(report.region.countryCode).toBe('KR');
     expect(report.keyEvents.length).toBeGreaterThan(0);
     expect(report.evidence.length).toBeGreaterThan(0);

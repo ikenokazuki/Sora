@@ -14,7 +14,7 @@ export function createProdWeiboHttp(): WeiboHttp {
     async getJson(url, headers, cookies, timeoutMs, signal) {
       const { fetchWithSafeRedirects } = await import('../../http_fetcher.js');
       const { readTextWithLimit, DEFAULT_MAX_BODY_BYTES } = await import('../../net/safe_transport.js');
-      const { response } = await fetchWithSafeRedirects(url, timeoutMs, 5, headers, cookies.length ? cookies.map((c) => ({ name: c.name, value: c.value })) : undefined, undefined, undefined, signal);
+      const { response } = await fetchWithSafeRedirects(url, timeoutMs, 5, headers, cookies.length ? cookies.map((c) => ({ name: c.name, value: c.value })) : undefined, undefined, signal);
       const text = await readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs, signal });
       try {
         return { status: response.status, data: JSON.parse(text) };
@@ -31,14 +31,14 @@ export function createProdMetaHttp(): MetaHttp {
       const { fetchWithSafeRedirects } = await import('../../http_fetcher.js');
       const headers = { Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.8' };
       const { readTextWithLimit, DEFAULT_MAX_BODY_BYTES } = await import('../../net/safe_transport.js');
-      const { response, finalUrl } = await fetchWithSafeRedirects(url, timeoutMs, 5, headers, undefined, undefined, undefined, signal);
+      const { response, finalUrl } = await fetchWithSafeRedirects(url, timeoutMs, 5, headers, undefined, undefined, signal);
       if (signal.aborted) throw signal.reason;
       return { status: response.status, finalUrl, html: await readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs, signal }) };
     },
     async getJson(url, timeoutMs, signal) {
       const { fetchWithSafeRedirects } = await import('../../http_fetcher.js');
       const { readJsonWithLimit, DEFAULT_MAX_BODY_BYTES } = await import('../../net/safe_transport.js');
-      const { response } = await fetchWithSafeRedirects(url, timeoutMs, 3, { Accept: 'application/json' }, undefined, undefined, undefined, signal);
+      const { response } = await fetchWithSafeRedirects(url, timeoutMs, 3, { Accept: 'application/json' }, undefined, undefined, signal);
       if (signal.aborted) throw signal.reason;
       return { status: response.status, data: await readJsonWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs, signal }) };
     },
@@ -56,7 +56,7 @@ export function createProdSessionOpener(tenantId?: string): WeiboSessionOpener {
       const lease = await browserSemaphore.acquire(tenantId, { signal });
       recordBrowserUsage(tenantId);
       try {
-        const { browser } = await getBrowser(undefined, tenantId);
+        const { browser } = await getBrowser(tenantId);
         const context = await browser.createBrowserContext();
         try {
           const page = await context.newPage();
@@ -97,7 +97,7 @@ export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
       const lease = await browserSemaphore.acquire(tenantId, { signal });
       recordBrowserUsage(tenantId);
       try {
-        const { browser } = await getBrowser(undefined, tenantId);
+        const { browser } = await getBrowser(tenantId);
         const context = await browser.createBrowserContext();
         try {
           const page = await context.newPage();

@@ -4,7 +4,7 @@ import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
 export interface GdacsUrlLinks { report?: string; details?: string; geometry?: string; }
@@ -188,8 +188,8 @@ export function parseGdacsFeed(xml: string, input: ProviderInput, now = new Date
   });
 }
 
-export function createGdacsProvider(fetchFn?: GdeltFetch, opts: { apiTimeoutMs?: number; rssTimeoutMs?: number } = {}): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createGdacsProvider(fetchFn?: ProviderFetch, opts: { apiTimeoutMs?: number; rssTimeoutMs?: number } = {}): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   const apiTimeoutMs = Math.max(500, opts.apiTimeoutMs ?? 8000);
   const rssTimeoutMs = Math.max(500, opts.rssTimeoutMs ?? 8000);
   return {
@@ -212,7 +212,7 @@ export function createGdacsProvider(fetchFn?: GdeltFetch, opts: { apiTimeoutMs?:
 }
 
 async function fetchGdacsApi(
-  runFetch: GdeltFetch,
+  runFetch: ProviderFetch,
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<{ items(input: ProviderInput, now: Date): AcquisitionItem[] } | null> {
@@ -232,7 +232,7 @@ async function fetchGdacsApi(
 }
 
 async function fetchGdacsRss(
-  runFetch: GdeltFetch,
+  runFetch: ProviderFetch,
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<(input: ProviderInput, now: Date) => AcquisitionItem[]> {

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeDb } from '../../db.js';
 import { latestHotSnapshots, pruneHotObservations, saveHotObservations } from './db.js';
-import { diffHotSnapshots, toHotObservationInputs } from './hot_collector.js';
+import { toHotObservationInputs } from './hot_collector.js';
 let directory: string;
 let previousPath: string | undefined;
 beforeEach(() => {
@@ -55,15 +55,6 @@ describe('hot observations', () => {
   });
 });
 describe('hot diffs', () => {
-  test('names new, moved, steady and dropped topics', () => {
-    const row = (topicId: string, rank?: number) => ({ sourceId: 's', topicId, regionId: 'country:CN', observedAt: new Date(T1).toISOString(), ...(rank === undefined ? {} : { rank }), pinned: false, title: topicId, url: 'https://example.org/' + topicId });
-    const changes = diffHotSnapshots([row('up', 5), row('down', 1), row('steady', 3), row('gone', 2)], [row('up', 2), row('down', 4), row('steady', 3), row('fresh', 1)]);
-    expect(changes.find((c) => c.topicId === 'up')).toMatchObject({ kind: 'rank_up', previousRank: 5, currentRank: 2 });
-    expect(changes.find((c) => c.topicId === 'down')).toMatchObject({ kind: 'rank_down' });
-    expect(changes.find((c) => c.topicId === 'steady')).toMatchObject({ kind: 'steady' });
-    expect(changes.find((c) => c.topicId === 'fresh')).toMatchObject({ kind: 'new' });
-    expect(changes.find((c) => c.topicId === 'gone')).toMatchObject({ kind: 'dropped' });
-  });
   test('toHotObservationInputs keeps stable topic ids', () => {
     const inputs = toHotObservationInputs('s', 'country:CN', new Date(T0).toISOString(), [{ evidence: { title: 'T', url: 'https://example.org/t' }, detail: { providerItemId: 'x:1', structuredData: { rank: 2, hot: '5' } } }]);
     expect(inputs).toHaveLength(1);

@@ -7,7 +7,6 @@ import {
   safeTruncateMarkdown,
   estimateTokens,
   DEFAULT_MAX_CHARS,
-  validateHostIpDns,
   setupPageSecurity,
   throttleDomain,
   applyStealthEvasions,
@@ -20,6 +19,7 @@ import {
   type Lease,
 } from './scraper.js';
 import { envBool } from './config.js';
+import { validateHostIpDns } from './net/precheck.js';
 import { convertPage } from './html_convert.js';
 import { errorMessage, ScrapeInputError } from './errors.js';
 import { isolationLevel, type Limits, limits } from './security/limits.js';
@@ -80,7 +80,6 @@ export interface BrowserSession {
   id: string;
   page: Page;
   context: BrowserContext;
-  dedicatedBrowser?: Browser;
   ownerTokenHash?: string;
   /** 名前の空間（登録簿の鍵）。tenant を渡さなかった呼び出しは legacy */
   tenantId: string;
@@ -198,7 +197,7 @@ function assertSessionsAllowed(tenantId: string): void {
 }
 
 /**
- * セッションの資源（タイマー・文脈・専用ブラウザ）を閉じる。登録簿からは外さない（外してから呼ぶ）。
+ * セッションの資源（タイマー・文脈）を閉じる。登録簿からは外さない（外してから呼ぶ）。
  * ページは文脈と一緒に閉じる。先に page.close() を呼ばない（撮影が残っていると返らない。browser_deadline.ts）
  */
 async function disposeSession(session: BrowserSession): Promise<void> {
@@ -206,11 +205,7 @@ async function disposeSession(session: BrowserSession): Promise<void> {
     clearTimeout(session.timer);
   }
   try {
-    if (session.dedicatedBrowser) {
-      await session.dedicatedBrowser.close().catch(() => {});
-    } else {
-      await session.context.close().catch(() => {});
-    }
+    await session.context.close().catch(() => {});
   } catch (err) {
     console.warn(`[Sora] Error closing session ${session.id}:`, err);
   }
@@ -243,16 +238,13 @@ async function createBrowserSession(options: BrowserSessionOptions, tenantId: st
   const evicted = sessionRegistry.reserve(tenantId, id, { perTenant: lim.browserSessionsPerTenant, total: lim.browserSessionsTotal });
   let browserInstance: Browser | undefined;
   let context: BrowserContext | undefined;
-  let isDedicated = false;
   try {
     if (evicted) {
       console.log(`[Sora] Evicting least recently used browser session ${evicted.id} of ${tenantId} due to its session limit (${lim.browserSessionsPerTenant})`);
       await disposeSession(evicted);
       warnings.push(sessionEvictedWarning(lim));
     }
-    const browserRes = await getBrowser(undefined, tenantId);
-    browserInstance = browserRes.browser;
-    isDedicated = browserRes.isDedicated;
+    browserInstance = (await getBrowser(tenantId)).browser;
     // 共有ブラウザは全ページでCookieJarを共有するため、セッションごとに独立した
     context = await browserInstance.createBrowserContext();
     const page = await context.newPage();
@@ -260,7 +252,6 @@ async function createBrowserSession(options: BrowserSessionOptions, tenantId: st
       id,
       page,
       context,
-      dedicatedBrowser: isDedicated ? browserInstance : undefined,
       ownerTokenHash: hashToken(options.ownerToken),
       tenantId,
       blockMedia: !needScreenshot,
@@ -284,7 +275,7 @@ async function createBrowserSession(options: BrowserSessionOptions, tenantId: st
     return created;
   } catch (err) {
     sessionRegistry.cancel(tenantId, id);
-    await (isDedicated ? browserInstance?.close() : context?.close())?.catch(() => {});
+    await context?.close().catch(() => {});
     throw err;
   }
 }
@@ -632,7 +623,6 @@ export async function handleBrowserSessionAction(
   const warnings: string[] = [];
   const notices = () => (warnings.length > 0 ? { warnings } : {});
   let session: BrowserSession | undefined;
-  let isDedicated = false;
   let page: Page;
   let browserInstance: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -710,9 +700,7 @@ export async function handleBrowserSessionAction(
     oneShotLease = await browserSemaphore.acquire(options.tenantId);
     recordBrowserUsage(options.tenantId);
     try {
-      const browserRes = await getBrowser(undefined, options.tenantId);
-      browserInstance = browserRes.browser;
-      isDedicated = browserRes.isDedicated;
+      browserInstance = (await getBrowser(options.tenantId)).browser;
       context = await browserInstance.createBrowserContext();
       page = await context.newPage();
       await setupPageSecurity(page, !needScreenshot);
@@ -868,11 +856,7 @@ export async function handleBrowserSessionAction(
     // ワンショット実行の場合は必ずクリーンアップ & セマフォ解放
     if (!isStateful) {
       try {
-        if (isDedicated && browserInstance) {
-          await browserInstance.close().catch(() => {});
-        } else if (context) {
-          await context.close().catch(() => {});
-        }
+        if (context) await context.close().catch(() => {});
       } finally {
         oneShotLease?.();
       }

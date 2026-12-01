@@ -133,7 +133,6 @@ import {
   clearCache,
   sweepExpiredEntries,
   runWithSingleFlight,
-  validateHostIpDns,
   SimpleSemaphore,
   recordBrowserUsage,
   maybeRotateSharedBrowser,
@@ -196,6 +195,7 @@ import {
   waitForDomStable,
   setupPageSecurity,
 } from './scraper.js';
+import { validateHostIpDns } from './net/precheck.js';
 
 describe('web-fetcher Core Functions', () => {
   it('isBlockedHostname should block local, private IPs, decimal IPs, and metadata hostnames', () => {

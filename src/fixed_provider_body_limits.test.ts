@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { ResourceBusyError } from './errors.js';
 import { bodyBudget } from './net/body_budget.js';
-import { createGdeltProvider } from './services/country_intel/providers/gdelt.js';
 import { createWeiboHotProvider } from './services/country_intel/providers/weibo_hot.js';
 import { createWorldBankProvider } from './services/country_intel/providers/worldbank.js';
 import { createGeocoder } from './services/geocoding.js';
@@ -144,13 +143,6 @@ const region = (countryCode: string) => ({ id: `country:${countryCode}`, name: c
 const inputFor = (countryCode: string) => ({ request: { region: countryCode, period: '30d' } as never, region: region(countryCode) as never, queries: [] });
 
 describe('国の情報: 本文の予算の断りは、提供元の失敗に包まずに投げる（部分的な結果を、共有のキャッシュに入れない）', () => {
-  test('GDELT: 断りを本文の読み込みの失敗（502）にせず、期間を縮めた再試行もしない', async () => {
-    let calls = 0;
-    const fetchFn = async () => { calls += 1; return busyBodyResponse(); };
-    await expect(createGdeltProvider(fetchFn).run(inputFor('CN'), AbortSignal.timeout(5000))).rejects.toBeInstanceOf(ResourceBusyError);
-    expect(calls).toBe(1);
-  });
-
   test('世界銀行: 断りを、指標ごとの失敗に数えずに投げる', async () => {
     let calls = 0;
     const fetchFn = async () => { calls += 1; return busyBodyResponse(); };
@@ -201,7 +193,7 @@ const METHOD_DEFINITION = /^\s*\w+\s*:\s*[\w<]/;
 function fetchCallArgs(text: string): Array<{ offset: number; args: string }> {
   const calls: Array<{ offset: number; args: string }> = [];
   // 直前がコードの区切り（行の頭・空白・括弧・演算子）のときだけ（メソッドの .fetch( と、コメントの中の「静的fetch(」を除く）
-  for (const match of text.matchAll(/(?<=^|[\s(=>,!\[{:;?&|])fetch\(/gm)) {
+  for (const match of text.matchAll(/(?<=^|[\s(=>,![{:;?&|])fetch\(/gm)) {
     const open = (match.index ?? 0) + 'fetch'.length;
     let depth = 0;
     let end = open;

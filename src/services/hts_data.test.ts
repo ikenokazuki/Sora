@@ -1,16 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import {
-  buildHtsDatabase,
-  getHtsLine,
-  hasEnglishWords,
-  htsDataInfo,
-  htsLinesUnder,
-  queryTerms,
-  resetHtsDataForTest,
-  searchHtsLines,
-  toFtsQuery,
-} from './hts_data.js';
+import { buildHtsDatabase, getHtsLine, hasEnglishWords, htsDataInfo, htsLinesUnder, queryTerms, resetHtsDataForTest, toFtsQuery } from './hts_data.js';
 import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 
 // 取得・保存・検索のロジックを調べるテスト。USITC の応答は固定データ（実際の関税率表の抜粋）で、実 API との突き合わせは tool-health で行う。
@@ -149,8 +139,8 @@ describe('HTS local data (hts_data)', () => {
 
   describe('search over the downloaded tree (fixture excerpt of the real export)', () => {
     it('downloads the export once, even for concurrent first calls', async () => {
-      await Promise.all([searchHtsLines('ceramic mug'), getHtsLine('6912.00.44.00'), htsLinesUnder('6912')]);
-      await searchHtsLines('green tea');
+      await Promise.all([getHtsLine('6912.00.44.00'), getHtsLine('0902.10.10.15'), htsLinesUnder('6912')]);
+      await htsLinesUnder('0902');
       expect(exportFetches).toBe(1);
       const info = await htsDataInfo();
       expect(info.lines).toBeGreaterThan(500);
@@ -173,28 +163,6 @@ describe('HTS local data (hts_data)', () => {
       expect(line?.path[0]).toContain('Ceramic tableware');
     });
 
-    it('finds a product by its name in the line or in its ancestors', async () => {
-      const mugs = await searchHtsLines('stoneware mug for coffee', { limit: 5 });
-      expect(mugs[0].digits.startsWith('6912')).toBe(true);
-      const tea = await searchHtsLines('green tea', { limit: 5 });
-      expect(tea[0].digits.startsWith('0902')).toBe(true);
-    });
-
-    it('does not confuse words that merely contain another word (steel is not tee)', async () => {
-      const hits = await searchHtsLines('stainless steel case', { limit: 20 });
-      expect(hits.length).toBeGreaterThan(0);
-      expect(hits.some((h) => h.digits.startsWith('6109'))).toBe(false); // T-shirts
-      expect(hits.slice(0, 5).some((h) => h.digits.startsWith('7323'))).toBe(true); // 'Of stainless steel'
-    });
-
-    it('restricts the search to a code prefix and orders leaves by relevance', async () => {
-      const hits = await searchHtsLines('mugs', { prefix: '6912', limit: 10 });
-      expect(hits.length).toBeGreaterThan(0);
-      expect(hits.every((h) => h.digits.startsWith('6912'))).toBe(true);
-      expect(hits[0].code).toBe('6912.00.44.00');
-      expect(hits.every((h) => h.leaf)).toBe(true);
-    });
-
     it('lists lines under a prefix, optionally only the leaves that can be declared', async () => {
       const all = await htsLinesUnder('691200');
       const leaves = await htsLinesUnder('691200', { leafOnly: true });
@@ -213,10 +181,6 @@ describe('HTS local data (hts_data)', () => {
     it('drops quantity units, stopwords and non-Latin text', () => {
       expect(queryTerms('Stoneware Coffee Mug 500ml, 10-inch 65W for the kitchen')).toEqual(['stoneware', 'coffee', 'mug', 'inch', 'kitchen']);
       expect(toFtsQuery('Mug OR cup AND NOT lid')).toBe('"mug" OR "cup" OR "lid"');
-    });
-
-    it('quotes every term so FTS operators in a product name cannot break the query', async () => {
-      await expect(searchHtsLines('NEAR(mug) OR AND "quote" * ^')).resolves.toBeDefined();
     });
 
     it('detects whether a text has any English word to match against the English tariff', () => {

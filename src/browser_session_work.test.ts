@@ -66,7 +66,7 @@ beforeEach(async () => {
   peak = 0;
   timers = [];
   spies.push(
-    spyOn(engine, 'getBrowser').mockResolvedValue({ browser: fakeBrowser, isDedicated: false } as never),
+    spyOn(engine, 'getBrowser').mockResolvedValue({ browser: fakeBrowser } as never),
     spyOn(globalThis, 'setTimeout').mockImplementation(((handler: () => void, ms?: number) => {
       if (typeof ms === 'number' && ms >= 10_000) {
         timers.push({ ms, handler });

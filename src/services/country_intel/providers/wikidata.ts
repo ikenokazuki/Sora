@@ -2,7 +2,7 @@ import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../pr
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 
 export interface WikidataSearchItem { id?: string; label?: string; description?: string; url?: string; }
 export interface WikidataFixture { search?: WikidataSearchItem[]; }
@@ -39,8 +39,8 @@ export function parseWikidataResponse(fixture: WikidataFixture, input: ProviderI
     }];
   });
 }
-export function createWikidataProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createWikidataProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'wikidata', areas: ['source_discovery'], latencyClass: 'delayed', defaultTtlSeconds: 86400,
     async run(input: ProviderInput, signal: AbortSignal) {

@@ -25,27 +25,27 @@
       "description": "Execute interactive multi-turn browser action sequences (clicks, fills, screenshots, scrolling) on modern SPAs."
     },
     {
-      "name": "search",
+      "name": "search_web",
       "description": "Deep web search with realtime social trends and optional deep scraping."
     },
     {
-      "name": "weather_forecast",
+      "name": "get_weather",
       "description": "Get real-time weather forecasts and rain radar for Japanese cities."
     },
     {
-      "name": "disaster_earthquake",
-      "description": "Fetch live earthquake seismic intensity and tsunami warning information."
+      "name": "get_disaster_info",
+      "description": "Fetch Japanese weather warnings and recent earthquakes with seismic intensity."
     },
     {
-      "name": "traffic_road",
+      "name": "search_road_traffic",
       "description": "Fetch real-time road traffic regulations and congestion reports (read from the Yahoo! JAPAN road traffic pages)."
     },
     {
-      "name": "gov_law_search",
+      "name": "search_laws",
       "description": "Search Japanese statutory laws and extract legal articles via e-Gov Law API v2."
     },
     {
-      "name": "gov_diet_minutes",
+      "name": "search_diet_minutes",
       "description": "Search official Japanese National Diet speeches and committee minutes."
     }
   ]

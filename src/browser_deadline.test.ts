@@ -71,7 +71,7 @@ describe('打ち切ったあと', () => {
     let heldWhenClosed: number | undefined;
     const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'about:blank' : prop === 'evaluate' ? () => new Promise<never>(() => {}) : async () => '') });
     const context = { newPage: async () => page, close: async () => { await Bun.sleep(300); heldWhenClosed = engine.browserSemaphore.activeCount; } };
-    const spies = [spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => context }, isDedicated: false } as never)];
+    const spies = [spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => context } } as never)];
     const prevGrace = browserDeadlineSettings.graceMs;
     browserDeadlineSettings.graceMs = 100;
     try {
@@ -99,7 +99,7 @@ describe('打ち切ったあと', () => {
     const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'about:blank' : methods[prop as string] ?? (async () => '')) });
     const spies = [
       spyOn(engine, 'resolveChromiumPath').mockReturnValue('/test/chromium'),
-      spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => ({ newPage: async () => page, close: async () => {} }) }, isDedicated: false } as never),
+      spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => ({ newPage: async () => page, close: async () => {} }) } } as never),
       spyOn(db, 'dbSaveTenantCookies'),
     ];
     const prevGrace = browserDeadlineSettings.graceMs;

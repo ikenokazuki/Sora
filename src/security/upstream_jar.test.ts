@@ -126,7 +126,7 @@ const standard = <T>(fn: () => Promise<T>) => withEnv({ SORA_ISOLATION: undefine
 
 /** tenant を渡さない（undefined）取得が、既定。tenantId を渡すと、池のセッション */
 const get = async (path: string, tenantId?: string) => {
-  const { response } = await fetchWithSafeRedirects(`${base}${path}`, 5000, 5, undefined, undefined, undefined, tenantId);
+  const { response } = await fetchWithSafeRedirects(`${base}${path}`, 5000, 5, undefined, undefined, tenantId);
   return response;
 };
 const cookieSeen = async (path = '/echo', tenantId?: string): Promise<string | null> => ((await (await get(path, tenantId)).json()) as { cookie: string | null }).cookie;

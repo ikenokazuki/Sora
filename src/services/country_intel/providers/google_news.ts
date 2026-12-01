@@ -3,7 +3,7 @@ import type { SourceCatalogEntry } from '../source_catalog.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import { isRecentPublication, newsLanguage, planNewsQueries } from './news_queries.js';
 
 export const GOOGLE_NEWS_RSS_BASE = 'https://news.google.com/rss/search';
@@ -36,8 +36,8 @@ const CATALOG_ENTRY: SourceCatalogEntry = {
   contentPolicy: 'excerpt_only',
 };
 
-export function createGoogleNewsProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createGoogleNewsProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'google_news', areas: ['media_activity', 'economy', 'politics', 'tourism', 'health', 'disasters'], latencyClass: 'near_realtime', defaultTtlSeconds: 900,
     collectionWindowDays: 7,

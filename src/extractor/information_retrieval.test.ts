@@ -1,19 +1,8 @@
 import { describe, it, expect } from 'bun:test';
-import {
-  selectMaximalMarginalRelevance,
-  computeJaccardSimilarity,
-} from './information_retrieval.js';
+import { selectMaximalMarginalRelevance } from './information_retrieval.js';
 
 describe('Information Retrieval (IR) & Advanced RAG Algorithms', () => {
   describe('selectMaximalMarginalRelevance (MMR 多様性最大化 & 重複排除)', () => {
-    it('Jaccard類似度が同一文で1.0、無関係文で0.0になること', () => {
-      const textA = '公式ストアでは先行販売を実施中。東京と大阪で店頭販売します。';
-      const textB = '公式ストアでは先行販売を実施中。東京と大阪で店頭販売します。';
-      const textC = '天気の概況をお知らせします。明日は全国的に雨でしょう。';
-
-      expect(computeJaccardSimilarity(textA, textB)).toBe(1.0);
-      expect(computeJaccardSimilarity(textA, textC)).toBeLessThan(0.2);
-    });
 
     it('高スコアな類似言い換え文を排除し、異なるトピックの重要文を優先採択すること', () => {
       const candidates = [

@@ -905,7 +905,6 @@ export async function scrapeUrl(options: {
           5,
           { ...defaultReferrerHeaders(options.headers, options.cookies), ...options.headers },
           options.cookies,
-          undefined,
           tenantId,
         );
       } catch (err: any) {
@@ -1286,7 +1285,7 @@ export async function fetchSitemapEntries(
   ctx.fetched += 1;
 
   try {
-    const { response } = await fetchWithSafeRedirects(sitemapUrl, SITEMAP_TIMEOUT_MS, 5, undefined, undefined, undefined, ctx.tenantId, ctx.signal);
+    const { response } = await fetchWithSafeRedirects(sitemapUrl, SITEMAP_TIMEOUT_MS, 5, undefined, undefined, ctx.tenantId, ctx.signal);
     if (!response.ok) return [];
 
     // 本文は上限まで（超えたら、このサイトマップは読めなかったことにする）
@@ -1460,7 +1459,7 @@ async function mapSiteTracked(options: MapSiteOptions): Promise<MapSiteResult> {
   };
 
   try {
-    const robotsRes = await fetchWithSafeRedirects(`${origin}/robots.txt`, ROBOTS_TIMEOUT_MS, 5, undefined, undefined, undefined, tenantId, ctx.signal);
+    const robotsRes = await fetchWithSafeRedirects(`${origin}/robots.txt`, ROBOTS_TIMEOUT_MS, 5, undefined, undefined, tenantId, ctx.signal);
     if (robotsRes.response.ok) {
       const robotsText = new TextDecoder().decode(await readBodyWithLimit(robotsRes.response, ROBOTS_MAX_BYTES, { timeoutMs: ROBOTS_TIMEOUT_MS, signal: ctx.signal }));
       const found: string[] | null = robotsText.match(/^Sitemap:\s*(https?:\/\/[^\r\n]+)/gim);

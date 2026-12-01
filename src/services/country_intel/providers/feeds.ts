@@ -4,7 +4,7 @@ import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import { GLOBAL_FEED_CATALOG, type SourceCatalogEntry } from '../source_catalog.js';
 
@@ -143,8 +143,8 @@ export function selectFeedsForRegion(catalog: readonly SourceCatalogEntry[], cou
   return matched.slice(0, limit);
 }
 
-export function createGlobalFeedsProvider(fetchFn?: GdeltFetch, catalog: readonly SourceCatalogEntry[] = GLOBAL_FEED_CATALOG): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: readonly SourceCatalogEntry[] = GLOBAL_FEED_CATALOG): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'global_feeds', areas: ['media_activity', 'current_events', 'humanitarian', 'economy'], latencyClass: 'near_realtime', defaultTtlSeconds: 900,
     collectionWindowDays: 1,
