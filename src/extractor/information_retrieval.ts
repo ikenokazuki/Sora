@@ -73,10 +73,6 @@ function tokenSetSimilarity(termsA: Set<string>, termsB: Set<string>): number {
 
   return Math.max(jaccard, overlap);
 }
-
-// 後方互換 alias
-export const computeJaccardSimilarity = computeTextSimilarity;
-
 /**
  * 候補アイテム群から、クエリ適合度と既存選択アイテムとの類似度ペナルティのトレードオフを
  * 貪欲に最大化して多様なアイテムを選択する (Maximal Marginal Relevance)。

@@ -23,11 +23,6 @@ import { enrichTimeTreeHtml, waitForTimeTreeResponses } from './timetree.js';
 import { envInt } from './config.js';
 
 export const PORT = envInt('PORT');
-
-/** 実行中のChromiumのバージョンすら取得できなかった場合の最終フォールバック。 */
-export const USER_AGENT =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
-
 export function getFallbackUserAgent(): string {
   const major = getAlignedChromeMajorVersion();
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/' + major + '.0.0.0 Safari/537.36';
@@ -344,8 +339,6 @@ export async function inlineShadowDomContent(page: Page): Promise<void> {
   } catch {}
 }
 
-
-
 /** 通信静止（networkidle）を待つ上限。超えたら現在の DOM で本文取得へ進む。 */
 const NETWORK_IDLE_CAP_MS = 5000;
 
@@ -403,7 +396,7 @@ async function renderWithStealthBrowser(
   recordBrowserUsage(tenantId);
 
   try {
-    const { browser, isDedicated } = await getBrowser(undefined, tenantId);
+    const { browser } = await getBrowser(tenantId);
     const context = await browser.createBrowserContext();
 
     try {
@@ -619,11 +612,7 @@ async function renderWithStealthBrowser(
       });
     } finally {
       // 時間の上限で閉じた文脈を閉じ直すと失敗する。その失敗で、元の失敗を置き換えない
-      if (isDedicated) {
-        await browser.close().catch(() => {});
-      } else {
-        await context.close().catch(() => {});
-      }
+      await context.close().catch(() => {});
     }
   } finally {
     lease();

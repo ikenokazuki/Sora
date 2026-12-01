@@ -2,7 +2,7 @@ import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import { stripTags } from '../../../strip_tags.js';
 export const WIKI_CURRENT_API = 'https://en.wikipedia.org/w/api.php';
@@ -35,8 +35,8 @@ export function extractRegionBullets(wikitext: string, region: ProviderInput['re
   }
   return out;
 }
-export function createWikiCurrentProvider(fetchFn?: GdeltFetch, now?: Date): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createWikiCurrentProvider(fetchFn?: ProviderFetch, now?: Date): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'wiki_current', areas: ['current_events', 'humanitarian'], latencyClass: 'delayed', defaultTtlSeconds: 3600,
     collectionWindowDays: 1,

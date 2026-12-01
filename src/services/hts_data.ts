@@ -323,23 +323,6 @@ export function toFtsQuery(text: string, maxTerms = 40): string {
 export function hasEnglishWords(text: string): boolean {
   return queryTerms(text, 1).length > 0;
 }
-
-/** 申告に使う行を、説明と祖先の説明の全文検索で引く（bm25。説明を祖先より重く見る）。 */
-export async function searchHtsLines(text: string, opts: { prefix?: string; limit?: number } = {}): Promise<HtsSearchHit[]> {
-  const query = toFtsQuery(text);
-  if (!query) return [];
-  const db = await getDb();
-  const prefix = opts.prefix?.replace(/\D/g, '');
-  const sql = `
-    SELECT l.*, -bm25(lines_fts, 3.0, 1.0) AS score
-    FROM lines_fts JOIN lines l ON l.id = lines_fts.rowid
-    WHERE lines_fts MATCH ?${prefix ? ' AND l.digits LIKE ?' : ''}
-    ORDER BY score DESC LIMIT ?`;
-  const params: (string | number)[] = prefix ? [query, `${prefix}%`, opts.limit ?? 50] : [query, opts.limit ?? 50];
-  const rows = db.query(sql).all(...params) as (LineRecord & { score: number })[];
-  return rows.map((r) => ({ ...toLine(r), score: r.score }));
-}
-
 /** コード（4〜10 桁、区切りは自由）の行を 1 つ返す。 */
 export async function getHtsLine(code: string): Promise<HtsLine | undefined> {
   const digits = code.replace(/\D/g, '');

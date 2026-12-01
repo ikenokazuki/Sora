@@ -1,13 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { promises as dnsPromises } from 'dns';
 import type { Page } from 'puppeteer-core';
-import {
-  clearDnsValidationCache,
-  dnsValidationCacheSize,
-  rememberDnsValidation,
-  setupPageSecurity,
-  validateHostIpDns,
-} from './browser_engine.js';
+import { setupPageSecurity } from './browser_engine.js';
+import { clearDnsValidationCache, dnsValidationCacheSize, rememberDnsValidation, validateHostIpDns } from './net/precheck.js';
 import { clearThrottledHosts, throttleDomain, throttledHostCount } from './http_fetcher.js';
 import { STANDARD_LIMITS, STRICT_LIMITS } from './security/limits.js';
 import { withEnv } from './test_fixtures/env.js';

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { isBlockedHostname, isPrivateIp, validateHostIpDns } from './browser_engine.js';
+import { isBlockedHostname, isPrivateIp } from './browser_engine.js';
+import { validateHostIpDns } from './net/precheck.js';
 
 // SSRF ガードの判定。内部宛先は止め、公開ホスト名は通す。
 // 以前は IPv6 の前方一致（'fc' / 'fd' / 'ff'）をホスト名にも当てていたため、fda.gov や ffmpeg.org まで遮断していた。

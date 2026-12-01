@@ -3,7 +3,8 @@ import { createHash } from 'crypto';
 import type { CookieParam } from 'puppeteer-core';
 import type { PersistedCookie } from './db.js';
 import { dbSaveTenantCookies, dbGetTenantCookies } from './db.js';
-import { getChromiumMajorVersion, getProxyConfig, validateHostIpDns } from './browser_engine.js';
+import { getChromiumMajorVersion, getProxyConfig } from './browser_engine.js';
+import { validateHostIpDns } from './net/precheck.js';
 import { getFallbackUserAgent } from './browser_stealth.js';
 import { envBool, envError, envInt, envList, envRaw } from './config.js';
 import { parseTrustStoreMode } from './tls_trust.js';
@@ -511,7 +512,6 @@ export async function fetchWithSafeRedirects(
   maxRedirects = 5,
   customHeaders?: Record<string, string>,
   customCookies?: CookieParam[],
-  proxyUrl?: string,
   tenantId?: string,
   parentSignal?: AbortSignal,
 ): Promise<{ finalUrl: string; response: Response }> {
@@ -519,12 +519,12 @@ export async function fetchWithSafeRedirects(
   const owner = tenantId ?? currentCaller();
   if (tenantId !== undefined || isolationLevel() !== 'strict') {
     const tenant = tenantId ?? 'legacy';
-    return followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, proxyUrl, parentSignal, owner,
+    return followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
       (domain, browser, proxy, scope) => getOrCreateHttpSession(domain, browser, proxy, tenant, scope));
   }
   let throwaway: UniversalHttpSession | undefined;
   try {
-    return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, proxyUrl, parentSignal, owner,
+    return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
       async (_domain, browser, proxy) => {
         throwaway = await createHttpSession(browser, proxy);
         incrementSecurityCounter('sora_fetch_throwaway_session_opened_total');
@@ -543,7 +543,6 @@ async function followSafeRedirects(
   maxRedirects: number,
   customHeaders: Record<string, string> | undefined,
   customCookies: CookieParam[] | undefined,
-  proxyUrl: string | undefined,
   parentSignal: AbortSignal | undefined,
   /** 出口のゲートウェイで、接続を数える利用者 */
   owner: string,
@@ -557,16 +556,13 @@ async function followSafeRedirects(
     : undefined;
 
   const initialDomain = new URL(initialUrl).hostname;
-  // 出口のゲートウェイを使うときは、すべての通信が、ゲートウェイ（と、その上流の運用者のプロキシ）を通る。取得ごとの別のプロキシは、
-  // 黙って無視すると、ゲートウェイを迂回したと思わせるので、エラーにする
+  // 出口のゲートウェイを使うときは、すべての通信が、ゲートウェイ（と、その上流の運用者のプロキシ）を通る
   const gatewayEnabled = isEgressGatewayEnabled();
-  if (gatewayEnabled && proxyUrl) throw new Error('SORA_EGRESS_GATEWAY=on のときは、取得ごとのプロキシの指定は使えない（すべての通信が、出口のゲートウェイを通る）');
   // ゲートウェイは、利用者ごとに同時の接続を数える（印つきの URL）。上限に達した利用者は、試さずに断る（https の CONNECT の断りは、wreq-js が理由を返さない）
   const gatewayUrl = gatewayEnabled ? await egressProxyUrlFor(owner) : undefined;
   if (gatewayUrl && egressOwnerAtLimit(owner)) throw egressBusyError();
-  // 環境変数由来のプロキシは NO_PROXY の除外先には使わない（ブラウザ側と同じ扱い）。明示指定の proxyUrl はそのまま使う
+  // 環境変数由来のプロキシは NO_PROXY の除外先には使わない（ブラウザ側と同じ扱い）
   const effectiveProxyUrl = gatewayUrl
-    ?? proxyUrl
     ?? (isProxyBypassed(initialDomain, getProxyConfig().proxyBypassList) ? undefined : pickProxyUrl());
   const browser = pickBrowserProfile();
   // 資格情報付きリクエストは専用のジャーで動かす。通常セッションと共有すると、認証で得た Set-Cookie が

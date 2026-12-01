@@ -133,21 +133,21 @@ describe('sweepStaleProfileDirs（前回の実行が残したプロファイル�
 });
 
 describe('verifyStrictBrowser（Chromium の試し起動）', () => {
-  const browserFake = () => ({ browser: {} as never, isDedicated: false });
+  const browserFake = () => ({ browser: {} as never });
 
   test('起動でき、サンドボックスが有効なら、通る。専用の tenant で起動し、確かめたあとは閉じる', async () => {
     const calls: string[] = [];
     const result = await verifyStrictBrowser({
       chromiumAvailable: true,
-      getBrowser: async (proxy, tenant) => {
-        calls.push(`get:${proxy}:${tenant}`);
+      getBrowser: async (tenant) => {
+        calls.push(`get:${tenant}`);
         return browserFake();
       },
       closeAll: async () => void calls.push('close'),
       sandboxStatus: () => 'on',
     });
     expect(result).toEqual({ status: 'ok' });
-    expect(calls).toEqual([`get:undefined:${STARTUP_PROBE_TENANT}`, 'close']);
+    expect(calls).toEqual([`get:${STARTUP_PROBE_TENANT}`, 'close']);
   });
 
   test('試し起動の tenant は、利用者の tenant（name:・key:・legacy）と重ならない', () => {

@@ -8,6 +8,9 @@ import { ProviderHttpError } from './provider_registry.js';
 
 export type ProviderBodyFormat = 'json' | 'xml' | 'text';
 
+/** 提供元の取得に使う fetch（既定は Bun の fetch。試験が差し替える） */
+export type ProviderFetch = (url: string, init?: RequestInit) => Promise<Response>;
+
 export interface ProviderHttpOptions {
   sourceId: string;
   timeoutMs: number;

@@ -2,7 +2,7 @@ import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
 export const THEPAPER_HOT_URL = 'https://cache.thepaper.cn/contentapi/wwwIndex/rightSidebar';
@@ -55,8 +55,8 @@ export function parseThepaperHotJson(text: string): ThepaperHotEntry[] {
   return entries;
 }
 
-export function createThepaperHotProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createThepaperHotProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'thepaper_hot', areas: ['media_activity', 'current_events'], regions: ['CN'], latencyClass: 'near_realtime', defaultTtlSeconds: 600,
     collectionWindowDays: 1,

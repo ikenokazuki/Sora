@@ -3,7 +3,7 @@ import { inferCountryCodesFromText } from '../place_country.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
 export const USGS_FEED_URL = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson';
@@ -48,8 +48,8 @@ export function parseUsgsResponse(fixture: UsgsFixture, input: ProviderInput, no
   });
 }
 
-export function createUsgsProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createUsgsProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'usgs', areas: ['disasters'], latencyClass: 'near_realtime', defaultTtlSeconds: 300,
     collectionWindowDays: 1,

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { promises as dnsPromises } from 'dns';
 import type { Page } from 'puppeteer-core';
-import { setupPageSecurity, validateHostIpDns } from './browser_engine.js';
+import { setupPageSecurity } from './browser_engine.js';
+import { validateHostIpDns } from './net/precheck.js';
 import { closeHttpSession, fetchWithSafeRedirects } from './http_fetcher.js';
 
 // 検査の DNS（validateHostIpDns・ページの副要求の検査）は、名前を解決できないとき、これまで、検査を通して、接続のときの解決に任せていた。
@@ -145,5 +146,23 @@ describe('setupPageSecurity: ページの副要求の宛先の名前を解決で
     process.env.SORA_EGRESS_GATEWAY = 'on';
     lookup.mockRejectedValue(notFound('page-gateway.example'));
     expect(await interceptRequest('http://page-gateway.example/x')).toEqual({ continued: true });
+  });
+});
+
+describe('deliverWebhook: 宛先の名前を確かめられないとき（共通の事前検査 validateHostIpDns を使う）', () => {
+  test('DNS の答えが空なら、送らない（以前は、確かめずに送っていた）', async () => {
+    const { deliverWebhook } = await import('./enrichment.js');
+    const fetchSpy = spyOn(globalThis, 'fetch');
+    try {
+      lookup.mockResolvedValue([] as never);
+      expect(await deliverWebhook('https://webhook-empty.example/hook', { ok: true })).toBe(false);
+      lookup.mockRejectedValue(notFound('webhook-fail.example'));
+      expect(await deliverWebhook('https://webhook-fail.example/hook', { ok: true })).toBe(false);
+      lookup.mockResolvedValue([{ address: '10.0.0.5', family: 4 }] as never);
+      expect(await deliverWebhook('https://webhook-private.example/hook', { ok: true })).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

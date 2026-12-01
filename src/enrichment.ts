@@ -1,6 +1,4 @@
-import { promises as dnsPromises } from 'dns';
-import { countPrecheckDenied, deniesHost } from './net/precheck.js';
-import { envBool } from './config.js';
+import { validateHostIpDns } from './net/precheck.js';
 import { scorePassage, extractTermsWithBigrams, dinkelbachOptimalWindow, type HeadingBlock } from './extractor/hierarchical_bm25.js';
 import { parseMarkdownSections, tokenizeAndSelectTerms } from './extractor/markdown_sections.js';
 import {
@@ -195,25 +193,11 @@ export function webhookLabel(webhookUrl: string): string {
 
 /** Webhook URL の SSRF 安全性検証 (ホスト名 & DNS 解決後 IP の二重チェック) */
 async function isSafeWebhookUrl(urlStr: string): Promise<boolean> {
-  if (envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK')) return true;
   try {
     const u = new URL(urlStr);
     if (!['http:', 'https:'].includes(u.protocol)) return false;
-    const h = u.hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
-    if (deniesHost(h)) {
-      return false;
-    }
-    const addresses = await dnsPromises.lookup(h, { all: true }).catch(() => null);
-    if (!addresses) {
-      countPrecheckDenied('dns'); // 名前を解決できないときは、断る（宛先を確かめられない）
-      return false;
-    }
-    for (const addr of addresses) {
-      const a = addr.address.toLowerCase().trim().replace(/^\[|\]$/g, '');
-      if (deniesHost(a)) {
-        return false;
-      }
-    }
+    // 取得と同じ事前検査（内部の宛先の名前と、その名前が内部の IP を指すものを断る）。宛先を確かめられないとき（解決の失敗・空の答え）も、断る
+    await validateHostIpDns(u.hostname, { failClosed: true });
     return true;
   } catch {
     return false;

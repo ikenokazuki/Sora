@@ -2,7 +2,7 @@ import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../pr
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import type { CalendarEvent } from '../types.js';
 
@@ -36,8 +36,8 @@ export function parseNagerDetails(fixture: NagerHoliday[], input: ProviderInput,
 export function parseNagerResponse(fixture: NagerHoliday[], input: ProviderInput): AcquisitionItem[] {
   return parseNagerDetails(fixture, input).map(({ calendar, detail }) => ({ calendar, detail }));
 }
-export function createNagerProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createNagerProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'nager', areas: ['calendar', 'holidays'], latencyClass: 'delayed', defaultTtlSeconds: 86400,
     collectionWindowDays: 365,

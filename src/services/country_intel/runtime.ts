@@ -24,7 +24,7 @@ import { createSocialPostsProvider } from './providers/social_posts.js';
 import { createYahooRealtimeProvider } from './providers/yahoo_realtime_jp.js';
 import { ProviderHttpError, defaultProviderCache } from './provider_registry.js';
 import { searchYahooRealtimePage } from '../yahoo_realtime_api.js';
-import type { GdeltFetch } from './providers/gdelt.js';
+import type { ProviderFetch } from './provider_http.js';
 import { createNagerProvider } from './providers/nager.js';
 import { createWikidataProvider } from './providers/wikidata.js';
 import { createWorldBankProvider } from './providers/worldbank.js';
@@ -41,7 +41,7 @@ export const defaultCountryIntelProviderIds = [
 ] as const;
 
 export interface DefaultRuntimeOptions {
-  fetchFn?: GdeltFetch;
+  fetchFn?: ProviderFetch;
   /**
    * official_web の検索器。未指定時は実在の Yahoo Web 検索を使う（地域条件を落とす再検索は無効）。
    * `SORA_INTEL_WEB_SEARCH=off` で検索を止める（provider は残り、結果が空になる）。テストは明示的に上書きすること。

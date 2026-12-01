@@ -143,7 +143,7 @@ export async function decodeAudioWindows(
   const lease = await browserSemaphore.acquire(tenantId);
   recordBrowserUsage(tenantId);
   try {
-    const { browser, isDedicated } = await getBrowser(undefined, tenantId);
+    const { browser } = await getBrowser(tenantId);
     const context = await createOfflineContext(browser);
     try {
       const page = await context.newPage();
@@ -163,8 +163,7 @@ export async function decodeAudioWindows(
         windows: offsets.map((offsetSec, i) => ({ offsetSec, pcm: new Int16Array(Uint8Array.from(Buffer.from(pcm[i], 'base64')).buffer) })),
       };
     } finally {
-      if (isDedicated) await browser.close();
-      else await context.close();
+      await context.close();
     }
   } finally {
     lease();

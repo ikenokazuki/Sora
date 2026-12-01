@@ -4,7 +4,7 @@ import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../pr
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
 export interface GdeltEventRow { GLOBALEVENTID?: string; SQLDATE?: string; Actor1CountryCode?: string; ActionGeo_CountryCode?: string; EventCode?: string; NumArticles?: number; AvgTone?: number; SOURCEURL?: string; }
@@ -55,8 +55,8 @@ export function parseGdeltEventsResponse(fixture: GdeltEventsFixture, input: Pro
   });
 }
 
-export function createGdeltEventsProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createGdeltEventsProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'gdelt_events', areas: ['current_events', 'historical_context'], latencyClass: 'delayed', defaultTtlSeconds: 21600,
     async run(input: ProviderInput, signal: AbortSignal) {

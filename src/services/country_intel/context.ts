@@ -1,6 +1,5 @@
 import type {
   ActualWindow,
-  BaselineOrigin,
   CountryEvidence,
   CoverageReport,
   CoverageState,
@@ -30,17 +29,6 @@ const AREA_ALIASES: Record<keyof CoverageReport['byArea'], readonly string[]> = 
   foreignRelations: ['foreign_relations', 'diplomacy', 'japan_related_events'],
 };
 
-function normalized(value: string | undefined): string | undefined {
-  const result = value?.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLocaleLowerCase('en-US');
-  return result || undefined;
-}
-
-function median(values: readonly number[]): number {
-  const ordered = [...values].sort((left, right) => left - right);
-  const middle = Math.floor(ordered.length / 2);
-  return ordered.length % 2 === 0 ? (ordered[middle - 1] + ordered[middle]) / 2 : ordered[middle];
-}
-
 function relationEvents(relation: ForeignRelationContext): IntelEvent[] {
   return [
     ...relation.officialEvents,
@@ -59,45 +47,6 @@ function relationBucket(event: IntelEvent, relation: ForeignRelationContext): vo
   else if (['cultural_event', 'memorial_event', 'celebration'].includes(event.type)) relation.culturalEvents.push(event);
   else if (['violence', 'threat'].includes(event.type)) relation.violenceEvents.push(event);
   else relation.officialEvents.push(event);
-}
-
-export function pollsComparable(left: PollObservation, right: PollObservation): boolean {
-  const fields = [left.question, left.population, left.mode, right.question, right.population, right.mode].map(normalized);
-  return fields.every(Boolean) && fields[0] === fields[3] && fields[1] === fields[4] && fields[2] === fields[5];
-}
-
-export function normalizeCalendarDate(date: string, timezone: string): string {
-  if (/^\d{4}-\d{2}-\d{2}$/u.test(date)) return date;
-  const instant = new Date(date);
-  if (Number.isNaN(instant.getTime())) throw new RangeError(`Invalid calendar date: ${date}`);
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: timezone,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-  }).formatToParts(instant);
-  const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
-  return `${values.year}-${values.month}-${values.day}`;
-}
-
-export function computeTemporalMetric(
-  key: string,
-  current: number,
-  window: string,
-  samples: readonly number[],
-  origin: BaselineOrigin,
-): TemporalMetric {
-  const baselineSamples = samples.filter(Number.isFinite);
-  if (baselineSamples.length < 3) {
-    return { key, current, window, baseline: { sampleCount: baselineSamples.length, origin: 'insufficient' }, direction: 'unknown' };
-  }
-  const center = median(baselineSamples);
-  const mad = median(baselineSamples.map((sample) => Math.abs(sample - center)));
-  const anomalyZ = Math.max(-6, Math.min(6, (current - center) / Math.max(mad, 1e-9)));
-  return {
-    key, current, window,
-    baseline: { median: center, mad, sampleCount: baselineSamples.length, origin },
-    anomalyZ,
-    direction: current > center ? 'rising' : current < center ? 'falling' : 'stable',
-  };
 }
 
 export function buildForeignRelations(

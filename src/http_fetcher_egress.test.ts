@@ -91,10 +91,6 @@ describe('fetchWithSafeRedirects と出口のゲートウェイ', () => {
     expect(viaGateway[1]).toMatch(/^Host: web\.test:\d+$/); // Host は先頭
     expect(viaGateway.at(-1)).toBe('Connection: close');
   });
-
-  test('取得ごとのプロキシの指定（proxyUrl）は、on のときはエラー。黙って無視すると、ゲートウェイを迂回したと思わせる', async () => {
-    await expect(fetchWithSafeRedirects('http://other.test/', 1000, 0, undefined, undefined, 'http://other-proxy.example:8080')).rejects.toThrow('SORA_EGRESS_GATEWAY');
-  });
 });
 
 describe('利用者ごとの接続の数（ゲートウェイが印で数える）', () => {
@@ -114,11 +110,11 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     const { resolve } = fakeResolver({ 'owner-a.test': ['127.0.0.1'], 'owner-b.test': ['127.0.0.1'] });
     await getEgressGateway({ allowedPorts: [stalled.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
 
-    const held = await fetchWithSafeRedirects(`http://owner-a.test:${stalled.port}/`, 5000, 0, undefined, undefined, undefined, 'name:alice');
+    const held = await fetchWithSafeRedirects(`http://owner-a.test:${stalled.port}/`, 5000, 0, undefined, undefined, 'name:alice');
     expect(held.response.status).toBe(200);
     expect(egressOwnerAtLimit('name:alice')).toBe(true);
 
-    const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, undefined, undefined, undefined, 'name:alice').catch((error: unknown) => error);
+    const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, undefined, undefined, 'name:alice').catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(ResourceBusyError);
     expect((refused as ResourceBusyError).resource).toBe('egress');
     expect((refused as ResourceBusyError).reason).toBe('connection_limit');
@@ -126,7 +122,7 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     expect(getSecurityMetrics().sora_egress_denied_tenant_limit_total ?? 0).toBe(0); // ゲートウェイにも届いていない
     expect(getSecurityMetrics().sora_egress_busy_connection_limit_total).toBe(1);
 
-    const bob = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, undefined, undefined, undefined, 'name:bob');
+    const bob = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, undefined, undefined, 'name:bob');
     expect(bob.response.status).toBe(200);
   });
 
@@ -135,8 +131,8 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     const { resolve } = fakeResolver({ 'owner-a.test': ['127.0.0.1'], 'owner-b.test': ['127.0.0.1'] });
     await getEgressGateway({ allowedPorts: [stalled.port], resolve, isPrivateIp: () => false, maxConnections: 1 }); // 全体で 1 本
 
-    expect((await fetchWithSafeRedirects(`http://owner-a.test:${stalled.port}/`, 5000, 0, undefined, undefined, undefined, 'name:bob')).response.status).toBe(200);
-    const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, undefined, undefined, undefined, 'name:alice').catch((error: unknown) => error);
+    expect((await fetchWithSafeRedirects(`http://owner-a.test:${stalled.port}/`, 5000, 0, undefined, undefined, 'name:bob')).response.status).toBe(200);
+    const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, undefined, undefined, 'name:alice').catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(ResourceBusyError);
     expect((refused as ResourceBusyError).resource).toBe('egress');
   });

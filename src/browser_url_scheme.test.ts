@@ -91,7 +91,7 @@ describe('ブラウザに渡すのは、確かめて読み直した URL', () => 
 
   test('browser_action の最初の url も、読み直した形を渡す', async () => {
     const visited: string[] = [];
-    const spy = spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => ({ newPage: async () => recordingPage(visited), close: async () => {} }) }, isDedicated: false } as never);
+    const spy = spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => ({ newPage: async () => recordingPage(visited), close: async () => {} }) } } as never);
     try {
       await within(20_000, handleBrowserSessionAction({ tenantId: 'name:scheme', url: ' HTTP://Example.com', extract: { markdown: false } }));
       expect(visited).toEqual(['http://example.com/']);

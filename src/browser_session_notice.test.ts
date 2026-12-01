@@ -20,7 +20,7 @@ const fakeBrowser = { createBrowserContext: async () => ({ newPage: async () => 
 
 beforeEach(async () => {
   await closeAllBrowserSessions();
-  spies.push(spyOn(engine, 'getBrowser').mockResolvedValue({ browser: fakeBrowser, isDedicated: false } as never));
+  spies.push(spyOn(engine, 'getBrowser').mockResolvedValue({ browser: fakeBrowser } as never));
 });
 afterEach(async () => {
   setSystemTime();

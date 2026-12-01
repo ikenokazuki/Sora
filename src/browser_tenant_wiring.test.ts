@@ -31,10 +31,10 @@ afterEach(() => {
   else process.env.CHROME_PATH = saved.CHROME_PATH;
 });
 
-/** getBrowser の 2 つ目の引数（tenant）と、recordBrowserUsage の引数が、tenant であること */
+/** getBrowser の引数（tenant）と、recordBrowserUsage の引数が、tenant であること */
 function expectTenant(tenant: string): void {
   expect(getBrowser.mock.calls.length).toBeGreaterThan(0);
-  for (const call of getBrowser.mock.calls) expect(call[1], 'getBrowser の tenant').toBe(tenant);
+  for (const call of getBrowser.mock.calls) expect(call[0], 'getBrowser の tenant').toBe(tenant);
   expect(recordUsage.mock.calls.length).toBeGreaterThan(0);
   for (const call of recordUsage.mock.calls) expect(call[0], 'recordBrowserUsage の tenant').toBe(tenant);
 }

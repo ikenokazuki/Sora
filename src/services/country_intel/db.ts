@@ -1,9 +1,7 @@
 import type { Database } from 'bun:sqlite';
-import { statSync } from 'fs';
 import { applyCountryIntelMigrations, countWriteFailure, getDb } from '../../db.js';
 import { currentCaller } from '../../security/caller.js';
 import { type Limits, limits } from '../../security/limits.js';
-import { isBaselineEligible } from '../intelligence/observations.js';
 import type { MetricKind, ObservationOrigin } from '../intelligence/types.js';
 import type { ContextChange, ContextUpdates, EvidenceDetail, EvidencePage } from './detail.js';
 import { EvidenceDetailSchema } from './detail.js';
@@ -56,10 +54,6 @@ function epoch(value: string | number | undefined): number | null {
     throw new TypeError(`Invalid epoch milliseconds: ${value}`);
   }
   return timestamp;
-}
-
-function json(value: unknown): string | null {
-  return value === undefined ? null : JSON.stringify(value);
 }
 
 export function runMigrations(db: Database): void {
@@ -212,45 +206,6 @@ export interface StoredMetricObservation extends MetricObservationInput {
   expiresAt: number;
 }
 
-function epochOrDay(value: string | number | undefined): number | null {
-  if (value === undefined) return null;
-  if (typeof value === 'number') return Number.isSafeInteger(value) ? value : null;
-  const asDay = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (asDay) return Date.parse(`${asDay[1]}-${asDay[2]}-${asDay[3]}T00:00:00Z`);
-  return epoch(value);
-}
-
-const OBSERVATION_RETENTION = 2 * 365 * DAY;
-
-/** 観測を保存する。同一次元の再送は置換し、sample を水増ししない。 */
-export function saveMetricObservations(inputs: readonly MetricObservationInput[]): void {
-  const db = getDb();
-  const save = db.transaction(() => {
-    for (const input of inputs) {
-      const observedAt = epoch(input.observedAt);
-      if (observedAt === null) throw new TypeError(`Invalid observedAt: ${input.observedAt}`);
-      db.query(`INSERT INTO intel_metric_observations(
-        region_id, metric_key, metric_kind, window, bucket_start, bucket_end,
-        observed_at, current_value, origin, baseline_eligible,
-        provider_ids_json, evidence_ids_json, expires_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(region_id, metric_key, window, bucket_end, origin, observed_at) DO UPDATE SET
-        metric_kind = excluded.metric_kind, current_value = excluded.current_value,
-        baseline_eligible = excluded.baseline_eligible,
-        provider_ids_json = excluded.provider_ids_json, evidence_ids_json = excluded.evidence_ids_json,
-        expires_at = excluded.expires_at`)
-        .run(
-          input.regionId, input.metricKey, input.metricKind, input.window,
-          epochOrDay(input.bucketStart), epochOrDay(input.bucketEnd), observedAt, input.currentValue,
-          input.origin, isBaselineEligible(input.origin) ? 1 : 0,
-          json(input.providerIds ?? []), json(input.evidenceIds ?? []),
-          input.expiresAt ?? observedAt + OBSERVATION_RETENTION,
-        );
-    }
-  });
-  save();
-}
-
 interface MetricObservationRow {
   region_id: string;
   metric_key: string;
@@ -299,12 +254,6 @@ export function queryBaselineObservations(
   }));
 }
 
-/** 期限切れの観測を削除する。有効な履歴 baseline は残す。 */
-export function pruneMetricObservations(now = Date.now()): number {
-  const result = getDb().query(`DELETE FROM intel_metric_observations WHERE expires_at < ?`).run(now);
-  return Number(result.changes ?? 0);
-}
-
 /**
  * 期限（保存から 90 日）の過ぎた報告を、その根拠ごと消し、読まない表の行と、基準に使わない指標の観測（問い合わせのたびの ad_hoc）・
  * 期限の過ぎた観測を消す。報告の保存のたびに呼ぶ（報告を使わない利用者の分は、何も動かない）
@@ -319,27 +268,6 @@ export function pruneCountryIntel(now = Date.now()): CountryIntelPruneResult {
     for (const { context_id } of expired) details += deleteReport(db, context_id);
     return { reports: expired.length, details };
   })();
-}
-
-export function checkpointCountryIntel(): number {
-  const row = getDb().query<{ checkpointed: number }, []>('PRAGMA wal_checkpoint(PASSIVE)').get();
-  return row?.checkpointed ?? 0;
-}
-
-function fileSize(path: string): number {
-  try {
-    return statSync(path).size;
-  } catch {
-    return 0;
-  }
-}
-
-export function getCountryIntelDbMetrics(): CountryIntelDbMetrics {
-  const path = getDb().filename;
-  const mainBytes = path === ':memory:' ? 0 : fileSize(path);
-  const walBytes = path === ':memory:' ? 0 : fileSize(`${path}-wal`);
-  const shmBytes = path === ':memory:' ? 0 : fileSize(`${path}-shm`);
-  return { path, mainBytes, walBytes, shmBytes, totalBytes: mainBytes + walBytes + shmBytes };
 }
 
 interface EvidenceDetailRow {

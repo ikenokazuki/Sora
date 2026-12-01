@@ -4,46 +4,12 @@ import { envError, envList } from '../../../config.js';
 import { normalizeEvidence } from '../evidence.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
-
-export const BLUESKY_JETSTREAM_ENDPOINT = 'wss://jetstream.us-east.bsky.network/xrpc/network.bsky.jetstream.subscribeEvents';
+import type { ProviderFetch } from '../provider_http.js';
 export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts';
 
 export interface BlueskyRecord { text?: unknown; createdAt?: unknown; langs?: unknown; }
 export interface BlueskyCommit { operation?: unknown; collection?: unknown; did?: unknown; rkey?: unknown; time?: unknown; cursor?: unknown; record?: BlueskyRecord; }
 export interface BlueskyEnvelope { payload?: { collection?: unknown; operation?: unknown; did?: unknown; rkey?: unknown; time?: unknown; record?: BlueskyRecord } & BlueskyCommit; }
-
-export function parseBlueskyEvent(envelope: unknown, retrievedAt: string): EvidenceDetail | undefined {
-  if (!envelope || typeof envelope !== 'object') return undefined;
-  const payload = (envelope as BlueskyEnvelope).payload;
-  if (!payload || typeof payload !== 'object') return undefined;
-  if (payload.collection !== 'app.bsky.feed.post') return undefined;
-  if (payload.operation !== 'create' && payload.operation !== 'update') return undefined;
-  const record = payload.record;
-  const text = record && typeof record.text === 'string' ? record.text : undefined;
-  if (!text) return undefined;
-  const did = typeof payload.did === 'string' ? payload.did : undefined;
-  const rkey = typeof payload.rkey === 'string' ? payload.rkey : undefined;
-  if (!did || !rkey) return undefined;
-  const langs = Array.isArray(record?.langs) ? record.langs.filter((l): l is string => typeof l === 'string') : [];
-  const createdAt = typeof record?.createdAt === 'string' ? record.createdAt : undefined;
-  return {
-    evidenceId: 'bsky:' + did + '/' + rkey,
-    providerId: 'bluesky',
-    providerItemId: did + '/' + rkey,
-    sourceRecordUrl: 'https://bsky.app/profile/' + did + '/post/' + rkey,
-    contentKind: 'excerpt',
-    ...(langs[0] ? { language: langs[0] } : {}),
-    blocks: [{ index: 0, text }],
-    structuredData: { did, operation: payload.operation },
-    publishedAt: createdAt,
-    retrievedAt,
-    timeBasis: 'provider_posted',
-    geographyBasis: 'unknown',
-    sourceStatus: 'unverified',
-    contentTruncated: false,
-  };
-}
 
 export function buildBlueskySearchUrl(query: string, lang: string | undefined, limit = 25): string {
   const params = new URLSearchParams({ q: query, limit: String(limit), sort: 'latest' });
@@ -118,8 +84,8 @@ export function parseBlueskySearchResponse(
   });
 }
 
-export function createBlueskyProvider(fetchFn?: GdeltFetch): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createBlueskyProvider(fetchFn?: ProviderFetch): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'bluesky', areas: ['social_observations'], latencyClass: 'near_realtime', defaultTtlSeconds: 300,
     async run(input: ProviderInput, signal: AbortSignal): Promise<{ items: AcquisitionItem[]; coverage?: string[] }> {

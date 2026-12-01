@@ -4,7 +4,7 @@ import { normalizeEvidence } from '../evidence.js';
 import { ProviderHttpError } from '../provider_registry.js';
 import { fetchProviderResponse, PROVIDER_BODY_TIMEOUT_MS, providerHttpGate, rethrowIfBusy } from '../provider_http.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import { stripTags } from '../../../strip_tags.js';
 
 /** 鍵なしで公開投稿に届く取得先。順序は応答の安定したものから。 */
@@ -94,7 +94,7 @@ function toItems(posts: FediversePost[], providerId: string, input: ProviderInpu
   });
 }
 
-async function postJson(fetchFn: GdeltFetch, url: string, body: unknown, signal: AbortSignal): Promise<unknown> {
+async function postJson(fetchFn: ProviderFetch, url: string, body: unknown, signal: AbortSignal): Promise<unknown> {
   // Misskey への POST は fetchProviderResponse を通らないので、順番・予算の入口を直接通す（GET の Mastodon と同じ扱い）
   const release = await providerHttpGate.admit(signal);
   try {
@@ -111,8 +111,8 @@ async function postJson(fetchFn: GdeltFetch, url: string, body: unknown, signal:
   }
 }
 
-export function createFediverseProvider(fetchFn?: GdeltFetch, sources: readonly { kind: 'misskey' | 'mastodon'; host: string }[] = FEDIVERSE_TAG_SOURCES): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createFediverseProvider(fetchFn?: ProviderFetch, sources: readonly { kind: 'misskey' | 'mastodon'; host: string }[] = FEDIVERSE_TAG_SOURCES): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'fediverse', areas: ['social_observations'], latencyClass: 'near_realtime', defaultTtlSeconds: 300,
     collectionWindowDays: 1,

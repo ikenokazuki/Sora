@@ -3,7 +3,7 @@ import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../pr
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import type { TemporalMetric } from '../types.js';
 
@@ -60,8 +60,8 @@ export function parseWorldBankIndicator(fixture: WorldBankFixture, indicator: Wo
   return { metric, detail };
 }
 
-export function createWorldBankProvider(fetchFn?: GdeltFetch, indicators: readonly WorldBankIndicator[] = WORLD_BANK_INDICATORS): CountryIntelProvider {
-  const runFetch: GdeltFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+export function createWorldBankProvider(fetchFn?: ProviderFetch, indicators: readonly WorldBankIndicator[] = WORLD_BANK_INDICATORS): CountryIntelProvider {
+  const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'worldbank', areas: ['economy', 'historical_context'], latencyClass: 'historical', defaultTtlSeconds: 86400,
     collectionWindowDays: 3650,

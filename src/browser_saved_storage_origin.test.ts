@@ -115,7 +115,7 @@ describe('値を読んだ文書のオリジンも確かめる', () => {
       const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'http://a.example.invalid/' : prop === 'evaluate' ? async () => ({ origin: readFrom, items: { token: 'x' } }) : async () => '') });
       const spies = [
         spyOn(engine, 'resolveChromiumPath').mockReturnValue('/test/chromium'),
-        spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => ({ newPage: async () => page, close: async () => {} }) }, isDedicated: false } as never),
+        spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => ({ newPage: async () => page, close: async () => {} }) } } as never),
         spyOn(db, 'dbSaveTenantStorage'),
       ];
       try {

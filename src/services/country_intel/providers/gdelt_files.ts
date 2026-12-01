@@ -1,11 +1,10 @@
 import yauzl from 'yauzl';
 import { normalizeProviderCountryCode } from '../geo_codes.js';
-import type { CollectionWindow } from '../detail.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderLocalError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
 import { parseGdeltEventsResponse, type GdeltEventRow } from './gdelt_events.js';
-import type { GdeltFetch } from './gdelt.js';
+import type { ProviderFetch } from '../provider_http.js';
 import type { RegionIdentity } from '../types.js';
 
 export const GDELT_EXPORT_COLUMNS = 61;
@@ -72,33 +71,6 @@ export interface GdeltWindowDeps {
   maxFilesPerRun?: number;
   signal: AbortSignal;
 }
-
-export async function collectGdeltWindow(window: CollectionWindow, deps: GdeltWindowDeps): Promise<CollectionWindow> {
-  const from = Date.parse(window.from);
-  const to = Date.parse(window.to);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return { ...window, complete: false, gaps: [{ from: window.from, to: window.to, reason: 'invalid window' }] };
-  const expected = Math.max(1, Math.round((to - from) / FIFTEEN_MINUTES_MS));
-  let listed: string[] = [];
-  try {
-    listed = await deps.listExportUrls();
-  } catch {
-    return { ...window, complete: false, gaps: [{ from: window.from, to: window.to, reason: 'export list unavailable' }] };
-  }
-  const batch = listed.slice(0, deps.maxFilesPerRun ?? 32);
-  let ingested = 0;
-  for (const url of batch) {
-    try {
-      const tsv = await deps.fetchExport(url, deps.signal);
-      deps.onRows?.(parseGdeltExport(tsv), url);
-      ingested += 1;
-    } catch {
-      if (deps.signal.aborted) throw deps.signal.reason;
-    }
-  }
-  if (ingested >= expected) return { ...window, complete: true, gaps: [] };
-  return { ...window, complete: false, gaps: [{ from: window.from, to: window.to, reason: 'period_gap: ingested ' + ingested + ' of ' + expected + ' export files' }] };
-}
-
 export const GDELT_EXPORT_ZIP_BYTES_MAX = 5 * 1024 * 1024;
 export const GDELT_EXPORT_CSV_CHARS_MAX = 50 * 1024 * 1024;
 
@@ -166,7 +138,7 @@ export function unzipGdeltExport(input: Uint8Array): Promise<string> {
 }
 
 export interface GdeltExportProviderDeps {
-  fetchFn?: GdeltFetch;
+  fetchFn?: ProviderFetch;
   decompressZip?: (bytes: Uint8Array) => Promise<string>;
 }
 
@@ -178,7 +150,7 @@ export function summarizeGdeltTone(rows: readonly GdeltEventRow[]): { count: num
 }
 
 export function createGdeltExportProvider(deps: GdeltExportProviderDeps = {}): CountryIntelProvider {
-  const runFetch: GdeltFetch = deps.fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as GdeltFetch);
+  const runFetch: ProviderFetch = deps.fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   const decompress = deps.decompressZip ?? unzipGdeltExport;
   return {
     id: 'gdelt_export', areas: ['current_events', 'historical_context'], latencyClass: 'delayed', defaultTtlSeconds: 900,

@@ -21,21 +21,6 @@ export interface CompactResponseOptions {
   now?: number;
 }
 
-export interface SerializedResponseSize {
-  chars: number;
-  bytes: number;
-}
-
-/**
- * Deterministic response size metric for Before/After comparison.
- * Uses JSON serialized length (chars) and UTF-8 byte count.
- * Test/diagnostics use only; never embedded in production responses.
- */
-export function measureSerializedResponseSize(value: unknown): SerializedResponseSize {
-  const json = JSON.stringify(value) ?? '';
-  return { chars: json.length, bytes: new TextEncoder().encode(json).length };
-}
-
 /** Verbose-only realtime provenance keys: safe to omit in compact mode. */
 const REALTIME_VERBOSE_KEYS = [
   'retrievalQueries',

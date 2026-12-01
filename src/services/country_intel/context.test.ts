@@ -1,12 +1,5 @@
 import { expect, test } from 'bun:test';
-import {
-  buildCoverage,
-  buildForeignRelations,
-  buildJapanView,
-  computeTemporalMetric,
-  normalizeCalendarDate,
-  pollsComparable,
-} from './context.js';
+import { buildCoverage, buildForeignRelations, buildJapanView } from './context.js';
 import type { CountryEvidence, IntelEvent, PollObservation, ProviderRun, TemporalMetric } from './types.js';
 
 const basePoll: PollObservation = {
@@ -29,37 +22,6 @@ const evidence: CountryEvidence = {
   sourceType: 'major_local_media', retrievedAt: '2026-01-01T00:00:00.000Z',
   primarySource: false, latencyClass: 'near_realtime',
 };
-
-test('compares polls only when wording population and mode align', () => {
-  expect(pollsComparable(basePoll, { ...basePoll, pollster: 'Other' })).toBe(true);
-  expect(pollsComparable(basePoll, { ...basePoll, mode: 'online' })).toBe(false);
-});
-
-test('normalizes calendar date in the region timezone', () => {
-  expect(normalizeCalendarDate('2026-01-01T00:30:00+09:00', 'Asia/Tokyo')).toBe('2026-01-01');
-  expect(normalizeCalendarDate('2026-01-01T00:30:00+09:00', 'America/Los_Angeles')).toBe('2025-12-31');
-});
-
-test('computes clipped MAD anomaly without semantic labels', () => {
-  expect(computeTemporalMetric('protest_event_count', 12, '7d', [1, 1, 2, 2, 3], 'external_historical'))
-    .toMatchObject({ anomalyZ: 6, direction: 'rising' });
-});
-
-test('cold start records insufficient baseline', () => {
-  expect(computeTemporalMetric('media_cluster_count', 2, '24h', [], 'insufficient').baseline)
-    .toEqual({ sampleCount: 0, origin: 'insufficient' });
-});
-
-test('requires three usable samples before calculating an anomaly', () => {
-  for (const [samples, sampleCount] of [[[1], 1], [[1, 2], 2], [[1, Number.NaN, 2], 2]] as const) {
-    const metric = computeTemporalMetric('media_cluster_count', 3, '24h', samples, 'external_historical');
-    expect(metric).toMatchObject({
-      baseline: { sampleCount, origin: 'insufficient' },
-      direction: 'unknown',
-    });
-    expect(metric.anomalyZ).toBeUndefined();
-  }
-});
 
 test('groups relation events by every explicit counterpart without Japan special cases', () => {
   const metrics: TemporalMetric[] = [{ key: 'media_cluster_count', current: 3, window: '7d', direction: 'rising' }];
