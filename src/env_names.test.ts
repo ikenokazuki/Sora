@@ -19,7 +19,7 @@ import { integratedSearch } from './scraper.js';
 import { resolveMcpOriginConfig, resolveMcpPort } from './security/mcp_origin.js';
 import { addressEnabled, loadAddressConfig } from './services/address_config.js';
 import { startAddressPreload } from './services/address_preload.js';
-import { crossSource } from './services/cbp_cross.js';
+
 import { createBlueskyProvider } from './services/country_intel/providers/bluesky.js';
 import { createDefaultCountryIntelDependencies, disabledCountryIntelProviders } from './services/country_intel/runtime.js';
 import { CROSS_INDEX_URL, ensureCrossIndex, resetCrossIndexForTest } from './services/cross_index.js';
@@ -450,14 +450,6 @@ describe('住所（新しい名前の読み方は address_config.test.ts）', ()
 });
 
 describe('HTS', () => {
-  test('SORA_HTS_CROSS_SOURCE は local・api（大文字小文字は問わない）。知らない値と、旧名 CROSS_SOURCE は既定の local', async () => {
-    const source = (vars: Record<string, string>) => withEnv({ SORA_HTS_CROSS_SOURCE: undefined, CROSS_SOURCE: undefined, ...vars }, () => crossSource());
-    expect(await source({})).toBe('local');
-    expect(await source({ SORA_HTS_CROSS_SOURCE: ' API ' })).toBe('api');
-    expect(await source({ SORA_HTS_CROSS_SOURCE: 'local' })).toBe('local');
-    expect(await source({ SORA_HTS_CROSS_SOURCE: 'remote' })).toBe('local');
-    expect(await source({ CROSS_SOURCE: 'api' })).toBe('local');
-  });
 
   test('SORA_HTS_DIR は前後の空白を除いて読む', async () => {
     await withEnv({ SORA_HTS_DIR: ' /data/hts-example ' }, () => expect(htsDirectory()).toBe('/data/hts-example'));

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as enrichment from '../enrichment.js';
-import { closeDb, dbGetWatchTarget, dbListWatchHistory, dbListWatchTargets } from '../db.js';
+import { closeDb, dbGetWatchTarget, dbListWatchTargets } from '../db.js';
 import { checkAllWatchTargets, checkWatchTarget, registerWatchTarget, WatchSelectorNotFoundError } from './watch.js';
 
 const TENANT = 'name:watch-test';
@@ -28,12 +28,11 @@ const matchScrape = (content: string) => async (_opts?: unknown) => ({ content: 
 const missScrape = (content: string) => async (_opts?: unknown) => ({ content, extracted: { content: null } });
 
 describe('F7 selector presence', () => {
-  test('missing selector rejects without touching baseline or history', async () => {
+  test('missing selector rejects without touching baseline', async () => {
     const { target } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/page', selector: '#status', initialFetch: false });
     const base = await checkWatchTarget(target.id, TENANT, matchScrape('version one text here') as never);
     expect(base.changed).toBe(false);
     const before = dbGetWatchTarget(target.id, TENANT);
-    const historyBefore = dbListWatchHistory(target.id);
     let error: unknown;
     try {
       await checkWatchTarget(target.id, TENANT, missScrape('entirely different full page body') as never);
@@ -44,7 +43,6 @@ describe('F7 selector presence', () => {
     expect(after?.last_hash).toBe(before?.last_hash);
     expect(after?.last_content).toBe(before?.last_content);
     expect(after?.last_checked_at).toBe(before?.last_checked_at);
-    expect(dbListWatchHistory(target.id)).toHaveLength(historyBefore.length);
     const recovered = await checkWatchTarget(target.id, TENANT, matchScrape('version one text here') as never);
     expect(recovered.changed).toBe(false);
   });
@@ -186,7 +184,7 @@ describe('webhookSent は送信の成否を表す', () => {
       port: 0,
       async fetch(req) {
         const { data } = (await req.json()) as { data: { targetId: string } };
-        storedBeforeSend.push(dbListWatchHistory(data.targetId).length === 1);
+        storedBeforeSend.push(dbGetWatchTarget(data.targetId, TENANT)?.last_content?.includes('version two') === true);
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
         const released = new Promise<void>((resolve) => held.push(resolve));
@@ -232,7 +230,7 @@ describe('webhookSent は送信の成否を表す', () => {
     });
     const state = { inFlight: 0, maxInFlight: 0, atLast: -1, storedBeforeSend: [] as boolean[] };
     const deliver = spyOn(enrichment, 'deliverWebhook').mockImplementation(async (_url?: string, payload?: { targetId: string }) => {
-      state.storedBeforeSend.push(dbListWatchHistory(payload?.targetId ?? '').length === 1);
+      state.storedBeforeSend.push(dbGetWatchTarget(payload?.targetId ?? '', TENANT)?.last_content?.includes('version two') === true);
       state.inFlight += 1;
       state.maxInFlight = Math.max(state.maxInFlight, state.inFlight);
       await gate;

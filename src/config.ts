@@ -175,7 +175,7 @@ export const SETTINGS = {
   // --- ログ・通知 ---
   SORA_LOG_FORMAT: {
     area: 'log', kind: 'enum', values: ['text', 'json'], default: 'text', legacy: ['LOG_FORMAT'], legacyOnly: 'warn',
-    doc: '`json` でリクエストログを構造化 JSON で出力します',
+    doc: '`json` で、要求ごとのログ（メソッド・パス・状態・時間など）を、1 行の JSON で標準出力に出します。`text`（既定）は、要求ごとのログを出しません（起動・警告などのログは、どちらでも出ます）',
   },
   SORA_ALERT_WEBHOOK_URL: {
     area: 'alert', kind: 'url', secret: true, keepTrailingSlash: true, legacy: ['ADMIN_ALERT_WEBHOOK_URL'], legacyOnly: 'warn',
@@ -284,7 +284,7 @@ export const SETTINGS = {
   SORA_PROXY_LIST: {
     area: 'proxy', kind: 'list', item: (value: string) => url(value, PROXY_SCHEMES), secret: true,
     form: 'カンマ区切りのプロキシ URL（http・https・socks5）',
-    doc: '静的取得だけに使うプロキシ URL のカンマ区切りリスト。設定時はリクエストごとにランダムでローテーションします（`SORA_PROXY_URL` より優先。ブラウザには効きません）。SSRF 対策のため、MCP・REST のリクエストの引数からは指定できません',
+    doc: '静的取得だけに使うプロキシ URL のカンマ区切りリスト。静的取得のセッション（利用者とドメインごと。5 分使われなければ閉じます）を作るときに、無作為に 1 つ選び、そのセッションの間は同じプロキシを使います（要求ごとには替えません。`strict` の Sora 自身の上流への取得は、取得ごとに新しいセッションなので、取得ごとに選びます）。`SORA_PROXY_URL` より優先し、ブラウザには効きません。SSRF 対策のため、MCP・REST のリクエストの引数からは指定できません',
   },
 
   // --- 出口のゲートウェイ ---
@@ -380,10 +380,6 @@ export const SETTINGS = {
     area: 'hts', kind: 'path',
     defaultDoc: '`<SORA_DB_PATH のあるディレクトリ>/hts`',
     doc: '米国 HTS（関税率表）全件のローカルコピー（`hts.sqlite`、約 21MB）の保存先。`/trade/hts-predict`・`/trade/hts-verify`・`/trade/compliance` が初めて呼ばれたときに USITC から取得し（約 12MB・初回のみ約 20 秒）、7 日を過ぎると次の利用時に裏で更新します（失敗時は古いコピーのまま答えます）。起動時の取得・常駐処理はありません。`SORA_DB_PATH` が `:memory:` のときはメモリ上にだけ置きます。`hts-archive` モジュールを有効にすると、保存した HTS の版も `releases/` に置きます（Module 15）',
-  },
-  SORA_HTS_CROSS_SOURCE: {
-    area: 'hts', kind: 'enum', values: ['local', 'api'], default: 'local', legacy: ['CROSS_SOURCE'], legacyOnly: 'warn',
-    doc: 'HTS の推測が引く CBP の分類判例の照会先。`local` は手元の判例の索引（`SORA_HTS_DIR` の `cross.sqlite`。`/trade/hts-predict`・`/trade/compliance` が初めて呼ばれたときに Sora の GitHub のリリースから約 6MB を取得し、SHA-256 を確かめて作ります。起動時の取得はありません）。`api` は CBP の判例検索の API（2026 年 11 月から 403 で使えません）',
   },
   SORA_HTS_CROSS_INDEX_URL: {
     area: 'hts', kind: 'url', schemes: ['https', 'file'], keepTrailingSlash: true, legacy: ['SORA_CROSS_INDEX_URL'], legacyOnly: 'error',
@@ -490,6 +486,8 @@ const REMOVED = [
   // GCC の証明者・記録の担当のサーバーの既定（v4.1.0〜）。共有のサーバーで、certifier を省いたほかの利用者の証明書に、運用者の名前と連絡先が入っていた。
   // 呼び出しごとに certifier・recordCustodian を渡す
   'SORA_GCC_CERTIFIER', 'SORA_GCC_CUSTODIAN',
+  // HTS の推測が引く判例の照会先（v4.2.0〜）。api（CBP の検索 API）は 2026 年 11 月から 403 で使えないので、手元の索引だけにした（旧名 CROSS_SOURCE も）
+  'SORA_HTS_CROSS_SOURCE', 'CROSS_SOURCE',
 ];
 
 /** 旧名 → 置き換え先（廃止は to が無い）と、旧名だけのときの扱い。checkEnv だけが使う（別名としては読まない）。 */

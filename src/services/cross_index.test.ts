@@ -6,13 +6,13 @@ import { join } from 'node:path';
 import { clearCache } from '../cache.js';
 import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 import { fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
-import { lookupCrossRulings, resetCrossBreakerForTest } from './cbp_cross.js';
+import { lookupCrossRulings, setCrossSearchForTest } from './cbp_cross.js';
 import { type CrossIndexLine, crossRulingUrl, ensureCrossIndex, resetCrossIndexForTest, searchCrossIndex } from './cross_index.js';
 import { resetHtsDataForTest } from './hts_data.js';
 import { setHtsModelForTest } from './hts_model.js';
 import { predictHtsCode } from './trade.js';
 
-// 手元の判例の索引（SORA_HTS_CROSS_SOURCE=local、既定）。索引のファイルはテストの中で作り、file:// で読ませる。
+// 手元の判例の索引（判例の照会先）。索引のファイルはテストの中で作り、file:// で読ませる。
 const LINES: CrossIndexLine[] = [
   { n: 'NY N000001', d: '2020-01-02', t: 'Stoneware Coffee Mug', x: 'A stoneware mug with a handle for drinking coffee.', c: ['6912004400'] },
   { n: 'NY N000002', d: '2021-03-04', t: 'Porcelain Coffee Cup', x: 'A porcelain cup for coffee, sold with a saucer.', c: ['6911101000'] },
@@ -50,9 +50,7 @@ describe('local CROSS ruling index', () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   beforeEach(() => {
     clearCache();
-    resetCrossBreakerForTest();
     resetCrossIndexForTest();
-    setEnv('SORA_HTS_CROSS_SOURCE', undefined);
   });
   afterEach(() => {
     for (const [k, v] of Object.entries(env)) {
@@ -114,6 +112,30 @@ describe('local CROSS ruling index', () => {
     expect(res.error).toContain('SHA-256');
   });
 
+  it('keeps the rulings of the specific query first and fills up from the general one, up to the target', async () => {
+    useIndex([
+      { n: 'NY N300001', d: '2020-01-01', t: 'Leather Coaster', x: 'A coaster of leather.', c: ['4205000000'] },
+      { n: 'NY N300002', d: '2021-01-01', t: 'Cork Coaster', x: 'A coaster of cork.', c: ['4503900000'] },
+      { n: 'NY N300003', d: '2022-01-01', t: 'Glass Coaster', x: 'A coaster of glass.', c: ['7013990000'] },
+    ]);
+    await ensureCrossIndex();
+    const res = await lookupCrossRulings(['leather coaster', 'coaster']);
+    expect(res.status).toBe('ok');
+    expect(res.rulings[0].rulingNumber).toBe('NY N300001');
+    expect(new Set(res.rulings.map((r) => r.rulingNumber))).toEqual(new Set(['NY N300001', 'NY N300002', 'NY N300003']));
+    expect(res.query).toBe('leather coaster / coaster');
+    // 集める数（target）で切る。足りたら、残りの照会語は引かない
+    const capped = await lookupCrossRulings(['leather coaster', 'coaster'], 1);
+    expect(capped.rulings.map((r) => r.rulingNumber)).toEqual(['NY N300001']);
+    expect(capped.query).toBe('leather coaster');
+  });
+
+  it('reports no_rulings when nothing matches', async () => {
+    useIndex(LINES);
+    await ensureCrossIndex();
+    expect(await lookupCrossRulings(['titanium bicycle frame'])).toEqual({ status: 'no_rulings', rulings: [] });
+  });
+
   it('stops at a term that matches more than 250 rulings (its top hits are unrelated to the product), keeping what the specific term found', async () => {
     const many: CrossIndexLine[] = Array.from({ length: 251 }, (_, i) => ({ n: `NY N1${String(i).padStart(5, '0')}`, d: '2020-01-01', t: `Widget table ${i}`, x: 'A table.', c: ['9403600000'] }));
     useIndex([{ n: 'NY N200000', d: '2020-01-01', t: 'Oak Widget Table', x: 'A dining table of oak.', c: ['9403608081'] }, ...many]);
@@ -125,11 +147,11 @@ describe('local CROSS ruling index', () => {
   });
 
   it('shows the rulings from the local index by default, with the attribution and without listing unnumbered rulings', async () => {
-    const restore = installExternalApiFixtures(); // HTS の全件データの写し（判例の照会先は API になるので、あとで local に戻す）
+    const restore = installExternalApiFixtures(); // HTS の全件データの写し
+    setCrossSearchForTest(undefined); // 判例は、写しでなく、手元の索引で引く
     setHtsModelForTest(fakeHtsModel([[/mug/i, modelAnswer(['6912004400'])]])); // 10 桁はモデルが決め、判例は根拠に添える
     try {
       resetHtsDataForTest();
-      setEnv('SORA_HTS_CROSS_SOURCE', undefined);
       useIndex(LINES);
       await ensureCrossIndex();
       const res = await predictHtsCode({ productName: 'Stoneware Coffee Mug', description: 'Coffee mug for kitchen use', material: 'stoneware' });

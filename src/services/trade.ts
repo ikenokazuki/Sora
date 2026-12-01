@@ -1,7 +1,7 @@
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { errorMessage } from '../errors.js';
 import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
-import { type CrossLookup, type CrossRuling, type CrossStatus, crossSource, lookupCrossRulings } from './cbp_cross.js';
+import { type CrossLookup, type CrossRuling, type CrossStatus, lookupCrossRulings } from './cbp_cross.js';
 import { CROSS_INDEX_ATTRIBUTION } from './cross_index.js';
 import { classifyHts, HTS_MODEL_HOMEPAGE, HTS_MODEL_NAME, HTS_MODEL_VERSION } from './hts_model.js';
 import {
@@ -1496,7 +1496,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       crossStatus: cross.status,
       crossQuery: cross.query,
       crossNote: cross.error,
-      attribution: cross.status === 'ok' && crossSource() === 'local' ? CROSS_INDEX_ATTRIBUTION : undefined,
+      attribution: cross.status === 'ok' ? CROSS_INDEX_ATTRIBUTION : undefined,
       rulings: supportingRulings.map(toRuling),
       otherRulings: otherRulings.length > 0 ? otherRulings.map(toRuling) : undefined,
     },

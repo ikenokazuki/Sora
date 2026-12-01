@@ -10,7 +10,6 @@ import {
   dbListWatchTargets,
   dbUpdateWatchTargetCheck,
   dbDeleteWatchTarget,
-  dbInsertWatchHistory,
   type WatchTargetRecord,
 } from '../db.js';
 import { errorCode, errorKind, errorMessage, ResourceBusyError, WatchLimitError } from '../errors.js';
@@ -175,13 +174,6 @@ async function checkAndStore(
   } else if (isChanged) {
     const prevLen = (target.last_content || '').length;
     diffSummary = `Content updated: length changed from ${prevLen} to ${cleanText.length} chars (hash: ${target.last_hash?.slice(0, 8)} -> ${currentHash.slice(0, 8)})`;
-
-    // 履歴保存
-    dbInsertWatchHistory({
-      watch_target_id: target.id,
-      diff_summary: diffSummary,
-      snapshot: cleanText.slice(0, 2000),
-    }, lim);
 
     // ターゲットの最新状態更新
     dbUpdateWatchTargetCheck(target.id, currentHash, cleanText.slice(0, 1000), claimedAt);

@@ -1,10 +1,12 @@
-// テスト用の外部 API の固定応答。USITC・CBP 判例・iTunes・気象庁（予報・警報・地震）・P2P地震情報・Yahoo! 道路交通情報を、
+// テスト用の外部 API の固定応答。USITC・iTunes・気象庁（予報・警報・地震）・P2P地震情報・Yahoo! 道路交通情報を、
 // ネットワークなしで同じ形の応答で返す。実 API との突き合わせは live-tools.yml（tool-health）で行う。
-// 形は各 API の実際の応答に合わせ、中身はテストに必要な最小限にしている。
+// 形は各 API の実際の応答に合わせ、中身はテストに必要な最小限にしている。CBP の分類判例は、手元の索引の検索を写しに差し替える（crossFixture）。
 import crossExcerpt from './cross_search_excerpt.json';
 import quakeExcerpt from './jma_quake_excerpt.json';
 import usitcExcerpt from './usitc_export_excerpt.json';
 import { JMA_CLASS10, JMA_CLASS20, JMA_OFFICES as JMA_OFFICE_NAMES } from '../jma_areas.js';
+import { type CrossRuling, setCrossSearchForTest } from '../services/cbp_cross.js';
+import { crossRulingUrl } from '../services/cross_index.js';
 
 /**
  * USITC HTS 全件の export（/reststop/exportList）の抜粋。実際の関税率表の行（中間行を含む）を、
@@ -13,14 +15,40 @@ import { JMA_CLASS10, JMA_CLASS20, JMA_OFFICES as JMA_OFFICE_NAMES } from '../jm
 const usitcExport = usitcExcerpt as unknown[];
 
 /**
- * CBP 分類判例の検索（rulings.cbp.gov/api/search）の抜粋。照会語（小文字）ごとの実際の応答。
+ * CBP 分類判例の検索（rulings.cbp.gov/api/search）の抜粋。照会語（小文字）ごとの実際の応答（2026-10 に取得）。
  * hts_predict の照会語は trade.ts の crossQueriesFor が決める。表に無い語は 0 件を返す。
  */
-const crossSearch = crossExcerpt as Record<string, { totalHits: number; rulings: unknown[] }>;
-
-function crossSearchResponse(term: string): unknown {
-  return crossSearch[term.toLowerCase()] ?? { totalHits: 0, rulings: [] };
+interface RawRuling {
+  rulingNumber?: string;
+  subject?: string;
+  categories?: string;
+  rulingDate?: string;
+  tariffs?: string;
+  operationallyRevoked?: boolean;
+  revokedBy?: unknown[];
 }
+const crossSearch = crossExcerpt as Record<string, { totalHits: number; rulings: RawRuling[] }>;
+
+/** 判例の tariffs 欄（"6912.00.4400, 6912.00.4810" など）から、コードを数字だけにして取り出す */
+function tariffsOf(raw: string | undefined): string[] {
+  const out = new Set<string>();
+  for (const m of (raw ?? '').matchAll(/\d{4}\.\d{2}(?:\.\d{4}|\.\d{2}(?:\.\d{2})?)?/g)) out.add(m[0].replace(/\D/g, ''));
+  return [...out];
+}
+
+/** 写しの応答を、手元の索引の検索と同じ形にする（分類の判例だけ。取り消された判例・コードの無い判例は除く） */
+function crossSearchResult(term: string): { rulings: CrossRuling[]; totalHits: number } {
+  const hit = crossSearch[term.toLowerCase()] ?? { totalHits: 0, rulings: [] };
+  const rulings = hit.rulings.flatMap((r) => {
+    const tariffs = tariffsOf(r.tariffs);
+    if (!r.rulingNumber || !/classification/i.test(r.categories ?? '') || r.operationallyRevoked || (r.revokedBy?.length ?? 0) > 0 || tariffs.length === 0) return [];
+    return [{ rulingNumber: r.rulingNumber, subject: (r.subject ?? '').replace(/\s+/g, ' ').trim(), date: (r.rulingDate ?? '').slice(0, 10), tariffs, url: crossRulingUrl(r.rulingNumber) }];
+  });
+  return { rulings, totalHits: hit.totalHits };
+}
+
+/** 判例の照会の写しの状態。asked は照会語の記録、fail を入れると、照会が失敗する（試験が使う。installExternalApiFixtures が空にする） */
+export const crossFixture: { asked: string[]; fail?: Error } = { asked: [] };
 
 /** iTunes Search API の検索結果。term ごとに、曲（song）とアーティスト（musicArtist）を返す。 */
 const ITUNES_TRACKS: Array<{ trackName: string; artistName: string; artistId: number; collectionName: string; trackId: number }> = [
@@ -218,7 +246,6 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 /** 対応するホストなら固定応答を返す。対応しなければ undefined（本物の fetch に回す）。 */
 export function externalApiFixtureResponse(url: URL): Response | undefined {
   if (url.hostname === 'hts.usitc.gov' && url.pathname === '/reststop/exportList') return json(usitcExport);
-  if (url.hostname === 'rulings.cbp.gov' && url.pathname === '/api/search') return json(crossSearchResponse(url.searchParams.get('term') || ''));
   if (url.hostname === 'itunes.apple.com' && url.pathname === '/search') return json(itunesSearch(url));
   if (url.hostname === 'www.jma.go.jp') {
     const quake = url.pathname.match(/^\/bosai\/quake\/data\/([^/]+\.json)$/);
@@ -250,12 +277,16 @@ export function installExternalApiFixtures(): () => void {
     return fixture ?? original(input as never, init);
   }) as typeof fetch;
   globalThis.fetch = wrapped;
-  // 判例の写しは CBP の API の応答なので、照会先を API にする（手元の索引の経路は cross_index.test.ts で確かめる）
-  const originalSource = process.env.SORA_HTS_CROSS_SOURCE;
-  process.env.SORA_HTS_CROSS_SOURCE = 'api';
+  // 判例は、手元の索引の検索を、写しに差し替える（手元の索引そのものは cross_index.test.ts で確かめる）
+  crossFixture.asked = [];
+  crossFixture.fail = undefined;
+  setCrossSearchForTest((term) => {
+    crossFixture.asked.push(term);
+    if (crossFixture.fail) throw crossFixture.fail;
+    return crossSearchResult(term);
+  });
   return () => {
     if (globalThis.fetch === wrapped) globalThis.fetch = original;
-    if (originalSource === undefined) delete process.env.SORA_HTS_CROSS_SOURCE;
-    else process.env.SORA_HTS_CROSS_SOURCE = originalSource;
+    setCrossSearchForTest(undefined);
   };
 }

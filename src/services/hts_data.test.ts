@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { buildHtsDatabase, getHtsLine, hasEnglishWords, htsDataInfo, htsLinesUnder, queryTerms, resetHtsDataForTest, toFtsQuery } from './hts_data.js';
+import { buildHtsDatabase, getHtsLine, hasEnglishWords, htsDataInfo, htsLinesUnder, queryTerms, resetHtsDataForTest } from './hts_data.js';
 import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 
 // 取得・保存・検索のロジックを調べるテスト。USITC の応答は固定データ（実際の関税率表の抜粋）で、実 API との突き合わせは tool-health で行う。
@@ -68,13 +68,13 @@ describe('HTS local data (hts_data)', () => {
       expect(path).toEqual(['Widgets of a kind used for tables:', 'Large widgets:', 'Of wood']);
     });
 
-    it('marks leaves (no finer rows) and indexes only leaves outside chapters 98 and 99', () => {
+    it('marks leaves (no finer rows)', () => {
       const db = build();
       expect(lineOf(db, '11111110').leaf).toBe(0);
       expect(lineOf(db, '1111111010').leaf).toBe(1);
       expect(lineOf(db, '1111119000').leaf).toBe(1);
-      const indexed = (db.query('SELECT count(*) AS n FROM lines_fts').get() as { n: number }).n;
-      expect(indexed).toBe(4); // 1111.11.10.10 / .90 / 1111.11.50.00 / 1111.11.90.00（9903 は章 99 なので除く）
+      // 全文検索の索引（lines_fts）は作らない（読むものが無いため）
+      expect(db.query("SELECT name FROM sqlite_master WHERE name = 'lines_fts'").get()).toBeNull();
       expect((db.query('SELECT value FROM meta WHERE key = ?').get('fetched_at') as { value: string }).value).toBe('2026-10-15T00:00:00.000Z');
     });
   });
@@ -125,8 +125,6 @@ describe('HTS local data (hts_data)', () => {
       expect(leafOf('2826909090')).toBe(1);
       expect(leafOf('28269090')).toBe(0);
       expect(leafOf('2716000000')).toBe(1); // 下にあるのはコードの無い題の行だけ
-      const searchable = db.query('SELECT l.digits FROM lines_fts JOIN lines l ON l.id = lines_fts.rowid').all() as { digits: string }[];
-      expect(searchable.map((r) => r.digits).sort()).toEqual(['2716000000', '2826909010', '2826909090']);
     });
 
     it('keeps the real export hierarchy for the cotton T-shirt rows', async () => {
@@ -180,7 +178,6 @@ describe('HTS local data (hts_data)', () => {
   describe('query terms', () => {
     it('drops quantity units, stopwords and non-Latin text', () => {
       expect(queryTerms('Stoneware Coffee Mug 500ml, 10-inch 65W for the kitchen')).toEqual(['stoneware', 'coffee', 'mug', 'inch', 'kitchen']);
-      expect(toFtsQuery('Mug OR cup AND NOT lid')).toBe('"mug" OR "cup" OR "lid"');
     });
 
     it('detects whether a text has any English word to match against the English tariff', () => {

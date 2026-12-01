@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { closeDb, getDb, initDatabase } from '../../db.js';
-import { queryBaselineObservations, runMigrations } from './db.js';
+import { runMigrations } from './db.js';
 
 let directory: string;
 let previousDatabasePath: string | undefined;
@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 test('migration preserves existing watch and country intelligence rows', () => {
-  // 前の版が書いた、基準に使える観測の行（いまの版は書かない）
+  // 前の版が書いた、基準に使える観測の行（いまの版は書きも読みもしない。期限の過ぎた行は、報告の保存のたびの掃除で消える）
   getDb().query(`INSERT INTO intel_metric_observations
     (region_id, metric_key, metric_kind, window, bucket_end, observed_at, current_value, origin, baseline_eligible, provider_ids_json, evidence_ids_json, expires_at)
     VALUES ('country:KR', 'protest_event_count', 'count', '7d', ?, ?, 3, 'scheduled_local', 1, '["gdelt"]', '["ev-1"]', ?)`)
@@ -42,5 +42,5 @@ test('migration preserves existing watch and country intelligence rows', () => {
   runMigrations(getDb());
   const watch = getDb().query<{ id: string }, []>('SELECT id FROM watch_targets').all();
   expect(watch).toEqual([{ id: 'watch-existing' }]);
-  expect(queryBaselineObservations('country:KR', 'protest_event_count', '7d')).toHaveLength(1);
+  expect(getDb().query('SELECT COUNT(*) AS n FROM intel_metric_observations').get()).toEqual({ n: 1 });
 });

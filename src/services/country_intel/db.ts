@@ -2,7 +2,6 @@ import type { Database } from 'bun:sqlite';
 import { applyCountryIntelMigrations, countWriteFailure, getDb } from '../../db.js';
 import { currentCaller } from '../../security/caller.js';
 import { type Limits, limits } from '../../security/limits.js';
-import type { MetricKind, ObservationOrigin } from '../intelligence/types.js';
 import type { ContextChange, ContextUpdates, EvidenceDetail, EvidencePage } from './detail.js';
 import { EvidenceDetailSchema } from './detail.js';
 import type { CountryContextReport } from './types.js';
@@ -184,74 +183,6 @@ function trimCountryReports(db: Database, tenantId: string, keep: string, lim: S
     }
     evictOldest(db, lim.countryIntelStoreMaxBytes, keep);
   })();
-}
-
-export interface MetricObservationInput {
-  regionId: string;
-  metricKey: string;
-  metricKind: MetricKind;
-  window: string;
-  bucketStart?: string | number;
-  bucketEnd?: string | number;
-  observedAt: string | number;
-  currentValue: number;
-  origin: ObservationOrigin;
-  providerIds?: readonly string[];
-  evidenceIds?: readonly string[];
-  expiresAt?: number;
-}
-
-export interface StoredMetricObservation extends MetricObservationInput {
-  baselineEligible: boolean;
-  expiresAt: number;
-}
-
-interface MetricObservationRow {
-  region_id: string;
-  metric_key: string;
-  metric_kind: MetricKind;
-  window: string;
-  bucket_start: number | null;
-  bucket_end: number | null;
-  observed_at: number;
-  current_value: number;
-  origin: ObservationOrigin;
-  baseline_eligible: number;
-  provider_ids_json: string | null;
-  evidence_ids_json: string | null;
-  expires_at: number;
-}
-
-/** baseline 対象の観測だけを bucket 順に返す。ad-hoc は除外する。 */
-export function queryBaselineObservations(
-  regionId: string,
-  metricKey: string,
-  window: string,
-  now = Date.now(),
-): StoredMetricObservation[] {
-  const rows = getDb().query<MetricObservationRow, [string, string, string, number]>(
-    `SELECT region_id, metric_key, metric_kind, window, bucket_start, bucket_end,
-      observed_at, current_value, origin, baseline_eligible,
-      provider_ids_json, evidence_ids_json, expires_at
-     FROM intel_metric_observations
-     WHERE region_id = ? AND metric_key = ? AND window = ? AND baseline_eligible = 1 AND expires_at > ?
-     ORDER BY bucket_end ASC, observed_at ASC`,
-  ).all(regionId, metricKey, window, now);
-  return rows.map((row) => ({
-    regionId: row.region_id,
-    metricKey: row.metric_key,
-    metricKind: row.metric_kind,
-    window: row.window,
-    ...(row.bucket_start !== null ? { bucketStart: row.bucket_start } : {}),
-    ...(row.bucket_end !== null ? { bucketEnd: row.bucket_end } : {}),
-    observedAt: row.observed_at,
-    currentValue: row.current_value,
-    origin: row.origin,
-    providerIds: row.provider_ids_json ? JSON.parse(row.provider_ids_json) : [],
-    evidenceIds: row.evidence_ids_json ? JSON.parse(row.evidence_ids_json) : [],
-    baselineEligible: row.baseline_eligible === 1,
-    expiresAt: row.expires_at,
-  }));
 }
 
 /**

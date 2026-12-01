@@ -126,8 +126,8 @@ describe('limits', () => {
   });
 
   test('ホスト名ごとの Map（5e-3）: 件数は strict が 2,000、standard が 10,000。ウォッチの履歴は、対象ごとに strict が 100、standard が 1,000', () => {
-    expect(STRICT_LIMITS).toMatchObject({ hostMapMaxEntries: 2000, watchHistoryPerTarget: 100 });
-    expect(STANDARD_LIMITS).toMatchObject({ hostMapMaxEntries: 10_000, watchHistoryPerTarget: 1000 });
+    expect(STRICT_LIMITS).toMatchObject({ hostMapMaxEntries: 2000 });
+    expect(STANDARD_LIMITS).toMatchObject({ hostMapMaxEntries: 10_000 });
   });
 
   test('地名の検索（5f-1）: 待てる数は 1 人が strict 5・standard 100、全体が strict 30・standard 300。待ち時間は strict 20 秒・standard 120 秒。1 人の予算は strict が 1 分に 20 回、standard は無し（0）', () => {

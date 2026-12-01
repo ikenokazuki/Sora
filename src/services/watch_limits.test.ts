@@ -390,17 +390,18 @@ describe('一括の確認（id なし）', () => {
   });
 });
 
-describe('履歴の件数の上限（1 つのウォッチ）は、渡した上限に従う', () => {
-  test('内容が変わるたびに履歴を足し、watchHistoryPerTarget を超えた分は、古い方から消える', async () => {
-    const limits = lim({ watchMinIntervalMs: 0, watchHistoryPerTarget: 2 });
+describe('ウォッチの履歴は書かない（どこからも読まないため。表と前の版の行は残し、180 日の掃除で消える）', () => {
+  test('内容が何度変わっても、watch_history に行を足さない。最新の内容は、ウォッチに残る', async () => {
+    const limits = lim({ watchMinIntervalMs: 0 });
     let version = 0;
     const scrape = (async () => ({ content: `本文 ${version}`, extracted: { content: `本文 ${version}` } })) as never;
     const target = (await register(ALICE, 0, limits, scrape)).target;
     for (let i = 0; i < 5; i++) {
       version++;
-      await checkWatchTarget(target.id, ALICE, scrape, limits); // 1 回目は基準。2 回目から、変化として履歴を足す
+      expect((await checkWatchTarget(target.id, ALICE, scrape, limits)).changed).toBe(i > 0); // 1 回目は基準。2 回目から変化
     }
-    const rows = getDb().query('SELECT diff_summary FROM watch_history WHERE watch_target_id = ?').all(target.id) as Array<{ diff_summary: string }>;
-    expect(rows).toHaveLength(2); // 変化は 4 回。上限 2 件だけ残る
+    const rows = getDb().query('SELECT COUNT(*) AS n FROM watch_history WHERE watch_target_id = ?').get(target.id) as { n: number };
+    expect(rows.n).toBe(0);
+    expect(dbGetWatchTarget(target.id, ALICE)?.last_content).toBe('本文 5');
   });
 });

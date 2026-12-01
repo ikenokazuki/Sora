@@ -383,14 +383,6 @@ export interface WatchTargetRecord {
   created_at: number;
 }
 
-export interface WatchHistoryRecord {
-  id: string;
-  watch_target_id: string;
-  diff_summary?: string;
-  snapshot?: string;
-  detected_at: number;
-}
-
 /** 呼んだ側に返す列。tenant の ID は、呼んだ側が自分のものだと知っているので、返さない（API の形を変えない） */
 const WATCH_TARGET_COLUMNS = 'id, url, title, selector, last_hash, last_content, webhook_url, interval_seconds, last_checked_at, created_at';
 
@@ -529,64 +521,6 @@ export function dbDeleteWatchTarget(id: string, tenantId: string): boolean {
   } catch {
     countWriteFailure();
     return false;
-  }
-}
-
-/** 1 回の追加で消す履歴の行数の上限。同期の処理なので、すでに何十万行も持つ対象でも、1 回の追加で長く止まらない（5,000 行で約 50ms） */
-export const WATCH_HISTORY_TRIM_BATCH = 5000;
-
-/**
- * 履歴を 1 行足す。足したあと、その対象の履歴が上限（watchHistoryPerTarget）を超えていれば、書いた時刻の古い行から消す（設計 6。穴 24）。
- * いま足した行は消さない（時計が戻って、いまの時刻が一番古くなっても）。すでに上限を超えている対象（上限を入れる前の行）は、
- * 1 回の追加で WATCH_HISTORY_TRIM_BATCH 行ずつ減り、数回の追加で上限に収まる（通常は、1 回に 1 行）。
- * 足す文の失敗は、これまでどおり投げる。古い行を消す文の失敗は、足した行を巻き込まない（投げず、書き込みの失敗に数える。次の追加でやり直す）。
- * 足す文と消す文は別々（トランザクションで囲まない。saveSavedState と同じ理由）
- */
-export function dbInsertWatchHistory(history: {
-  watch_target_id: string;
-  diff_summary?: string;
-  snapshot?: string;
-}, lim: Pick<Limits, 'watchHistoryPerTarget'> = limits()): WatchHistoryRecord {
-  const db = getDb();
-  const id = `wh_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-  const now = Date.now();
-
-  db.query(`
-    INSERT INTO watch_history (id, watch_target_id, diff_summary, snapshot, detected_at)
-    VALUES (?, ?, ?, ?, ?)
-  `).run(id, history.watch_target_id, history.diff_summary || null, history.snapshot || null, now);
-
-  try {
-    const cap = Math.max(1, Math.floor(lim.watchHistoryPerTarget) || 1);
-    const rows = db.query<{ n: number }, [string]>('SELECT COUNT(*) AS n FROM watch_history WHERE watch_target_id = ?').get(history.watch_target_id)?.n ?? 0;
-    if (rows > cap) {
-      db.query(`
-        DELETE FROM watch_history WHERE rowid IN (
-          SELECT rowid FROM watch_history WHERE watch_target_id = ? AND id <> ? ORDER BY detected_at, rowid LIMIT ?
-        )
-      `).run(history.watch_target_id, id, Math.min(rows - cap, WATCH_HISTORY_TRIM_BATCH));
-    }
-  } catch {
-    countWriteFailure();
-  }
-
-  return {
-    id,
-    watch_target_id: history.watch_target_id,
-    diff_summary: history.diff_summary,
-    snapshot: history.snapshot,
-    detected_at: now,
-  };
-}
-
-export function dbListWatchHistory(targetId: string, limit = 20): WatchHistoryRecord[] {
-  try {
-    const db = getDb();
-    return db.query<WatchHistoryRecord, [string, number]>(
-      'SELECT * FROM watch_history WHERE watch_target_id = ? ORDER BY detected_at DESC LIMIT ?',
-    ).all(targetId, limit);
-  } catch {
-    return [];
   }
 }
 
