@@ -1,6 +1,8 @@
 import { iso2ToIso3 } from '../geo_codes.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
 import type { GdeltFetch } from './gdelt.js';
 import type { EvidenceDetail } from '../detail.js';
 import type { TemporalMetric } from '../types.js';
@@ -78,12 +80,13 @@ export function createWorldBankProvider(fetchFn?: GdeltFetch, indicators: readon
           const res = await runFetch(url, { signal });
           if (!res.ok) throw new ProviderHttpError(res.status);
           if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'WorldBank unexpected content type');
-          const data = (await res.json()) as WorldBankFixture;
+          const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as WorldBankFixture;
           if (!Array.isArray(data) || !Array.isArray(data[1])) throw new ProviderHttpError(502, undefined, 'WorldBank envelope missing observations');
           const parsed = parseWorldBankIndicator(data, indicator, url, input, new Date());
           if (parsed) items.push({ metric: parsed.metric, detail: parsed.detail });
         } catch (e) {
           if (signal.aborted) throw e;
+          rethrowIfBusy(e); // 本文の予算の断りは、失敗に数えずに投げる（部分的な結果を、共有のキャッシュに入れない）
           failures += 1;
           lastError = e;
         }

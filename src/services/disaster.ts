@@ -1,6 +1,7 @@
 import { AreaInputError, TOWN_BY_CODE, officeCodeOf, prefectureCodeOf, prefectureOf, resolvePlace, wholeCityOf, type Municipality } from './jma_area.js';
 import { getFromCache, setToCache } from '../cache.js';
 import { errorMessage } from '../errors.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { geocodeAddress, geocodingAttribution, type GeocodingResult } from './geocoding.js';
 import { JMA_CLASS10, JMA_OFFICES } from '../jma_areas.js';
 
@@ -175,7 +176,7 @@ export async function fetchWeatherWarnings(options: {
     throw new Error(`気象庁 防災情報APIへの接続に失敗しました (HTTP ${res.status}): ${target.office}`);
   }
 
-  const json = await res.json() as any;
+  const json = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 8000 }) as any;
   // 報は種類（大雨・土砂災害・風など）ごとに分かれ、どの報にも気象台のすべての予報区（class10Items）と市町村（class20Items）の欄がある。
   // 番号は桁数で重ならない。その地域の欄が無い報は使わない
   const used = (Array.isArray(json) ? json : [])
@@ -267,7 +268,7 @@ async function fetchJmaQuake(path: string): Promise<unknown> {
     signal: AbortSignal.timeout(QUAKE_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`気象庁の地震情報 HTTP ${res.status}（${path}）`);
-  return res.json();
+  return readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: QUAKE_TIMEOUT_MS });
 }
 
 /** 津波の欄。よくある 3 つは従来の言い回しにそろえ、それ以外は気象庁の文をそのまま返す。 */
@@ -376,7 +377,7 @@ async function fetchEarthquakesFromP2p(limit: number, minScaleRaw: number): Prom
     throw new Error(`P2PQuake API HTTP ${res.status}`);
   }
 
-  const data = await res.json() as any[];
+  const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 6000 }) as any[];
   const items: EarthquakeItem[] = [];
 
   for (const d of data) {
@@ -531,7 +532,7 @@ export async function fetchElevationAndCoordinates(options: {
   let dataAccuracy: string | undefined;
 
   if (elevRes.ok) {
-    const elevJson = (await elevRes.json()) as any;
+    const elevJson = (await readJsonWithLimit(elevRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000 })) as any;
     if (typeof elevJson?.elevation === 'number') {
       elevationMeters = elevJson.elevation;
       dataAccuracy = elevJson.hsrc;

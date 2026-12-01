@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import { errorMessage } from '../errors.js';
 import { isModuleActive } from '../mcp/registry.js';
-import { HTS_EXPORT_URL, htsDirectory } from './hts_data.js';
+import { readTextWithLimit } from '../net/safe_transport.js';
+import { HTS_EXPORT_MAX_BYTES, HTS_EXPORT_URL, htsDirectory } from './hts_data.js';
 
 export const HTS_RELEASE_LIST_URL = 'https://hts.usitc.gov/reststop/releaseList';
 export const ARCHIVE_ID_PATTERN = /^[0-9A-Za-z_-]{1,80}$/;
@@ -86,7 +87,7 @@ function writeAtomic(path: string, data: string | Uint8Array): void {
 async function get(url: string, timeoutMs: number): Promise<string> {
   const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`USITC の取得に失敗しました (HTTP ${res.status}): ${url}`);
-  return res.text();
+  return readTextWithLimit(res, HTS_EXPORT_MAX_BYTES, { timeoutMs });
 }
 
 async function runCheck(now: () => Date): Promise<ArchiveIndex> {

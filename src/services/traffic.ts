@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { getFromCache, setToCache } from '../cache.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 
 export const CACHE_TTL_TRAFFIC = 3 * 60 * 1000; // 3分 (リアルタイム更新)
 
@@ -149,7 +150,7 @@ export async function fetchRoadTraffic(options: {
       throw new Error(`Yahoo Roadway API failed (HTTP ${res.status}): ${url}`);
     }
 
-    const html = await res.text();
+    const html = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 8000 });
     const $ = cheerio.load(html);
 
     const titleText = $('title').text().trim();
@@ -221,7 +222,7 @@ export async function fetchRoadTraffic(options: {
     throw new Error(`Yahoo Roadway API failed (HTTP ${res.status}): ${url}`);
   }
 
-  const html = await res.text();
+  const html = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 8000 });
   const $ = cheerio.load(html);
 
   const timeMatch = $('body').text().match(/(\d+月\d+日\s+\d+時\d+分\s+現在)/);
@@ -422,7 +423,7 @@ export async function fetchFlightStatus(options: {
     throw new Error(`フライト運航情報の取得に失敗しました (HTTP ${res.status}): ${url}`);
   }
 
-  const html = await res.text();
+  const html = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000 });
   const $ = cheerio.load(html);
 
   const allFlights: FlightItem[] = [];

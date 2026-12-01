@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import { getFromCache, setToCache } from '../cache.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 import { searchYahooWeb } from './yahoo.js';
 
 /**
@@ -88,10 +89,13 @@ const quoteFree = (s: string) => s.replace(/["“”]/g, ' ').trim();
 const defaultSearch: NonNullable<LinkcoreDeps['search']> = (query) =>
   searchYahooWeb({ query, includeDomains: ['linkco.re'], disableFallback: true });
 
+/** ページの、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
+const PAGE_TIMEOUT_MS = 10_000;
+
 const defaultFetchPage = async (url: string): Promise<string> => {
-  const { response } = await fetchWithSafeRedirects(url, 10_000, 3);
+  const { response } = await fetchWithSafeRedirects(url, PAGE_TIMEOUT_MS, 3);
   if (!response.ok) throw new Error(`LinkCore HTTP ${response.status}`);
-  return response.text();
+  return readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PAGE_TIMEOUT_MS });
 };
 
 /** 検索結果のうち、題名が「… by <歌手> | TuneCore Japan」で歌手が合う linkco.re のリリース ID。 */

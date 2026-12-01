@@ -1,6 +1,8 @@
 import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider, ProviderResult } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
 
 export interface GdeltDocArticle { url: string; title?: string; seendate?: string; domain?: string; language?: string; sourcecountry?: string; }
 export interface GdeltDocFixture { articles?: GdeltDocArticle[]; }
@@ -84,6 +86,7 @@ export function createGdeltProvider(fetchFn?: GdeltFetch, opts: { firstAttemptMs
         return await fetchGdeltDoc(runFetch, input, firstSignal, input.request.period);
       } catch (error) {
         if (signal.aborted) throw error;
+        rethrowIfBusy(error); // 順番・予算の断りは、縮めて再試行しない
         if (error instanceof ProviderHttpError && error.status >= 400 && error.status < 500 && error.status !== 429) throw error;
         // 1回だけ期間を縮めて再試行する（残り時間内）。失敗時は最初のエラーを投げる。
         try {
@@ -116,8 +119,9 @@ async function fetchGdeltDoc(
   if (!contentType.includes('json')) throw new GdeltDocError('headers', 502, 'GDELT unexpected content type');
   let data: GdeltDocFixture;
   try {
-    data = (await res.json()) as GdeltDocFixture;
-  } catch {
+    data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as GdeltDocFixture;
+  } catch (error) {
+    rethrowIfBusy(error); // 本文の予算の断りは、包まずに投げる（provider_http.ts の rethrowIfBusy）
     throw new GdeltDocError('body', 502, 'GDELT DOC body read failed');
   }
   if (!Array.isArray(data.articles)) throw new GdeltDocError('parse', 502, 'GDELT envelope missing articles');

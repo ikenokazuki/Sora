@@ -1,12 +1,13 @@
 import type { MiddlewareHandler } from 'hono';
 import { timingSafeEqual, createHash } from 'crypto';
-import { envBool, envInt, envStr } from './config.js';
+import { envBool, envStr } from './config.js';
 import { dbIncrementApiUsage } from './db.js';
 import { secondsUntilNextUtcDay } from './errors.js';
 import { getApiKeyStore, type ApiKeyStore } from './security/api_keys.js';
 import { incrementSecurityCounter } from './security/metrics.js';
 import { runAsCaller } from './security/caller.js';
 import { isPublicPath } from './security/public_paths.js';
+import { dailyLimit } from './security/quota.js';
 import { LEGACY_TENANT_ID, resolveTenantContext, type TenantContext } from './security/tenant_context.js';
 
 declare module 'hono' {
@@ -204,13 +205,13 @@ export function createAuthMiddleware(expectedApiKey?: string, keyStore?: ApiKeyS
     const todayStr = new Date().toISOString().slice(0, 10);
     const usageCount = dbIncrementApiUsage(tokenHash, todayStr);
 
-    // 1 以上の整数。未設定・不正な値は無制限（不正な値は起動時の検査が止める）
-    const dailyLimit = envInt('SORA_AUTH_DAILY_LIMIT');
-    if (dailyLimit !== undefined) {
-      c.header('X-RateLimit-Limit', String(dailyLimit));
-      c.header('X-RateLimit-Remaining', String(Math.max(0, dailyLimit - usageCount)));
+    // 上限は security/quota.ts の dailyLimit（環境変数か、水準の表。standard の既定は無制限、strict は 5,000）
+    const limit = dailyLimit();
+    if (limit !== undefined) {
+      c.header('X-RateLimit-Limit', String(limit));
+      c.header('X-RateLimit-Remaining', String(Math.max(0, limit - usageCount)));
 
-      if (usageCount > dailyLimit) {
+      if (usageCount > limit) {
         incrementSecurityCounter('sora_quota_exceeded_total'); // 断った回数（一括・crawl の件数で断った分と同じ名前。設計 8）
         c.header('Retry-After', String(secondsUntilNextUtcDay()));
         return c.json(
@@ -219,9 +220,9 @@ export function createAuthMiddleware(expectedApiKey?: string, keyStore?: ApiKeyS
             code: 'RATE_LIMIT_EXCEEDED',
             status: 429,
             retryable: false,
-            limit: dailyLimit,
+            limit,
             current: usageCount,
-            message: `You have reached the daily quota of ${dailyLimit} requests. Resets at next UTC day.`,
+            message: `You have reached the daily quota of ${limit} requests. Resets at next UTC day.`,
           },
           429,
         );

@@ -322,3 +322,13 @@ describe('recognizeSong: 同じ音を同時に頼んだ別の利用者（single-
     expect(seen).toEqual(['T']);
   });
 });
+
+describe('本文の上限（監査 15）', () => {
+  test('Shazam の応答の読み込みが本文の予算で断られたら、「JSON でない」にせず、そのまま投げる（429）', async () => {
+    const { ResourceBusyError } = await import('../errors.js');
+    const busy = async () => new Response(new ReadableStream({
+      start: (controller) => controller.error(new ResourceBusyError('読み込み中の本文の量が、この利用者の上限に達しています', 'memory_limit', 5, 'body')),
+    }), { headers: { 'content-type': 'application/json' } });
+    await expect(recognizeSong({ audio: audio(90) }, { fetchFn: busy as unknown as typeof fetch, decode: decodeOk() })).rejects.toBeInstanceOf(ResourceBusyError);
+  });
+});

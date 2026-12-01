@@ -3,6 +3,7 @@
  * ranking・クエリ生成・response圧縮は行わない。yahoo.ts / scraper.ts をimportしない。
  */
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { errorMessage } from '../errors.js';
 
 export interface YahooRealtimePageOptions {
@@ -192,8 +193,10 @@ export async function searchYahooRealtimePage(
   }
   let payload: unknown;
   try {
-    payload = await response.json();
-  } catch {
+    payload = await readJsonWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs });
+  } catch (error) {
+    // 大きすぎる・時間切れ・本文の予算の断りは、そのまま投げる（JSON でないことにしない）
+    if (!(error instanceof SyntaxError)) throw error;
     throw new Error('Invalid Yahoo realtime payload: body is not JSON');
   }
   const items = parseYahooRealtimePayload(payload);

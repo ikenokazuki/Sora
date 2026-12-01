@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createProviderHttpGate, fetchProviderResponse, isExpectedContentType, resetProviderHttpState } from './provider_http.js';
 import { ProviderHttpError } from './provider_registry.js';
+import { BodyTimeoutError, BodyTooLargeError, DEFAULT_MAX_BODY_BYTES } from '../../net/safe_transport.js';
 
 beforeEach(() => {
   resetProviderHttpState();
@@ -57,6 +58,45 @@ describe('provider http', () => {
     resolvers.splice(0).forEach((resolve) => { resolve(); });
     await Promise.all(pending);
     expect(peak).toBe(2);
+  });
+
+  test('本文は、ここで読み切って返す（提供元は .json()・.text() で読める。状態・ヘッダーはそのまま）', async () => {
+    const fetchFn = async (): Promise<Response> => new Response('{"a":1}', { status: 200, headers: { 'content-type': 'application/json', 'x-source': 'test' } });
+    const res = await fetchProviderResponse('https://example.org/body', { sourceId: 's', timeoutMs: 1000, format: 'json', fetchFn });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-source')).toBe('test');
+    expect(await res.json()).toEqual({ a: 1 });
+  });
+
+  test('上限（30MB）を超える本文は、読むのをやめて BodyTooLargeError（提供元が壊れていても、メモリを使い切らない）', async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    const chunks = Math.ceil(DEFAULT_MAX_BODY_BYTES / chunk.byteLength) + 1;
+    let sent = 0;
+    const fetchFn = async (): Promise<Response> => new Response(new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (sent++ < chunks) c.enqueue(chunk);
+        else c.close();
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    await expect(fetchProviderResponse('https://example.org/big', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn })).rejects.toBeInstanceOf(BodyTooLargeError);
+  });
+
+  test('終わらない本文は、timeoutMs（取得の始めから数える）で止め、読み込みを取り消して、順番の枠を返す', async () => {
+    let cancelled = false;
+    const stalled = async (): Promise<Response> => new Response(new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(new TextEncoder().encode('{"a":')); },
+      cancel() { cancelled = true; },
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    const gate = createProviderHttpGate({ concurrency: 1 });
+    const started = Date.now();
+    const error = await fetchProviderResponse('https://example.org/stall', { sourceId: 's', timeoutMs: 100, format: 'json', fetchFn: stalled, gate }).catch((e: unknown) => e);
+    // 取得に渡した時間切れの信号（同じ timeoutMs）か、本文の読み込みの時間の上限の、先に来た方で止まる
+    expect(error instanceof BodyTimeoutError || (error as Error).name === 'TimeoutError').toBe(true);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(cancelled).toBe(true);
+    // 枠は 1 つ。返していなければ、次の取得は順番を待ち続ける
+    const next = await fetchProviderResponse('https://example.org/next', { sourceId: 's', timeoutMs: 1000, format: 'json', fetchFn: async () => okResponse(), gate });
+    expect(await next.json()).toEqual({});
   });
 
   test('classifies expected content types', () => {

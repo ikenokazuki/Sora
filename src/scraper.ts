@@ -113,7 +113,7 @@ import {
   fetchWithSafeRedirects,
   MAX_RESPONSE_BODY_BYTES,
 } from './http_fetcher.js';
-import { BodyTimeoutError, BodyTooLargeError, readBodyWithLimit } from './net/safe_transport.js';
+import { BodyTimeoutError, BodyTooLargeError, readBodyWithLimit, readTextWithLimit } from './net/safe_transport.js';
 import { extractQueryRequirements } from './retrieval/requirements.js';
 import { settleWithDeadline } from './scrape_deadline.js';
 import { isUnusableIntegratedSearch, summarizeContextSufficiency } from './context_sufficiency.js';
@@ -1773,6 +1773,9 @@ export function resolveTrendLimit(raw: unknown): number {
   return Math.min(n, MAX_TREND_LIMIT);
 }
 
+/** トレンドのページの、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
+const TRENDS_TIMEOUT_MS = 10_000;
+
 export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): Promise<RealtimeTrends> {
   const take = resolveTrendLimit(limit);
   // キャッシュには件数で切る前の全件を入れ、返すときに切る。切った後を入れると、少ない件数で呼ばれた直後は多い件数を返せない
@@ -1780,12 +1783,12 @@ export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): 
   const cached = getFromCache<RealtimeTrends>(cacheKey);
   if (cached) return { ...cached, count: Math.min(cached.items.length, take), items: cached.items.slice(0, take) };
 
-  const res = await fetchWithSafeRedirects('https://search.yahoo.co.jp/realtime', 10000);
+  const res = await fetchWithSafeRedirects('https://search.yahoo.co.jp/realtime', TRENDS_TIMEOUT_MS);
   if (!res?.response.ok) {
     throw new Error('Yahoo リアルタイムトレンドの取得に失敗しました');
   }
 
-  const html = await res.response.text();
+  const html = await readTextWithLimit(res.response, MAX_RESPONSE_BODY_BYTES, { timeoutMs: TRENDS_TIMEOUT_MS });
   const $ = cheerio.load(html);
   const items: { rank: number; keyword: string; tweetCount?: string; url: string }[] = [];
 

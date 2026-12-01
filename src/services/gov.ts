@@ -1,5 +1,6 @@
 import { getFromCache, setToCache } from '../cache.js';
 import { rerankSearchResults } from '../enrichment.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 
 export const CACHE_TTL_LAW = 24 * 60 * 60 * 1000; // 法令データは24時間キャッシュ
 
@@ -86,7 +87,7 @@ async function fetchGovApiJson(url: string): Promise<any> {
     throw new Error(`e-Gov 法令APIへのアクセスに失敗しました (HTTP ${res.status}): ${url}`);
   }
 
-  const rawText = await res.text();
+  const rawText = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000 });
   try {
     return JSON.parse(rawText);
   } catch {
@@ -309,6 +310,12 @@ export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; t
   };
 }
 
+/**
+ * 法令の本文（law_data）の大きさの上限。長い法令は JSON で 10MB を超える（2026-12-01 の実測: 所得税法 16.4MB・租税特別措置法 14.5MB・地方税法 12.2MB）。
+ * ほかの応答の上限（30MB）では余裕が 2 倍に満たないので、4 倍ほどにする
+ */
+const LAW_DATA_MAX_BYTES = 64 * 1024 * 1024;
+
 /** e-Gov 法令 API v2 法令本文・条文詳細取得 */
 export async function getLawData(options: {
   lawId: string;
@@ -342,7 +349,7 @@ export async function getLawData(options: {
     throw new Error(`e-Gov 法令本文の取得に失敗しました (HTTP ${res.status}): ${rawId}`);
   }
 
-  const rawText = await res.text();
+  const rawText = await readTextWithLimit(res, LAW_DATA_MAX_BYTES, { timeoutMs: 15000 });
   let jsonAst: any = null;
   try {
     jsonAst = JSON.parse(rawText);
@@ -475,7 +482,7 @@ export async function searchDietMinutes(options: {
     throw new Error(`国会会議録 API へのアクセスに失敗しました (HTTP ${res.status}): ${url}`);
   }
 
-  const rawText = await res.text();
+  const rawText = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 15000 });
   let json: any = null;
   try {
     json = JSON.parse(rawText);

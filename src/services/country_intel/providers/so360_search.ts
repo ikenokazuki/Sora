@@ -1,6 +1,8 @@
 import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
 import type { GdeltFetch } from './gdelt.js';
 import type { EvidenceDetail } from '../detail.js';
 import { stripTags as removeTags } from '../../../strip_tags.js';
@@ -70,13 +72,11 @@ export function createSo360SearchProvider(fetchFn?: GdeltFetch): CountryIntelPro
           : (res.headers.get('set-cookie') ? [res.headers.get('set-cookie') as string] : []);
         const cookie = rawCookies.map((c) => c.split(';')[0]?.trim()).filter(Boolean).join('; ');
         const next = new URL(res.headers.get('location') as string, SO360_SEARCH_BASE).toString();
-        try {
-          await res.arrayBuffer().catch(() => undefined);
-        } catch { /* body破棄の失敗は無視 */ }
+        await res.body?.cancel().catch(() => undefined); // 302 の本文は読まずに捨てる
         res = await fetchOnce(next, cookie || undefined);
       }
       if (!res.ok) throw new ProviderHttpError(res.status, res.headers.get('retry-after') ?? undefined, 'Provider HTTP ' + res.status);
-      const html = await res.text();
+      const html = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal });
       const entries = parseSo360Html(html);
       if (!entries.length) throw new ProviderHttpError(502, undefined, 'so360 result list envelope unexpected');
       const at = new Date().toISOString();

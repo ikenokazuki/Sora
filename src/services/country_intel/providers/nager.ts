@@ -1,5 +1,7 @@
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
 import type { GdeltFetch } from './gdelt.js';
 import type { EvidenceDetail } from '../detail.js';
 import type { CalendarEvent } from '../types.js';
@@ -50,7 +52,7 @@ export function createNagerProvider(fetchFn?: GdeltFetch): CountryIntelProvider 
       catch (e) { if (signal.aborted) throw e; throw new ProviderNetworkError(String(e)); }
       if (!res.ok) throw new ProviderHttpError(res.status);
       if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Nager unexpected content type');
-      const data = (await res.json()) as NagerHoliday[];
+      const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as NagerHoliday[];
       if (!Array.isArray(data)) throw new ProviderHttpError(502, undefined, 'Nager envelope missing holidays');
       return { items: parseNagerResponse(data, input), coverage: ['calendar'] };
     },

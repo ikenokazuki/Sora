@@ -9,6 +9,7 @@ import type {
   TrackingEvent,
 } from '../types.js';
 import { cleanTrackingNumber } from '../normalization.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 import { parseS10TrackingNumber } from '../postal.js';
 import { determineStatus } from './yamato.js';
@@ -120,7 +121,7 @@ export const japanPostAdapter: TrackingCarrierAdapter = {
         };
       }
 
-      const html = await res.text();
+      const html = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal: context?.signal });
       const $ = cheerio.load(html);
 
       // 未登録・見つかりませんチェック

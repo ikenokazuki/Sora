@@ -1,7 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readBodyWithLimit, safeFetch } from './safe_transport.js';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  BodyTimeoutError,
+  BodyTooLargeError,
+  readBodyWithLimit,
+  readJsonWithLimit,
+  readTextWithLimit,
+  safeFetch,
+  writeBodyToFileWithLimit,
+} from './safe_transport.js';
+import { BodyBudget } from './body_budget.js';
 import { resetSecurityMetrics, getSecurityMetrics } from '../security/metrics.js';
 
 function chunkedResponse(chunks: Uint8Array[]): Response {
@@ -63,6 +75,99 @@ describe('safe_transport (P0-SEC-03/04)', () => {
       })).rejects.toThrow('blocked');
     } finally {
       server.close();
+    }
+  });
+});
+
+/** ヘッダーのあと、先頭の chunk だけ送って止まる本文（終わらない） */
+function stalledResponse(first: Uint8Array): { response: Response; cancelled: () => boolean } {
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) { c.enqueue(first); },
+    cancel() { cancelled = true; },
+  });
+  return { response: new Response(stream), cancelled: () => cancelled };
+}
+
+const utf8 = (text: string) => new TextEncoder().encode(text);
+
+describe('readTextWithLimit・readJsonWithLimit（.text()・.json() の代わり。項目 15）', () => {
+  test('UTF-8 の文字が chunk の境目で割れていても、.text() と同じ文字列になる', async () => {
+    const bytes = utf8('{"名前":"気象庁"}');
+    const cut = 4; // 「名」の途中
+    const response = () => chunkedResponse([bytes.slice(0, cut), bytes.slice(cut)]);
+    expect(await readTextWithLimit(response(), 1000, { timeoutMs: 5000 })).toBe(await response().text());
+    expect(await readJsonWithLimit(response(), 1000, { timeoutMs: 5000 })).toEqual({ 名前: '気象庁' });
+  });
+
+  test('上限を超える本文は、読むのをやめて BodyTooLargeError（ちょうど上限は読める）', async () => {
+    const bytes = utf8('x'.repeat(100));
+    await expect(readTextWithLimit(chunkedResponse([bytes, bytes]), 150, { timeoutMs: 5000 })).rejects.toBeInstanceOf(BodyTooLargeError);
+    await expect(readJsonWithLimit(chunkedResponse([bytes, bytes]), 150, { timeoutMs: 5000 })).rejects.toBeInstanceOf(BodyTooLargeError);
+    expect((await readTextWithLimit(chunkedResponse([bytes]), 100, { timeoutMs: 5000 })).length).toBe(100);
+  });
+
+  test('終わらない本文は、時間の上限で BodyTimeoutError にし、読み込みを取り消す', async () => {
+    const text = stalledResponse(utf8('{"a":'));
+    const started = Date.now();
+    await expect(readTextWithLimit(text.response, 1000, { timeoutMs: 100 })).rejects.toBeInstanceOf(BodyTimeoutError);
+    expect(Date.now() - started).toBeLessThan(3000);
+    expect(text.cancelled()).toBe(true);
+    const json = stalledResponse(utf8('{"a":'));
+    await expect(readJsonWithLimit(json.response, 1000, { timeoutMs: 100 })).rejects.toBeInstanceOf(BodyTimeoutError);
+    expect(json.cancelled()).toBe(true);
+  });
+
+  test('JSON でない本文は、.json() と同じく SyntaxError', async () => {
+    await expect(readJsonWithLimit(chunkedResponse([utf8('<html>')]), 1000, { timeoutMs: 5000 })).rejects.toBeInstanceOf(SyntaxError);
+  });
+
+  test('読んだ量は、本文の予算に数え、読み終えたら返す', async () => {
+    const budget = new BodyBudget(() => 1000, () => 0);
+    await readTextWithLimit(chunkedResponse([utf8('x'.repeat(300))]), 1000, { timeoutMs: 5000, budget });
+    expect(budget.used()).toBe(0);
+    const small = new BodyBudget(() => 100, () => 0);
+    await expect(readTextWithLimit(chunkedResponse([utf8('x'.repeat(300))]), 1000, { timeoutMs: 5000, budget: small })).rejects.toThrow(/上限/);
+  });
+});
+
+describe('writeBodyToFileWithLimit（ディスクへ書く取得。項目 15）', () => {
+  const dir = () => mkdtempSync(join(tmpdir(), 'sora-write-body-'));
+
+  test('本文を、そのままファイルに書き、書いたバイト数を返す。本文の予算は使わない', async () => {
+    const root = dir();
+    try {
+      const path = join(root, 'out.bin');
+      const budget = new BodyBudget(() => 1, () => 0); // 1 バイトも予約できない予算でも書ける
+      const bytes = await writeBodyToFileWithLimit(chunkedResponse([utf8('abc'), utf8('def')]), path, 10, { timeoutMs: 5000, budget });
+      expect(bytes).toBe(6);
+      expect(readFileSync(path, 'utf8')).toBe('abcdef');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('上限を超えたら、書きかけのファイルを消して BodyTooLargeError', async () => {
+    const root = dir();
+    try {
+      const path = join(root, 'big.bin');
+      await expect(writeBodyToFileWithLimit(chunkedResponse([utf8('x'.repeat(8)), utf8('x'.repeat(8))]), path, 10, { timeoutMs: 5000 })).rejects.toBeInstanceOf(BodyTooLargeError);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test('終わらない本文は、時間の上限で BodyTimeoutError にし、読み込みを取り消して、書きかけのファイルを消す', async () => {
+    const root = dir();
+    try {
+      const path = join(root, 'stall.bin');
+      const stalled = stalledResponse(utf8('abc'));
+      await expect(writeBodyToFileWithLimit(stalled.response, path, 1000, { timeoutMs: 100 })).rejects.toBeInstanceOf(BodyTimeoutError);
+      expect(stalled.cancelled()).toBe(true);
+      expect(existsSync(path)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

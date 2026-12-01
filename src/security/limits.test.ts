@@ -191,7 +191,7 @@ describe('limits', () => {
   // 最小の間隔は「下限」なので、standard（緩い）が小さい（0 = 無し）。ほかの値は、大きいほど緩い上限
   const LOWER_BOUNDS = ['watchMinIntervalMs'];
   // 0 が「制限なし」の上限（予算）。standard は 0（制限なし）か、strict 以上
-  const ZERO_IS_NONE = ['geocodeBudgetPerMinute', 'yahooBudgetPerMinute', 'countryIntelBudgetPerMinute', 'addressBudgetPerMinute', 'bodyBytesPerTenantMb'];
+  const ZERO_IS_NONE = ['geocodeBudgetPerMinute', 'yahooBudgetPerMinute', 'countryIntelBudgetPerMinute', 'addressBudgetPerMinute', 'bodyBytesPerTenantMb', 'authDailyLimit'];
   // 0 が「切り替えない」（tenant ごとのブラウザのプロセス。standard は 0 = 全員で 1 つの共有プロセス）。strict は正の数
   const ZERO_IS_OFF = ['browserProcessMax', 'browserProcessWaitMs'];
 

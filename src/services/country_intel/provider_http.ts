@@ -1,4 +1,5 @@
 import { ResourceBusyError } from '../../errors.js';
+import { DEFAULT_MAX_BODY_BYTES, readBodyWithLimit } from '../../net/safe_transport.js';
 import { currentCaller } from '../../security/caller.js';
 import { type Lease, type QueuePolicy, SimpleSemaphore } from '../../security/fair_queue.js';
 import { limits } from '../../security/limits.js';
@@ -117,6 +118,12 @@ function defaultMinIntervalMs(host: string): number {
   return 0;
 }
 
+/**
+ * 共通の取得（fetchProviderResponse）を通らない取得（POST・自前の fetch）の本文を読むときの、時間の上限（ミリ秒）。
+ * 報告の実行ごとの時間切れ（provider_registry.ts。最大 15 秒）と同じ。取得に渡した signal が先に切れれば、そちらで止まる
+ */
+export const PROVIDER_BODY_TIMEOUT_MS = 15_000;
+
 export async function fetchProviderResponse(url: string, options: ProviderHttpOptions): Promise<Response> {
   const fetchFn = options.fetchFn ?? fetch;
   const now = options.now ?? Date.now;
@@ -138,7 +145,9 @@ export async function fetchProviderResponse(url: string, options: ProviderHttpOp
       const retryAfter = res.headers.get('retry-after');
       throw new ProviderHttpError(res.status, retryAfter ?? undefined, 'Provider HTTP ' + res.status);
     }
-    return res;
+    // 本文は、ここで、大きさと時間の上限つきで読み切って返す（提供元は .json()・.text() で読むので、そのままでは、どちらの上限も無い）
+    const body = await readBodyWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: options.timeoutMs, signal });
+    return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
   } finally {
     release();
   }

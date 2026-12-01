@@ -9,6 +9,7 @@ import type {
 } from '../types.js';
 import { type Env, envStr } from '../../../config.js';
 import { cleanTrackingNumber } from '../normalization.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 
 function determineStatus(text: string): TrackingResult['status'] {
@@ -55,7 +56,7 @@ async function getFedExAccessToken(clientId: string, clientSecret: string, signa
         return null;
       }
 
-      const data = await res.json();
+      const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
       if (data.access_token) {
         cachedToken = data.access_token;
         const expiresIn = typeof data.expires_in === 'number' ? data.expires_in : 3600;
@@ -169,7 +170,7 @@ export const fedexAdapter: TrackingCarrierAdapter = {
           });
 
           if (trackRes.ok) {
-            const data = await trackRes.json();
+            const data = await readJsonWithLimit(trackRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
             const trackResult = data?.output?.completeTrackResults?.[0]?.trackResults?.[0];
 
             if (trackResult) {

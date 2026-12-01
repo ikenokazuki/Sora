@@ -1,6 +1,7 @@
 import { ADDRESS_ATTRIBUTION } from './address_attribution.js';
 import { getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
 import { currentCaller } from '../security/caller.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { type QueuePolicy, SimpleSemaphore } from '../security/fair_queue.js';
 import { limits } from '../security/limits.js';
 import { TenantBudget } from '../security/tenant_budget.js';
@@ -113,12 +114,17 @@ function parseGsiLocation(data: unknown, query: string): GeocodingResult | null 
   };
 }
 
+/** 地名の検索の、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
+const GEOCODE_TIMEOUT_MS = 10_000;
+
 async function fetchJson(fetchFn: NonNullable<GeocoderOptions['fetchFn']>, url: string, name: string, headers: Record<string, string> = {}): Promise<unknown> {
-  const res = await fetchFn(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(10000) });
+  const res = await fetchFn(url, { headers: { Accept: 'application/json', ...headers }, signal: AbortSignal.timeout(GEOCODE_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`${name} HTTP ${res.status}`);
   try {
-    return await res.json();
-  } catch {
+    return await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: GEOCODE_TIMEOUT_MS });
+  } catch (error) {
+    // 大きすぎる・時間切れ・本文の予算の断りは、そのまま投げる（JSON でないことにしない）
+    if (!(error instanceof SyntaxError)) throw error;
     throw new Error(`${name} returned unparseable JSON`);
   }
 }

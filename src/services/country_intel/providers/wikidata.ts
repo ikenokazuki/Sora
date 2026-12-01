@@ -1,5 +1,7 @@
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
 import type { GdeltFetch } from './gdelt.js';
 
 export interface WikidataSearchItem { id?: string; label?: string; description?: string; url?: string; }
@@ -48,7 +50,7 @@ export function createWikidataProvider(fetchFn?: GdeltFetch): CountryIntelProvid
       catch (e) { if (signal.aborted) throw e; throw new ProviderNetworkError(String(e)); }
       if (!res.ok) throw new ProviderHttpError(res.status);
       if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Wikidata unexpected content type');
-      const data = (await res.json()) as WikidataFixture;
+      const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as WikidataFixture;
       if (!Array.isArray(data.search)) throw new ProviderHttpError(502, undefined, 'Wikidata envelope missing search');
       return { items: parseWikidataResponse(data, input, new Date()), coverage: ['source_discovery'] };
     },

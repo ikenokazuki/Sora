@@ -1,6 +1,8 @@
 import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
 import type { GdeltFetch } from './gdelt.js';
 import type { EvidenceDetail } from '../detail.js';
 
@@ -99,7 +101,7 @@ export function createCctvNewsProvider(fetchFn?: GdeltFetch): CountryIntelProvid
           throw new ProviderNetworkError(String(e));
         }
         if (!res.ok) throw new ProviderHttpError(res.status, res.headers.get('retry-after') ?? undefined, 'Provider HTTP ' + res.status);
-        const entries = parseCctvNewsJsonp(await res.text(), category);
+        const entries = parseCctvNewsJsonp(await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal }), category);
         for (const entry of entries) {
           const evidence = normalizeEvidence({ url: entry.url, title: entry.title, excerpt: entry.excerpt.slice(0, 2000) || undefined, publisher: 'CCTV News', language: 'zh', publishedAt: entry.publishedAt, sourceType: 'major_local_media', primarySource: false, latencyClass: 'near_realtime' }, input.region, now);
           const detail: EvidenceDetail = { evidenceId: evidence.id, providerId: 'cctv_news', providerItemId: 'cctv:' + entry.id, sourceRecordUrl: entry.url, contentKind: 'excerpt', language: 'zh', blocks: entry.excerpt ? [{ index: items.length, text: entry.excerpt.slice(0, 2000) }] : [], structuredData: { articleId: entry.id, category: entry.category }, publishedAt: entry.publishedAt, retrievedAt: at, timeBasis: 'provider_publication', geographyBasis: 'unknown', sourceStatus: 'unverified', contentTruncated: entry.excerpt.length > 2000 };

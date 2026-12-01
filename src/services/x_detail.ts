@@ -11,6 +11,7 @@
 import { getFromCache, setToCache, runWithSingleFlight } from '../cache.js';
 import { envBool, envInt, envUrl } from '../config.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { tokenizeAndSelectTerms, type ParsedSection } from '../extractor/markdown_sections.js';
 import { parseXDiscoverySeed } from '../x_source_isolation.js';
 
@@ -85,7 +86,7 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
           return null;
         }
 
-        const data = (await res.json()) as any;
+        const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: this.timeoutMs })) as any;
         // Support both FxTwitter v2 { tweet: ... } and { status: ... } envelopes
         const tweetObj = data?.tweet || data?.status || data;
         if (!tweetObj) {

@@ -4,6 +4,7 @@
 import { envInt } from '../config.js';
 import { dbAddApiUsage, dbGetApiUsage } from '../db.js';
 import { QuotaExceededError } from '../errors.js';
+import { limits } from './limits.js';
 import { incrementSecurityCounter } from './metrics.js';
 import { PUBLIC_TENANT_ID } from './tenant_context.js';
 
@@ -28,13 +29,21 @@ export function usageKeyForTenant(tenantId: string): string | undefined {
   return tenantId;
 }
 
+/**
+ * 1 日の上限（回）。SORA_AUTH_DAILY_LIMIT（1 以上の整数）があれば、それ。無ければ水準の表の値（standard は無制限、strict は 5,000）。
+ * 読めない値は、無いのと同じ（起動の検査が誤りとして止める）。上限が無ければ undefined
+ */
+export function dailyLimit(): number | undefined {
+  return envInt('SORA_AUTH_DAILY_LIMIT') ?? (limits().authDailyLimit || undefined);
+}
+
 /** 足してよい件数か（正の整数だけ。0・負・小数・数でないものは、足さない） */
 const validUnits = (units: number): boolean => Number.isInteger(units) && units > 0;
 
-/** 上限を超えるなら、足さずに断る。上限を決めていなければ（既定）、何もしない。day は数える日（省くと今日） */
+/** 上限を超えるなら、足さずに断る。上限が無ければ（standard の既定）、何もしない。day は数える日（省くと今日） */
 export function checkQuota(tenantId: string, units: number, day = quotaDay()): void {
   const key = usageKeyForTenant(tenantId);
-  const limit = envInt('SORA_AUTH_DAILY_LIMIT');
+  const limit = dailyLimit();
   if (!enabled || key === undefined || limit === undefined || !validUnits(units)) return;
   const current = dbGetApiUsage(key, day);
   if (current + units > limit) {

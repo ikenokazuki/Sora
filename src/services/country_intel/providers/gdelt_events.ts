@@ -2,6 +2,8 @@ import { normalizeProviderCountryCode } from '../geo_codes.js';
 import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
 import type { GdeltFetch } from './gdelt.js';
 import type { EvidenceDetail } from '../detail.js';
 
@@ -65,7 +67,7 @@ export function createGdeltEventsProvider(fetchFn?: GdeltFetch): CountryIntelPro
       catch (e) { if (signal.aborted) throw e; throw new ProviderNetworkError(String(e)); }
       if (!res.ok) throw new ProviderHttpError(res.status);
       if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'GDELT events unexpected content type');
-      const data = (await res.json()) as GdeltEventsFixture;
+      const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as GdeltEventsFixture;
       if (!Array.isArray(data.events)) throw new ProviderHttpError(502, undefined, 'GDELT events envelope missing events');
       return { items: parseGdeltEventsResponse(data, input, new Date()), coverage: ['current_events'] };
     },

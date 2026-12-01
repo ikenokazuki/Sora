@@ -160,6 +160,11 @@ export interface Limits {
   bodyBytesPerTenantMb: number;
   /** 音声・動画のファイルの長さの上限（秒）。デコードの前に、ファイルの先頭の情報で調べて、超えるものはデコードせずに断る（デコードは全体を PCM にするので、長いとメモリを使い切る） */
   audioMaxDurationSec: number;
+  /**
+   * 1 日（UTC）に、1 つの鍵が出せる要求の数（日次の上限。一括・crawl は件数分。security/quota.ts）。0 は制限なし。
+   * 環境変数 SORA_AUTH_DAILY_LIMIT を設定すれば、水準によらず、そちら
+   */
+  authDailyLimit: number;
   /** 利用者が送る文字列の欄（検索語・名前など。下の 2 つ以外のすべて。欄の名前も）の長さの上限（字）。超えたら処理の前に断る（400）。長い入力は、全員の要求を処理するメインスレッドを、二乗の時間の処理で止められる（security/input_limits.ts） */
   inputTextChars: number;
   /** 長い文章の欄（description・productDescription・text・script・headers・cookies と、その中の値）の長さの上限（字） */
@@ -243,6 +248,7 @@ export const STANDARD_LIMITS: Readonly<Limits> = Object.freeze({
   mcpSessionTenantSharePercent: 100,
   bodyBytesPerTenantMb: 0,
   audioMaxDurationSec: 3600,
+  authDailyLimit: 0,
   inputTextChars: 10_000,
   inputLongTextChars: 100_000, // browser_action の text・script の上限（standard）と同じ
   inputUrlChars: 32_768,
@@ -320,6 +326,7 @@ export const STRICT_LIMITS: Readonly<Limits> = Object.freeze({
   mcpSessionTenantSharePercent: 10,
   bodyBytesPerTenantMb: 64,
   audioMaxDurationSec: 900,
+  authDailyLimit: 5000,
   inputTextChars: 4_000,
   inputLongTextChars: 20_000,
   inputUrlChars: 8_192,
