@@ -304,11 +304,27 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
   const weatherAreas: any[] = shortForecast?.timeSeries?.[0]?.areas || [];
   const popAreas: any[] = shortForecast?.timeSeries?.[1]?.areas || [];
   const tempAreas: any[] = shortForecast?.timeSeries?.[2]?.areas || [];
+  // 降水確率と気温は天気と別の時刻の並び（17 時の発表なら降水確率は今日 18 時から、気温は明日の分だけ）。日と時間帯で引く
+  const popTimes: string[] = shortForecast?.timeSeries?.[1]?.timeDefines || [];
+  const tempTimes: string[] = shortForecast?.timeSeries?.[2]?.timeDefines || [];
 
   const targetArea = weatherAreas.find((a: any) => a.area?.code === cityId) || weatherAreas[0];
   const targetPop = popAreas.find((a: any) => a.area?.code === cityId) || popAreas[0];
   // 気温の地点は予報区の表の先頭の地点の名前で選ぶ（JSON の地点の並びは予報区の並びと同じとは限らない）。無ければ最初の地点
   const targetTemp = tempAreas.find((a: any) => a.area?.name === JMA_CLASS10[cityId]?.points[0]) ?? tempAreas[0];
+  /** その日のその時刻（"00" など）の値。無い・空なら undefined */
+  const valueAt = (times: string[], values: string[] | undefined, date: string, hour: string): string | undefined => {
+    const v = values?.[times.findIndex((t) => t.startsWith(`${date}T${hour}:`))];
+    return v === undefined || v === '' ? undefined : v;
+  };
+  const pop = (date: string, hour: string) => {
+    const v = valueAt(popTimes, targetPop?.pops, date, hour);
+    return v === undefined ? '--%' : `${v}%`;
+  };
+  const temp = (date: string, hour: string) => {
+    const v = valueAt(tempTimes, targetTemp?.temps, date, hour);
+    return v === undefined ? null : `${v}℃`;
+  };
 
   const dateLabels = ['今日', '明日', '明後日'];
   const forecasts = [];
@@ -335,15 +351,13 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
         wind,
         wave,
       },
-      temperature: {
-        min: targetTemp?.temps?.[i * 2] ? `${targetTemp.temps[i * 2]}℃` : null,
-        max: targetTemp?.temps?.[i * 2 + 1] ? `${targetTemp.temps[i * 2 + 1]}℃` : null,
-      },
+      // 気温は 0 時が朝の最低、9 時が日中の最高
+      temperature: { min: temp(dateStr, '00'), max: temp(dateStr, '09') },
       chanceOfRain: {
-        T00_06: targetPop?.pops?.[0] ? `${targetPop.pops[0]}%` : '--%',
-        T06_12: targetPop?.pops?.[1] ? `${targetPop.pops[1]}%` : '--%',
-        T12_18: targetPop?.pops?.[2] ? `${targetPop.pops[2]}%` : '--%',
-        T18_24: targetPop?.pops?.[3] ? `${targetPop.pops[3]}%` : '--%',
+        T00_06: pop(dateStr, '00'),
+        T06_12: pop(dateStr, '06'),
+        T12_18: pop(dateStr, '12'),
+        T18_24: pop(dateStr, '18'),
       },
       image: `https://www.jma.go.jp/bosai/forecast/img/${wCode}.svg`,
     });

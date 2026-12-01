@@ -56,8 +56,11 @@ export function detectCandidates(
     }
   }
 
-  // スコア降順でソート（同点の場合は strong > weak）
+  // preferredCarriers の社を先頭に（点数の加算だけでは、12 桁の UPS などが照会する上位の数に入らない）。あとはスコア降順（同点の場合は strong > weak）
+  const preferred = new Set(hints?.preferredCarriers ?? []);
   candidates.sort((a, b) => {
+    const pref = Number(preferred.has(b.carrier)) - Number(preferred.has(a.carrier));
+    if (pref !== 0) return pref;
     if (b.score !== a.score) {
       return b.score - a.score;
     }

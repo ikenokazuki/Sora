@@ -130,6 +130,8 @@ export interface BrowserSessionResult {
     target?: string;
     success: boolean;
     message?: string;
+    /** evaluate の戻り値 */
+    result?: unknown;
     elapsedMs: number;
   }>;
   renderedWithBrowser: true;
@@ -349,6 +351,13 @@ export function assertBrowserActionInputs(
   }
 }
 
+/** evaluate の戻り値を JSON にできる値にする。JSON が maxChars 文字を超えたら、先頭 maxChars 文字の JSON の文字列にする */
+function evaluateResult(value: unknown, maxChars: number): unknown {
+  const json = JSON.stringify(value);
+  if (json === undefined) return undefined;
+  return json.length <= maxChars ? JSON.parse(json) : json.slice(0, maxChars);
+}
+
 /** 残りの時間がこれ以下（ミリ秒）なら、次のアクションを始めない（タイマーの誤差で、残りが少し残っても、始めないため） */
 const DEADLINE_SLACK_MS = 5;
 
@@ -361,6 +370,8 @@ export async function runActionsOnPage(
   actions: BrowserActionStep[],
   timeoutMs: number,
   deadline: number = Number.POSITIVE_INFINITY,
+  /** evaluate の結果の上限（JSON の文字数）。抽出の maxChars と同じ */
+  maxChars: number = DEFAULT_MAX_CHARS,
 ): Promise<{ actionLogs: any[]; finalUrl: string; title: string }> {
   const actionLogs: any[] = [];
   let stepIndex = 1;
@@ -385,6 +396,8 @@ export async function runActionsOnPage(
       continue;
     }
     const stepStart = performance.now();
+    /** evaluate の戻り値（JSON にした値。undefined なら返さない） */
+    let evaluated: unknown;
     try {
       switch (action.type) {
         case 'click': {
@@ -494,7 +507,7 @@ export async function runActionsOnPage(
             throw new Error(EVALUATE_FORBIDDEN);
           }
           if (!action.script) throw new Error('Evaluate action requires script');
-          await page.evaluate(action.script);
+          evaluated = evaluateResult(await page.evaluate(action.script), maxChars);
           break;
         }
         case 'navigate': {
@@ -524,6 +537,7 @@ export async function runActionsOnPage(
         type: action.type,
         target: action.selector || action.text || action.key || action.url || action.script,
         success: true,
+        ...(evaluated !== undefined ? { result: evaluated } : {}),
         elapsedMs: Math.round(performance.now() - stepStart),
       });
     } catch (actErr) {
@@ -559,8 +573,10 @@ export async function handleBrowserSessionAction(
   // 0. セッション ID の形（設計 6。穴 23）
   assertSessionId(options.sessionId);
 
-  // 1. セッション終了リクエストの処理（引くのは、呼んだ利用者の空間の中だけ）
-  if (options.closeSession && options.sessionId) {
+  // 1. 閉じるだけのリクエストの処理（引くのは、呼んだ利用者の空間の中だけ）。url・actions・何かを取る extract もあれば、それを済ませてから下で閉じる
+  const x = options.extract;
+  const wantsExtract = x !== undefined && (x.markdown !== false || x.html || x.screenshot || x.clipSelector !== undefined);
+  if (options.closeSession && options.sessionId && !options.url && actions.length === 0 && !wantsExtract) {
     const existing = sessionRegistry.get(options.tenantId, options.sessionId);
     if (existing && !verifySessionAccess(existing, { ownerToken: options.ownerToken, tenantId: options.tenantId })) {
       throw new Error('Forbidden: You do not have permission to access this browser session');
@@ -750,22 +766,7 @@ export async function handleBrowserSessionAction(
       }
 
       // アクションの実行
-      const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline);
-
-      // セッションクローズ指定があった場合は即座に閉じて返却
-      if (options.closeSession) {
-        if (session) await closeBrowserSession(session.id, session.tenantId);
-        return {
-          source: 'browser',
-          sessionId: session?.id,
-          sessionClosed: true,
-          url: finalUrl,
-          title,
-          actionLogs,
-          renderedWithBrowser: true,
-          ...notices(),
-        };
-      }
+      const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
 
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
 
@@ -837,10 +838,12 @@ export async function handleBrowserSessionAction(
         }
       }
 
+      // closeSession は、抽出まで済ませてから閉じる
+      if (options.closeSession && session) await closeBrowserSession(session.id, session.tenantId);
       return {
         source: 'browser',
         sessionId: session?.id,
-        sessionClosed: false,
+        sessionClosed: options.closeSession === true,
         url: finalUrl,
         title,
         content,

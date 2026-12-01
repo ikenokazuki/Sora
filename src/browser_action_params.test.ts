@@ -9,7 +9,7 @@ import { createMcpServer } from './mcp.js';
 import { browserRoutes } from './routes/browser.js';
 import { mediaRoutes } from './routes/media.js';
 import * as scraper from './scraper.js';
-import { closeBrowserSession } from './browser_session.js';
+import { closeBrowserSession, getActiveSessionCount } from './browser_session.js';
 import { BrowserActionRequestSchema, BrowserActionStepSchema, generateOpenApiDocument } from './types.js';
 
 // browser_action・inspect_image の引数が、手元のサーバーで説明どおりに働くことを確かめる（外へは出ない）
@@ -190,6 +190,68 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
       await closeBrowserSession(sessionId);
     }
   }, 60_000);
+
+  browserTest('closeSession は、url・actions・extract を済ませてから閉じる（sessionId あり・なし）', async () => {
+    const opened = await scraper.executeBrowserActions({ createSession: true, url: `${base()}/clip`, extract: { markdown: false } });
+    const res = await scraper.executeBrowserActions({ sessionId: opened.sessionId, closeSession: true, url: `${base()}/article`, actions: [{ type: 'wait', ms: 10 }] });
+    expect(res.sessionClosed).toBe(true);
+    expect(res.url).toBe(`${base()}/article`);
+    expect(res.markdown).toContain('画像ではなくページです');
+    expect(res.actionOutputs).toEqual([{ step: 1, type: 'wait', result: 'ok' }]);
+    expect(getActiveSessionCount()).toBe(0);
+    const oneShot = await scraper.executeBrowserActions({ url: `${base()}/article`, closeSession: true, actions: [{ type: 'wait', ms: 10 }] });
+    expect(oneShot.markdown).toContain('画像ではなくページです');
+    // 閉じるだけの呼び出しは、今までどおり閉じるだけ
+    const again = await scraper.executeBrowserActions({ createSession: true, url: `${base()}/article`, extract: { markdown: false } });
+    const closeOnly = await scraper.executeBrowserActions({ sessionId: again.sessionId, closeSession: true });
+    expect([closeOnly.sessionClosed, closeOnly.markdown]).toEqual([true, undefined]);
+  }, 60_000);
+
+  browserTest('evaluate の戻り値を actionOutputs の result で返す（JSON にした値。extract.maxChars を超えたら切り詰めた JSON の文字列）', async () => {
+    const prev = process.env.SORA_BROWSER_ALLOW_EVALUATE;
+    process.env.SORA_BROWSER_ALLOW_EVALUATE = 'true';
+    try {
+      const res = await scraper.executeBrowserActions({
+        url: `${base()}/article`,
+        actions: [{ type: 'evaluate', script: '1 + 2' }, { type: 'evaluate', script: '({ a: [1, "x"] })' }, { type: 'evaluate', script: 'void 0' }, { type: 'evaluate', script: '"y".repeat(500)' }],
+        extract: { markdown: false, maxChars: 100 },
+      });
+      expect(res.actionOutputs.map((o: any) => o.result)).toEqual([3, { a: [1, 'x'] }, 'ok', JSON.stringify('y'.repeat(500)).slice(0, 100)]);
+    } finally {
+      if (prev === undefined) delete process.env.SORA_BROWSER_ALLOW_EVALUATE;
+      else process.env.SORA_BROWSER_ALLOW_EVALUATE = prev;
+    }
+  }, 60_000);
+
+  browserTest('アクションが失敗したら success は false で、error に最初に失敗したステップを書く', async () => {
+    const ok = await scraper.executeBrowserActions({ url: `${base()}/article`, actions: [{ type: 'wait', ms: 10 }], extract: { markdown: false } });
+    expect([ok.success, ok.error]).toEqual([true, undefined]);
+    const bad = await scraper.executeBrowserActions({ url: `${base()}/article`, actions: [{ type: 'wait', ms: 10 }, { type: 'press' }], extract: { markdown: false } });
+    expect(bad.success).toBe(false);
+    expect(bad.error).toBe('step 2 (press): Press action requires key');
+    expect(bad.actionOutputs[1].error).toBe('Press action requires key');
+  }, 60_000);
+
+  test('MCP の browser_action は、url も sessionId も無ければ REST と同じく入力の誤り（ブラウザを使わない）', async () => {
+    const spy = spyOn(scraper, 'executeBrowserActions');
+    restore.push(() => spy.mockRestore());
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const mcp = createMcpServer({ deferTools: false });
+    const client = new Client({ name: 'browser-params', version: '1.0.0' });
+    await mcp.connect(st);
+    await client.connect(ct);
+    try {
+      const res: any = await client.callTool({ name: 'browser_action', arguments: { actions: [{ type: 'wait', ms: 10 }] } });
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toContain('url か sessionId');
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      await mcp.close();
+    }
+    const rest = await browserRoutes.request('/browser/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ actions: [] }) });
+    expect(rest.status).toBe(400);
+  });
 
   test('REST の本文の ownerToken はスキーマにも OpenAPI にも無く、持ち主の確認には Authorization ヘッダーの値だけを使う', async () => {
     expect((BrowserActionRequestSchema.shape as any).ownerToken).toBeUndefined();

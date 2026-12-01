@@ -175,6 +175,13 @@ describe('startAddressPreload', () => {
     expect(startAddressPreload({ SORA_ADDRESS_MODE: 'off', SORA_ADDRESS_PRELOAD: '13' })).toBeNull();
   });
 
+  test('住所を引くツールのモジュール（disaster）を SORA_MODULES で外したら、何も予約しない', () => {
+    expect(startAddressPreload({ SORA_ADDRESS_PRELOAD: '13', SORA_MODULES: 'web,life' })).toBeNull();
+    const timer = startAddressPreload({ SORA_ADDRESS_PRELOAD: '13', SORA_MODULES: 'web,disaster' }, { delayMs: 3_600_000 });
+    expect(timer).not.toBeNull();
+    clearTimeout(timer as ReturnType<typeof setTimeout>);
+  });
+
   test('指定があれば、少し待ってから裏で始める予約をする', () => {
     const timer = startAddressPreload({ SORA_ADDRESS_PRELOAD: '13' }, { delayMs: 3_600_000 });
     expect(timer).not.toBeNull();

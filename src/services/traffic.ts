@@ -169,9 +169,11 @@ export async function fetchRoadTraffic(options: {
       $(table).find('tr').each((_, tr) => {
         const tds = $(tr).find('td').map((__, td) => $(td).text().replace(/\s+/g, ' ').trim()).get();
         if (tds.length >= 2) {
-          const section = tds[0];
-          const status = tds[1];
-          const cause = tds[2] || undefined;
+          // 列は「規制区間・規制内容・原因」。区間は、始点と →終点の 2 列の行と、1 列（colspan="2"）の行がある。2 列だけの行は区間と状況
+          const wide = tds.length >= 4;
+          const section = wide ? `${tds[0]} ${tds[1]}` : tds[0];
+          const status = wide ? tds[2] : tds[1];
+          const cause = (wide ? tds[3] : tds[2]) || undefined;
           const detail = `${section} ${status}${cause ? ' (' + cause + ')' : ''}`.trim();
 
           items.push({

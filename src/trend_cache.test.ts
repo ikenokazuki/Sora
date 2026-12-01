@@ -7,8 +7,11 @@ import { clearCache, fetchRealtimeTrends, resolveTrendLimit } from './scraper.js
 // limit=5 で呼んだ直後に limit=50 で呼ぶと 5 件しか返らず、REST では limit に負数や文字列を渡すだけで
 // 他の利用者の結果も 2 分間おかしくなった（負数は slice(0, -n) で末尾を落とし、文字列の NaN は 0 件になる）。
 
+/** トレンドのページの「トレンド」の一覧（#atkey）。項目のリンクの中は、順位・矢印・見出し（実際のページと同じ形） */
+const trendItem = (rank: number, keyword: string) =>
+  `<li><a href="/realtime/search?p=${encodeURIComponent(keyword)}&amp;rkf=1&amp;ifr=tp_bz" data-cl-params="_cl_link:atk;_cl_position:${rank}"><span>${rank}</span><div class="Trend_rankArrow"><svg viewBox="0 0 48 48"><path d="M0 0"></path></svg></div><article><h1>${keyword}</h1></article></a></li>`;
 const trendHtml = (n: number) =>
-  `<html><body><section><ol>${Array.from({ length: n }, (_, i) => `<li><a href="/realtime/search?p=${i + 1}">トレンド${i + 1}語</a></li>`).join('')}</ol></section></body></html>`;
+  `<html><body><article id="atkey"><h1>トレンド<span>20:29更新</span></h1><section><ol>${Array.from({ length: n }, (_, i) => trendItem(i + 1, `トレンド${i + 1}語`)).join('')}</ol></section></article></body></html>`;
 
 let fetchSpy: ReturnType<typeof spyOn> | undefined;
 
@@ -89,6 +92,29 @@ describe('fetchRealtimeTrends', () => {
     expect(garbage.count).toBe(20);
     expect(normal.count).toBe(10);
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('トレンドのページの読み方', () => {
+  test('「トレンド」の順位つきの一覧だけを読み、キーワードに順位の数字を入れない（急上昇ワード・話題の投稿・運行情報のリンクは入れない）', async () => {
+    const page = `<html><body><div id="contentsBody">
+<article id="boost"><header><h1>急上昇ワード</h1></header><section><ul>
+<li><a href="https://search.yahoo.co.jp/realtime/search?p=%E5%88%A5%E3%81%AE%E8%AA%9E&amp;ei=UTF-8&amp;ifr=tp_bst" data-cl-params="_cl_link:bzword;_cl_position:1">別の語</a></li>
+<li><a href="https://search.yahoo.co.jp/realtime/search?p=%E6%B5%81%E8%A1%8C%E8%AA%9E&amp;ei=UTF-8&amp;ifr=tp_bst" data-cl-params="_cl_link:bzword;_cl_position:2">流行語</a></li>
+</ul></section></article>
+<article id="atkey"><h1>トレンド<span>20:29更新</span></h1><section><ol>${trendItem(1, '防災セット')}${trendItem(2, '流行語')}${trendItem(3, '2026年')}</ol></section></article>
+<section><a href="/realtime/search/tweet/123?ifr=tp_tw" class="PopularTweetItem_anchor"><h1>短い投稿</h1></a></section>
+<div><a href="/realtime/search/railway/04-0132-0132?ei=UTF-8&amp;ifr=tp_rl">東京メトロ銀座線</a></div>
+</div></body></html>`;
+    fetchSpy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation(
+      async () => ({ response: new Response(page), finalUrl: 'https://search.yahoo.co.jp/realtime' }) as never,
+    );
+    const trends = await fetchRealtimeTrends(20);
+    expect(trends.items).toEqual([
+      { rank: 1, keyword: '防災セット', url: `https://search.yahoo.co.jp/realtime/search?p=${encodeURIComponent('防災セット')}&rkf=1&ifr=tp_bz` },
+      { rank: 2, keyword: '流行語', url: `https://search.yahoo.co.jp/realtime/search?p=${encodeURIComponent('流行語')}&rkf=1&ifr=tp_bz` },
+      { rank: 3, keyword: '2026年', url: `https://search.yahoo.co.jp/realtime/search?p=${encodeURIComponent('2026年')}&rkf=1&ifr=tp_bz` },
+    ]);
   });
 });
 

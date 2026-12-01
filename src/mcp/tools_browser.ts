@@ -41,6 +41,8 @@ export function registerBrowserTools(context: ToolRegistrationContext): void {
       // url はセッションの続きでは省く（"" も指定なし）。指定したときだけ、URL として読めるかを確かめる
       const invalid = notUrl(opts, ['url']);
       if (invalid) return usageError(invalid);
+      // REST（400）と同じく、開くページも続けるセッションも無い呼び出しは断る
+      if (!opts.url && !opts.sessionId) return usageError('url か sessionId を指定してください');
       try {
         const result = await executeBrowserActions({ ...opts, tenantId: serverTenantId });
         return {

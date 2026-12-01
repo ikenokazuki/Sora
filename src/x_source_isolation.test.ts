@@ -1,5 +1,11 @@
-import { describe, expect, test } from 'bun:test';
-import { parseXDiscoverySeed } from './x_source_isolation.js';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import * as cheerio from 'cheerio';
+import { extractTwitterHandleFromHtml } from './html_parser.js';
+import * as httpFetcher from './http_fetcher.js';
+import { scrapeUrl } from './scraper.js';
+import * as yahoo from './services/yahoo.js';
+import { extractOfficialXHandleFromWebResults } from './services/yahoo.js';
+import { isXUrl, parseXDiscoverySeed } from './x_source_isolation.js';
 
 describe('parseXDiscoverySeed', () => {
   test('supports profile, status, i/web/status, and i/status URL shapes', () => {
@@ -19,5 +25,64 @@ describe('parseXDiscoverySeed', () => {
         'https://x.com/i/status/2099058849554829468',
       )?.statusId,
     ).toBe('2099058849554829468');
+  });
+});
+
+describe('X の URL の判定（ホストで決める。x.com・twitter.com と www.・mobile.）', () => {
+  const hosts = ['x.com', 'twitter.com', 'www.x.com', 'www.twitter.com', 'mobile.x.com', 'mobile.twitter.com'];
+
+  test('isXUrl は 6 つのホストだけを X とし、ほかのサイトの URL に X の URL が入っていても X にしない', () => {
+    expect(hosts.map((h) => isXUrl(`https://${h}/jack`))).toEqual(hosts.map(() => true));
+    expect(isXUrl(new URL('https://X.com/jack'))).toBe(true);
+    for (const u of ['https://example.com/share?u=https://x.com/foo', 'https://notx.com/jack', 'https://x.com.example.com/jack', 'https://help.x.com/ja', 'not a url']) expect(isXUrl(u), u).toBe(false);
+  });
+
+  test('parseXDiscoverySeed は www.・mobile. の付いた投稿の URL も読む', () => {
+    for (const h of hosts) expect(parseXDiscoverySeed(`https://${h}/jack/status/20`)?.statusId, h).toBe('20');
+  });
+
+  test('ページ内リンク・検索結果のアカウントの URL も、同じホストで読む（ほかのサイトの URL の中の X の URL は読まない）', () => {
+    const links = (href: string) => extractTwitterHandleFromHtml(cheerio.load(`<a href="${href}">x</a>`)).socialLinks?.twitter;
+    expect(links('https://www.x.com/official_pr')).toBe('https://x.com/official_pr');
+    expect(links('https://mobile.twitter.com/official_pr')).toBe('https://x.com/official_pr');
+    expect(links('https://example.com/go?to=https://x.com/official_pr')).toBeUndefined();
+    expect(extractOfficialXHandleFromWebResults([{ url: 'https://www.twitter.com/official_pr' }])).toBe('official_pr');
+    expect(extractOfficialXHandleFromWebResults([{ url: 'https://example.com/r?https://x.com/official_pr' }])).toBeUndefined();
+  });
+});
+
+describe('scrape の X の近道', () => {
+  let tweets: ReturnType<typeof spyOn>;
+  let fetched: ReturnType<typeof spyOn>;
+  const pageHtml = `<!doctype html><html><head><title>普通のページ</title></head><body><main><p>${'普通のページの本文です。'.repeat(20)}</p></main></body></html>`;
+  beforeEach(() => {
+    tweets = spyOn(yahoo, 'fetchTweetsForUrlOrUser').mockResolvedValue({ title: 'X の投稿', content: '# X の投稿\n\n本文', siteName: 'X (Twitter)' });
+    fetched = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => ({
+      finalUrl: url,
+      response: new Response(pageHtml, { headers: { 'content-type': 'text/html; charset=utf-8' } }),
+    })) as never);
+  });
+  afterEach(() => {
+    tweets.mockRestore();
+    fetched.mockRestore();
+  });
+
+  test('www.x.com のアカウントの URL も近道を使う', async () => {
+    const r = await scrapeUrl({ url: 'https://www.x.com/jack', tenantId: 'legacy', mode: 'fast', noCache: true });
+    expect(tweets).toHaveBeenCalledTimes(1);
+    expect(r.title).toBe('X の投稿');
+  });
+
+  test('ほかのサイトの URL に X の URL が入っていても、近道にしない', async () => {
+    const r = await scrapeUrl({ url: 'https://example.com/share?u=https://x.com/foo', tenantId: 'legacy', mode: 'fast', noCache: true });
+    expect(tweets).not.toHaveBeenCalled();
+    expect(r.title).toBe('普通のページ');
+  });
+
+  test('ページそのもの（html・rawHtml・links・screenshot）を求められたら、近道にせず普通に取る', async () => {
+    const r = await scrapeUrl({ url: 'https://x.com/jack', tenantId: 'legacy', mode: 'fast', formats: ['html'], noCache: true });
+    expect(tweets).not.toHaveBeenCalled();
+    expect(fetched).toHaveBeenCalledTimes(1);
+    expect(r.html).toContain('普通のページの本文');
   });
 });

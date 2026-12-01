@@ -319,6 +319,15 @@ describe('出口のゲートウェイの許す宛先（SORA_EGRESS_ALLOW_HOSTS�
     }
   });
 
+  test('SORA_EGRESS_PORTS も、ゲートウェイを使わないときは効かないことを、警告で知らせる（止めない）', () => {
+    for (const gateway of [{}, { SORA_EGRESS_GATEWAY: 'off' }]) {
+      const { lines, exits } = run({ ...gateway, SORA_EGRESS_PORTS: '80,443,8443' });
+      expect(exits).toEqual([]);
+      expect(lines.filter((line) => line.startsWith(`${PREFIX} 警告: SORA_EGRESS_PORTS は、出口のゲートウェイが有効なときだけ効きます`))).toHaveLength(1);
+    }
+    expect(run({ SORA_EGRESS_GATEWAY: 'on', SORA_EGRESS_PORTS: '80,443,8443' })).toEqual({ lines: [], exits: [], asked: [] });
+  });
+
   test('正しい宛先は、止めず、何も出さない', () => {
     expect(run({ SORA_EGRESS_GATEWAY: 'on', SORA_EGRESS_ALLOW_HOSTS: 'fxembed.internal:3000,10.0.0.5:8080,[fd00::5]:8443' })).toEqual({ lines: [], exits: [], asked: [] });
   });

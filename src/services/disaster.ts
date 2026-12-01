@@ -483,6 +483,15 @@ export interface ElevationResult {
   source: 'gsi';
 }
 
+/** 標高の地点の指定の誤り（address か lat・lon の組のどちらか一方）。MCP の get_place_info と REST の /geo/elevation で同じ */
+export function elevationWhereError(where: { address?: string; lat?: number; lon?: number }): string | undefined {
+  if ((where.lat === undefined) !== (where.lon === undefined)) return 'lat と lon は組で指定してください';
+  const hasAddress = Boolean(where.address?.trim());
+  if (hasAddress && where.lat !== undefined) return 'address と lat・lon は、どちらか一方だけを指定してください';
+  if (!hasAddress && where.lat === undefined) return 'address または (lat, lon) のいずれかを指定してください';
+  return undefined;
+}
+
 /** 住所・地名の座標解決（国土地理院・Nominatim）と国土地理院の標高（海抜）取得。 */
 export async function fetchElevationAndCoordinates(options: {
   address?: string;

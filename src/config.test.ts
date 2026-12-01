@@ -84,10 +84,10 @@ const INTS: Record<string, [number, number | undefined, number | undefined, numb
   SORA_MCP_MAX_SESSIONS: [1, undefined, 100],
   SORA_BROWSER_MAX_CONCURRENCY: [1, undefined, undefined, 50],
   SORA_BROWSER_MAX_PROCESSES: [1, undefined, undefined, 64],
-  SORA_BROWSER_IDLE_TTL_MS: [0, undefined, 300_000],
+  SORA_BROWSER_IDLE_TTL_MS: [0, 2_147_483_647, 300_000],
   SORA_FETCH_MAX_CHROME_PROFILE: [136, 999, 149],
-  SORA_SEARCH_SCRAPE_DEADLINE_MS: [0, undefined, 0],
-  SORA_YAHOO_MIN_INTERVAL_MS: [0, undefined, 500],
+  SORA_SEARCH_SCRAPE_DEADLINE_MS: [0, 2_147_483_647, 0],
+  SORA_YAHOO_MIN_INTERVAL_MS: [0, 2_147_483_647, 500],
   SORA_YAHOO_BREAKER_COOLDOWN_MS: [0, undefined, 120_000],
   SORA_X_DETAIL_TIMEOUT_MS: [1, undefined, 1500],
   SORA_ADDRESS_MAX_MB: [64, 1_048_576, 2048],
@@ -106,6 +106,8 @@ const PARTNER: Record<string, [string, string]> = {
   SORA_TRACKING_UPS_CLIENT_SECRET: ['SORA_TRACKING_UPS_CLIENT_ID', 'x'],
   SORA_TRACKING_FEDEX_CLIENT_ID: ['SORA_TRACKING_FEDEX_CLIENT_SECRET', 'x'],
   SORA_TRACKING_FEDEX_CLIENT_SECRET: ['SORA_TRACKING_FEDEX_CLIENT_ID', 'x'],
+  SORA_PUBLIC_URL: ['SORA_TRACKING_PAGE_SECRET', 'x'],
+  SORA_TRACKING_PAGE_SECRET: ['SORA_PUBLIC_URL', 'https://sora.example.test'],
 };
 const partnerOf = (name: string): Record<string, string> => (PARTNER[name] ? { [PARTNER[name][0]]: PARTNER[name][1] } : {});
 
@@ -317,10 +319,15 @@ describe('the browser isolation settings (SORA_BROWSER_PIPE, SORA_BROWSER_UID, S
     for (const raw of ['auto', ' AUTO ', 'off', 'Off', '1', '65532', ' 10001 ', '007', '4294967294']) {
       expect(envError(name, { [name]: raw }), raw).toBeUndefined();
     }
-    for (const raw of ['0', '00', '-1', '+1', '1.5', 'root', '65532x', '12345678901', 'auto off']) {
+    for (const raw of ['0', '00', '-1', '+1', '1.5', 'root', '65532x', '12345678901', 'auto off', '4294967295', '9999999999']) {
       expect(envError(name, { [name]: raw }), raw).toContain('SORA_BROWSER_UID の値');
     }
-    expect(checkEnv({ [name]: '0' }).errors).toEqual([`SORA_BROWSER_UID の値（"0"）は不正です。正しい形: \`auto\`・\`off\`・1 以上の整数（uid・gid）`]);
+    expect(checkEnv({ [name]: '0' }).errors).toEqual([`SORA_BROWSER_UID の値（"0"）は不正です。正しい形: \`auto\`・\`off\`・1〜4294967294 の整数（uid・gid）`]);
+    // 子プロセスの uid の設定も、uid の最大（4294967295 は uid_t の -1）を超える値は起動のときに断る
+    for (const other of ['SORA_PDF_UID', 'SORA_RS_TRAFILATURA_UID']) {
+      expect(envError(other as 'SORA_PDF_UID', { [other]: '4294967295' }), other).toContain(`${other} の値`);
+      expect(envError(other as 'SORA_PDF_UID', { [other]: '4294967294' }), other).toBeUndefined();
+    }
     expect(envStr(name, {})).toBe('auto');
   });
 
@@ -716,8 +723,12 @@ describe('checkEnv', () => {
     const cases: [string, string, string][] = [
       ['PORT', 'abc', '1〜65535'],
       ['PORT', '0', '1〜65535'],
-      ['SORA_BROWSER_IDLE_TTL_MS', 'abc', '0 以上'],
-      ['SORA_BROWSER_IDLE_TTL_MS', '5m', '0 以上'],
+      ['SORA_BROWSER_IDLE_TTL_MS', 'abc', '0〜2147483647'],
+      ['SORA_BROWSER_IDLE_TTL_MS', '5m', '0〜2147483647'],
+      // setTimeout は 2147483647ms を超えると 1ms になるので、タイマーに渡す ms の設定は、それを超える値を断る
+      ['SORA_BROWSER_IDLE_TTL_MS', '2147483648', '0〜2147483647'],
+      ['SORA_SEARCH_SCRAPE_DEADLINE_MS', '9999999999', '0〜2147483647'],
+      ['SORA_YAHOO_MIN_INTERVAL_MS', '2147483648', '0〜2147483647'],
       ['SORA_AUTH_DAILY_LIMIT', '1e3', '1 以上'],
       ['SORA_BROWSER_MAX_CONCURRENCY', '0', '50 を超える値は 50'],
       ['SORA_MCP_DEFER_TOOLS', 'nope', 'yes'],
@@ -804,6 +815,17 @@ describe('checkEnv', () => {
       expect(errors, set).toEqual([]);
       expect(warnings, set).toEqual([`${id} と ${secret} は組で設定します。${set} だけでは効かず、API を使わずにブラウザで照会します（${missing} も設定するか、${set} を消してください）`]);
       expect(warnings[0]).not.toContain('value-9r');
+    }
+  });
+
+  test('SORA_PUBLIC_URL と SORA_TRACKING_PAGE_SECRET は組: 片方だけなら、荷物ごとの表示ページが無効のままだと警告する（値は出さない）', () => {
+    const [url, secret] = ['SORA_PUBLIC_URL', 'SORA_TRACKING_PAGE_SECRET'];
+    expect(checkEnv({ [url]: 'https://sora.example.test', [secret]: 'secret-4k' })).toEqual({ errors: [], warnings: [] });
+    for (const [set, missing, value] of [[url, secret, 'https://sora.example.test'], [secret, url, 'secret-9r']]) {
+      const { errors, warnings } = checkEnv({ [set]: value });
+      expect(errors, set).toEqual([]);
+      expect(warnings, set).toEqual([`${url} と ${secret} は組で設定します。${set} だけでは効かず、荷物ごとの表示ページ（pageUrl）は無効のままです（${missing} も設定するか、${set} を消してください）`]);
+      expect(warnings[0]).not.toContain('secret-9r');
     }
   });
 

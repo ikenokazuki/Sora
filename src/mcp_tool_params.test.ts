@@ -420,11 +420,12 @@ describe('fetch_social_post: X の投稿は旧 fetch_x_post、ほかは旧 fetch
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  test.each([['https://www.x.com/someone/status/1'], ['https://www.twitter.com/someone/status/1']])('www. の付いた X の URL（%s）も X の経路（旧 fetch_x_post と同じく、読めない URL は invalid_input）', async (url) => {
+  test.each([['https://www.x.com/someone/status/1'], ['https://www.twitter.com/someone/status/1'], ['https://mobile.x.com/someone/status/1']])('www.・mobile. の付いた X の URL（%s）も X の経路で投稿を読む', async (url) => {
     const fetch = mockSocial();
-    const res = await call({ url });
-    expect(res.isError).toBe(true);
-    expect(textOf(res)).toBe('X post not found: invalid_input');
+    const calls: string[] = [];
+    const res = await call({ url }, calls);
+    expect(res.isError).toBeFalsy();
+    expect(calls).toEqual(['1']);
     expect(fetch).not.toHaveBeenCalled();
   });
 

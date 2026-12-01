@@ -67,6 +67,9 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         const path = new URL(req.url).pathname;
         seen.push({ path, headers: req.headers });
         if (path === '/redirect') return new Response(null, { status: 302, headers: { location: `http://127.0.0.1:${other.port}/landing` } });
+        if (path === '/og') {
+          return new Response(`<!doctype html><html><head><title>案内</title><meta property="og:image" content="https://example.com/og.png"></head><body><main><h1>案内</h1><p>${filler}</p></main></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
         if (path === '/pii') {
           return new Response(
             `<!doctype html><html><head><title>店の案内</title><meta name="author" content="${mail}">
@@ -390,6 +393,44 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
       }
     }, 60_000);
 
+    test('/scrape/stream の done は /scrape と同じ整形（verbose のときだけ元の結果）', async () => {
+      const url = `${base()}/stream-compact`;
+      const plain = await (await post('/scrape', { url, mode: 'fast', noCache: true })).json();
+      const done = sseEvents(await (await post('/scrape/stream', { url, mode: 'fast', noCache: true })).text()).at(-1)!;
+      expect(done.event).toBe('done');
+      expect(done.data.data).toEqual(plain);
+      const verbose = sseEvents(await (await post('/scrape/stream', { url, mode: 'fast', verbose: true, noCache: true })).text()).at(-1)!;
+      expect(verbose.data.data.contentType).toBe('text/html');
+    });
+
+    test('formats に markdown が無ければ content を省く（/scrape・/scrape/stream・/scrape/batch・/crawl・/crawl/stream）。formats を省けば今までどおり', async () => {
+      const url = `${base()}/formats-links`;
+      const body = { url, mode: 'fast', formats: ['links'], noCache: true };
+      const outs: Array<[string, any]> = [
+        ['/scrape', await (await post('/scrape', body)).json()],
+        ['/scrape/stream', sseEvents(await (await post('/scrape/stream', body)).text()).at(-1)!.data.data],
+        ['/scrape/batch', ((await (await post('/scrape/batch', { ...body, url: undefined, urls: [url] })).json()) as any).results[0]],
+        ['/crawl', ((await (await post('/crawl', { url, formats: ['links'], maxPages: 1, noCache: true })).json()) as any).pages[0]],
+        ['/crawl/stream', sseEvents(await (await post('/crawl/stream', { url, formats: ['links'], maxPages: 1, noCache: true })).text()).find((e) => e.event === 'page')!.data.page],
+      ];
+      for (const [path, out] of outs) {
+        expect(out.title, path).toBe(`${mail} の案内`);
+        expect('content' in out, path).toBe(false);
+      }
+      expect(((await (await post('/scrape', { ...body, formats: ['markdown', 'links'] })).json()) as any).content).toContain('静的に取れる');
+      expect(((await (await post('/scrape', { url, mode: 'fast', noCache: true })).json()) as any).content).toContain('静的に取れる');
+      expect(((await (await post('/crawl', { url, maxPages: 1, noCache: true })).json()) as any).pages[0].content).toContain('静的に取れる');
+    });
+
+    test('ogImage は includeMedia のとき返し、キャッシュから返した結果には cachedAt・ageSeconds も付ける', async () => {
+      const url = `${base()}/og`;
+      expect(((await (await post('/scrape', { url, mode: 'fast', noCache: true })).json()) as any).ogImage).toBe('https://example.com/og.png');
+      expect('ogImage' in ((await (await post('/scrape', { url, mode: 'fast', includeMedia: false, noCache: true })).json()) as any)).toBe(false);
+      await (await post('/scrape', { url: `${base()}/cached-meta`, mode: 'fast' })).json();
+      const second = await (await post('/scrape', { url: `${base()}/cached-meta`, mode: 'fast' })).json();
+      expect(second).toMatchObject({ cached: true, cachedAt: expect.any(String), ageSeconds: expect.any(Number) });
+    });
+
     test('/scrape/batch: null の項目は未指定として扱う（必須の urls が null なら 400）', async () => {
       const ok = await post('/scrape/batch', { urls: [`${base()}/null-batch`], mode: 'fast', maxChars: null, concurrency: null, webhookUrl: null, formats: null, noCache: null });
       expect(ok.status).toBe(200);
@@ -522,6 +563,16 @@ describe('REST: 入力の誤りは 400 と retryable:false', () => {
     const res = await post('/scrape', { url: 'https://example.com/', renderJs: true, fastOnly: true });
     expect(res.status).toBe(400);
     expect(await res.json()).toMatchObject({ code: 'INVALID_INPUT', status: 400, retryable: false, error: expect.stringContaining('同時に指定できません') });
+  });
+
+  test('mode と食い違う renderJs・fastOnly は、/scrape・/scrape/stream で 400（取得の前に断る）', async () => {
+    for (const conflict of [{ mode: 'fast', renderJs: true }, { mode: 'browser', fastOnly: true }]) {
+      for (const path of ['/scrape', '/scrape/stream']) {
+        const res = await post(path, { url: 'https://example.com/', ...conflict });
+        expect(res.status, `${path} ${JSON.stringify(conflict)}`).toBe(400);
+        expect(await res.json()).toMatchObject({ code: 'INVALID_INPUT', status: 400, retryable: false, error: expect.stringContaining('同時に指定できません') });
+      }
+    }
   });
 
   test('/scrape: 壊れた removeSelectors（取得の前に断る）', async () => {

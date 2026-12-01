@@ -109,17 +109,20 @@ test('同じ指定の繰り返しはキャッシュから返る', async () => {
 
 test('noCache: true は本文の取得（scrapeUrl）にも届く（上位・補充・追加取得・動画の 4 か所）', async () => {
   const web = spyOn(yahoo, 'searchYahooWeb').mockResolvedValue({
-    items: [1, 2, 3].map((i) => ({ title: `nocache page ${i}`, url: `https://nocache-${i}.example/`, snippet: 'snippet' })),
-    count: 3,
+    items: [1, 2, 3, 4].map((i) => ({ title: `nocache page ${i}`, url: `https://nocache-${i}.example/`, snippet: 'snippet' })),
+    count: 4,
   } as never);
   const video = spyOn(yahoo, 'searchYahooVideo').mockResolvedValue({ items: [{ title: 'v', url: 'https://www.youtube.com/watch?v=abcdefghijk' }] } as never);
-  // 本文の取得を全部失敗させ、予備の 2 件の補充と、追加取得（同じ 2 件）まで進める
-  const scrape = spyOn(scraper, 'scrapeUrl').mockRejectedValue(new Error('down'));
+  // 上位（1）と最初の予備（2）の取得を失敗させ、予備の 3 で補充し、追加取得で残りの予備（4）まで進める
+  const scrape = spyOn(scraper, 'scrapeUrl').mockImplementation((async (o: any) => {
+    if (/nocache-[12]\./.test(o.url)) throw new Error('down');
+    return { url: o.url, title: 't', content: 'Widget specification: the blue widget weighs 120 grams. '.repeat(5), isTruncated: false, contentType: 'text/html', source: 'web' };
+  }) as never);
   try {
     await integratedSearch({ tenantId: 'legacy', query: 'integrated nocache page fetch', limit: 1, includeRealtime: false, adaptiveScrape: true, scrapeBudget: 3, videos: 1, noCache: true });
     const urls = scrape.mock.calls.map(([o]) => o.url);
     expect(urls.filter((u) => u.includes('youtube.com'))).toHaveLength(1);
-    expect(urls.filter((u) => u.includes('nocache-'))).toHaveLength(5);
+    expect(urls.filter((u) => u.includes('nocache-')).sort()).toEqual([1, 2, 3, 4].map((i) => `https://nocache-${i}.example/`));
     expect(scrape.mock.calls.map(([o]) => o.noCache)).toEqual(urls.map(() => true));
   } finally {
     web.mockRestore();

@@ -7,6 +7,7 @@ import { ANNOTATE_TEMPORAL_FIELD, INTEGRATED_SEARCH_INPUT_SHAPE, MAP_SINCE_DESCR
 import { SocialPlatformSchema } from '../services/country_intel/types.js';
 import { errorMessage } from '../errors.js';
 import { defaultXDetailProvider, fetchXPostDetail } from '../services/x_detail.js';
+import { isXUrl } from '../x_source_isolation.js';
 import { registerTool, toolJson } from './registry.js';
 import { exactlyOne, notUrl, onlyForMode, usageError } from './args.js';
 
@@ -42,7 +43,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
       mode: SCRAPE_MODE_FIELD,
       formats: z.array(ScrapeFormatSchema)
         .optional()
-        .describe('取得するコンテンツ形式: "markdown", "html", "rawHtml", "links", "screenshot", "jsonLd", "images", "tables" (デフォルト: ["markdown"])').meta({ default: ['markdown'] }),
+        .describe('取得するコンテンツ形式: "markdown", "html", "rawHtml", "links", "screenshot", "jsonLd", "images", "tables" (デフォルト: ["markdown"])。markdown を含めなければ content を省く').meta({ default: ['markdown'] }),
       fullPage: z
         .boolean()
         .optional()
@@ -94,11 +95,11 @@ export function registerWebTools(context: ToolRegistrationContext): void {
         return usageError(`urls のときの maxChars は ${SCRAPE_BATCH_MAX_CHARS} までです（いま: ${args.maxChars}）。${SCRAPE_USAGE}`);
       }
       const { url, urls, concurrency, webhookUrl, fullPage, keepDataImages, ...common } = args;
-      const { verbose } = common;
+      const { verbose, formats } = common;
       if (toolMode === WITH_URLS) {
         try {
           const result = await scrapeBatchUrls({ ...common, urls: urls!, tenantId: serverTenantId, concurrency, webhookUrl });
-          const formattedResults = result.results?.map((r) => formatCompactScrapeResult(r, { verbose })) ?? [];
+          const formattedResults = result.results?.map((r) => formatCompactScrapeResult(r, { verbose, formats })) ?? [];
           return { content: [{ type: 'text', text: toolJson({ ...result, results: formattedResults }, verbose) }] };
         } catch (err) {
           return { isError: true, content: [{ type: 'text', text: `Batch scrape error: ${errorMessage(err) || err}` }] };
@@ -106,7 +107,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
       }
       try {
         const result = await scrapeUrl({ ...common, url: url!, tenantId: serverTenantId, fullPage: fullPage ?? true, keepDataImages });
-        const formatted = formatCompactScrapeResult(result, { verbose });
+        const formatted = formatCompactScrapeResult(result, { verbose, formats });
         return { content: [{ type: 'text', text: toolJson(formatted, verbose) }] };
       } catch (err) {
         return { isError: true, content: [{ type: 'text', text: `Scrape error: ${errorMessage(err) || err}` }] };
@@ -197,7 +198,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
       maxChars: z.number().int().min(1).max(50_000).optional().describe('1ページあたりの最大文字数 (デフォルト: 15000)').meta({ default: 15000 }),
       includePatterns: z.array(z.string()).optional().describe('クロール対象を絞り込むワイルドカードパターン一覧 (例: ["/docs/**", "/guide/*"])'),
       excludePatterns: z.array(z.string()).optional().describe('クロールから除外するワイルドカードパターン一覧 (例: ["/tag/**", "*.pdf"])'),
-      formats: z.array(ScrapeFormatSchema).optional().describe('取得するコンテンツ形式 (デフォルト: ["markdown"])').meta({ default: ['markdown'] }),
+      formats: z.array(ScrapeFormatSchema).optional().describe('取得するコンテンツ形式 (デフォルト: ["markdown"])。markdown を含めなければ content を省く').meta({ default: ['markdown'] }),
       query: z.string().optional().describe('巡回ページからハイライトを抽出するキーワード'),
       responseMode: SCRAPE_RESPONSE_MODE_FIELD,
       annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
@@ -293,13 +294,6 @@ export function registerWebTools(context: ToolRegistrationContext): void {
   // onlyForMode に渡す語句。エラーの文にそのまま出る。入力の形で言う
   const X_POST = 'X の投稿を指定したとき';
   const OTHER_POST = 'X 以外の投稿を指定したとき';
-  const isXUrl = (url: string): boolean => {
-    try {
-      return /^(?:www\.|mobile\.)?(?:x|twitter)\.com$/i.test(new URL(url).hostname);
-    } catch {
-      return false;
-    }
-  };
   const xDetail = options?.xDetailProvider ?? defaultXDetailProvider;
   registerTool(
     mcpServer,

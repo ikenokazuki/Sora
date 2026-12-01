@@ -38,6 +38,7 @@ import { envInt, envPath } from '../config.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
 import { splitQueryUrls } from '../html_parser.js';
 import { stripTags } from '../strip_tags.js';
+import { isXUrl } from '../x_source_isolation.js';
 
 // Yahoo MCP バイナリのパス（SORA_YAHOO_MCP_PATH は読み込み時に 1 回だけ読む。そのファイルが無ければ、未設定と同じく既定の場所を探す）
 const configuredYahooMcpPath = envPath('SORA_YAHOO_MCP_PATH');
@@ -2037,14 +2038,17 @@ export async function fetchTweetsForUrlOrUser(
   let handle = '';
   let statusId = '';
 
+  // URL は X のホスト（isXUrl）のときだけパスを読む。URL でなければ "handle" "handle/status/123" として読む
+  let path = urlOrHandle;
+  if (/^https?:\/\//i.test(urlOrHandle)) path = isXUrl(urlOrHandle) ? new URL(urlOrHandle).pathname.slice(1) : '';
   // 1. 個別ポストURL (/status/123456 または /i/web/status/123456) の判定
-  const statusMatch = urlOrHandle.match(/(?:https?:\/\/(?:x\.com|twitter\.com|mobile\.twitter\.com)\/)?(?:i\/web\/status\/|([a-zA-Z0-9_]{1,30})\/status\/)(\d+)/i);
+  const statusMatch = path.match(/^(?:i\/web\/status\/|([a-zA-Z0-9_]{1,30})\/status\/)(\d+)/i);
   if (statusMatch) {
     if (statusMatch[1]) handle = statusMatch[1];
     statusId = statusMatch[2];
   } else {
     // アカウントトップ (/username) の判定
-    const userMatch = urlOrHandle.match(/(?:https?:\/\/(?:x\.com|twitter\.com|mobile\.twitter\.com)\/)?@?([a-zA-Z0-9_]{1,30})(?:\/|$|\?)/i);
+    const userMatch = path.match(/^@?([a-zA-Z0-9_]{1,30})(?:\/|$|\?)/i);
     if (userMatch) {
       const extracted = userMatch[1].toLowerCase();
       const reserved = ['home', 'explore', 'notifications', 'messages', 'i', 'settings', 'search'];
@@ -2385,7 +2389,9 @@ export function extractOfficialXHandleFromWebResults(items: any[]): string | und
       continue;
     }
     // x.com または twitter.com のアカウントトップURLを検出
-    const match = url.match(/^https?:\/\/(?:x\.com|twitter\.com)\/(?:#!\/)?@?([a-zA-Z0-9_]{1,30})(?:\/?|\?[^/]*)$/i);
+    if (!/^https?:\/\//i.test(url) || !isXUrl(url)) continue;
+    const link = new URL(url);
+    const match = (link.pathname + link.hash).match(/^\/(?:#!\/)?@?([a-zA-Z0-9_]{1,30})\/?$/i);
     if (match?.[1]) {
       const handle = match[1];
       // 予約語や機能パスを除外

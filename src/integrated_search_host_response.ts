@@ -1,5 +1,6 @@
 import { replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
 import { isNavBlock } from './extractor/markdown_sections.js';
+import { isXUrl } from './x_source_isolation.js';
 import {
   type ScrapeFormat,
   IntegratedSearchResponseModeSchema,
@@ -48,15 +49,10 @@ function itemUrl(item: Record<string, any>): URL | undefined {
   }
 }
 
-function isXHost(url: URL): boolean {
-  const host = url.hostname.toLowerCase();
-  return host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com');
-}
-
 function isXItem(item: Record<string, any>): boolean {
   if (item?.source === 'x') return true;
   const url = itemUrl(item);
-  return url !== undefined && isXHost(url);
+  return url !== undefined && isXUrl(url);
 }
 
 /** 同じ応答の realtime.items にある投稿のアカウント（author_handle、小文字）。 */
@@ -75,7 +71,7 @@ function realtimeHandles(result: Record<string, any>): Set<string> {
  */
 function isXTimelineCoveredByRealtime(item: Record<string, any>, handles: ReadonlySet<string>): boolean {
   const url = itemUrl(item);
-  if (!url || !isXHost(url)) return false;
+  if (!url || !isXUrl(url)) return false;
   const [handle, ...rest] = url.pathname.split('/').filter(Boolean);
   return handle !== undefined && handles.has(handle.toLowerCase()) && !rest.some((s) => /^status(?:es)?$/i.test(s));
 }

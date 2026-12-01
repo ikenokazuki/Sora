@@ -144,9 +144,10 @@ function jmaForecast(officeCode: string): unknown {
             winds: ['北の風', '南の風', '北東の風'],
           })),
         },
-        { timeDefines: shortDays, areas: info.areas.map((area) => ({ area, pops: ['0', '10', '20', '30'] })) },
+        // 降水確率と気温は実際と同じく自分の時刻の並びを持つ（降水確率は今日の 6 時間ごと、気温は 0 時が最低・9 時が最高）
+        { timeDefines: ['00', '06', '12', '18'].map((h) => shortDays[0].replace('T00:', `T${h}:`)), areas: info.areas.map((area) => ({ area, pops: ['0', '10', '20', '30'] })) },
         {
-          timeDefines: shortDays,
+          timeDefines: shortDays.flatMap((d) => [d, d.replace('T00:', 'T09:')]),
           areas: (info.points ?? [{ code: `${officeCode.slice(0, 2)}000`, name: '代表地点' }])
             .map((area, i) => ({ area, temps: ['18', '27', '19', '26', '20', '25'].map((t) => String(Number(t) - i)) })),
         },

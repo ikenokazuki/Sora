@@ -211,6 +211,24 @@ describe('search_road_traffic', () => {
     expect(res.items.length).toBe(1);
   });
 
+  test('道路ごとのページの列（区間・規制内容・原因）: 区間が始点と→終点の 2 列の行も、1 列（colspan）の行も、2 列だけの行も、区間・状況・原因に読む', async () => {
+    // 実際のページと同じ形（2026-12-01 の東名高速のページの行の形。区間の見出しは colspan="2"）
+    stubPage(`<html><head><title>東名高速の交通情報</title></head><body><table class="rinfo-table">
+      <thead><tr><th colspan="2">規制区間</th><th>規制内容</th><th>原因</th></tr></thead>
+      <tbody>
+        <tr><td class="start-point">日進JCT</td><td class="end-point">→東名三好IC</td><td>路肩規制</td><td>工事</td></tr>
+        <tr><td colspan="2">豊川IC付近</td><td>追越車線規制</td><td>工事</td></tr>
+        <tr><td>東京IC → 横浜町田IC</td><td>渋滞 5km</td></tr>
+      </tbody></table></body></html>`);
+    const res = await fetchRoadTraffic({ road: '東名高速', noCache: true });
+    expect(res.items.map(({ section, status, cause }) => ({ section, status, cause }))).toEqual([
+      { section: '日進JCT →東名三好IC', status: '路肩規制', cause: '工事' },
+      { section: '豊川IC付近', status: '追越車線規制', cause: '工事' },
+      { section: '東京IC → 横浜町田IC', status: '渋滞 5km', cause: undefined },
+    ]);
+    expect(res.items[0].detail).toBe('日進JCT →東名三好IC 路肩規制 (工事)');
+  });
+
   test('道路名で絞って 0 件なら、順調とは言わず見つからなかったと返す', async () => {
     for (const opts of [{ pref: '大阪府', road: '阪神高速' }, { road: '首都高' }]) {
       stubPage(prefPage);
