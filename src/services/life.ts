@@ -2,7 +2,13 @@ import * as cheerio from 'cheerio';
 import { JMA_CLASS10, JMA_OFFICES } from '../jma_areas.js';
 import { getFromCache, setToCache, CACHE_TTL_WEATHER } from '../cache.js';
 import type { TransitSearchOptions, WeatherForecastOptions } from '../types.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit, readTextWithLimit } from '../net/safe_transport.js';
 import { AreaInputError, resolveCityId } from './jma_area.js';
+
+/** 乗換案内のページの、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
+const TRANSIT_TIMEOUT_MS = 15_000;
+/** 気象庁の予報・概況の JSON の、同じ上限（ミリ秒） */
+const JMA_TIMEOUT_MS = 10_000;
 
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36';
@@ -211,13 +217,14 @@ export async function searchTransitRoute(input: TransitSearchOptions): Promise<a
       'Accept': 'text/html,application/xhtml+xml',
       'Accept-Language': 'ja,en;q=0.5',
     },
+    signal: AbortSignal.timeout(TRANSIT_TIMEOUT_MS),
   });
 
   if (!res.ok) {
     throw new Error(`Yahoo Transit returned HTTP ${res.status}`);
   }
 
-  const html = await res.text();
+  const html = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: TRANSIT_TIMEOUT_MS });
   const result = parseTransitHtml(html, opts);
 
   setToCache(cacheKey, result);
@@ -275,9 +282,11 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
   const [forecastRes, overviewRes] = await Promise.all([
     fetch(`https://www.jma.go.jp/bosai/forecast/data/forecast/${officeCode}.json`, {
       headers: { 'User-Agent': 'Sora/2.0' },
+      signal: AbortSignal.timeout(JMA_TIMEOUT_MS),
     }),
     fetch(`https://www.jma.go.jp/bosai/forecast/data/overview_forecast/${officeCode}.json`, {
       headers: { 'User-Agent': 'Sora/2.0' },
+      signal: AbortSignal.timeout(JMA_TIMEOUT_MS),
     }).catch(() => null),
   ]);
 
@@ -285,8 +294,8 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
     throw new Error(`JMA Weather API returned HTTP ${forecastRes.status}`);
   }
 
-  const forecastData: any = await forecastRes.json();
-  const overviewData: any = overviewRes?.ok ? await overviewRes.json() : null;
+  const forecastData: any = await readJsonWithLimit(forecastRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS });
+  const overviewData: any = overviewRes?.ok ? await readJsonWithLimit(overviewRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS }) : null;
 
   const shortForecast = forecastData[0];
   const weeklyForecast = forecastData[1];

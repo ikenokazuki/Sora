@@ -6,7 +6,7 @@ import { dbAddApiUsage, dbGetApiUsage } from '../db.js';
 import { QuotaExceededError, secondsUntilNextUtcDay } from '../errors.js';
 import { withEnv } from '../test_fixtures/env.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './metrics.js';
-import { chargeQuota, checkQuota, refundQuota, setQuotaEnabled, usageKeyForTenant } from './quota.js';
+import { chargeQuota, checkQuota, dailyLimit, refundQuota, setQuotaEnabled, usageKeyForTenant } from './quota.js';
 import { tenantIdForApiKey } from './tenant_context.js';
 
 /**
@@ -156,6 +156,67 @@ describe('日をまたぐ呼び出し（crawl が UTC の日の変わり目を�
       expect(() => chargeQuota(tenant, 10, '2031-03-10')).toThrow(QuotaExceededError);
       chargeQuota(tenant, 10, '2031-03-11'); // 別の日の行は空
       expect(dbGetApiUsage(tenant, '2031-03-11')).toBe(10);
+    });
+  });
+});
+
+describe('strict の既定の上限（limits の authDailyLimit）', () => {
+  const withLevel = <T>(isolation: string | undefined, limit: string | undefined, fn: () => T | Promise<T>) =>
+    withEnv({ SORA_ISOLATION: isolation, SORA_AUTH_DAILY_LIMIT: limit }, fn);
+
+  test('SORA_AUTH_DAILY_LIMIT が無ければ、standard は無制限、strict は 5,000。設定があれば、どちらの水準でもそれ', async () => {
+    await withLevel(undefined, undefined, () => expect(dailyLimit()).toBeUndefined());
+    await withLevel('standard', undefined, () => expect(dailyLimit()).toBeUndefined());
+    await withLevel('strict', undefined, () => expect(dailyLimit()).toBe(5000));
+    await withLevel('strict', '7', () => expect(dailyLimit()).toBe(7));
+    await withLevel('strict', '100000', () => expect(dailyLimit()).toBe(100000));
+    await withLevel('standard', '7', () => expect(dailyLimit()).toBe(7));
+    // 読めない値は、strict では表の値（起動の検査が誤りとして止める。組み込み・テストの経路でも、緩い側の無制限にしない）
+    await withLevel('strict', 'abc', () => expect(dailyLimit()).toBe(5000));
+  });
+
+  test('strict で設定が無くても、5,000 を超える件数は断る', async () => {
+    await withLevel('strict', undefined, () => {
+      const tenant = `name:strict-default-${randomUUID()}`;
+      chargeQuota(tenant, 5000);
+      let error: unknown;
+      try {
+        chargeQuota(tenant, 1);
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(QuotaExceededError);
+      expect(error).toMatchObject({ limit: 5000, current: 5000, requested: 1 });
+    });
+  });
+
+  test('strict で設定が無くても、認証のミドルウェアは 5,000 を上限として数え、X-RateLimit-Limit に出す。超えたら 429', async () => {
+    const key = `strict-mw-${randomUUID()}`;
+    await withLevel('strict', undefined, async () => {
+      const app = new Hono();
+      app.use('*', createAuthMiddleware(key));
+      app.get('/p', (c) => c.text('ok'));
+      const first = await app.request('/p', { headers: { 'X-API-Key': key } });
+      expect(first.status).toBe(200);
+      expect(first.headers.get('X-RateLimit-Limit')).toBe('5000');
+      expect(first.headers.get('X-RateLimit-Remaining')).toBe('4999');
+      dbAddApiUsage(hashApiKey(key), today(), 4999); // 使い切った状態
+      const over = await app.request('/p', { headers: { 'X-API-Key': key } });
+      expect(over.status).toBe(429);
+      expect(await over.json()).toMatchObject({ code: 'RATE_LIMIT_EXCEEDED', limit: 5000 });
+    });
+  });
+
+  test('standard で設定が無ければ、ミドルウェアは上限のヘッダーを出さず、断らない（今までどおり）', async () => {
+    const key = `standard-mw-${randomUUID()}`;
+    await withLevel(undefined, undefined, async () => {
+      const app = new Hono();
+      app.use('*', createAuthMiddleware(key));
+      app.get('/p', (c) => c.text('ok'));
+      dbAddApiUsage(hashApiKey(key), today(), 100_000);
+      const res = await app.request('/p', { headers: { 'X-API-Key': key } });
+      expect(res.status).toBe(200);
+      expect(res.headers.get('X-RateLimit-Limit')).toBeNull();
     });
   });
 });

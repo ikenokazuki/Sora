@@ -3,7 +3,7 @@ import { GEOCODING_ATTRIBUTIONS } from './geocoding.js';
 import { normalizePoiItem, searchOpenPoi } from './poi.js';
 import { PoiSearchRequestSchema } from '../types.js';
 
-const okResponse = (data: unknown) => ({ ok: true, status: 200, json: async () => data }) as Response;
+const okResponse = (data: unknown) => Response.json(data);
 
 describe('openpoi service', () => {
   test('normalizes numbers, string coords, and empty coords', async () => {
@@ -84,7 +84,7 @@ describe('openpoi MCP wiring', () => {
 describe('openpoi center geocoding', () => {
   const stubFetch = async (url: string) => {
     expect(url).toContain('center=139.7');
-    return { ok: true, status: 200, json: async () => ({ count: 1, results: [{ name: 'X', lat: 35.69, lng: 139.7, licenses: [], attributions: [] }] }) } as Response;
+    return Response.json({ count: 1, results: [{ name: 'X', lat: 35.69, lng: 139.7, licenses: [], attributions: [] }] });
   };
   test('center place name is geocoded to coordinates', async () => {
     const { searchOpenPoi } = await import('./poi.js');

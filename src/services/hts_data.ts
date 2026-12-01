@@ -7,12 +7,15 @@ import { dirname, join } from 'node:path';
 import { envPath } from '../config.js';
 import { getDatabasePath } from '../db.js';
 import { errorMessage } from '../errors.js';
+import { readJsonWithLimit } from '../net/safe_transport.js';
 
 export const HTS_EXPORT_URL = 'https://hts.usitc.gov/reststop/exportList?from=0101&to=9999&format=JSON&styles=false';
 const SCHEMA_VERSION = '2'; // 2: 字下げの飛びと題の行で葉と祖先を誤っていたのを直した（保存済みの SQLite を作り直す）
 const REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // 古いデータで答えつつ、次の利用時に裏で更新する
 const REFRESH_RETRY_MS = 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 90_000;
+/** USITC の全件データ（exportList）と版の一覧の大きさの上限（2026-12-01 の実測で、全件データは 12.6MB） */
+export const HTS_EXPORT_MAX_BYTES = 64 * 1024 * 1024;
 
 export interface HtsExportRow {
   htsno?: string | null;
@@ -171,7 +174,7 @@ async function fetchExport(): Promise<HtsExportRow[]> {
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`USITC HTS全件データの取得に失敗しました (HTTP ${res.status}): ${HTS_EXPORT_URL}`);
-  const rows = (await res.json()) as HtsExportRow[];
+  const rows = (await readJsonWithLimit(res, HTS_EXPORT_MAX_BYTES, { timeoutMs: FETCH_TIMEOUT_MS })) as HtsExportRow[];
   if (!Array.isArray(rows) || rows.length < 100) throw new Error('USITC HTS全件データの形式が想定と違います（行数が少なすぎます）');
   return rows;
 }

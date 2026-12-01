@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { envError, envStr, envUrl } from '../config.js';
 import { errorMessage } from '../errors.js';
+import { readBodyWithLimit } from '../net/safe_transport.js';
 import type { CrossRuling } from './cbp_cross.js';
 import { htsDirectory, queryTerms } from './hts_data.js';
 
@@ -27,6 +28,8 @@ export const CROSS_INDEX_ATTRIBUTION =
   'CBP の分類判例（米国政府の著作物）から作った索引。2011 年までの判例の品名・説明は、判例の原文を書き直したもの。2012 年からの判例は “AI-Extracted CBP Customs Rulings Dataset”（fklc/cbp-rulings-past-2012、https://huggingface.co/datasets/fklc/cbp-rulings-past-2012、Copyright (c) 2026 Fatih Kilic、MIT License）の品名・説明・コードを、名前を消して使用（同じ判例が無いものは、原文を書き直したもの）。一部の判例は “CROSS Rulings HTS Dataset for Tariff Classification by Flexify.AI Inc. (https://www.flexify.ai)” （https://huggingface.co/datasets/flexifyai/cross_rulings_hts_dataset_for_tariffs）の問い文を、名前を消して使用。';
 const SCHEMA_VERSION = '1';
 const FETCH_TIMEOUT_MS = 120_000;
+/** 索引の gz の大きさの上限（SHA-256 を確かめる前に読む量。2026-12-01 の cross-index-2 は 8.2MB） */
+const CROSS_INDEX_MAX_BYTES = 64 * 1024 * 1024;
 const RETRY_MS = 60 * 60 * 1000;
 
 /** 索引の 1 行（gzip の JSONL。1 行目は見出し {"schema":1,...}）。n が空の行は判例番号の無い判例（票だけに使い、根拠には出さない）。 */
@@ -73,7 +76,7 @@ async function download(): Promise<{ lines: CrossIndexLine[]; sha256: string }> 
   const { url, sha256 } = source();
   const res = await fetch(url, { headers: { 'User-Agent': 'Sora-Trade-Compliance-Fetcher/1.0' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`判例の索引の取得に失敗しました (HTTP ${res.status}): ${url}`);
-  const gz = new Uint8Array(await res.arrayBuffer());
+  const gz = await readBodyWithLimit(res, CROSS_INDEX_MAX_BYTES, { timeoutMs: FETCH_TIMEOUT_MS });
   const got = createHash('sha256').update(gz).digest('hex');
   if (got !== sha256) throw new Error(`判例の索引の SHA-256 が違います（期待 ${sha256.slice(0, 12)}…、実際 ${got.slice(0, 12)}…）`);
   const text = new TextDecoder().decode(Bun.gunzipSync(gz));

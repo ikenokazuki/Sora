@@ -5,12 +5,15 @@
 import { getFromCache, setToCache } from '../cache.js';
 import { envEnum } from '../config.js';
 import { errorMessage } from '../errors.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit, readTextWithLimit } from '../net/safe_transport.js';
 import { CROSS_RULING_URL, crossIndexPendingNote, crossRulingUrl, searchCrossIndex } from './cross_index.js';
 
 export const CROSS_SEARCH_URL = 'https://rulings.cbp.gov/api/search';
 export { CROSS_RULING_URL };
 const CACHE_TTL_CROSS = 24 * 60 * 60 * 1000;
 const TIMEOUT_MS = 5000;
+/** 断られたときの本文（理由を記録に残す。先頭の 200 字だけ使う）を読む大きさの上限。超えたら理由を残さない */
+const ERROR_DETAIL_MAX_BYTES = 64 * 1024;
 const BREAKER_MS = 60_000;
 const PAGE_SIZE = 10;
 // ヒットが多すぎる語（model, table など）は、上位の判例が商品と無関係になるので使わない。
@@ -75,10 +78,10 @@ async function fetchRulings(term: string): Promise<{ rulings: CrossRuling[]; tot
   });
   if (!res.ok) {
     // 拒否の理由（例: 403 の "Security parameters are missing from this request context."）を記録に残す
-    const detail = (await res.text().catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
+    const detail = (await readTextWithLimit(res, ERROR_DETAIL_MAX_BYTES, { timeoutMs: TIMEOUT_MS }).catch(() => '')).replace(/\s+/g, ' ').trim().slice(0, 200);
     throw new Error(`CBP判例検索(CROSS)へのアクセスに失敗しました (HTTP ${res.status}${detail ? `: ${detail}` : ''})`);
   }
-  const body = (await res.json()) as { rulings?: RawRuling[]; totalHits?: number };
+  const body = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: TIMEOUT_MS })) as { rulings?: RawRuling[]; totalHits?: number };
   const rulings: CrossRuling[] = [];
   for (const r of body.rulings ?? []) {
     // 分類の判例だけを使う。取り消された判例は除く

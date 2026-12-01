@@ -1,6 +1,8 @@
 import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
+import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
 import type { GdeltFetch } from './gdelt.js';
 import type { EvidenceDetail } from '../detail.js';
 
@@ -148,7 +150,7 @@ export function createWeiboHotProvider(fetchFn?: GdeltFetch): CountryIntelProvid
           throw new ProviderNetworkError(String(e));
         }
         if (!response.ok) throw new ProviderHttpError(response.status, response.headers.get('retry-after') ?? undefined, 'Provider HTTP ' + response.status);
-        return response.text();
+        return readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal });
       };
       let entries: WeiboHotEntry[];
       let retrievedVia: string | undefined;
@@ -157,13 +159,15 @@ export function createWeiboHotProvider(fetchFn?: GdeltFetch): CountryIntelProvid
         entries = parseWeiboHotJson(await fetchJson(WEIBO_HOT_URL, 'https://weibo.com/'));
       } catch (directError) {
         if (signal.aborted) throw directError;
+        rethrowIfBusy(directError); // 本文の予算の断りは、写しに回らずに投げる
         try {
           const mirror = parseNewsnowWeiboMirror(await fetchJson(NEWSNOW_WEIBO_URL, NEWSNOW_WEIBO_URL));
           entries = mirror.entries;
           retrievedVia = 'newsnow';
           upstreamUpdatedAt = mirror.upstreamUpdatedAt;
-        } catch {
+        } catch (mirrorError) {
           if (signal.aborted) throw signal.reason;
+          rethrowIfBusy(mirrorError);
           if (directError instanceof ProviderHttpError || directError instanceof ProviderNetworkError) throw directError;
           throw new ProviderNetworkError(String(directError));
         }

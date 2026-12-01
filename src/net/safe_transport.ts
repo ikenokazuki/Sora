@@ -1,6 +1,8 @@
 // Shared safe-transport primitives (RFC P0-SEC-03/04).
 // Call sites must validate before fetching and must never buffer
 // unbounded bodies. New outbound code should build on safeFetch.
+import { rmSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { currentCaller } from '../security/caller.js';
 import { incrementSecurityCounter } from '../security/metrics.js';
 import { type BodyBudget, bodyBudget } from './body_budget.js';
@@ -23,30 +25,27 @@ export interface BodyReadOptions {
 }
 
 /**
- * Read a response body with a streaming byte cap (RFC P0-SEC-04) and a time limit.
+ * 本文を、大きさと時間の上限つきで、chunk ごとに onChunk へ渡す（readBodyWithLimit・writeBodyToFileWithLimit の共通の部分）。渡した合計のバイト数を返す。
  * 取得に渡す中止の信号は、wreq-js では、ヘッダーを受けるまでしか効かない（受けると、信号の登録を外す。本文は wreq-js の内部の上限の 300 秒まで待つ）。
  * 本文が終わらない応答が、共有の枠（PDF の解析など）を握り続けないように、ここで切る。切ると読み込みを取り消し、イメージの wreq-js の native
  * （vendor/wreq-js/body-cancel.patch を当てたもの）は、その接続もすぐ閉じる（npm 版の native は、300 秒まで残す）。時間は読み始めから数える（順番を待った時間は含めない）。
- * 読んだ量は、いま呼んでいる利用者の分に予約し（net/body_budget.ts）、上限を超えたら、読むのをやめて ResourceBusyError。読み終えたら（失敗も）返す
+ * onChunk が投げたら、読み込みを取り消して、そのまま投げる
  */
-export async function readBodyWithLimit(
+async function streamBodyWithLimit(
   response: Response,
   maxBytes: number,
   options: BodyReadOptions,
-): Promise<Uint8Array> {
+  onChunk: (chunk: Uint8Array) => void | Promise<unknown>,
+): Promise<number> {
   const reader = response.body?.getReader();
-  if (!reader) return new Uint8Array();
+  if (!reader) return 0;
   const deadline = AbortSignal.timeout(options.timeoutMs);
   const stop = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
   // 読み込みを中止すると、待っている read は done で返る（Streams の仕様）ので、下で、中止されたかを確かめる
   const cancel = () => { reader.cancel().catch(() => {}); };
   if (stop.aborted) cancel();
   else stop.addEventListener('abort', cancel, { once: true });
-  const chunks: Uint8Array[] = [];
   let total = 0;
-  const budget = options.budget ?? bodyBudget;
-  const owner = currentCaller();
-  let reserved = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
@@ -62,18 +61,41 @@ export async function readBodyWithLimit(
         throw new BodyTooLargeError(`Response exceeds ${maxBytes} bytes`);
       }
       try {
-        budget.reserve(owner, value.byteLength);
+        await onChunk(value);
       } catch (error) {
         try { await reader.cancel(); } catch {}
         throw error;
       }
-      reserved += value.byteLength;
-      chunks.push(value);
     }
   } finally {
-    budget.release(owner, reserved);
     stop.removeEventListener('abort', cancel);
     try { reader.releaseLock(); } catch {}
+  }
+  return total;
+}
+
+/**
+ * Read a response body with a streaming byte cap (RFC P0-SEC-04) and a time limit（streamBodyWithLimit）。
+ * 読んだ量は、いま呼んでいる利用者の分に予約し（net/body_budget.ts）、上限を超えたら、読むのをやめて ResourceBusyError。読み終えたら（失敗も）返す
+ */
+export async function readBodyWithLimit(
+  response: Response,
+  maxBytes: number,
+  options: BodyReadOptions,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const chunks: Uint8Array[] = [];
+  const budget = options.budget ?? bodyBudget;
+  const owner = currentCaller();
+  let reserved = 0;
+  let total: number;
+  try {
+    total = await streamBodyWithLimit(response, maxBytes, options, (chunk) => {
+      budget.reserve(owner, chunk.byteLength);
+      reserved += chunk.byteLength;
+      chunks.push(chunk);
+    });
+  } finally {
+    budget.release(owner, reserved);
   }
   const out = new Uint8Array(total);
   let offset = 0;
@@ -82,6 +104,33 @@ export async function readBodyWithLimit(
     offset += chunk.byteLength;
   }
   return out;
+}
+
+/** 本文を、大きさと時間の上限つきで、文字列（UTF-8）として読む。Response.text() の代わり（text() には、どちらの上限も無い） */
+export async function readTextWithLimit(response: Response, maxBytes: number, options: BodyReadOptions): Promise<string> {
+  return new TextDecoder().decode(await readBodyWithLimit(response, maxBytes, options));
+}
+
+/** 本文を、大きさと時間の上限つきで、JSON として読む。Response.json() の代わり */
+export async function readJsonWithLimit(response: Response, maxBytes: number, options: BodyReadOptions): Promise<any> {
+  return JSON.parse(await readTextWithLimit(response, maxBytes, options));
+}
+
+/**
+ * 本文を、大きさと時間の上限つきで、ファイルに書く（全体をメモリに持たない。本文の予算は使わない）。書いたバイト数を返す。
+ * 失敗したら（上限・時間切れ・書き込みの失敗）、書きかけのファイルを消して投げる
+ */
+export async function writeBodyToFileWithLimit(response: Response, path: string, maxBytes: number, options: BodyReadOptions): Promise<number> {
+  const file = await open(path, 'w');
+  try {
+    const total = await streamBodyWithLimit(response, maxBytes, options, (chunk) => file.write(chunk));
+    await file.close();
+    return total;
+  } catch (error) {
+    await file.close().catch(() => {});
+    rmSync(path, { force: true });
+    throw error;
+  }
 }
 
 export interface SafeFetchOptions {

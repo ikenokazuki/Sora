@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY, cacheKeyDigest, getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
 import { errorMessage } from '../errors.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
-import { readBodyWithLimit } from '../net/safe_transport.js';
+import { DEFAULT_MAX_BODY_BYTES, readBodyWithLimit, readJsonWithLimit } from '../net/safe_transport.js';
 import { AudioDecodeError, AudioTooLongError, UNPROBED_MAX_BYTES, decodeAudioWindows, type DecodedWindows } from './audio_decode.js';
 import { toMusicItem, type MusicItem } from './music.js';
 import { DATA_URI_PREFIX, MIN_WINDOW_SECONDS, SignatureTooShortError, WINDOW_SECONDS, checkSignatureBase64, signatureUri } from './shazam_signature.js';
@@ -161,8 +161,10 @@ async function sendSignature(sig: { uri: string; sampleMs: number }, country: st
     throw new Error(`Shazam HTTP ${res.status} (${what})`);
   }
   try {
-    return await res.json();
-  } catch {
+    return await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: SHAZAM_TIMEOUT_MS });
+  } catch (error) {
+    // 大きすぎる・時間切れ・本文の予算の断りは、そのまま投げる（JSON でないことにしない）
+    if (!(error instanceof SyntaxError)) throw error;
     throw new Error('Shazam request failed: the response was not JSON');
   }
 }
@@ -219,7 +221,7 @@ const isUncertain = (m: ShazamMatch) => Math.abs(m.timeSkew ?? 0) > MAX_SKEW || 
 async function itunesResults(url: string, fetchFn: typeof fetch): Promise<any[]> {
   const res = await fetchFn(url, { headers: { 'User-Agent': 'Sora-Music-Metadata-Fetcher/1.0' }, signal: AbortSignal.timeout(ITUNES_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`iTunes HTTP ${res.status}`);
-  const data = (await res.json()) as { results?: unknown };
+  const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: ITUNES_TIMEOUT_MS })) as { results?: unknown };
   return Array.isArray(data.results) ? data.results : [];
 }
 

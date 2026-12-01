@@ -3,6 +3,7 @@ import { existsSync } from 'fs';
 import { join } from 'path';
 import { filterByDomains, rerankSearchResults, scoreSearchCandidate, reciprocalRankFusion } from '../enrichment.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 import {
   enrichRealtimeItemsWithXDetail,
   defaultXDetailProvider,
@@ -888,10 +889,12 @@ export function parseYahooWebHtml(html: string, maxItems = 10): YahooWebDirectIt
 const YAHOO_WEB_DIRECT_HEADERS: Record<string, string> = {
   Referer: 'https://search.yahoo.co.jp/',
 };
+/** Web 検索・動画検索のページを直接読むときの、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
+const YAHOO_DIRECT_TIMEOUT_MS = 15_000;
 export async function fetchYahooWebDirect(query: string, maxItems = 10, signal?: AbortSignal, opts: YahooWebDirectOptions = {}): Promise<YahooWebDirectItem[]> {
   yahooGate.spend(); // 順番は通らない（Web 検索の主経路）。1 人の予算だけを使う。使い切っていれば、提供元へ出さずに断る
   const url = buildYahooWebDirectUrl(query, opts);
-  const pending = fetchWithSafeRedirects(url, 15000, 5, { ...YAHOO_WEB_DIRECT_HEADERS });
+  const pending = fetchWithSafeRedirects(url, YAHOO_DIRECT_TIMEOUT_MS, 5, { ...YAHOO_WEB_DIRECT_HEADERS });
   const { response: res } = signal
     ? await Promise.race([
       pending,
@@ -908,7 +911,7 @@ export async function fetchYahooWebDirect(query: string, maxItems = 10, signal?:
       parseRetryAfterMs(res.headers.get('retry-after')),
     );
   }
-  return parseYahooWebHtml(await res.text(), maxItems);
+  return parseYahooWebHtml(await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: YAHOO_DIRECT_TIMEOUT_MS, signal }), maxItems);
 }
 
 /** リアルタイムアイテムの正規化 (publishedTime, author_name, author_handle, url 正規化) */
@@ -2251,12 +2254,12 @@ async function fetchYahooVideoDirect(options: YahooVideoSearchOptions): Promise<
     refund();
     throw error;
   }
-  const { response } = await fetchWithSafeRedirects(buildYahooVideoSearchUrl(options), 15000, 5, { ...YAHOO_WEB_DIRECT_HEADERS });
+  const { response } = await fetchWithSafeRedirects(buildYahooVideoSearchUrl(options), YAHOO_DIRECT_TIMEOUT_MS, 5, { ...YAHOO_WEB_DIRECT_HEADERS });
   if (!response.ok) {
     if (response.status === 429) tripYahooBreaker();
     throw new YahooProviderError(`Yahoo video search failed: ${response.status}`, response.status, parseRetryAfterMs(response.headers.get('retry-after')));
   }
-  const items = parseYahooVideoHtml(await response.text()).slice(0, options.limit ?? VIDEO_PAGE_SIZE);
+  const items = parseYahooVideoHtml(await readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: YAHOO_DIRECT_TIMEOUT_MS })).slice(0, options.limit ?? VIDEO_PAGE_SIZE);
   return { ok: true, provider: 'yahoo_japan', vertical: 'video', query: options.query, page: options.page ?? 1, count: items.length, items };
 }
 

@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import { envUrl } from '../config.js';
 import { ResourceBusyError } from '../errors.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { PoiSearchRequestSchema } from '../types.js';
 import { addressAttribution } from './address_attribution.js';
 import type { UnavailableItem } from './address_gaps.js';
@@ -161,8 +162,10 @@ export async function searchOpenPoi(
   if (!res.ok) throw new Error(`OpenPOI HTTP ${res.status}`);
   let data: unknown;
   try {
-    data = await res.json();
-  } catch {
+    data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs });
+  } catch (error) {
+    // 大きすぎる・時間切れ・本文の予算の断りは、そのまま投げる（JSON でないことにしない）
+    if (!(error instanceof SyntaxError)) throw error;
     throw new Error('OpenPOI returned unparseable JSON');
   }
   const record = data as Record<string, unknown>;

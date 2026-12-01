@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { currentCaller } from '../security/caller.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { cacheKeyDigest, getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
 import { SORA_VERSION, type LyricsResultSchema } from '../types.js';
 import { findAwaLyrics, type AwaDeps, type AwaOutcome } from './lyrics_awa.js';
@@ -94,7 +95,7 @@ async function lrclibSearch(params: Record<string, string>, fetchFn: typeof fetc
   for (let attempt = 0; ; attempt++) {
     const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(LRCLIB_TIMEOUT_MS) });
     if (res.ok) {
-      const data = await res.json();
+      const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: LRCLIB_TIMEOUT_MS });
       return Array.isArray(data) ? data as LrclibRecord[] : [];
     }
     if (attempt === 0 && LRCLIB_RETRY_STATUS.has(res.status)) {

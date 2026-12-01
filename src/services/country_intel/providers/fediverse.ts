@@ -2,7 +2,8 @@ import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../pr
 import type { EvidenceDetail } from '../detail.js';
 import { normalizeEvidence } from '../evidence.js';
 import { ProviderHttpError } from '../provider_registry.js';
-import { fetchProviderResponse, providerHttpGate, rethrowIfBusy } from '../provider_http.js';
+import { fetchProviderResponse, PROVIDER_BODY_TIMEOUT_MS, providerHttpGate, rethrowIfBusy } from '../provider_http.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import type { GdeltFetch } from './gdelt.js';
 import { stripTags } from '../../../strip_tags.js';
 
@@ -104,7 +105,7 @@ async function postJson(fetchFn: GdeltFetch, url: string, body: unknown, signal:
       signal,
     });
     if (!res.ok) throw new ProviderHttpError(res.status, undefined, 'Fediverse HTTP ' + res.status);
-    return await res.json();
+    return await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal });
   } finally {
     release();
   }

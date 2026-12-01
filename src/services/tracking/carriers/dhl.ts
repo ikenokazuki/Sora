@@ -9,6 +9,7 @@ import type {
 } from '../types.js';
 import { type Env, envStr } from '../../../config.js';
 import { cleanTrackingNumber } from '../normalization.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 
 function determineStatus(text: string): TrackingResult['status'] {
@@ -82,7 +83,7 @@ export const dhlAdapter: TrackingCarrierAdapter = {
         });
 
         if (res.ok) {
-          const data = await res.json();
+          const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
           const shipment = data?.shipments?.[0];
 
           if (shipment) {

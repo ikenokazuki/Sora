@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, renameSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit, writeBodyToFileWithLimit } from '../net/safe_transport.js';
 
 export const ABR_BASE = 'https://data.address-br.digital.go.jp';
 /** 旧ページの URL。新しいページへ 301 で転送される。zip のリンクはここから解決する。 */
@@ -12,6 +13,13 @@ export const JAPANPOST_FALLBACK = {
   jigyosyo: 'https://www.post.japanpost.jp/service/search/zipcode/download/office/zip/jigyosyo.zip',
 } as const;
 export const ADDRESS_USER_AGENT = 'Sora-Address-Data/1.0 (+https://github.com/ikenokazuki/Sora)';
+/** 取得の、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒。deps.timeoutMs で替えられる） */
+const ADDRESS_TIMEOUT_MS = 120_000;
+/**
+ * ダウンロードする zip 1 つの大きさの上限。超えたら、書きかけを消して失敗にする（提供元が壊れていても、ディスクを使い切らない）。
+ * 2026-12-01 の実測で、大きいものでも ABR の全国の町字 11.5MB・地番の位置参照 3.3MB・郵便番号 2.0MB
+ */
+const ADDRESS_FILE_MAX_BYTES = 256 * 1024 * 1024;
 
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -50,7 +58,7 @@ async function request(url: string, method: 'GET' | 'HEAD', deps: HttpDeps): Pro
         method,
         redirect: 'follow',
         headers: { 'User-Agent': ADDRESS_USER_AGENT, Accept: '*/*' },
-        signal: AbortSignal.timeout(deps.timeoutMs ?? 120_000),
+        signal: AbortSignal.timeout(deps.timeoutMs ?? ADDRESS_TIMEOUT_MS),
       });
     } catch (error) {
       lastError = new AddressHttpError(`${url}: ${error instanceof Error ? error.message : String(error)}`, null, false, true);
@@ -111,7 +119,7 @@ export async function downloadToFile(url: string, destPath: string, deps: HttpDe
   if (!response.ok) throw new AddressHttpError(`${url}: HTTP ${response.status}`, response.status, false, false);
   mkdirSync(dirname(destPath), { recursive: true });
   const part = `${destPath}.part`;
-  await Bun.write(part, response);
+  await writeBodyToFileWithLimit(response, part, ADDRESS_FILE_MAX_BYTES, { timeoutMs: deps.timeoutMs ?? ADDRESS_TIMEOUT_MS });
   renameSync(part, destPath);
   return { signature: signatureOf(url, response), bytes: statSync(destPath).size };
 }
@@ -119,7 +127,7 @@ export async function downloadToFile(url: string, destPath: string, deps: HttpDe
 export async function fetchText(url: string, deps: HttpDeps = {}): Promise<{ text: string; finalUrl: string }> {
   const response = await request(url, 'GET', deps);
   if (!response.ok) throw new AddressHttpError(`${url}: HTTP ${response.status}`, response.status, false, false);
-  return { text: await response.text(), finalUrl: response.url || url };
+  return { text: await readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: deps.timeoutMs ?? ADDRESS_TIMEOUT_MS }), finalUrl: response.url || url };
 }
 
 async function resolveLink(page: string, pattern: RegExp, fallback: string, deps: HttpDeps): Promise<string> {

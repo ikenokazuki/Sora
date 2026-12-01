@@ -13,8 +13,9 @@ export function createProdWeiboHttp(): WeiboHttp {
   return {
     async getJson(url, headers, cookies, timeoutMs, signal) {
       const { fetchWithSafeRedirects } = await import('../../http_fetcher.js');
+      const { readTextWithLimit, DEFAULT_MAX_BODY_BYTES } = await import('../../net/safe_transport.js');
       const { response } = await fetchWithSafeRedirects(url, timeoutMs, 5, headers, cookies.length ? cookies.map((c) => ({ name: c.name, value: c.value })) : undefined, undefined, undefined, signal);
-      const text = await response.text();
+      const text = await readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs, signal });
       try {
         return { status: response.status, data: JSON.parse(text) };
       } catch {
@@ -29,15 +30,17 @@ export function createProdMetaHttp(): MetaHttp {
     async getPage(url, timeoutMs, signal) {
       const { fetchWithSafeRedirects } = await import('../../http_fetcher.js');
       const headers = { Accept: 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.8' };
+      const { readTextWithLimit, DEFAULT_MAX_BODY_BYTES } = await import('../../net/safe_transport.js');
       const { response, finalUrl } = await fetchWithSafeRedirects(url, timeoutMs, 5, headers, undefined, undefined, undefined, signal);
       if (signal.aborted) throw signal.reason;
-      return { status: response.status, finalUrl, html: await response.text() };
+      return { status: response.status, finalUrl, html: await readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs, signal }) };
     },
     async getJson(url, timeoutMs, signal) {
       const { fetchWithSafeRedirects } = await import('../../http_fetcher.js');
+      const { readJsonWithLimit, DEFAULT_MAX_BODY_BYTES } = await import('../../net/safe_transport.js');
       const { response } = await fetchWithSafeRedirects(url, timeoutMs, 3, { Accept: 'application/json' }, undefined, undefined, undefined, signal);
       if (signal.aborted) throw signal.reason;
-      return { status: response.status, data: await response.json() };
+      return { status: response.status, data: await readJsonWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs, signal }) };
     },
   };
 }

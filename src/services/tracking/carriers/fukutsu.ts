@@ -9,6 +9,7 @@ import type {
   TrackingEvent,
 } from '../types.js';
 import { cleanTrackingNumber } from '../normalization.js';
+import { DEFAULT_MAX_BODY_BYTES, readBodyWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 import { determineStatus } from './yamato.js';
 import { errorMessage } from '../../../errors.js';
@@ -76,9 +77,9 @@ export const fukutsuAdapter: TrackingCarrierAdapter = {
       }
 
       // Shift_JIS をデコード
-      const arrayBuffer = await res.arrayBuffer();
+      const body = await readBodyWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
       const decoder = new TextDecoder('shift-jis');
-      const html = decoder.decode(new Uint8Array(arrayBuffer));
+      const html = decoder.decode(body);
       const $ = cheerio.load(html);
 
       const errMsg = $('.errormessage').text().trim() || $('.errmsg').text().trim();

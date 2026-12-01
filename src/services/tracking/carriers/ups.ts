@@ -9,6 +9,7 @@ import type {
 } from '../types.js';
 import { type Env, envStr } from '../../../config.js';
 import { cleanTrackingNumber } from '../normalization.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 
 function determineStatus(text: string): TrackingResult['status'] {
@@ -94,7 +95,7 @@ export const upsAdapter: TrackingCarrierAdapter = {
         });
 
         if (tokenRes.ok) {
-          const tokenData = await tokenRes.json();
+          const tokenData = await readJsonWithLimit(tokenRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
           const accessToken = tokenData.access_token;
 
           // 2. 追跡 API リクエスト
@@ -108,7 +109,7 @@ export const upsAdapter: TrackingCarrierAdapter = {
           });
 
           if (trackRes.ok) {
-            const data = await trackRes.json();
+            const data = await readJsonWithLimit(trackRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
             const pkg = data?.trackResponse?.shipment?.[0]?.package?.[0];
             const activity = pkg?.activity || [];
             const currentStatus = pkg?.currentStatus?.description || '配送状況確認済';

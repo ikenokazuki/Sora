@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 import { matchesArtist, normalizeName } from './lyrics_linkcore.js';
 import { searchYahooWeb } from './yahoo.js';
 
@@ -74,10 +75,13 @@ export function parseAwaTrackPage(html: string): AwaTrackPage | undefined {
 const defaultSearch: NonNullable<AwaDeps['search']> = (query) =>
   searchYahooWeb({ query, includeDomains: ['s.awa.fm'], disableFallback: true });
 
+/** 曲のページの、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
+const PAGE_TIMEOUT_MS = 10_000;
+
 const defaultFetchPage = async (url: string): Promise<string> => {
-  const { response } = await fetchWithSafeRedirects(url, 10_000, 3);
+  const { response } = await fetchWithSafeRedirects(url, PAGE_TIMEOUT_MS, 3);
   if (!response.ok) throw new Error(`AWA HTTP ${response.status}`);
-  return response.text();
+  return readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PAGE_TIMEOUT_MS });
 };
 
 /** 検索結果のうち、題名が「”曲名” by <歌手> - トラック・歌詞情報」で歌手が合う s.awa.fm の曲ページ。 */

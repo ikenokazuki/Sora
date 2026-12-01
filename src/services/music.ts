@@ -1,4 +1,5 @@
 import { getFromCache, setToCache, CACHE_TTL_DEFAULT } from '../cache.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 
 export interface MusicItem {
   id: string;
@@ -94,7 +95,7 @@ export async function searchMusic(options: {
     throw new Error(`iTunes Search API failed (HTTP ${res.status}): ${itunesUrl}`);
   }
 
-  const data = await res.json() as any;
+  const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 8000 }) as any;
   const rawResults = Array.isArray(data?.results) ? data.results : [];
 
   const items: MusicItem[] = rawResults.map((r: any) => toMusicItem(r, entity));

@@ -4,10 +4,11 @@
 // 重みと表の zeiban.bin）で、SHA-256 はここに固定してある。初めての呼び出しは、取得と読み込みが済むまで待つ。
 // 1 件の計算は同期で、数十ミリ秒のあいだ、ほかの処理を止める。
 import { createHash } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { envError, envUrl } from '../config.js';
 import { errorMessage } from '../errors.js';
+import { readBodyWithLimit, writeBodyToFileWithLimit } from '../net/safe_transport.js';
 import { htsDirectory } from './hts_data.js';
 
 export const HTS_MODEL_NAME = 'zeiban';
@@ -24,6 +25,8 @@ type ModelFile = keyof typeof HTS_MODEL_FILES;
 /** 上位の件数。モデルの確度は、この件数で合わせ込んである。 */
 const TOP_K = 5;
 const FETCH_TIMEOUT_MS = 300_000;
+/** モデルのファイル 1 つの大きさの上限（SHA-256 を確かめる前に読む量）。v0.2.1 の一式（zeiban.bin）は 61MB */
+const HTS_MODEL_MAX_BYTES = 256 * 1024 * 1024;
 const RETRY_MS = 60 * 60 * 1000;
 
 /** モデルに渡す 1 件。素材と分類は、説明の中に書くより、欄で渡すほうがよく効く。prefix は、もう分かっている頭の桁（2・4・6・8・10 桁）。 */
@@ -102,27 +105,39 @@ function sha256File(path: string): string {
   return hash.digest('hex');
 }
 
-/** 取得して、SHA-256 を確かめる。 */
-async function fetchFile(name: ModelFile): Promise<Uint8Array> {
-  const want = HTS_MODEL_FILES[name];
+/** 取得を始める（成功の応答だけ返す）。 */
+async function requestFile(name: ModelFile): Promise<Response> {
   const url = baseUrl() + name;
   const res = await fetch(url, { headers: { 'User-Agent': 'Sora-Trade-Compliance-Fetcher/1.0' }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`関税分類モデルの取得に失敗しました (HTTP ${res.status}): ${url}`);
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const got = sha256(bytes);
+  return res;
+}
+
+function assertSha256(name: ModelFile, got: string): void {
+  const want = HTS_MODEL_FILES[name];
   if (got !== want) throw new Error(`関税分類モデルの ${name} の SHA-256 が違います（期待 ${want.slice(0, 12)}…、実際 ${got.slice(0, 12)}…）`);
+}
+
+/** 取得して、SHA-256 を確かめる（保存先が無いとき。中身をメモリに持つ）。 */
+async function fetchFile(name: ModelFile): Promise<Uint8Array> {
+  const bytes = await readBodyWithLimit(await requestFile(name), HTS_MODEL_MAX_BYTES, { timeoutMs: FETCH_TIMEOUT_MS });
+  assertSha256(name, sha256(bytes));
   return bytes;
 }
 
-/** 保存先に、SHA-256 の合うファイルを用意する（無いか、中身が違えば取得して、tmp に書いてから置き換える）。 */
+/**
+ * 保存先に、SHA-256 の合うファイルを用意する（無いか、中身が違えば取得して、tmp に書いてから置き換える）。
+ * 取得は、メモリに全体を持たずに tmp へ書き、書いたファイルで SHA-256 を確かめる（一式は 61MB）
+ */
 async function ensureSaved(name: ModelFile, dir: string): Promise<string> {
   const path = join(dir, name);
   if (existsSync(path) && sha256File(path) === HTS_MODEL_FILES[name]) return path;
-  const bytes = await fetchFile(name);
+  const res = await requestFile(name);
   mkdirSync(dir, { recursive: true });
   const tmp = `${path}.${process.pid}.tmp`;
   try {
-    writeFileSync(tmp, bytes);
+    await writeBodyToFileWithLimit(res, tmp, HTS_MODEL_MAX_BYTES, { timeoutMs: FETCH_TIMEOUT_MS });
+    assertSha256(name, sha256File(tmp));
     renameSync(tmp, path);
   } finally {
     rmSync(tmp, { force: true });

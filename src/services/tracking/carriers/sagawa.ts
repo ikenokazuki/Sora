@@ -8,6 +8,7 @@ import type {
   TrackingEvent,
 } from '../types.js';
 import { cleanTrackingNumber } from '../normalization.js';
+import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 import { determineStatus } from './yamato.js';
 import { errorMessage } from '../../../errors.js';
@@ -48,10 +49,10 @@ function search(num: string, signal: AbortSignal): Promise<Response> {
 
 async function refreshActionId(signal: AbortSignal): Promise<void> {
   const headers = { 'User-Agent': DEFAULT_USER_AGENT };
-  const html = await (await fetch(TRACKING_PAGE, { headers, signal })).text();
+  const html = await readTextWithLimit(await fetch(TRACKING_PAGE, { headers, signal }), DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
   const scripts = await Promise.all(
     [...new Set(html.match(/\/k2k\/_next\/static\/chunks\/[\w.-]+\.js/g))].map(
-      async (src) => (await fetch(new URL(src, TRACKING_PAGE), { headers, signal })).text(),
+      async (src) => readTextWithLimit(await fetch(new URL(src, TRACKING_PAGE), { headers, signal }), DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal }),
     ),
   );
   const id = /"([0-9a-f]{40,})",[^)]*"searchPackages"\)/.exec(scripts.join('\n'))?.[1];
@@ -117,7 +118,7 @@ export const sagawaAdapter: TrackingCarrierAdapter = {
       if (!res.ok) return fail(`佐川急便サーバーエラー (${res.status})`, `HTTP ${res.status}: ${res.statusText}`);
 
       // 想定外の形（停止・保守のページなど）を「該当なし」と取り違えない。読めなければ error にする。
-      const data = parseSearchResult(await res.text());
+      const data = parseSearchResult(await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal }));
       const found = data?.ok ? data.results?.[0] : undefined;
       if (!found) return fail('佐川急便の応答を解釈できませんでした', data?.message ?? 'Unexpected response format');
 
