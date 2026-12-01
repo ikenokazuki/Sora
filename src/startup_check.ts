@@ -4,7 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { strictBrowserLaunchProblems } from './browser_engine.js';
-import { checkEnv, envError, envInt, envList, envPath, LEGACY, type Env } from './config.js';
+import { checkEnv, envError, envInt, envList, envPath, envRaw, LEGACY, type Env } from './config.js';
 import { errorMessage } from './errors.js';
 import { egressGatewayOptionsFromEnv, isEgressGatewayEnabled } from './net/egress.js';
 import { getProxyConfig, withoutProxyCredentials } from './net/proxy_config.js';
@@ -77,6 +77,10 @@ export function checkStartupEnv({
         // 許す宛先の一覧は、ゲートウェイを使うときだけ効く（使わないなら、内部の宛先には、もともと直接つなぐ）。効かない設定を、黙って抱えさせない
         if (envList('SORA_EGRESS_ALLOW_HOSTS', env).length > 0) {
           warnings.push('SORA_EGRESS_ALLOW_HOSTS は、出口のゲートウェイが有効なときだけ効きます。いまは、ゲートウェイを使わないので、効きません（SORA_EGRESS_GATEWAY=on にするか、この設定を外してください。SORA_FETCH_ALLOW_PRIVATE_NETWORK=true のときも、ゲートウェイは使いません）');
+        }
+        // 通すポートも同じ（既定の 80,443 があるので、設定したかは生の値で見る）
+        if (envRaw('SORA_EGRESS_PORTS', env) !== undefined) {
+          warnings.push('SORA_EGRESS_PORTS は、出口のゲートウェイが有効なときだけ効きます。いまは、ゲートウェイを使わないので、効きません（SORA_EGRESS_GATEWAY=on にするか、この設定を外してください。SORA_FETCH_ALLOW_PRIVATE_NETWORK=true のときも、ゲートウェイは使いません）');
         }
         // ブラウザには、資格情報を外したプロキシを渡す（browserProxyArgs）。プロキシが資格情報を求めるなら、ブラウザの取得は断られる。値は出さない
         const { proxyServer } = getProxyConfig(env);

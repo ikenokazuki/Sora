@@ -98,7 +98,7 @@ scrapeRoutes.post('/scrape', async (c) => {
     const verbose = resolveVerbose(c, parsed.data.verbose);
     const tenantId = c.get('tenant')?.tenantId ?? 'legacy';
     const result = await scrapeUrl({ ...parsed.data, verbose, tenantId });
-    return c.json(formatCompactScrapeResult(result, { verbose }));
+    return c.json(formatCompactScrapeResult(result, { verbose, formats: parsed.data.formats }));
   } catch (err) {
     const busy = busyResponse(c, err);
     if (busy) return busy;
@@ -132,18 +132,21 @@ scrapeRoutes.post('/scrape/stream', async (c) => {
     throw err;
   }
 
+  const verbose = resolveVerbose(c, parsed.data.verbose);
+  // done の結果は /scrape と同じ整形にする
+  const shape = (result: any) => formatCompactScrapeResult(result, { verbose, formats: parsed.data.formats });
   return streamSSE(c, async (stream) => {
     let doneSent = false;
     try {
       const result = await scrapeUrl({
         ...parsed.data,
-        verbose: resolveVerbose(c, parsed.data.verbose),
+        verbose,
         tenantId: c.get('tenant')?.tenantId ?? 'legacy',
         onProgress: async (evt) => {
           if (evt.stage === 'done') doneSent = true;
           await stream.writeSSE({
             event: evt.stage === 'done' ? 'done' : 'progress',
-            data: JSON.stringify(evt),
+            data: JSON.stringify(evt.stage === 'done' && evt.data ? { ...evt, data: shape(evt.data) } : evt),
           });
         },
       });
@@ -151,7 +154,7 @@ scrapeRoutes.post('/scrape/stream', async (c) => {
       if (!doneSent) {
         await stream.writeSSE({
           event: 'done',
-          data: JSON.stringify({ stage: 'done', message: 'Scraping completed successfully', data: result }),
+          data: JSON.stringify({ stage: 'done', message: 'Scraping completed successfully', data: shape(result) }),
         });
       }
     } catch (err) {
@@ -187,7 +190,7 @@ scrapeRoutes.post('/scrape/batch', async (c) => {
     const tenantId = c.get('tenant')?.tenantId ?? 'legacy';
     // ?verbose=true も scrapeBatchUrls に渡し、webhook の中身を応答と同じ整形にする
     const result = await scrapeBatchUrls({ ...parsed.data, verbose, tenantId });
-    const formattedResults = result.results?.map((r) => formatCompactScrapeResult(r, { verbose })) ?? [];
+    const formattedResults = result.results?.map((r) => formatCompactScrapeResult(r, { verbose, formats: parsed.data.formats })) ?? [];
     return c.json({ ...result, results: formattedResults });
   } catch (err) {
     const busy = busyResponse(c, err);
@@ -285,7 +288,7 @@ scrapeRoutes.post('/crawl/stream', async (c) => {
 
       await stream.writeSSE({
         event: 'done',
-        data: JSON.stringify({ count: result.count, url: result.url }),
+        data: JSON.stringify({ count: result.count, url: result.url, ...(result.warnings ? { warnings: result.warnings } : {}) }),
       });
     } catch (err) {
       // 失敗してもストリームを黙って閉じない。/scrape/stream と同じく error イベントで知らせる

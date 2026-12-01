@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { fetchElevationAndCoordinates, fetchRecentEarthquakes, fetchRoadTraffic, fetchWeatherWarnings } from '../scraper.js';
-import { EARTHQUAKE_SCALE_CODES } from '../types.js';
+import { EARTHQUAKE_SCALE_CODES, PoiSearchRequestSchema } from '../types.js';
 import { errorMessage } from '../errors.js';
 import { addressEnabled } from '../services/address_config.js';
 import { addressErrorMessage } from '../services/address_errors.js';
+import { elevationWhereError } from '../services/disaster.js';
 import { registerTool, toolJson } from './registry.js';
 import { onlyForMode, usageError } from './args.js';
 
@@ -154,10 +155,9 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
       include: z.array(z.string()).optional().describe(`返す情報 (${PLACE_KINDS.join('・')}。既定 ${JSON.stringify(PLACE_INCLUDE_DEFAULT)})。elevation: 国土地理院の海抜標高`).meta({ default: PLACE_INCLUDE_DEFAULT }),
     },
     async ({ address, lat, lon, noCache, include }) => {
-      if ((lat === undefined) !== (lon === undefined)) return usageError(`lat と lon は組で指定してください。${PLACE_USAGE}`);
+      const badWhere = elevationWhereError({ address, lat, lon });
+      if (badWhere) return usageError(`${badWhere}。${PLACE_USAGE}`);
       const hasAddress = Boolean(address?.trim());
-      if (hasAddress && lat !== undefined) return usageError(`address と lat・lon は、どちらか一方だけを指定してください。${PLACE_USAGE}`);
-      if (!hasAddress && lat === undefined) return usageError(`address または (lat, lon) のいずれかを指定してください。${PLACE_USAGE}`);
       // 空の配列は省略と同じ（args.ts の given と同じ読み方）
       const requested = include?.length ? include : PLACE_INCLUDE_DEFAULT;
       const unsupported = requested.filter((kind) => !PLACE_KINDS.includes(kind));
@@ -207,6 +207,9 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
       if (!input.query && !input.center && !input.bbox && (input.lat === undefined || input.lon === undefined)) {
         return usageError('query・center・bbox・lat と lon のどれかを指定してください。');
       }
+      // bbox の形・lat と lon の組などは REST と同じスキーマで確かめ、zod の誤りの JSON でなく使い方の誤りにする
+      const parsed = PoiSearchRequestSchema.safeParse(input);
+      if (!parsed.success) return usageError(parsed.error.issues.map((i) => `${i.path.join('.') || '入力'}: ${i.message}`).join('。'));
       try {
         const { searchOpenPoi } = await import('../services/poi.js');
         const result = await searchOpenPoi(input);

@@ -6,7 +6,7 @@ import { cleanTrackingNumber } from './normalization.js';
  * 
  * strong:
  *   - 要求番号と結果番号が一致
- *   - 実際の配送イベント履歴(events.length > 0)が存在、または配送詳細(details)が存在
+ *   - 実際の配送イベント履歴(events.length > 0)が存在、または配送詳細(details の origin・destination・deliveryDate)が存在
  *   - not_found / error / unknown ではない
  * 
  * weak:
@@ -38,14 +38,13 @@ export function evaluateTrackingVerification(
     return { level: 'none', reasons };
   }
 
-  // 3. events または details による shipment-specific evidence の検証
+  // 3. events または details による shipment-specific evidence の検証。serviceType は社ごとに決まった文字列が入るので、証拠に数えない
   const hasEvents = Array.isArray(result.events) && result.events.length > 0;
   const hasDetails = Boolean(
     result.details &&
       (result.details.origin ||
         result.details.destination ||
-        result.details.deliveryDate ||
-        result.details.serviceType),
+        result.details.deliveryDate),
   );
 
   if (hasEvents || hasDetails) {

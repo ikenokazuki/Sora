@@ -114,3 +114,35 @@ describe('search_deep の includeMedia を scrapeUrl に渡す', () => {
     expect(on.results[0].title).toBe('読んだページの題名');
   });
 });
+
+describe('search_deep のページの media と、補充の予備の数え方', () => {
+  test('どのページ（最初の取得・失敗分の補充・adaptive の追加取得）にも、取れた media を付ける', async () => {
+    stubWebSearch(['tiny-a', 'b', 'c', 'd']);
+    const scrapeSpy = spyOn(scraper, 'scrapeUrl').mockImplementation((async (options: any) => {
+      const path = new URL(options.url).pathname;
+      return {
+        url: options.url, title: path, isTruncated: false, contentType: 'text/html', source: 'web',
+        content: path.includes('tiny') ? '短い' : `Widget specification ${path}: the blue widget weighs 120 grams. `.repeat(10),
+        media: { type: 'video', thumbnail: `https://example.com${path}.jpg` },
+      };
+    }) as never);
+    restore.push(() => scrapeSpy.mockRestore());
+
+    const res = await search('widget zzqqword media-on-pages', { adaptiveScrape: true, scrapeBudget: 4, noCache: true });
+    const media = Object.fromEntries(res.results.map((r: any) => [new URL(r.url).pathname, r.media?.thumbnail]));
+    expect(media).toEqual({ '/tiny-a': 'https://example.com/tiny-a.jpg', '/b': 'https://example.com/b.jpg', '/c': 'https://example.com/c.jpg', '/d': 'https://example.com/d.jpg' });
+  });
+
+  test('補充で取得に失敗した予備も使ったと数え、adaptive の追加取得は同じページを取り直さず、残りの予備を取る', async () => {
+    stubWebSearch(['tiny-a', 'boom', 'b', 'c']);
+    const real = scraper.scrapeUrl;
+    const scrapeSpy = spyOn(scraper, 'scrapeUrl').mockImplementation((async (options: any) => {
+      if (options.url.includes('/boom')) throw new Error('boom');
+      return real(options);
+    }) as never);
+    restore.push(() => scrapeSpy.mockRestore());
+
+    await search('widget zzqqword refill-spare-index', { adaptiveScrape: true, scrapeBudget: 4, noCache: true });
+    expect(scrapeSpy.mock.calls.map(([o]: any[]) => new URL(o.url).pathname).sort()).toEqual(['/b', '/boom', '/c', '/tiny-a']);
+  });
+});

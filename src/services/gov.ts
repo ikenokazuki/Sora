@@ -204,6 +204,9 @@ function extractNodeText(node: any): string {
   return '';
 }
 
+/** 号の細分の要素（Subitem1〜Subitem10） */
+const SUBITEM_TAG = /^Subitem\d+$/;
+
 /** e-Gov 法令 JSON AST を Markdown 形式に構造化変換するヘルパー */
 export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; title: string; lawNum: string; articleCount: number } {
   const lines: string[] = [];
@@ -270,16 +273,20 @@ export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; t
     } else if (tag === 'ParagraphSentence') {
       const text = extractNodeText(children).trim();
       if (text) lines.push(`${text}`);
-    } else if (tag === 'Item') {
+    } else if (tag === 'Item' || SUBITEM_TAG.test(tag)) {
+      // 号（Item）と、その下の細分（Subitem1〜。イ・ロ・ハ、（１）など）。細分は段ごとに字下げした入れ子の箇条にする
+      const level = tag === 'Item' ? 0 : Number(tag.slice('Subitem'.length));
       let itemTitle = '';
       let itemSentence = '';
       for (const child of children) {
-        if (child?.tag === 'ItemTitle') itemTitle = extractNodeText(child).trim();
-        if (child?.tag === 'ItemSentence') itemSentence = extractNodeText(child).trim();
+        if (child?.tag === `${tag}Title`) itemTitle = extractNodeText(child).trim();
+        if (child?.tag === `${tag}Sentence`) itemSentence = extractNodeText(child).trim();
       }
       if (itemTitle || itemSentence) {
-        lines.push(`- **${itemTitle}** ${itemSentence}`.trim());
+        lines.push(`${'  '.repeat(level)}- **${itemTitle}** ${itemSentence}`.trimEnd());
       }
+      for (const child of children) if (SUBITEM_TAG.test(child?.tag ?? '')) walk(child, depth + 1);
+      return;
     } else if (tag === 'SupplProvision') {
       let label = '';
       for (const child of children) {

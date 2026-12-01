@@ -44,7 +44,7 @@ export interface Setting {
   default?: boolean | number | string | readonly string[];
   /** README の既定の欄（default を書くだけでは足りないとき） */
   defaultDoc?: string;
-  /** int の範囲（min の既定は 0、max は無し）。範囲の外は不正 */
+  /** int の範囲（min の既定は 0、max は無し）。範囲の外は不正。str は、数の値のときだけ max を見る（uid の設定） */
   min?: number;
   max?: number;
   /** int の頭打ち。これを超える値は不正でなく、この値に読む */
@@ -70,6 +70,11 @@ export interface Setting {
   /** 旧名だけが設定されていて、この名前が無いとき。error は起動を拒否、warn は警告 */
   legacyOnly?: 'error' | 'warn';
 }
+
+/** setTimeout に渡す時間（ms）の上限。Bun は、これを超える値を 1ms にする（意味が逆になる） */
+const MAX_TIMER_MS = 2_147_483_647;
+/** uid の最大。4294967295 は uid_t の -1（変更しない）の意味なので使えない（child_uid.ts・browser_launch_plan.ts と同じ） */
+const MAX_UID = 4_294_967_294;
 
 const HTTP = ['http', 'https'] as const;
 const PROXY_SCHEMES = ['http', 'https', 'socks5'] as const;
@@ -208,7 +213,7 @@ export const SETTINGS = {
     doc: '`SORA_ISOLATION=strict` のとき、利用者ごとに別のプロセス(別の uid)で動かす Chromium を、同時に持てる数の上限です(1 以上。64 を超える値は 64 にします。未設定は 4)。uid は `SORA_BROWSER_UID` の基準 + 0〜この数 − 1 です。上限に達したら、使っていない(開いているページ・セッション・枠が無い)プロセスのうち、いちばん長く使われていないものを閉じて渡し、使っていないものが無ければ、5 秒まで空くのを待ってから 429(`BROWSER_BUSY`)で断ります。ブラウザセッション(`browser_action`)を同時に持てる利用者の数は、この数に制約されます。1 つのプロセスは、空のページ 1 つで約 120〜160 MB 増えます(同時に開くページの数が、メモリを決めます。`SORA_BROWSER_MAX_CONCURRENCY` もあわせて見直してください)。`standard` では効きません(警告)。起動のときに読みます',
   },
   SORA_BROWSER_IDLE_TTL_MS: {
-    area: 'browser', kind: 'int', min: 0, default: 300_000, legacy: ['BROWSER_IDLE_TTL_MS'], legacyOnly: 'warn',
+    area: 'browser', kind: 'int', min: 0, max: MAX_TIMER_MS, default: 300_000, legacy: ['BROWSER_IDLE_TTL_MS'], legacyOnly: 'warn',
     doc: '共有 Chromium が無操作のまま経過したら閉じるまでの時間（ms）。`0` で無効。次回のブラウザ利用時に自動で再起動します（実測: 常駐時 約925MB → 終了後 約197MB）。開いているブラウザセッションがある間は閉じません',
   },
   SORA_BROWSER_ALLOW_EVALUATE: {
@@ -225,8 +230,8 @@ export const SETTINGS = {
     doc: 'Chromium を操作する口（CDP）の繋ぎ方です。パイプなら、TCP のデバッグポートを開きません（127.0.0.1 で待ち受けず、同じコンテナのほかのプロセスから届きません）。`false`（`0`・`off`・`no` も可）でポートに戻し、`true`（`1`・`on`・`yes` も可）でパイプにします。大文字小文字・前後の空白は問いません。Bun 1.3.x は、起動と終了を繰り返したあとに、パイプの接続が閉じる・応答が返らなくなることがあるため、既定はポートです（1.4.4 では、起動と終了 15 回・5 並行・強制終了の検知まで確かめました）。`SORA_ISOLATION=strict` では、パイプでなければ起動しません（ポートだと、同じコンテナの別の uid のプロセスから Chromium を操作できるため。`false` と、Bun 1.4.4 未満の既定を断ります）。',
   },
   SORA_BROWSER_UID: {
-    area: 'browser', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i,
-    form: '`auto`・`off`・1 以上の整数（uid・gid）',
+    area: 'browser', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i, max: MAX_UID,
+    form: '`auto`・`off`・1〜4294967294 の整数（uid・gid）',
     defaultDoc: '*(未設定 = auto)*',
     doc: 'root で動く Sora 本体が、Chromium を起動するときの uid です。`auto`（未設定）は 65532（distroless の `nonroot`）に落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid・gid に落とします。落とすには、同梱の起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージにあります）が要ります。落とすには、コンテナの capability に `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID` も要ります（Docker の既定にはあります。`--cap-drop=ALL` で動かすときは、`--cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=KILL --cap-add=SETGID --cap-add=SETUID` を足します）。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で起動し、数を明示したときは起動を失敗させます。Sora 本体が root でないときは、何もしません。ページの renderer が破られても、運用者の秘密（環境変数・DB）に届きにくくなります。`SORA_ISOLATION=strict` では、`off` は使えず、root で起動して落とせることを、起動のときに求めます。プロファイルのディレクトリは、落とした uid だけが読める一時ディレクトリで、Chromium の終了後に消えます。`SORA_ISOLATION=strict` では、これを基準に、利用者ごとに別のプロセスを、1 ずつ大きい uid（基準 + 0〜3）で起動します（README 4.5）。',
   },
@@ -251,8 +256,8 @@ export const SETTINGS = {
     doc: '本文の取り出しに使う [rs-trafilatura](https://github.com/Murrough-Foley/rs-trafilatura)（MIT OR Apache-2.0。イメージにはライセンスを `/usr/share/licenses/rs-trafilatura/` に同梱）の `extract_stdin` のパス。未設定・失敗のときは Readability で取り出します（`docs/search-scrape-mechanics.md`）',
   },
   SORA_RS_TRAFILATURA_UID: {
-    area: 'fetch', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i,
-    form: '`auto`・`off`・1 以上の整数（uid・gid）',
+    area: 'fetch', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i, max: MAX_UID,
+    form: '`auto`・`off`・1〜4294967294 の整数（uid・gid）',
     defaultDoc: '*(未設定 = auto)*',
     doc: 'root で動く Sora 本体が、本文の抽出（rs-trafilatura）の別プロセスを起動するときの uid です。`auto`（未設定）は 64000 から落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid から落とします。同時に動く抽出は、1 件ごとに別の uid にします（基準から 256 個。既定では 64000〜64255。使い切ったら、その抽出は rs-trafilatura を使わず、Readability にします）。抽出が終わるたびに、その uid のプロセスが残っていないことを確かめて、残っていれば終わらせます。ページの変換の別プロセス（`strict` はすべてのページ、`standard` は要素が 1 万を超えるページ。README 4.4）も、同じ範囲から 1 件に 1 つ uid を借りて動きます（同時に 2 つの子が同じ uid を持つことはありません。変換の子の中の本文の抽出は、その子と同じ uid のまま動きます）。落とすには、`SORA_BROWSER_UID` と同じ起動用バイナリと capability が要ります。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で動かし、数を明示したときは rs-trafilatura を使いません。Sora 本体が root でないときは、何もしません。信頼できない HTML を読む rs-trafilatura が破られても、運用者の秘密（環境変数・DB・鍵ファイル）と、ほかの利用者の抽出・PDF・Chromium に届きにくくなります。Chromium の uid と PDF の解析の uid（`SORA_PDF_UID`）とは重ならないようにしてください（重なると、standard は警告を出して落とさずに動かし、strict は起動しません）。`SORA_ISOLATION=strict` では、`off` も起動しません。落とせないときは rs-trafilatura を使いません（root のままでは動かしません）。別の uid が使えず（落とせない・uid が空かない・起動用バイナリが起動を断った）Readability にしたときは、取得の結果の `warnings` に書きます。`SORA_RS_TRAFILATURA_PATH` のコマンドと、その親のディレクトリは、落とした uid でも実行できる権限にしてください',
   },
@@ -270,8 +275,8 @@ export const SETTINGS = {
 
   // --- PDF ---
   SORA_PDF_UID: {
-    area: 'pdf', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i,
-    form: '`auto`・`off`・1 以上の整数（uid・gid）',
+    area: 'pdf', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i, max: MAX_UID,
+    form: '`auto`・`off`・1〜4294967294 の整数（uid・gid）',
     defaultDoc: '*(未設定 = auto)*',
     doc: 'root で動く Sora 本体が、PDF の解析の別プロセスを起動するときの uid です。`auto`（未設定）は 65530 から落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid から落とします。同時に動く PDF の解析は 2 件で、1 件ごとに別の uid（基準 + 0・1。既定では 65530・65531）にします。解析が終わるたびに、その uid のプロセスが残っていないことを確かめて、残っていれば終わらせます。落とすには、`SORA_BROWSER_UID` と同じ起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージにあります）と、同じ capability（`CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID`）が要ります。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で動かし、数を明示したときは PDF の解析を失敗させます。Sora 本体が root でないときは、何もしません。PDF の解析（pdf.js）が破られても、運用者の秘密（環境変数・DB・鍵ファイル）と、ほかの利用者の PDF や Chromium に届きにくくなります。Chromium の uid（`SORA_BROWSER_UID` の基準から、ブラウザのプロセスの数ぶん）とは重ならないようにしてください（重なると、standard は警告を出して、PDF の解析を落とさずに従来どおり動かし、strict は PDF の解析を断ります。重なったまま落とすと、解析のあとの片づけが、同じ uid の Chromium まで終わらせるためです）。`SORA_ISOLATION=strict` では、`off` は使えず、root で起動して落とせることを求めます（落とせないと PDF の解析を断り、起動の確認でも止まります）',
   },
@@ -297,7 +302,7 @@ export const SETTINGS = {
     area: 'egress', kind: 'list', item: port,
     form: 'カンマ区切りの 1〜65535 のポート（例: `80,443`）',
     defaultDoc: '`80,443`',
-    doc: '出口のゲートウェイが通す、宛先のポートです（カンマ区切り、1〜65535）。これ以外のポートへの接続は、403 で断ります。書き方の誤りは、起動のときにエラーにして止めます。`SORA_EGRESS_GATEWAY` が有効なときだけ効きます。',
+    doc: '出口のゲートウェイが通す、宛先のポートです（カンマ区切り、1〜65535）。これ以外のポートへの接続は、403 で断ります。書き方の誤りは、起動のときにエラーにして止めます。`SORA_EGRESS_GATEWAY` が有効なときだけ効きます（無効のときは、起動のときに警告します）。',
   },
   SORA_EGRESS_ALLOW_HOSTS: {
     area: 'egress', kind: 'list', item: hostPort,
@@ -307,7 +312,7 @@ export const SETTINGS = {
 
   // --- 検索 ---
   SORA_SEARCH_SCRAPE_DEADLINE_MS: {
-    area: 'search', kind: 'int', min: 0, default: 0, legacy: ['SORA_SCRAPE_DEADLINE_MS'], legacyOnly: 'warn',
+    area: 'search', kind: 'int', min: 0, max: MAX_TIMER_MS, default: 0, legacy: ['SORA_SCRAPE_DEADLINE_MS'], legacyOnly: 'warn',
     defaultDoc: '`0`（打ち切り無し）',
     doc: '深層検索（`search_deep`）の本文取得の既定の打ち切り上限（ms）。`0` で打ち切り無し。リクエストの `scrapeDeadlineMs` が優先されます。`scrape` ツールには効きません',
   },
@@ -319,7 +324,7 @@ export const SETTINGS = {
     doc: '同梱の Yahoo 検索の実行ファイル（`yahoo-search-mcp`）のパス。未設定か、そのファイルが無いとき（起動時に警告します）は、`/usr/local/bin/yahoo-search-mcp`・リポジトリの `bin/yahoo-search-mcp`・`PATH` の順に探します。起動のときに読みます',
   },
   SORA_YAHOO_MIN_INTERVAL_MS: {
-    area: 'yahoo', kind: 'int', min: 0, default: 500,
+    area: 'yahoo', kind: 'int', min: 0, max: MAX_TIMER_MS, default: 500,
     doc: 'Yahoo への問い合わせ（同梱バイナリ・動画の直取得）の最小間隔（ms）。全体で 1 つずつ、この間隔を空けて出します。順番は利用者ごとに公平に回し、待つ数・待ち時間に上限があります（README の 4.6 の表）。0 は、順番を使いません',
   },
   SORA_YAHOO_BREAKER_COOLDOWN_MS: {
@@ -538,7 +543,8 @@ function parse(s: Setting, raw: string): unknown {
     case 'path':
       return v;
     case 'str':
-      return s.pattern && !s.pattern.test(raw) ? undefined : raw;
+      if (s.pattern && !s.pattern.test(raw)) return undefined;
+      return s.max !== undefined && /^\d+$/.test(v) && Number(v) > s.max ? undefined : raw;
   }
 }
 
@@ -671,6 +677,7 @@ const PAIRS: readonly (readonly [SettingName, SettingName, string?])[] = [
   ['SORA_HTS_CROSS_INDEX_URL', 'SORA_HTS_CROSS_INDEX_SHA256'],
   ['SORA_TRACKING_UPS_CLIENT_ID', 'SORA_TRACKING_UPS_CLIENT_SECRET', 'API を使わずにブラウザで照会します'],
   ['SORA_TRACKING_FEDEX_CLIENT_ID', 'SORA_TRACKING_FEDEX_CLIENT_SECRET', 'API を使わずにブラウザで照会します'],
+  ['SORA_PUBLIC_URL', 'SORA_TRACKING_PAGE_SECRET', '荷物ごとの表示ページ（pageUrl）は無効のままです'],
 ];
 
 /** 旧名のうち、SORA_ の付かない汎用の名前に添える文（ほかのプログラムの設定かもしれない）。 */

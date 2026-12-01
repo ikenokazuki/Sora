@@ -168,12 +168,13 @@ describe('handleBrowserSessionAction は、ブラウザを起動する前に入�
     }
   });
 
-  test('セッションを閉じるだけの呼び出しは、入力の検査の対象にしない（閉じられなくなるのを避ける）', async () => {
+  test('セッションを閉じるだけの呼び出しは、入力の検査の対象にしない（閉じられなくなるのを避ける）。アクションも頼む呼び出しは、それを済ませてから閉じるので検査する', async () => {
     const previous = process.env.SORA_ISOLATION;
     process.env.SORA_ISOLATION = 'strict';
     try {
-      const result = await handleBrowserSessionAction({ sessionId: 'nonexistent', closeSession: true, actions: many(500, { type: 'press', key: 'a' }) });
+      const result = await handleBrowserSessionAction({ sessionId: 'nonexistent', closeSession: true, timeout: 10 ** 9 });
       expect(result.sessionClosed).toBe(false);
+      await expect(handleBrowserSessionAction({ sessionId: 'nonexistent', closeSession: true, actions: many(500, { type: 'press', key: 'a' }) })).rejects.toBeInstanceOf(ScrapeInputError);
     } finally {
       if (previous === undefined) delete process.env.SORA_ISOLATION;
       else process.env.SORA_ISOLATION = previous;

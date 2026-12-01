@@ -1,6 +1,7 @@
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Env } from '../config.js';
+import { envList, type Env } from '../config.js';
+import { isModuleActive } from '../mcp/registry.js';
 import { runAsCaller } from '../security/caller.js';
 import { type AddressConfig, loadAddressConfig } from './address_config.js';
 import { ADDRESS_SYSTEM_TENANT, type AddressData } from './address_data.js';
@@ -188,7 +189,8 @@ export function startAddressPreload(
   options: { delayMs?: number } = {},
 ): ReturnType<typeof setTimeout> | null {
   const config = loadAddressConfig(env);
-  if (config.mode === 'off' || !config.preload) return null;
+  // 住所を引くツール（lookup_address・REST の /geo の住所）は disaster のモジュール。外していれば、引く人がいないので取らない
+  if (config.mode === 'off' || !config.preload || !isModuleActive('disaster', envList('SORA_MODULES', env) as Parameters<typeof isModuleActive>[1])) return null;
   const timer = setTimeout(() => {
     void (async () => {
       const { getAddressContext } = await import('./address_context.js');

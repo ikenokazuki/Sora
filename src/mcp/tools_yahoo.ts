@@ -3,6 +3,7 @@ import { fetchRealtimeTrends } from '../scraper.js';
 import { formatCompactRealtimeResponse } from '../search_compact.js';
 import { ChiebukuroSearchRequestSchema, ChiebukuroStatusSchema, ImageSearchRequestSchema, VideoSearchRequestSchema } from '../types.js';
 import { errorMessage } from '../errors.js';
+import { buildYahooRealtimeQuery } from '../services/yahoo.js';
 import { searchChiebukuroCached, searchImageCached, searchNewsCached, searchRealtimeCached, searchVideoCached, suggestKeywordsCached } from '../yahoo_search_cache.js';
 import { isModuleActive, registerTool, toolJson } from './registry.js';
 import { onlyForMode, usageError } from './args.js';
@@ -179,6 +180,14 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
         .describe('デバッグ用: retrievalQueries 等の検索診断を含めるか (デフォルト: false)').meta({ default: false }),
     },
     async ({ query, accountId, fromUser, toAccount, hashtags, excludeWords, orWords, url, sort, limit, page, focus, anchor, verbose }) => {
+      // REST（400）と同じく、検索語も条件も無い呼び出しは検索しない
+      try {
+        if (!buildYahooRealtimeQuery({ query, accountId, fromUser, toAccount, hashtags, excludeWords, orWords, url })) {
+          return usageError('query・accountId・hashtags などの検索の条件のどれかを指定してください');
+        }
+      } catch (err) {
+        return usageError(errorMessage(err) || 'Invalid realtime request');
+      }
       try {
         // REST と同じ応答（同じキャッシュ）を使い、data を開いて count・items を最上位に置く
         const { data, type: _type, ...result } = await searchRealtimeCached({

@@ -93,5 +93,13 @@ describe('Tracking v2 Detection Unit Tests', () => {
       const boostedSagawa = boosted.find((r) => r.carrier === 'sagawa')!;
       expect(boostedSagawa.score).toBeGreaterThan(unboostedSagawa.score);
     });
+
+    it('preferredCarriers の社は、番号の形が合えば点数に関係なく先頭に並ぶ（12 桁の UPS が照会する上位 4 社に入る）', () => {
+      expect(detectCandidates('123456789012', { preferredCarriers: ['ups'] })[0].carrier).toBe('ups');
+      expect(detectCandidates('123456789012', { preferredCarriers: ['ups', 'fedex'] }).slice(0, 2).map((c) => c.carrier).sort()).toEqual(['fedex', 'ups']);
+      // 形が合わない社は足さない。指定が無ければ今までどおり点数の順
+      expect(detectCandidates('123456789012', { preferredCarriers: ['dhl'] }).map((c) => c.carrier)).not.toContain('dhl');
+      expect(detectCandidates('123456789012')[0].carrier).toBe('yamato');
+    });
   });
 });

@@ -8,7 +8,17 @@ export interface XDiscoverySeed {
   statusId?: string;
 }
 
-const X_HOSTS = new Set(['x.com', 'twitter.com', 'mobile.twitter.com']);
+/** X の投稿・アカウントの URL のホスト。X の URL の判定は、どこでも isXUrl を使う */
+const X_HOSTS = new Set(['x.com', 'twitter.com', 'www.x.com', 'www.twitter.com', 'mobile.x.com', 'mobile.twitter.com']);
+
+/** X（Twitter）の URL か。ホスト名だけで決める（ほかのサイトの URL の中に X の URL があっても X にしない） */
+export function isXUrl(url: string | URL): boolean {
+  try {
+    return X_HOSTS.has((typeof url === 'string' ? new URL(url) : url).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 const RESERVED = new Set([
   'home',
   'explore',
@@ -32,7 +42,7 @@ export function parseXDiscoverySeed(url: string): XDiscoverySeed | null {
     return null;
   }
 
-  if (!X_HOSTS.has(parsed.hostname.toLowerCase())) return null;
+  if (!isXUrl(parsed)) return null;
 
   const s = parsed.pathname.split('/').filter(Boolean);
 

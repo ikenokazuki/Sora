@@ -27,6 +27,7 @@ import { ATTRIBUTE_SELECTOR } from './css_selector_cost.js';
 import { stripMarkdownLinks } from './markdown_links.js';
 import { hasMeaningfulPageContent } from './scrape_content_quality.js';
 import { sortEventsByProximity } from './events.js';
+import { isXUrl } from './x_source_isolation.js';
 import type { RsMainContent } from './extractor/rs_trafilatura.js';
 
 /**
@@ -778,7 +779,14 @@ export function extractTwitterHandleFromHtml($: cheerio.CheerioAPI): {
     if (/(?:intent\/|share|search|hashtag|home|explore|i\/web|privacy|tos)/i.test(href)) {
       return;
     }
-    const match = href.match(/(?:https?:\/\/(?:x\.com|twitter\.com)\/)(?:#!\/)?@?([a-zA-Z0-9_]{1,30})(?:\/|\?|$)/i);
+    let link: URL;
+    try {
+      link = new URL(href);
+    } catch {
+      return;
+    }
+    if (!isXUrl(link)) return;
+    const match = (link.pathname + link.hash).match(/^\/(?:#!\/)?@?([a-zA-Z0-9_]{1,30})(?:\/|$)/i);
     if (match?.[1]) {
       const h = match[1];
       // 一般的な予約語やサービス名を除外

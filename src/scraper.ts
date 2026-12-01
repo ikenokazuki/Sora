@@ -68,6 +68,7 @@ import {
   extractRealtimeIntentRequirements,
   DEFAULT_REALTIME_ITEM_CAP,
 } from './services/yahoo.js';
+import { isXUrl } from './x_source_isolation.js';
 import {
   anchorCandidates,
   detectRealtimeFocus,
@@ -154,8 +155,11 @@ export async function executeBrowserActions(options: BrowserActionOptions): Prom
     timeout: options.timeout,
   });
 
+  // 失敗したステップがあれば success は false、error に最初に失敗したステップ（各ステップの error は actionOutputs）
+  const failed = sessionRes.actionLogs?.find((l) => !l.success);
   return {
-    success: true,
+    success: !failed,
+    ...(failed ? { error: `step ${failed.step} (${failed.type}): ${failed.message}` } : {}),
     url: sessionRes.url,
     sessionId: sessionRes.sessionId,
     sessionClosed: sessionRes.sessionClosed,
@@ -163,10 +167,10 @@ export async function executeBrowserActions(options: BrowserActionOptions): Prom
     screenshot: sessionRes.screenshot,
     html: sessionRes.html,
     ...(sessionRes.warnings ? { warnings: sessionRes.warnings } : {}),
-    actionOutputs: sessionRes.actionLogs?.map((l: any, idx: number) => ({
+    actionOutputs: sessionRes.actionLogs?.map((l, idx: number) => ({
       step: idx + 1,
       type: l.type,
-      result: l.success ? 'ok' : undefined,
+      result: l.success ? ('result' in l ? l.result : 'ok') : undefined,
       error: !l.success ? l.message : undefined,
     })),
     renderedWithBrowser: true,
@@ -687,8 +691,11 @@ export function buildScrapeCacheKey(
  * セレクタの個数と長さの上限は、水準（SORA_ISOLATION）で決まる（設計 6・穴 21）。上限の検査は、セレクタを読む検査より先にする
  * （長すぎるセレクタを、読む前に断る）
  */
-export function assertScrapeInputs(options: { renderJs?: boolean; fastOnly?: boolean; removeSelectors?: string[]; selectors?: Record<string, string>; clipSelector?: string }): void {
+export function assertScrapeInputs(options: { mode?: 'auto' | 'fast' | 'browser'; renderJs?: boolean; fastOnly?: boolean; removeSelectors?: string[]; selectors?: Record<string, string>; clipSelector?: string }): void {
   if (options.fastOnly && options.renderJs) throw new ScrapeInputError('fastOnly と renderJs は同時に指定できません');
+  // 食い違う mode も断る（黙ってブラウザにしない）。fastOnly・renderJs だけ、mode と同じ向きの組は、今までどおり
+  if (options.mode === 'fast' && options.renderJs) throw new ScrapeInputError('mode "fast" と renderJs は同時に指定できません');
+  if (options.mode === 'browser' && options.fastOnly) throw new ScrapeInputError('mode "browser" と fastOnly は同時に指定できません');
   const lim = currentLimits();
   const removeSelectors = options.removeSelectors ?? [];
   if (removeSelectors.length > lim.selectorCount) throw new ScrapeInputError(`removeSelectors は ${lim.selectorCount} 個までです（${removeSelectors.length} 個）`);
@@ -825,7 +832,8 @@ export async function scrapeUrl(options: {
     }
 
     // X (Twitter) アカウントURL/ポストURLのインテリジェント・バイパス (未ログイン遮断回避)
-    if (/https?:\/\/(?:x\.com|twitter\.com|mobile\.twitter\.com)\/[a-zA-Z0-9_]+/i.test(url)) {
+    // ページそのものやブラウザでの描画を求められたときは、YouTube と同じく通常の取得に任せる
+    if (!wantsPage && isXUrl(url) && /^\/[a-zA-Z0-9_]+/.test(new URL(url).pathname)) {
       const tweetRes = await fetchTweetsForUrlOrUser(url, { contextTitle: options.contextTitle, snippet: options.snippet });
       if (tweetRes) {
         const stats = calculateContentStats(tweetRes.content);
@@ -1215,7 +1223,7 @@ export async function scrapeBatchUrls(options: {
 
   if (webhookUrl) {
     // webhook の中身は、応答（REST・MCP）と同じ整形後の結果にする
-    sendWebhookNotification(webhookUrl, { ...batchResult, results: results.map((r) => formatCompactScrapeResult(r, { verbose: scrapeOpts.verbose })) });
+    sendWebhookNotification(webhookUrl, { ...batchResult, results: results.map((r) => formatCompactScrapeResult(r, { verbose: scrapeOpts.verbose, formats: scrapeOpts.formats })) });
   }
 
   return batchResult;
@@ -1634,7 +1642,7 @@ async function crawlSiteUrlCore(options: {
   // 後読みは、/ の長い並びのリンク（ページの側が決める）で、二乗の時間にならないため
   const visitKey = (u: string) => u.split('#')[0].replace(/(?<!\/)\/+$/, '');
   /** scrape と同じ整形。リンクをたどるために links を取っているので、formats で求められていなければ外す */
-  const shape = (p: ScrapeResult) => formatCompactScrapeResult(formats.includes('links') ? p : { ...p, links: undefined }) as CrawledPage;
+  const shape = (p: ScrapeResult) => formatCompactScrapeResult(formats.includes('links') ? p : { ...p, links: undefined }, { formats: options.formats }) as CrawledPage;
   /**
    * パターンの照合に使える仕事の量は、crawl 1 回で決まった量まで（水準の limits.patternSteps。url_glob.ts）。超えたら、新しいリンクをたどらない
    * （悪意のあるパターンと、長い URL を並べたサイトの組で、メインのスレッドを使い切らせない。設計 6・穴 21）
@@ -1791,21 +1799,22 @@ export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): 
   const $ = cheerio.load(html);
   const items: { rank: number; keyword: string; tweetCount?: string; url: string }[] = [];
 
-  $('section, div').each((_, section) => {
-    $(section).find('a[href*="/realtime/search"]').each((_, el) => {
-      const link = $(el);
-      const text = link.text().trim();
-      const href = link.attr('href') || '';
-      if (!text || text.length > 50) return;
-      if (items.some((i) => i.keyword === text)) return;
+  // 「トレンド」の順位つきの一覧（#atkey）だけを読む。急上昇ワード（#boost）・話題の投稿・運行情報のリンクは入れない。
+  // 項目のリンクの中は、順位（span）・矢印・見出し（h1）なので、キーワードは見出し（無ければ、リンクの文字から先頭の順位を除く）
+  $('#atkey a[href*="/realtime/search"], a[data-cl-params*="_cl_link:atk;"]').each((_, el) => {
+    const link = $(el);
+    const rankText = link.children('span').first().text().trim();
+    const all = link.text().trim();
+    const keyword = (link.find('h1').first().text().trim() || (rankText && all.startsWith(rankText) ? all.slice(rankText.length) : all)).trim();
+    const href = link.attr('href') || '';
+    if (!keyword || keyword.length > 50) return;
+    if (items.some((i) => i.keyword === keyword)) return;
 
-      const rankMatch = link.closest('li, div').text().match(/^(\d+)/);
-      const rank = rankMatch ? parseInt(rankMatch[1], 10) : items.length + 1;
-      items.push({
-        rank,
-        keyword: text,
-        url: href.startsWith('http') ? href : `https://search.yahoo.co.jp${href}`,
-      });
+    const rank = /^\d+$/.test(rankText) ? parseInt(rankText, 10) : items.length + 1;
+    items.push({
+      rank,
+      keyword,
+      url: href.startsWith('http') ? href : `https://search.yahoo.co.jp${href}`,
     });
   });
 
@@ -2104,7 +2113,7 @@ async function integratedSearchTracked(options: {
             // 取得できなかった動画は根拠に入れない（字幕の無い動画は、説明文だけの結果として入れる）
             if (!scrape || scrape.contentStatus === 'unavailable') return null;
             return {
-              title: scrape.title, url: item.url, snippet: item.summary, source: 'youtube',
+              title: scrape.title, url: item.url, snippet: item.summary, source: 'youtube', media: scrape.media,
               description: scrape.description, publishedTime: scrape.publishedTime, author: scrape.author, siteName: scrape.siteName,
               highlights: scrape.highlights, highlightItems: scrape.highlightItems, highlightDiagnostics: scrape.highlightDiagnostics,
               temporalAnchors: scrape.temporalAnchors, cached: scrape.cached, ...(scrape.isTruncated ? { isTruncated: true } : {}),
@@ -2218,6 +2227,7 @@ async function integratedSearchTracked(options: {
             ...item,
             ...pageTitle(scrape),
             ogImage: scrape.ogImage,
+            media: scrape.media,
             description: scrape.description,
             publishedTime: scrape.publishedTime,
             author: scrape.author,
@@ -2284,15 +2294,17 @@ async function integratedSearchTracked(options: {
       incrementSecurityCounter('sora_scrape_deadline_total', settled.lateCount);
     }
 
+    // 次に試す予備の位置。補充で試した予備（取得に失敗したものも）は、adaptive の追加取得で取り直さない
+    let nextSpare = 0;
     // P0-3: 失敗分補充 (有効結果数が limit 未満かつ予備がある場合のみ1波補充)
     try {
       const isSuccess = (it: any) => isUsableScrape(it);
       let successCount = enrichedResults.filter(isSuccess).length;
       // 締切で打ち切った場合は待ち時間を優先し、補充の逐次取得は行わない（adaptiveScrape の追加取得も同様）
       if (successCount < limit && sparePool.length > 0 && !scrapeDeadlineHit) {
-        for (const spare of sparePool) {
+        for (; nextSpare < sparePool.length; nextSpare++) {
           if (successCount >= limit) break;
-          const spareItem: any = spare;
+          const spareItem: any = sparePool[nextSpare];
           const spareUrl = spareItem?.url || spareItem?.link;
           if (!spareUrl) continue;
           const spareSnippet = spareItem?.snippet || spareItem?.description || '';
@@ -2318,6 +2330,7 @@ async function integratedSearchTracked(options: {
               ...spareItem,
               ...pageTitle(scrape),
               ogImage: scrape.ogImage,
+              media: scrape.media,
               description: scrape.description,
               publishedTime: scrape.publishedTime,
               author: scrape.author,
@@ -2367,8 +2380,7 @@ async function integratedSearchTracked(options: {
         let ev = assessEvidenceSufficiency(enrichedResults, query);
         if (!ev.sufficient) {
           incrementSecurityCounter('sora_deep_search_wave_total');
-          const usedSpares = Math.max(0, enrichedResults.length - topItems.length);
-          const remaining = sparePool.slice(usedSpares);
+          const remaining = sparePool.slice(nextSpare);
           for (const spare of remaining) {
             if (enrichedResults.length >= scrapeBudget) break;
             const spareItem = spare as any;
@@ -2377,7 +2389,7 @@ async function integratedSearchTracked(options: {
             const spareSnippet = spareItem?.snippet || spareItem?.description || '';
             try {
               const scrape = await scrapeTracked({ url: spareUrl, tenantId: requestTenantId, contextTitle: spareItem?.title, snippet: spareSnippet, maxChars, timeoutMs: 12000, query: evidenceQuery, extractHighlights, onlyMainContent, formats, annotateTemporal, highlightMaxCount, noCache, ...mediaOption });
-              const enrichedSpare: Record<string, any> = { ...spareItem, ...pageTitle(scrape), ogImage: scrape.ogImage, description: scrape.description, publishedTime: scrape.publishedTime, author: scrape.author, siteName: scrape.siteName, twitterHandle: scrape.twitterHandle, socialLinks: scrape.socialLinks, pageType: scrape.pageType, highlights: scrape.highlights, highlightItems: scrape.highlightItems, highlightDiagnostics: scrape.highlightDiagnostics, temporalAnchors: scrape.temporalAnchors, textFragmentUrl: scrape.textFragmentUrl, cached: scrape.cached, ...(scrape.isTruncated ? { isTruncated: true } : {}) };
+              const enrichedSpare: Record<string, any> = { ...spareItem, ...pageTitle(scrape), ogImage: scrape.ogImage, media: scrape.media, description: scrape.description, publishedTime: scrape.publishedTime, author: scrape.author, siteName: scrape.siteName, twitterHandle: scrape.twitterHandle, socialLinks: scrape.socialLinks, pageType: scrape.pageType, highlights: scrape.highlights, highlightItems: scrape.highlightItems, highlightDiagnostics: scrape.highlightDiagnostics, temporalAnchors: scrape.temporalAnchors, textFragmentUrl: scrape.textFragmentUrl, cached: scrape.cached, ...(scrape.isTruncated ? { isTruncated: true } : {}) };
               Object.assign(enrichedSpare, projectRequestedScrapeFormats(scrape, formats, { minMarkdownChars: 50 }));
               enrichedSpare.selectionReason = 'scrape_refill';
               enrichedResults.push(enrichedSpare);

@@ -35,6 +35,19 @@
 - **`strict` では、1 つの鍵が 1 日（UTC）に出せる要求が、既定で 5,000 回までです。** 一括（`urls`）は URL の件数、crawl は取得を試みた回数で数えます。超えると 429（`RATE_LIMIT_EXCEEDED`・`Retry-After` は次の UTC の日の始まりまでの秒）で、応答に `X-RateLimit-Limit`・`X-RateLimit-Remaining` が付きます。運用者が `SORA_AUTH_DAILY_LIMIT` を設定していれば、その値です。`standard` は、これまでどおり無制限です。
 - **使い方に合わない引数は、入力の誤りになります。** まとめたツールで、選んだ使い方に無い引数を既定と違う値で渡すと（例: `scrape` の `urls` と `fullPage: false`、`search_media` の `type: "news"` と `page: 2`）、`isError` の「入力の誤り: …」に正しい使い方を添えて返します。旧ツールでは、宣言の無い引数は黙って捨てていました。既定と同じ値（LLM がスキーマの既定値をそのまま入れた場合）は通ります。
 - **X の個別投稿の取得が、モジュール `web` に移りました。** 旧 `fetch_x_post`（モジュール `yahoo`）は、`fetch_social_post`（`web`）の X の URL・`statusId` になりました。`SORA_MODULES` で `web` を外すと使えず、`yahoo` を外しても使えます。
+- **`scrape`・`crawl_site`（REST の `/scrape`・`/scrape/batch`・`/crawl` と、その stream も）は、`formats` に `markdown` を含めないと `content` を省きます**（`search_web`・`search_deep` と同じ）。`formats` を省いたときは、これまでどおり `content` を返します。あわせて、`includeMedia` のときは `ogImage` を、キャッシュから返した結果には `cachedAt`・`ageSeconds` も返します。
+- **`/scrape/stream` の `done` の結果を、`/scrape` と同じ整形にしました**（`verbose` のときだけ、元の結果）。`/crawl/stream` の `done` にも、`/crawl` と同じ `warnings` が付きます。
+- **REST の `/scrape`・`/scrape/stream` で、`mode: "fast"` と `renderJs: true`、`mode: "browser"` と `fastOnly: true` の組は 400 です**（これまでは黙ってブラウザを使いました）。`fastOnly`・`renderJs` だけの指定は、これまでどおりです。
+- **`browser_action` の直し。** `closeSession` は、`url`・`actions`・`extract` を済ませてから閉じます（これまでは、何もせずに閉じるか、抽出の前に返していました。閉じるだけの呼び出しは、これまでどおりです）。`evaluate` の戻り値を `actionOutputs[].result` で返します（JSON にした値。`extract.maxChars` を超えたら、切り詰めた JSON の文字列）。失敗したステップがあれば `success` は `false` で、`error` に最初に失敗したステップを書きます。MCP で `url` も `sessionId` も無い呼び出しは、REST と同じく入力の誤りです。
+- **入力の検査を MCP と REST でそろえました。** REST の `/geo/elevation` は、地点が無い・`address` と `lat`・`lon` の両方・`lat` か `lon` だけを 400 にします（これまでは 500 か、黙って `address` を使いました）。GET の `/traffic/flight`・`/traffic/road`・`/gov/diet-minutes` は POST と同じスキーマで確かめます（例: `limit=500` は 400）。MCP の `search_poi` の形の違う `bbox` と、MCP の `search_realtime` の検索の条件の無い呼び出しは、入力の誤りです。
+- **`search_keywords` のトレンド（REST の `/search/trend`）は、「トレンド」の順位つきの一覧だけを返し、`keyword` に順位の数字を入れません。** これまでは「1防災セット」のように順位が付き、急上昇ワードの一覧や話題の投稿・運行情報のリンクも混ざっていました。
+- **そのほかの直し。**
+  - `get_weather`（REST の `/weather`）の短期予報の降水確率と気温を、気象庁のデータのそれぞれの時刻で、日と時間帯に入れます（これまでは、どの日にも最初の降水確率を入れ、17 時の発表では明日の気温を今日に入れていました）。値の無い枠は `--%`・`null` です。
+  - 法令の本文に、号の下の細分（イ・ロ・ハ、その下の（１）など）を、見出しつきで入れ子にして入れます。
+  - `track_package` の `preferredCarriers` の社は、番号の形が合えば候補の先頭にします（12 桁の番号で UPS を指定しても照会されなかった）。荷物の確かさの判定（`verification`）は、社ごとに決まった `serviceType` を証拠に数えません（イベントの無い配達完了を `strong` にしていた）。
+  - `search_deep` の各ページに `media` を付けます（説明どおり）。`adaptiveScrape` の追加取得は、補充で取得に失敗した予備も使ったと数え、同じページを取り直しません。
+  - X の URL の判定を 1 つにしました（`x.com`・`twitter.com` と、その `www.`・`mobile.`）。`fetch_social_post` と REST の `/realtime/post` が `www.x.com` などの投稿の URL を読めるようになり、ほかのサイトの URL の中に X の URL があっても X の近道を使いません。`scrape` の X の近道は、ページそのもの（`html`・`rawHtml`・`links`・`screenshot`）やブラウザでの描画を求められたときは使いません（YouTube と同じ）。
+  - `search_road_traffic` の道路ごとのページで、区間が始点と終点の 2 列に分かれた行の `section`・`status`・`cause` がずれていたのを直しました。
 
 ## 先に気づく変更（運用者）
 
@@ -117,6 +130,8 @@
 - **名前の変わらない `SORA_ALLOW_ANONYMOUS` も、読み方が変わりました。** v4 は `true` だけを真と読みましたが、v5 は `1`・`yes`・`on`・`TRUE` も真です。キーを設定していて `SORA_ALLOW_ANONYMOUS` に `true` 以外の真の綴り（v4 では無効だったもの）を書いていた場合、v5 ではキー無しの要求も、誤ったキーの要求も、匿名として通ります（警告は出ません）。`false` にするか、消してください。
 - **空白だけの `SORA_API_KEY` は、未設定として扱います。** v4 では、空白だけの値も認証の鍵として扱われ（実質すべての要求が `401`）、v5 では認証が無効（Fail-Open）で起動し、警告だけを出します。キーを使うなら、値を確かめてください。
 - **strict の運用を、起動のあとに確かめるスクリプト `scripts/vps-check.sh` を足しました（`docs/operations/vps.md` の 6 章）。** コンテナの起動の設定（`docker inspect`・`podman inspect`）・起動のログ・HTTP（鍵の関所・内部の宛先の拒否・Chromium の起動・公開のページと PDF・利用者ごとのウォッチの分離）・コンテナの中のプロセス（`/proc`: seccomp・capability・Chromium と PDF の解析が root でないこと）・コンテナの中から、メタデータの IP やホストのサービスにつなげないかを、1 回流して、`[PASS]`・`[WARN]`・`[FAIL]`・`[SKIP]` で見ます（`[FAIL]` が 1 つでもあれば、終了コード 1）。`docker` か `podman` だけが要り、Sora と同じイメージの bun を、使い捨てのコンテナで動かします。動いているコンテナを読むだけで、Sora の動きは変わりません。CI の `scripts/verify-image.sh` の 15 が、推奨の運用の strict のコンテナで、このスクリプトを通します。
+- **タイマーに渡す ms の設定（`SORA_BROWSER_IDLE_TTL_MS`・`SORA_SEARCH_SCRAPE_DEADLINE_MS`・`SORA_YAHOO_MIN_INTERVAL_MS`）は、2147483647 を超える値を起動のときに断ります。** Bun はそれを超える待ち時間を 1ms にするので、意味が逆になっていました。uid の設定（`SORA_BROWSER_UID`・`SORA_PDF_UID`・`SORA_RS_TRAFILATURA_UID`）も、uid の最大（4294967294）を超える値を起動のときに断ります。
+- **起動のときの警告を足しました。** `SORA_PUBLIC_URL` と `SORA_TRACKING_PAGE_SECRET` の片方だけ（荷物ごとの表示ページは無効のまま）と、出口のゲートウェイを使わないときの `SORA_EGRESS_PORTS`（効きません）です。`SORA_MODULES` で `disaster`（住所を引くツールのモジュール）を外したときは、`SORA_ADDRESS_PRELOAD` の事前取得をしません。
 
 ## HTS の推測を関税分類モデルに入れ替え（#128）
 

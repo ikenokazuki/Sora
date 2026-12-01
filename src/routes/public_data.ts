@@ -30,6 +30,7 @@ import {
   ReverseGeocodeRequestSchema,
 } from '../types.js';
 import { busyResponse, dropNullFields, formatError } from './utils.js';
+import { elevationWhereError } from '../services/disaster.js';
 import { errorMessage } from '../errors.js';
 
 export const publicDataRoutes = new Hono();
@@ -140,12 +141,11 @@ publicDataRoutes.post('/traffic/road', async (c) => {
 
 // 道路交通情報 GET (GET /traffic/road & GET /traffic/road/:pref)
 publicDataRoutes.get('/traffic/road', async (c) => {
-  const pref = c.req.query('pref');
-  const road = c.req.query('road');
-  const noCache = c.req.query('noCache') === 'true' || c.req.query('noCache') === '1';
+  const parsed = RoadTrafficRequestSchema.safeParse({ pref: c.req.query('pref'), road: c.req.query('road'), noCache: c.req.query('noCache') === 'true' || c.req.query('noCache') === '1' });
+  if (!parsed.success) return formatError(c, 'Invalid road traffic parameters', 'INVALID_INPUT', 400, false, parsed.error.format());
 
   try {
-    const result = await fetchRoadTraffic({ pref, road, noCache });
+    const result = await fetchRoadTraffic(parsed.data);
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
@@ -154,12 +154,11 @@ publicDataRoutes.get('/traffic/road', async (c) => {
 });
 
 publicDataRoutes.get('/traffic/road/:pref', async (c) => {
-  const pref = c.req.param('pref');
-  const road = c.req.query('road');
-  const noCache = c.req.query('noCache') === 'true' || c.req.query('noCache') === '1';
+  const parsed = RoadTrafficRequestSchema.safeParse({ pref: c.req.param('pref'), road: c.req.query('road'), noCache: c.req.query('noCache') === 'true' || c.req.query('noCache') === '1' });
+  if (!parsed.success) return formatError(c, 'Invalid road traffic parameters', 'INVALID_INPUT', 400, false, parsed.error.format());
 
   try {
-    const result = await fetchRoadTraffic({ pref, road, noCache });
+    const result = await fetchRoadTraffic(parsed.data);
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
@@ -235,27 +234,20 @@ publicDataRoutes.post('/gov/diet-minutes', async (c) => {
 });
 
 publicDataRoutes.get('/gov/diet-minutes', async (c) => {
-  const keyword = c.req.query('keyword') || c.req.query('query') || c.req.query('any');
-  const speaker = c.req.query('speaker');
-  const nameOfHouse = c.req.query('nameOfHouse') as '衆議院' | '参議院' | undefined;
-  const nameOfMeeting = c.req.query('nameOfMeeting') || c.req.query('meeting');
-  const from = c.req.query('from');
-  const until = c.req.query('until');
-  const limitStr = c.req.query('limit');
-  const limit = limitStr ? parseInt(limitStr, 10) : undefined;
-  const noCache = c.req.query('noCache') === 'true' || c.req.query('noCache') === '1';
+  const parsed = DietMinutesSearchRequestSchema.safeParse({
+    keyword: c.req.query('keyword') || c.req.query('query') || c.req.query('any'),
+    speaker: c.req.query('speaker'),
+    nameOfHouse: c.req.query('nameOfHouse') || undefined,
+    nameOfMeeting: c.req.query('nameOfMeeting') || c.req.query('meeting'),
+    from: c.req.query('from'),
+    until: c.req.query('until'),
+    limit: queryNumber(c, 'limit', { strict: true }),
+    noCache: c.req.query('noCache') === 'true' || c.req.query('noCache') === '1',
+  });
+  if (!parsed.success) return formatError(c, 'Invalid diet minutes search parameters', 'INVALID_INPUT', 400, false, parsed.error.format());
 
   try {
-    const result = await searchDietMinutes({
-      keyword,
-      speaker,
-      nameOfHouse,
-      nameOfMeeting,
-      from,
-      until,
-      limit,
-      noCache,
-    });
+    const result = await searchDietMinutes(parsed.data);
     return c.json(result);
   } catch (err) {
     if (err instanceof GovInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
@@ -276,6 +268,8 @@ publicDataRoutes.post('/geo/elevation', async (c) => {
   if (!parsed.success) {
     return formatError(c, 'Invalid elevation parameters', 'INVALID_INPUT', 400, false, parsed.error.format());
   }
+  const badWhere = elevationWhereError(parsed.data);
+  if (badWhere) return formatError(c, badWhere, 'INVALID_INPUT', 400, false);
 
   try {
     const result = await fetchElevationAndCoordinates(parsed.data);
@@ -295,6 +289,8 @@ publicDataRoutes.get('/geo/elevation', async (c) => {
   if (!parsed.success) {
     return formatError(c, 'Invalid elevation parameters', 'INVALID_INPUT', 400, false, parsed.error.format());
   }
+  const badWhere = elevationWhereError(parsed.data);
+  if (badWhere) return formatError(c, badWhere, 'INVALID_INPUT', 400, false);
 
   try {
     const result = await fetchElevationAndCoordinates(parsed.data);
@@ -471,23 +467,22 @@ publicDataRoutes.post('/traffic/flight', async (c) => {
   }
 });
 
+/** GET の /traffic/flight の入力を、POST と同じスキーマで読む */
+const flightQuery = (c: Context, airport: string | undefined) => FlightStatusRequestSchema.safeParse({
+  airport,
+  type: c.req.query('type') || undefined,
+  category: c.req.query('category') || undefined,
+  flightNumber: c.req.query('flightNumber') || c.req.query('flight'),
+  keyword: c.req.query('keyword') || c.req.query('query'),
+  noCache: c.req.query('noCache') === 'true' || c.req.query('noCache') === '1',
+});
+
 publicDataRoutes.get('/traffic/flight', async (c) => {
-  const airport = c.req.query('airport');
-  const type = c.req.query('type') as 'departure' | 'arrival' | undefined;
-  const category = c.req.query('category') as 'domestic' | 'international' | undefined;
-  const flightNumber = c.req.query('flightNumber') || c.req.query('flight');
-  const keyword = c.req.query('keyword') || c.req.query('query');
-  const noCache = c.req.query('noCache') === 'true' || c.req.query('noCache') === '1';
+  const parsed = flightQuery(c, c.req.query('airport'));
+  if (!parsed.success) return formatError(c, 'Invalid flight status parameters', 'INVALID_INPUT', 400, false, parsed.error.format());
 
   try {
-    const result = await fetchFlightStatus({
-      airport,
-      type,
-      category,
-      flightNumber,
-      keyword,
-      noCache,
-    });
+    const result = await fetchFlightStatus(parsed.data);
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
@@ -496,22 +491,11 @@ publicDataRoutes.get('/traffic/flight', async (c) => {
 });
 
 publicDataRoutes.get('/traffic/flight/:airport', async (c) => {
-  const airport = c.req.param('airport');
-  const type = c.req.query('type') as 'departure' | 'arrival' | undefined;
-  const category = c.req.query('category') as 'domestic' | 'international' | undefined;
-  const flightNumber = c.req.query('flightNumber') || c.req.query('flight');
-  const keyword = c.req.query('keyword') || c.req.query('query');
-  const noCache = c.req.query('noCache') === 'true' || c.req.query('noCache') === '1';
+  const parsed = flightQuery(c, c.req.param('airport'));
+  if (!parsed.success) return formatError(c, 'Invalid flight status parameters', 'INVALID_INPUT', 400, false, parsed.error.format());
 
   try {
-    const result = await fetchFlightStatus({
-      airport,
-      type,
-      category,
-      flightNumber,
-      keyword,
-      noCache,
-    });
+    const result = await fetchFlightStatus(parsed.data);
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);

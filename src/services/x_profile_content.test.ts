@@ -31,6 +31,14 @@ describe('fetchTweetsForUrlOrUser', () => {
     expect(res?.author).toBe('＝LOVE_official');
   });
 
+  test('www.・mobile. の付いたプロフィール URL も、そのアカウントの投稿を使う', async () => {
+    for (const url of ['https://www.x.com/Equal_LOVE_12', 'https://mobile.x.com/Equal_LOVE_12']) {
+      const calls: string[] = [];
+      await fetchTweetsForUrlOrUser(url, { _searchPage: page((q) => (q === 'id:Equal_LOVE_12' ? official : unrelated), calls) } as any);
+      expect(calls[0], url).toBe('id:Equal_LOVE_12');
+    }
+  });
+
   test('本人の投稿が見つからなければ、他人の投稿ではなく検索スニペットを使う', async () => {
     const calls: string[] = [];
     const res = await fetchTweetsForUrlOrUser('https://x.com/Equal_LOVE_12', {

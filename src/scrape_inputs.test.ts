@@ -26,6 +26,30 @@ describe('scrape inputs reach the implementation', () => {
     expect(spy.mock.calls[0][0]).toMatchObject({ fullPage: false });
   });
 
+  test('MCP scrape は formats に markdown が無ければ content を省く（url・urls。formats を省けば今までどおり）', async () => {
+    const page = { url: 'https://example.com', title: 't', content: 'c', isTruncated: false, contentType: 'text/html', source: 'web', links: ['https://example.com/a'] } as any;
+    const spy = spyOn(scraper, 'scrapeUrl').mockResolvedValue(page);
+    const batchSpy = spyOn(scraper, 'scrapeBatchUrls').mockResolvedValue({ total: 1, successful: 1, failed: 0, results: [page], errors: [] } as any);
+    restore.push(() => spy.mockRestore(), () => batchSpy.mockRestore());
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const server = createMcpServer({ deferTools: false });
+    const client = new Client({ name: 'scrape-inputs', version: '1.0.0' });
+    await server.connect(st);
+    await client.connect(ct);
+    const call = async (args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name: 'scrape', arguments: args })) as any).content[0].text);
+    try {
+      const one = await call({ url: 'https://example.com', formats: ['links'] });
+      expect([one.title, 'content' in one, one.links]).toEqual(['t', false, ['https://example.com/a']]);
+      const many = await call({ urls: ['https://example.com'], formats: ['links'] });
+      expect('content' in many.results[0]).toBe(false);
+      expect((await call({ url: 'https://example.com' })).content).toBe('c');
+      expect((await call({ url: 'https://example.com', formats: ['markdown', 'links'] })).content).toBe('c');
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   test('MCP scrape forwards includeMedia', async () => {
     const spy = spyOn(scraper, 'scrapeUrl').mockResolvedValue({ url: 'https://example.com', title: 't', content: 'c', isTruncated: false, contentType: 'text/html', source: 'web' } as any);
     restore.push(() => spy.mockRestore());

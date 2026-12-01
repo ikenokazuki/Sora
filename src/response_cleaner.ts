@@ -1,8 +1,10 @@
-import type { ScrapeResult } from './types.js';
+import type { ScrapeFormat, ScrapeResult } from './types.js';
 import { canonicalHighlightTexts } from './highlight_surface.js';
 
 export interface FormatCompactOptions {
   verbose?: boolean;
+  /** 呼んだ側が指定した formats（省略は undefined）。markdown を含まなければ content を省く（search_web・search_deep と同じ） */
+  formats?: readonly ScrapeFormat[];
 }
 
 /**
@@ -30,8 +32,9 @@ export function formatCompactScrapeResult(
   const clean: Record<string, any> = {
     url: result.url,
     title: result.title,
-    content: result.content,
   };
+  const formats = options?.formats;
+  if (!formats?.length || formats.includes('markdown')) clean.content = result.content;
 
   if (result.description) clean.description = result.description;
   if (result.contentStatus) clean.contentStatus = result.contentStatus;
@@ -47,6 +50,8 @@ export function formatCompactScrapeResult(
   const canonicalHighlights = canonicalHighlightTexts(result.highlights, result.highlightItems);
   if (canonicalHighlights) clean.highlights = canonicalHighlights;
   if (result.textFragmentUrl) clean.textFragmentUrl = result.textFragmentUrl;
+  // includeMedia: false のときは finalizeScrapeResult が ogImage・media を消している
+  if (result.ogImage) clean.ogImage = result.ogImage;
   if (result.media) clean.media = result.media;
 
   // EC系フィールド (値がある場合のみ)
@@ -73,6 +78,9 @@ export function formatCompactScrapeResult(
   if (result.screenshot) clean.screenshot = result.screenshot;
   if (result.warnings && result.warnings.length > 0) clean.warnings = result.warnings;
   if (result.cached !== undefined) clean.cached = result.cached;
+  const cacheMeta = result as { cachedAt?: string; ageSeconds?: number };
+  if (result.cached && cacheMeta.cachedAt) clean.cachedAt = cacheMeta.cachedAt;
+  if (result.cached && cacheMeta.ageSeconds !== undefined) clean.ageSeconds = cacheMeta.ageSeconds;
 
   return clean;
 }

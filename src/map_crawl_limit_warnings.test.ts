@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import * as cache from './cache.js';
 import { crawlSiteUrl, mapSiteUrl } from './scraper.js';
+import { scrapeRoutes } from './routes/scrape.js';
 import { limits } from './security/limits.js';
 import { resetSecurityMetrics } from './security/metrics.js';
 import { CrawlResponseSchema, MapResponseSchema } from './types.js';
@@ -137,6 +138,15 @@ describe('crawl の上限', () => {
   test('試みの回数をちょうど使い切って、残りのリンクが無ければ、付けない', async () => {
     handler = site(dead(5));
     expect((await crawl({ maxPages: 2 })).warnings).toBeUndefined();
+  }, 60_000);
+
+  test('/crawl/stream の done にも、/crawl と同じ warnings を付ける', async () => {
+    handler = site(dead(20));
+    const body = JSON.stringify({ url: `${origin}/`, maxPages: 2, maxDepth: 1, noCache: true });
+    const text = await (await scrapeRoutes.request('/crawl/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
+    const done = [...text.matchAll(/^event: done\ndata: (.*)$/gm)].map(([, data]) => JSON.parse(data));
+    expect(done).toHaveLength(1);
+    expect(done[0].warnings?.[0]).toContain('最大ページ数の 3 倍');
   }, 60_000);
 
   test('取れないリンクがあっても、上限の前に全部試し終えたら、付けない', async () => {

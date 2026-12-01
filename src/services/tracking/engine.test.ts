@@ -207,6 +207,21 @@ describe('Tracking v2 Auto Engine & Verification Rules', () => {
   });
 });
 
+describe('検証の判定は、荷物ごとの中身だけを証拠に数える', () => {
+  const base: TrackingResult = { carrier: 'yamato', carrierName: 'ヤマト運輸', trackingNumber: '123456789012', status: 'delivered', statusText: '配達完了', events: [], trackingUrl: 'https://example.com/' };
+
+  it('どの荷物にも付く決まった文字列（serviceType）だけでは、イベントの無い配達完了・輸送中を strong にしない', () => {
+    for (const status of ['delivered', 'in_transit'] as const) {
+      expect(evaluateTrackingVerification({ ...base, status, details: { serviceType: '宅急便' } }, '123456789012').level, status).toBe('weak');
+    }
+  });
+
+  it('イベントか、荷物ごとの詳細（発送元・届け先・配達日）があれば strong（今までどおり）', () => {
+    expect(evaluateTrackingVerification({ ...base, events: [{ date: '2026-09-19', status: '配達完了' }] }, '123456789012').level).toBe('strong');
+    expect(evaluateTrackingVerification({ ...base, details: { serviceType: '宅急便', destination: '那覇営業所' } }, '123456789012').level).toBe('strong');
+  });
+});
+
 describe('自動判別: 照会に失敗した会社があるとき、「見つからなかった」と言わない', () => {
   const NUM = '123456789012';
   const reply = (code: string, name: string, status: TrackingResult['status'], extra: Partial<TrackingResult> = {}): TrackingResult => ({
