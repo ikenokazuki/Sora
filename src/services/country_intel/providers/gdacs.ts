@@ -218,7 +218,7 @@ async function fetchGdacsApi(
 ): Promise<{ items(input: ProviderInput, now: Date): AcquisitionItem[] } | null> {
   let res: Response;
   try {
-    res = await fetchProviderResponse(buildGdacsUrl(), { sourceId: 'gdacs', timeoutMs, format: 'json', signal, fetchFn: runFetch });
+    res = await fetchProviderResponse(buildGdacsUrl(), { timeoutMs, signal, fetchFn: runFetch });
   } catch (e) {
     rethrowIfBusy(e);
     if (signal.aborted) throw e;
@@ -238,7 +238,7 @@ async function fetchGdacsRss(
 ): Promise<(input: ProviderInput, now: Date) => AcquisitionItem[]> {
   let res: Response;
   try {
-    res = await fetchProviderResponse(GDACS_RSS_URL, { sourceId: 'gdacs-rss', timeoutMs, format: 'xml', signal, fetchFn: runFetch });
+    res = await fetchProviderResponse(GDACS_RSS_URL, { timeoutMs, signal, fetchFn: runFetch });
   } catch (e) {
     rethrowIfBusy(e);
     if (signal.aborted) throw e;

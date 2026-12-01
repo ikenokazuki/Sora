@@ -155,7 +155,7 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
       for (const entry of feeds) {
         let res: Response;
         try {
-          res = await fetchProviderResponse(entry.url, { sourceId: entry.id, timeoutMs: 10000, format: 'xml', signal, fetchFn: runFetch });
+          res = await fetchProviderResponse(entry.url, { timeoutMs: 10000, signal, fetchFn: runFetch });
         } catch (e) {
           rethrowIfBusy(e);
           if (signal.aborted) throw e;

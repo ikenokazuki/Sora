@@ -65,8 +65,6 @@ describe('intel mcp details', () => {
       expect(byIds.structuredContent.missingIds).toEqual(['evd_bogus']);
       const snapshot = (await client.callTool({ name: 'get_country_context', arguments: { contextId } })) as unknown as { structuredContent: { contextId: string } };
       expect(snapshot.structuredContent.contextId).toBe(contextId);
-      const updates = (await client.callTool({ name: 'get_country_context', arguments: { contextId, part: 'updates' } })) as unknown as { structuredContent: { changes: unknown[] } };
-      expect(updates.structuredContent.changes).toEqual([]);
     } finally {
       await client.close();
       await server.close();

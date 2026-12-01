@@ -3,67 +3,11 @@
  * 
  * Sora 向け決定論的根拠データプレーン (Evidence-Preserving Accessibility Hints)
  * 
- * 責務:
- * 1. Block Provenance: ブロック単位の出所識別子 (sourceId, blockId, anchor) 付与
- * 2. Evidence Diagnostics: 意味的断定を行わない、決定論的観測量 (queryCoverage, weakEvidenceSignal)
+ * 責務: Evidence Diagnostics: 意味的断定を行わない、決定論的観測量 (queryCoverage, weakEvidenceSignal)
  */
 
-import type {
-  EvidenceBlockRef,
-  EvidenceDiagnostics,
-} from '../types.js';
-import type { HeadingBlock } from './hierarchical_bm25.js';
+import type { EvidenceDiagnostics } from '../types.js';
 import { extractTermsWithBigrams } from './hierarchical_bm25.js';
-
-export interface ProvenanceBlock extends HeadingBlock {
-  blockId: string; // 例: "P1", "P2"
-  sourceId: string; // 例: "S1"
-  ref: EvidenceBlockRef;
-}
-
-/**
- * HeadingBlock 群にブロック単位の出所メタデータ (Block Provenance) を付与
- */
-export function assignBlockProvenance(
-  blocks: HeadingBlock[],
-  sourceId = 'S1',
-  url?: string,
-  publishedTime?: string,
-): ProvenanceBlock[] {
-  if (!blocks || blocks.length === 0) return [];
-
-  return blocks.map((block, idx) => {
-    const blockId = `P${idx + 1}`;
-    const ref: EvidenceBlockRef = {
-      sourceId,
-      blockId,
-      url,
-      publishedTime,
-      nearestHeading: block.nearestHeading || undefined,
-      headingPath: block.headingPath.length > 0 ? block.headingPath : undefined,
-    };
-
-    return {
-      ...block,
-      blockId,
-      sourceId,
-      ref,
-    };
-  });
-}
-
-/**
- * ブロック用の Markdown アンカーヘッダー文字列を生成
- * 例: "> [S1:P4 | 2026-09-01]"
- */
-export function formatBlockAnchor(ref: EvidenceBlockRef): string {
-  const parts = [`${ref.sourceId}:${ref.blockId}`];
-  if (ref.publishedTime) {
-    const cleanDate = ref.publishedTime.split('T')[0];
-    parts.push(cleanDate);
-  }
-  return `> [${parts.join(' | ')}]`;
-}
 
 /**
  * 決定論的証拠充足性観測量 (Evidence Diagnostics) を計算

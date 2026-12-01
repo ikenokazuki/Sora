@@ -15,6 +15,7 @@ import { hasSensitiveRequestCredentials, isSensitiveHeaderName } from './securit
 import { markTenantStateUsed } from './security/tenant_state.js';
 import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled } from './net/egress.js';
 import { isProxyBypassed } from './net/no_proxy.js';
+import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
 import { errorMessage, ResourceBusyError } from './errors.js';
 import { currentCaller } from './security/caller.js';
 
@@ -93,8 +94,6 @@ export function clearThrottledHosts(): void {
 // ==========================================
 // 2. 安全な HTTP フェッチ (TLS プロファイル & プロキシ解決)
 // ==========================================
-export const MAX_RESPONSE_BODY_BYTES = 30 * 1024 * 1024; // 最大 30MB
-
 /** wreq-js が持つ Chrome プロファイルの最小の版（これより古いプロファイルは使わない）。 */
 const MIN_CHROME_PROFILE_VERSION = 136;
 
@@ -641,10 +640,10 @@ async function followSafeRedirects(
     }
 
     const contentLength = res.headers.get('content-length');
-    if (contentLength && parseInt(contentLength, 10) > MAX_RESPONSE_BODY_BYTES) {
+    if (contentLength && parseInt(contentLength, 10) > DEFAULT_MAX_BODY_BYTES) {
       // 読まない本体は捨てる（受け取り続けない）。大きな動画・音声のファイルを呼び出し側が見分けられるよう、種類も渡す
       await res.body?.cancel().catch(() => {});
-      throw Object.assign(new Error(`レスポンスサイズが上限 (${MAX_RESPONSE_BODY_BYTES / (1024 * 1024)}MB) を超過しています: ${contentLength} bytes`), {
+      throw Object.assign(new Error(`レスポンスサイズが上限 (${DEFAULT_MAX_BODY_BYTES / (1024 * 1024)}MB) を超過しています: ${contentLength} bytes`), {
         code: 'RESPONSE_TOO_LARGE', finalUrl: currentUrl, contentType: res.headers.get('content-type') ?? '', contentLength,
       });
     }

@@ -118,7 +118,7 @@ export function createBaiduHotProvider(fetchFn?: ProviderFetch): CountryIntelPro
       const fetchText = async (url: string, timeoutMs = 8000): Promise<string> => {
         let res: Response;
         try {
-          res = await fetchProviderResponse(url, { sourceId: 'baidu_hot', timeoutMs, format: 'text', signal, fetchFn: runFetch });
+          res = await fetchProviderResponse(url, { timeoutMs, signal, fetchFn: runFetch });
         } catch (e) {
           rethrowIfBusy(e);
           if (signal.aborted) throw e;

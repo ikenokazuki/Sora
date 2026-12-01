@@ -214,7 +214,7 @@ export const SETTINGS = {
   },
   SORA_BROWSER_IDLE_TTL_MS: {
     area: 'browser', kind: 'int', min: 0, max: MAX_TIMER_MS, default: 300_000, legacy: ['BROWSER_IDLE_TTL_MS'], legacyOnly: 'warn',
-    doc: '共有 Chromium が無操作のまま経過したら閉じるまでの時間（ms）。`0` で無効。次回のブラウザ利用時に自動で再起動します（実測: 常駐時 約925MB → 終了後 約197MB）。開いているブラウザセッションがある間は閉じません',
+    doc: '共有 Chromium が無操作のまま経過したら閉じるまでの時間（ms）。`0` で無効。次回のブラウザ利用時に自動で再起動します（実測: 常駐時 約925MB → 終了後 約197MB）。開いているブラウザセッションがある間は閉じません。`SORA_ISOLATION=strict` の利用者ごとの Chromium も、これと 60 秒の短い方で閉じます（`0` なら、無操作では閉じません）',
   },
   SORA_BROWSER_ALLOW_EVALUATE: {
     area: 'browser', kind: 'bool', default: false, legacy: ['ALLOW_BROWSER_EVALUATE'], legacyOnly: 'warn',
@@ -233,7 +233,7 @@ export const SETTINGS = {
     area: 'browser', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i, max: MAX_UID,
     form: '`auto`・`off`・1〜4294967294 の整数（uid・gid）',
     defaultDoc: '*(未設定 = auto)*',
-    doc: 'root で動く Sora 本体が、Chromium を起動するときの uid です。`auto`（未設定）は 65532（distroless の `nonroot`）に落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid・gid に落とします。落とすには、同梱の起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージにあります）が要ります。落とすには、コンテナの capability に `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID` も要ります（Docker の既定にはあります。`--cap-drop=ALL` で動かすときは、`--cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=KILL --cap-add=SETGID --cap-add=SETUID` を足します）。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で起動し、数を明示したときは起動を失敗させます。Sora 本体が root でないときは、何もしません。ページの renderer が破られても、運用者の秘密（環境変数・DB）に届きにくくなります。`SORA_ISOLATION=strict` では、`off` は使えず、root で起動して落とせることを、起動のときに求めます。プロファイルのディレクトリは、落とした uid だけが読める一時ディレクトリで、Chromium の終了後に消えます。`SORA_ISOLATION=strict` では、これを基準に、利用者ごとに別のプロセスを、1 ずつ大きい uid（基準 + 0〜3）で起動します（README 4.5）。',
+    doc: 'root で動く Sora 本体が、Chromium を起動するときの uid です。`auto`（未設定）は 65532（distroless の `nonroot`）に落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid・gid に落とします。落とすには、同梱の起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージにあります）が要ります。落とすには、コンテナの capability に `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID` も要ります（Docker の既定にはあります。`--cap-drop=ALL` で動かすときは、`--cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=KILL --cap-add=SETGID --cap-add=SETUID` を足します）。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で起動し、数を明示したときは起動を失敗させます。Sora 本体が root でないときは、何もしません。ページの renderer が破られても、運用者の秘密（環境変数・DB）に届きにくくなります。`SORA_ISOLATION=strict` では、`off` は使えず、root で起動して落とせることを、起動のときに求めます。プロファイルのディレクトリは、落とした uid だけが読める一時ディレクトリで、Chromium の終了後に消えます。`SORA_ISOLATION=strict` では、これを基準に、利用者ごとに別のプロセスを、1 ずつ大きい uid（基準 + 0〜`SORA_BROWSER_MAX_PROCESSES` − 1。既定は 0〜3）で起動します（README 4.5）。',
   },
   SORA_BROWSER_SANDBOX: {
     area: 'browser', kind: 'enum', values: ['auto', 'on', 'off'],
@@ -329,7 +329,7 @@ export const SETTINGS = {
   },
   SORA_YAHOO_BREAKER_COOLDOWN_MS: {
     area: 'yahoo', kind: 'int', min: 0, default: 120_000,
-    doc: '429 検出後のブレーカー冷却期間（ms）。期間中は、順番にも予算にも入らず、即時失敗して `throttled` を返します。全員に効きます（`strict` では、1 人の連打が 429 に当たってこれが開く前に、利用者ごとの予算が止めます。`standard` は予算なし。README の 4.6 の表）',
+    doc: '同梱バイナリの 429 と、動画検索の直取得の 429 で開く、ブレーカーの冷却期間（ms）。期間中は、順番にも予算にも入らず、即時失敗して `throttled` を返します。全員に効きます（`strict` では、1 人の連打が 429 に当たってこれが開く前に、利用者ごとの予算が止めます。`standard` は予算なし。README の 4.6 の表）。Web 検索の直取得の 429 では開かず、Web 検索の混み具合の制御（問い合わせの数と間隔を絞る）に数えます',
   },
 
   // --- X ---
@@ -501,8 +501,8 @@ export const LEGACY: Readonly<Record<string, { to?: SettingName; policy: 'error'
   ...REMOVED.map((old) => [old, { policy: 'warn' }]),
 ]);
 
-/** 設定でない名前（定数・OS・テストとスクリプト用）。checkEnv は未知の SORA_* として扱わない。 */
-export const NOT_SETTINGS: readonly string[] = ['SORA_VERSION', 'SORA_MCP_INSTRUCTIONS', 'PATH', 'LOCALAPPDATA', 'SORA_LIVE_TESTS', 'SORA_TEST_HTS_MODEL_DIR', 'SORA_TOOL_HEALTH_CASES_JSON', 'SORA_URL'];
+/** 設定でない環境変数の名前（OS・テストとスクリプト用）。checkEnv は未知の SORA_* として扱わない。 */
+export const NOT_SETTINGS: readonly string[] = ['PATH', 'LOCALAPPDATA', 'SORA_LIVE_TESTS', 'SORA_TEST_HTS_MODEL_DIR', 'SORA_TOOL_HEALTH_CASES_JSON'];
 
 const BOOL = new Map([['true', true], ['1', true], ['on', true], ['yes', true], ['false', false], ['0', false], ['off', false], ['no', false]]);
 

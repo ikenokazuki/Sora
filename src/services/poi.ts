@@ -87,7 +87,6 @@ export function normalizePoiItem(raw: Record<string, unknown>): PoiItem | undefi
   };
 }
 
-export interface PoiCenterCandidate { address: string; lat: number; lon: number }
 export interface PoiCenterResolved {
   input: string;
   address?: string;
@@ -96,8 +95,6 @@ export interface PoiCenterResolved {
   source?: GeocodingResult['source'];
   attribution?: string;
   needsVerification: boolean;
-  ambiguous: boolean;
-  candidates: PoiCenterCandidate[];
 }
 export type PoiGeocode = (center: string, options?: { noCache?: boolean }) => Promise<Partial<GeocodingResult>>;
 export type PoiAddressAnnotator = (pois: readonly PoiItem[]) => Promise<PoiAddressAnnotation>;
@@ -141,7 +138,6 @@ export async function searchOpenPoi(
       lat: coords.lat, lon: coords.lon, source: coords.source,
       ...(coords.source ? { attribution: geocodingAttribution({ source: coords.source, attribution: coords.attribution }) } : {}),
       needsVerification: coords.needsVerification ?? false,
-      ambiguous: coords.needsVerification ?? false, candidates: [],
     };
   }
   const params = new URLSearchParams();

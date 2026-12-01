@@ -27,7 +27,7 @@ afterEach(() => { while (restore.length) restore.pop()!(); });
 // v5.0.0 で scrape に旧 scrape_batch の urls・concurrency・webhookUrl を、crawl_site に旧 map_site の listOnly・limit・since・until を足した。
 // 統合したツールの引数は、旧ツールの引数の和（fetch_social_post は旧 fetch_x_post の statusId、search_media・search_keywords は Yahoo の 5 ツール。
 // lookup_hts は旧 verify_hts_code の productDescription を、旧 predict_hts_code の description にまとめる。
-// get_country_context は旧 get_country_context_evidence・get_country_context_updates の引数に part を、get_youtube は旧 2 ツールの引数の和）
+// get_country_context は旧 get_country_context_evidence の引数に part を（旧 get_country_context_updates は v5.0.0 で廃止）、get_youtube は旧 2 ツールの引数の和）
 const expected: Record<string, string[]> = {
   scrape: ['url', 'urls', 'concurrency', 'webhookUrl', 'maxChars', 'mode', 'formats', 'fullPage', 'stripLinks', 'maskPii', 'query', 'onlyMainContent', 'headers', 'verbose', 'keepDataImages', 'annotateTemporal', 'highlightMaxCount', 'includeMedia', 'responseMode'],
   crawl_site: ['url', 'listOnly', 'limit', 'since', 'until', 'maxPages', 'maxChars', 'includePatterns', 'excludePatterns', 'formats', 'query', 'annotateTemporal', 'highlightMaxCount', 'includeMedia', 'responseMode'],
@@ -578,7 +578,7 @@ describe('search_media: type で画像・動画・ニュース（旧 search_imag
 
 describe('search_keywords: query ありはサジェスト、なしは急上昇トレンド（旧 suggest_keywords・search_trend）', () => {
   const suggested = { query: '東京', suggestions: ['東京 観光'] };
-  const trends = { source: 'yahoo-realtime', type: 'trend', count: 1, items: [{ rank: 1, keyword: 'k', tweetCount: 10, url: 'https://example.com/t' }], timestamp: '2026-11-11T00:00:00Z' };
+  const trends = { source: 'yahoo-realtime', type: 'trend', count: 1, items: [{ rank: 1, keyword: 'k', url: 'https://example.com/t' }], timestamp: '2026-11-11T00:00:00Z' };
   const mockBoth = () => {
     const suggest = spyOn(yahooCache, 'suggestKeywordsCached').mockResolvedValue(suggested as any);
     const trend = spyOn(scraper, 'fetchRealtimeTrends').mockResolvedValue(trends as any);
@@ -1564,23 +1564,21 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
   });
 });
 
-describe('get_country_context: part でレポート・根拠・差分（旧 get_country_context_evidence・get_country_context_updates）', () => {
+describe('get_country_context: part でレポート・根拠（旧 get_country_context_evidence）', () => {
   const CONTEXT = 'ctx_fixture';
   const PAGE = { contextId: CONTEXT, items: [], totalStored: 0, missingIds: ['evd_x'] };
-  const UPDATES = { contextId: CONTEXT, changes: [{ id: 'chg_1', contextId: CONTEXT, observedAt: '2026-11-11T00:00:00.000Z', changeKind: 'added', evidenceId: 'evd_1' }], nextCursor: '2026-11-11T00:00:00.000Z' };
-  /** 3 つのサービスを差し替える（DB を読まない）。保存済みのレポートは無い */
+  /** 2 つのサービスを差し替える（DB を読まない）。保存済みのレポートは無い */
   const mockAll = () => {
     const report = spyOn(intelReport, 'getPersistedCountryContext').mockReturnValue(undefined);
     const evidence = spyOn(intelDb, 'getEvidencePage').mockReturnValue(PAGE as any);
-    const updates = spyOn(intelDb, 'getContextUpdates').mockReturnValue(UPDATES as any);
-    restore.push(() => { report.mockRestore(); evidence.mockRestore(); updates.mockRestore(); });
-    return { report, evidence, updates };
+    restore.push(() => { report.mockRestore(); evidence.mockRestore(); });
+    return { report, evidence };
   };
   const call = (args: Record<string, unknown>) => withClient((client) => client.callTool({ name: 'get_country_context', arguments: args })) as Promise<any>;
   const body = (res: any) => JSON.parse(textOf(res));
 
   test('part を省くと report: getPersistedCountryContext を呼び、見つからなければ旧 get_country_context と同じエラー', async () => {
-    const { report, evidence, updates } = mockAll();
+    const { report, evidence } = mockAll();
     for (const args of [{ contextId: CONTEXT }, { contextId: CONTEXT, part: 'report' }]) {
       const res = await call(args);
       expect(res.isError).toBe(true);
@@ -1588,11 +1586,10 @@ describe('get_country_context: part でレポート・根拠・差分（旧 get_
     }
     expect(report.mock.calls).toEqual([[CONTEXT, 'legacy'], [CONTEXT, 'legacy']]);
     expect(evidence).not.toHaveBeenCalled();
-    expect(updates).not.toHaveBeenCalled();
   });
 
   test('part: evidence は getEvidencePage に ids（evidenceIds）・cursor・limit を渡し、応答は旧 get_country_context_evidence と同じ', async () => {
-    const { report, evidence, updates } = mockAll();
+    const { report, evidence } = mockAll();
     const res = await call({ contextId: CONTEXT, part: 'evidence', evidenceIds: ['evd_x'], cursor: 'c1', limit: 10 });
     expect(res.isError, textOf(res)).toBeFalsy();
     expect(body(res)).toEqual(PAGE);
@@ -1601,30 +1598,25 @@ describe('get_country_context: part でレポート・根拠・差分（旧 get_
     await call({ contextId: CONTEXT, part: 'evidence' });
     expect(evidence.mock.calls[1]).toEqual([CONTEXT, 'legacy', {}]);
     expect(report).not.toHaveBeenCalled();
-    expect(updates).not.toHaveBeenCalled();
   });
 
-  test('part: updates は getContextUpdates に contextId・cursor を渡し、応答は旧 get_country_context_updates と同じ', async () => {
-    const { report, evidence, updates } = mockAll();
-    const res = await call({ contextId: CONTEXT, part: 'updates', cursor: '2026-11-10T00:00:00.000Z' });
-    expect(res.isError, textOf(res)).toBeFalsy();
-    expect(body(res)).toEqual(UPDATES);
-    expect(res.structuredContent).toEqual(UPDATES);
-    expect(updates.mock.calls[0]).toEqual([CONTEXT, '2026-11-10T00:00:00.000Z']);
-    expect(report).not.toHaveBeenCalled();
-    expect(evidence).not.toHaveBeenCalled();
+  test('part: updates は v5.0.0 で廃止（差分を書く処理が無く、いつも空だった）: 入力の誤りで、DB を読まない', async () => {
+    const spies = mockAll();
+    const res = await call({ contextId: CONTEXT, part: 'updates' });
+    expect(res.isError).toBe(true);
+    for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
+    await withClient(async (client) => {
+      const tool = (await client.listTools()).tools.find((t) => t.name === 'get_country_context')!;
+      expect(JSON.stringify(tool)).not.toMatch(/updates|差分/);
+    });
   });
 
   test('失敗は、旧ツールと同じ文（Country intelligence error）', async () => {
-    const { evidence, updates } = mockAll();
+    const { evidence } = mockAll();
     evidence.mockImplementation(() => { throw new RangeError('Invalid page cursor'); });
-    updates.mockImplementation(() => { throw new RangeError('Invalid updates cursor'); });
     const bad = await call({ contextId: CONTEXT, part: 'evidence', cursor: 'x' });
     expect(bad.isError).toBe(true);
     expect(textOf(bad)).toBe('Country intelligence error: Invalid page cursor');
-    const down = await call({ contextId: CONTEXT, part: 'updates', cursor: 'x' });
-    expect(down.isError).toBe(true);
-    expect(textOf(down)).toBe('Country intelligence error: Invalid updates cursor');
   });
 
   test('part の形に合わない応答は返さない（旧ツールの outputSchema と同じ検査）', async () => {
@@ -1641,8 +1633,7 @@ describe('get_country_context: part でレポート・根拠・差分（旧 get_
   const wrong: Array<[string, Record<string, unknown>, string[]]> = [
     ['report（既定）に evidenceIds', { contextId: CONTEXT, evidenceIds: ['evd_1'] }, [`evidenceIds は ${partIs('evidence')}だけ指定できます（いま: ${partIs('report')}）`]],
     ['report に limit: 10（既定値の 40 と違う）', { contextId: CONTEXT, part: 'report', limit: 10 }, [`limit は ${partIs('evidence')}だけ指定できます（いま: ${partIs('report')}）`]],
-    ['report に cursor', { contextId: CONTEXT, cursor: 'c1' }, [`cursor は ${partIs('evidence')} か ${partIs('updates')}だけ指定できます（いま: ${partIs('report')}）`]],
-    ['updates に evidenceIds・limit', { contextId: CONTEXT, part: 'updates', evidenceIds: ['evd_1'], limit: 5 }, [`evidenceIds, limit は ${partIs('evidence')}だけ指定できます（いま: ${partIs('updates')}）`]],
+    ['report に cursor', { contextId: CONTEXT, cursor: 'c1' }, [`cursor は ${partIs('evidence')}だけ指定できます（いま: ${partIs('report')}）`]],
   ];
   for (const [label, args, mentions] of wrong) {
     test(`${label}: 取得せず、正しい使い方のエラー`, async () => {
@@ -1655,7 +1646,7 @@ describe('get_country_context: part でレポート・根拠・差分（旧 get_
       expect(text).not.toContain('モード');
       // 正しい使い方（part の値と、それぞれの引数）を添える
       expect(text).toContain('使い方');
-      for (const key of ['contextId', 'part', 'report', 'evidence', 'updates', 'evidenceIds', 'cursor', 'limit']) expect(text).toContain(key);
+      for (const key of ['contextId', 'part', 'report', 'evidence', 'evidenceIds', 'cursor', 'limit']) expect(text).toContain(key);
       for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
     });
   }
@@ -1668,23 +1659,20 @@ describe('get_country_context: part でレポート・根拠・差分（旧 get_
   });
 
   test('スキーマ: contextId だけが必須、part の既定値は report、limit の既定値は 40 で、その値をそのまま入れても通る', async () => {
-    const { report, updates } = mockAll();
+    const { report } = mockAll();
     await withClient(async (client) => {
       const schema = (await client.listTools()).tools.find((t) => t.name === 'get_country_context')!.inputSchema as any;
       expect(schema.required).toEqual(['contextId']);
       expect(schema.properties.part.default).toBe('report');
-      expect(schema.properties.part.enum).toEqual(['report', 'evidence', 'updates']);
+      expect(schema.properties.part.enum).toEqual(['report', 'evidence']);
       expect(schema.properties.limit.default).toBe(40);
       // evidence だけの引数に既定値が増えたら、onlyForMode の defaults に足すこと
       expect(schema.properties.evidenceIds.default).toBeUndefined();
       expect(schema.properties.cursor.default).toBeUndefined();
       const asReport: any = await client.callTool({ name: 'get_country_context', arguments: { contextId: CONTEXT, part: schema.properties.part.default, limit: schema.properties.limit.default } });
       expect(textOf(asReport)).toBe(`Country context not found: ${CONTEXT}`);
-      const asUpdates: any = await client.callTool({ name: 'get_country_context', arguments: { contextId: CONTEXT, part: 'updates', limit: schema.properties.limit.default } });
-      expect(asUpdates.isError, textOf(asUpdates)).toBeFalsy();
     });
     expect(report).toHaveBeenCalledTimes(1);
-    expect(updates.mock.calls[0]).toEqual([CONTEXT, undefined]);
   });
 });
 
@@ -1819,9 +1807,7 @@ describe('旧名で search_tools を引くと、統合先が見つかる', () =>
     ['Prior Notice', 'check_regulations', 'trade'],
     ['適合証明書', 'check_regulations', 'trade'],
     ['get_country_context_evidence', 'get_country_context', 'intel'],
-    ['get_country_context_updates', 'get_country_context', 'intel'],
     ['根拠', 'get_country_context', 'intel'],
-    ['差分', 'get_country_context', 'intel'],
     ['get_youtube_transcript', 'get_youtube', 'youtube'],
     ['get_youtube_channel', 'get_youtube', 'youtube'],
     ['字幕', 'get_youtube', 'youtube'],

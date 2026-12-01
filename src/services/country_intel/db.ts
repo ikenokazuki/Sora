@@ -2,7 +2,7 @@ import type { Database } from 'bun:sqlite';
 import { applyCountryIntelMigrations, countWriteFailure, getDb } from '../../db.js';
 import { currentCaller } from '../../security/caller.js';
 import { type Limits, limits } from '../../security/limits.js';
-import type { ContextChange, ContextUpdates, EvidenceDetail, EvidencePage } from './detail.js';
+import type { EvidenceDetail, EvidencePage } from './detail.js';
 import { EvidenceDetailSchema } from './detail.js';
 import type { CountryContextReport } from './types.js';
 
@@ -193,6 +193,7 @@ export function pruneCountryIntel(now = Date.now()): CountryIntelPruneResult {
   const db = getDb();
   return db.transaction(() => {
     for (const table of UNREAD_TABLES) db.run(`DELETE FROM ${table}`);
+    // intel_metric_observations は、いまは何も書かない。この掃除は、前の版が書いた古い行を消すだけ
     db.query('DELETE FROM intel_metric_observations WHERE baseline_eligible = 0 OR expires_at <= ?').run(now);
     const expired = db.query<{ context_id: string }, [number]>('SELECT context_id FROM intel_reports WHERE expires_at <= ?').all(now);
     let details = 0;
@@ -320,31 +321,6 @@ export function getEvidencePage(contextId: string, tenantId: string, options: { 
     totalStored,
     ...(rows.length > limit ? { nextCursor: encodePageCursor(contextId, offset + limit, now) } : {}),
   };
-}
-
-interface ContextChangeRow {
-  id: string;
-  context_id: string;
-  observed_at: number;
-  change_kind: string;
-  evidence_id: string | null;
-  summary_json: string | null;
-}
-
-export function getContextUpdates(contextId: string, cursor?: string): ContextUpdates {
-  const since = cursor ? Date.parse(cursor) : 0;
-  if (cursor && !Number.isFinite(since)) throw new RangeError('Invalid updates cursor');
-  const rows = getDb().query<ContextChangeRow, [string, number]>('SELECT id, context_id, observed_at, change_kind, evidence_id, summary_json FROM intel_context_changes WHERE context_id = ? AND observed_at > ? ORDER BY observed_at ASC LIMIT 100').all(contextId, Number.isFinite(since) ? since : 0);
-  const changes: ContextChange[] = rows.map((row) => ({
-    id: row.id,
-    contextId: row.context_id,
-    observedAt: new Date(row.observed_at).toISOString(),
-    changeKind: row.change_kind,
-    ...(row.evidence_id ? { evidenceId: row.evidence_id } : {}),
-    ...(row.summary_json ? { summary: JSON.parse(row.summary_json) } : {}),
-  }));
-  const last = changes.at(-1);
-  return { contextId, changes, ...(last ? { nextCursor: last.observedAt } : {}) };
 }
 
 /** 熱榜スナップショット保持。問い合わせ時保存のため最新2件あれば足りる。7日で打ち切る。 */

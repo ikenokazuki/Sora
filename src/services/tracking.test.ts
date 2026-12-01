@@ -1,18 +1,7 @@
 import { afterAll, beforeAll, describe, it, expect, spyOn } from 'bun:test';
-import {
-  cleanTrackingNumber,
-  getCarrierTrackingUrl,
-  getCarrierName,
-  determineStatus,
-  detectCandidateCarrierCodes,
-  trackYamato,
-  trackSagawa,
-  trackJapanPost,
-  trackSeino,
-  trackFukutsu,
-  trackUps,
-  trackPackage,
-} from './tracking.js';
+import { cleanTrackingNumber, detectCandidates, getCarrierAdapter, trackByCarrier, trackPackage } from './tracking.js';
+import { determineStatus } from './tracking/carriers/yamato.js';
+import type { CarrierCode } from '../types.js';
 import { app } from '../index.js';
 import * as browserTrack from './tracking/carriers/browser_track.js';
 
@@ -39,6 +28,10 @@ const itLive = (name: string, fn: () => Promise<void>, timeout?: number) =>
       upsPage = fakeTrackingPage();
     }
   }, timeout);
+
+const getCarrierTrackingUrl = (carrier: CarrierCode, trackingNumber: string) => getCarrierAdapter(carrier)?.trackingUrl(trackingNumber);
+const getCarrierName = (carrier: CarrierCode) => getCarrierAdapter(carrier)?.name;
+const detectCandidateCarrierCodes = (trackingNumber: string) => detectCandidates(trackingNumber).map((c) => c.carrier);
 
 describe('Tracking Service Unit Tests', () => {
   describe('cleanTrackingNumber', () => {
@@ -148,7 +141,7 @@ describe('Tracking Service Unit Tests', () => {
 
   describe('UPS Tracking', () => {
     it('UPS番号に対して公式URLを返し、credential未設定時は公式の追跡ページをブラウザで読んで、無効な番号を not_found にする', async () => {
-      const res = await trackUps('1Z9999999999999999');
+      const res = await trackByCarrier('ups', '1Z9999999999999999');
       expect(upsPage).toHaveBeenCalledWith('https://www.ups.com/track?loc=ja_JP&tracknum=1Z9999999999999999', expect.anything());
       expect(res).toMatchObject({ carrier: 'ups', carrierName: 'UPS', trackingNumber: '1Z9999999999999999', status: 'not_found', events: [] });
       expect(res.trackingUrl).toContain('https://www.ups.com/track?loc=ja_JP&tracknum=1Z9999999999999999');
@@ -156,7 +149,7 @@ describe('Tracking Service Unit Tests', () => {
 
     it('T-B3: credential未設定でページを描画できない（Chromium なし）ときは、unknown と公式ページの案内を返す', async () => {
       upsPage.mockResolvedValueOnce(undefined);
-      const res = await trackUps('1Z9999999999999999');
+      const res = await trackByCarrier('ups', '1Z9999999999999999');
       expect(res).toMatchObject({ carrier: 'ups', trackingNumber: '1Z9999999999999999', status: 'unknown', events: [] });
       expect(res.statusText).toContain('UPS API credentials are not configured');
       expect(res.trackingUrl).toContain('https://www.ups.com/track?loc=ja_JP&tracknum=1Z9999999999999999');
@@ -228,35 +221,35 @@ describe('Tracking Service Unit Tests', () => {
 
   describe('Live Carrier Query with Test Number', () => {
     itLive('ヤマト運輸: 未登録/ダミー番号で not_found を安全に返す', async () => {
-      const res = await trackYamato('123456789012');
+      const res = await trackByCarrier('yamato', '123456789012');
       expect(res.carrier).toBe('yamato');
       expect(res.status).toBe('not_found');
       expect(res.trackingUrl).toContain('123456789012');
     }, 15000);
 
     itLive('佐川急便: 未登録/ダミー番号で not_found を安全に返す', async () => {
-      const res = await trackSagawa('123456789012');
+      const res = await trackByCarrier('sagawa', '123456789012');
       expect(res.carrier).toBe('sagawa');
       expect(res.status).toBe('not_found');
       expect(res.trackingUrl).toContain('123456789012');
     }, 15000);
 
     itLive('日本郵便: 未登録/ダミー番号で not_found を安全に返す', async () => {
-      const res = await trackJapanPost('123456789012');
+      const res = await trackByCarrier('japanpost', '123456789012');
       expect(res.carrier).toBe('japanpost');
       expect(res.status).toBe('not_found');
       expect(res.trackingUrl).toContain('123456789012');
     }, 15000);
 
     itLive('西濃運輸: 未登録/ダミー番号で not_found を安全に返す', async () => {
-      const res = await trackSeino('1234567890');
+      const res = await trackByCarrier('seino', '1234567890');
       expect(res.carrier).toBe('seino');
       expect(res.status).toBe('not_found');
       expect(res.trackingUrl).toContain('1234567890');
     }, 15000);
 
     itLive('福山通運: 未登録/ダミー番号で not_found を安全に返す', async () => {
-      const res = await trackFukutsu('123456789012');
+      const res = await trackByCarrier('fukutsu', '123456789012');
       expect(res.carrier).toBe('fukutsu');
       expect(res.status).toBe('not_found');
       expect(res.trackingUrl).toContain('123456789012');

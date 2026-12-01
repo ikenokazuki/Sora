@@ -158,7 +158,7 @@ export function createGdeltExportProvider(deps: GdeltExportProviderDeps = {}): C
     async run(input: ProviderInput, signal: AbortSignal): Promise<{ items: AcquisitionItem[]; coverage?: string[] }> {
       let updateRes: Response;
       try {
-        updateRes = await fetchProviderResponse(GDELT_LAST_UPDATE_URL, { sourceId: 'gdelt_export', timeoutMs: 10000, format: 'text', signal, fetchFn: runFetch });
+        updateRes = await fetchProviderResponse(GDELT_LAST_UPDATE_URL, { timeoutMs: 10000, signal, fetchFn: runFetch });
       } catch (e) {
         rethrowIfBusy(e);
         if (signal.aborted) throw e;
@@ -172,7 +172,7 @@ export function createGdeltExportProvider(deps: GdeltExportProviderDeps = {}): C
       let bytes: Uint8Array | undefined;
       for (let candidate: string | undefined = latest, back = 0; candidate && !bytes; back++) {
         try {
-          const zipRes = await fetchProviderResponse(candidate, { sourceId: 'gdelt_export', timeoutMs: 30000, format: 'text', signal, fetchFn: runFetch });
+          const zipRes = await fetchProviderResponse(candidate, { timeoutMs: 30000, signal, fetchFn: runFetch });
           bytes = new Uint8Array(await zipRes.arrayBuffer());
         } catch (e) {
           if (signal.aborted) throw e;

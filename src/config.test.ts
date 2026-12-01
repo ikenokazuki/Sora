@@ -607,9 +607,13 @@ describe('checkEnv', () => {
     expect(warnings.join('\n')).toContain('SORA_BROWSER_LOW_MEMRY');
     expect(warnings.join('\n')).toContain('SORA_GCC_CERTIFER'); // 綴りの誤り（SORA_GCC_ の接頭辞でも、知らない名前は警告する）
     expect(checkEnv({
-      SORA_VERSION: '5.0.0', SORA_MCP_INSTRUCTIONS: 'x', SORA_LIVE_TESTS: '1',
-      SORA_TOOL_HEALTH_CASES_JSON: '[]', SORA_URL: 'http://127.0.0.1:3016', LOCALAPPDATA: 'C:\\x', OTHER_PROGRAM_SETTING: 'x',
+      SORA_LIVE_TESTS: '1', SORA_TOOL_HEALTH_CASES_JSON: '[]', LOCALAPPDATA: 'C:\\x', OTHER_PROGRAM_SETTING: 'x',
     })).toEqual({ errors: [], warnings: [] });
+    // コードの定数の名前（SORA_VERSION・SORA_MCP_INSTRUCTIONS）と、呼び出し側（文書の例のスクリプト）の名前（SORA_URL）は、サーバーの設定ではないので警告する
+    const constants = checkEnv({ SORA_VERSION: '5.0.0', SORA_MCP_INSTRUCTIONS: 'x', SORA_URL: 'http://127.0.0.1:3016' });
+    expect(constants.errors).toEqual([]);
+    expect(constants.warnings).toHaveLength(3);
+    for (const name of ['SORA_VERSION', 'SORA_MCP_INSTRUCTIONS', 'SORA_URL']) expect(constants.warnings.join('\n')).toContain(name);
   });
 
   test.each(Object.entries(REFUSED))('(c) %s alone refuses to start', (old, [to]) => {

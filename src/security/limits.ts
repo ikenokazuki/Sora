@@ -81,7 +81,10 @@ export interface Limits {
   savedStateRowsPerTenant: number;
   /** 保存した Cookie・localStorage を持つ期間（ミリ秒）。最後に保存してからこれを過ぎた行は、読まず、定期の掃除で消す */
   savedStateMaxAgeMs: number;
-  /** ホスト名で引く Map（throttleDomain の覚え・DNS の検証結果の覚え）の件数の上限。それぞれの Map ごと。超えたら、役目を終えた項目を先に、次に入れた順に古い方から外す */
+  /**
+   * ホスト名・利用者で引く Map（throttleDomain の覚え・DNS の検証結果の覚え・TenantBudget の利用者の覚え・住所データの構築の順番の覚え）の件数の上限。
+   * それぞれの Map ごと。超えたら、役目を終えた項目を先に、次に入れた順に古い方から外す
+   */
   hostMapMaxEntries: number;
   /** 地名の検索（Nominatim。geocoding.ts）の順番を待つ要求の数の上限。tenant ごと。超えたら、待たせずに断る（429） */
   geocodeQueuePerTenant: number;

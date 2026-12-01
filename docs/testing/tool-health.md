@@ -16,7 +16,7 @@
 npm run test:tools:live
 ```
 
-`--live` なし・`--image` なしでは開始せず exit 2。Secrets は `SORA_TOOL_HEALTH_CASES_JSON`（`{version:1, cases:{...}}`、case ID と key 名のみ検証、値の伏字は report 側で実施）と配送資格情報の環境変数（`UPS_*`、`FEDEX_*`、`DHL_*`）で渡す。CLI引数・ログ・reportに秘密値を出さない。
+`--live` なし・`--image` なしでは開始せず exit 2。Secrets は `SORA_TOOL_HEALTH_CASES_JSON`（`{version:1, cases:{...}}`、case ID と key 名のみ検証、値の伏字は report 側で実施）と配送資格情報の環境変数（`SORA_TRACKING_UPS_CLIENT_ID`・`SORA_TRACKING_UPS_CLIENT_SECRET`・`SORA_TRACKING_FEDEX_CLIENT_ID`・`SORA_TRACKING_FEDEX_CLIENT_SECRET`・`SORA_TRACKING_DHL_API_KEY`）で渡す。CLI引数・ログ・reportに秘密値を出さない。
 
 ## 判定
 
@@ -64,7 +64,7 @@ npm run test:tools:live
 
 - PR: `test.yml`（全test＋typecheck）。Secret不要。
 - main push／tag: `docker-publish.yml`（本体検査→候補build→候補のままlive→同一image push）。別buildの差し替えなし。
-- 定期（UTC 23:19）・手動: `live-tools.yml`（standard のみ。ホテルレーンは廃止した）。
+- 定期（UTC 19:23）・手動: `live-tools.yml`（standard のみ。ホテルレーンは廃止した）。
 - 公開保留条件: liveの `fail`/未登録、または `unavailable` が全体の 25% 超（exit 1）。`unavailable`/`blocked`/`unverified` だけなら soft hold（exit 3）で公開は進む。外部障害と本体退行をreportで分けて確認し、契約を弱めて通さない。
 
 ## 環境依存の既知事項（2026-10-02 実測）

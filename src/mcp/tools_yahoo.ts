@@ -29,7 +29,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
       query: z.string().min(1).describe('検索キーワード (例: "富士山", "料理 レシピ 動画", "経済動向")'),
       limit: z.number().int().min(1).max(50).optional().describe('取得件数 (デフォルト: 20, 最大: 50。image・video は大きい値を指定しても 20 件)').meta({ default: 20 }),
       page: ImageSearchRequestSchema.shape.page.describe('ページ番号 (1-based, 上限: 100)。limit によらず 20 件ずつ進む。漏れなく続けるには limit を省く。image・video のときだけ'),
-      transcripts: VideoSearchRequestSchema.shape.transcripts.describe('上位の YouTube 動画の何本に、検索語に関係する字幕の部分を付けるか (デフォルト: 0, 最大: 5)。video のときだけ'),
+      transcripts: VideoSearchRequestSchema.shape.transcripts.describe('上位の YouTube 動画の何本に、検索語に関係する字幕の部分を付けるか (デフォルト: 0, 最大: 5)。video のときだけ。youtube モジュールが無効なら付かない'),
       transcriptChars: VideoSearchRequestSchema.shape.transcriptChars.describe('字幕を付ける動画 1 本あたりの最大文字数 (デフォルト: 2000)。video のときだけ'),
       updated: VideoSearchRequestSchema.shape.updated.describe('投稿日の期間 (デフォルト: "all")。video のときだけ'),
       platform: VideoSearchRequestSchema.shape.platform.describe('動画サイト (デフォルト: "all")。video のときだけ'),
@@ -99,7 +99,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'search_keywords',
     'yahoo',
-    '【公式サジェスト・トレンド直結】query を指定すると、Yahoo! JAPAN のキーワード補完サジェスト（入力候補・よく一緒に検索される複合検索需要・関連語）を返す。query を省くと、いま日本国内で最も話題の急上昇トレンドキーワード上位 20 件（順位・キーワード・ポスト数）を返す。急上昇トレンドは必ず本ツールで取得してください。返却: { query, suggestions: [...] }。query を省くと { source, type, count, items: [{ rank, keyword, tweetCount, url }], timestamp }',
+    '【公式サジェスト・トレンド直結】query を指定すると、Yahoo! JAPAN のキーワード補完サジェスト（入力候補・よく一緒に検索される複合検索需要・関連語）を返す。query を省くと、いま日本国内で最も話題の急上昇トレンドキーワード上位 20 件（順位・キーワード）を返す。急上昇トレンドは必ず本ツールで取得してください。返却: { query, suggestions: [...] }。query を省くと { source, type, count, items: [{ rank, keyword, url }], timestamp }',
     {
       query: z.string().optional().describe('サジェストを引く検索語句プレフィックス (例: "東京 観光")。省くと急上昇トレンド'),
       limit: z.number().int().min(1).max(50).optional().describe(`取得件数。省略時はサジェスト 10 件・トレンド 20 件。上限はサジェスト ${SUGGEST_LIMIT_MAX}・トレンド 50（トレンドはページに載っている件数まで）`),

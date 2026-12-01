@@ -54,7 +54,7 @@ function controlled() {
 type Gate = ReturnType<typeof createProviderHttpGate>;
 const caller = (gate: Gate, fetchFn: (url: string) => Promise<Response>) =>
   (tenant: string, url: string, over: Partial<Parameters<typeof fetchProviderResponse>[1]> = {}) => {
-    const promise = runAsCaller(tenant, () => fetchProviderResponse(url, { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn, gate, ...over }));
+    const promise = runAsCaller(tenant, () => fetchProviderResponse(url, { timeoutMs: 5000, fetchFn, gate, ...over }));
     // 順番に残ったまま時間切れ（queue_timeout）になる呼び出しが、あとで走る別のテストに、未処理の拒否として付かないように
     promise.catch(() => undefined);
     return promise;
@@ -145,7 +145,7 @@ describe('待つ数・待ち時間の上限', () => {
     void call('name:A', 'https://a.example/0');
     await tick();
     const controller = new AbortController();
-    const waiting = runAsCaller('name:B', () => fetchProviderResponse('https://b.example/0', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn: c.fetchFn, gate, signal: controller.signal }));
+    const waiting = runAsCaller('name:B', () => fetchProviderResponse('https://b.example/0', { timeoutMs: 5000, fetchFn: c.fetchFn, gate, signal: controller.signal }));
     await tick();
     expect(gate.queue.pendingCount).toBe(1);
     controller.abort(new Error('provider timed out'));
@@ -187,9 +187,9 @@ describe('1 人の予算', () => {
   test('呼び出しの外（利用者を決めない経路）は legacy として数える', async () => {
     const gate = createProviderHttpGate({ queuePolicy: policy(), budget: smallBudget(1) });
     const fetchFn = async () => ok();
-    await fetchProviderResponse('https://x.example/0', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn, gate });
+    await fetchProviderResponse('https://x.example/0', { timeoutMs: 5000, fetchFn, gate });
     expect(gate.budget.usedBy('legacy')).toBe(1);
-    const error = await busyOf(fetchProviderResponse('https://x.example/1', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn, gate }));
+    const error = await busyOf(fetchProviderResponse('https://x.example/1', { timeoutMs: 5000, fetchFn, gate }));
     expect(error.reason).toBe('tenant_budget');
   });
 
@@ -221,11 +221,11 @@ describe('1 人の予算', () => {
     const statuses = [500, 429, 404];
     for (const [i, status] of statuses.entries()) {
       const fetchFn = async () => new Response('x', { status });
-      const error = await fetchProviderResponse(`https://x.example/${i}`, { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn, gate }).catch((e: unknown) => e);
+      const error = await fetchProviderResponse(`https://x.example/${i}`, { timeoutMs: 5000, fetchFn, gate }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ProviderHttpError);
     }
     const network = async () => { throw new TypeError('fetch failed'); };
-    await fetchProviderResponse('https://x.example/n', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn: network, gate }).catch(() => undefined);
+    await fetchProviderResponse('https://x.example/n', { timeoutMs: 5000, fetchFn: network, gate }).catch(() => undefined);
     expect(gate.budget.usedBy('legacy')).toBe(4);
   });
 });
@@ -234,17 +234,17 @@ describe('水準（SORA_ISOLATION）の既定の値', () => {
   test('standard: 待てる数は 1 人 100・全体 300、待ち時間は 30 秒。予算は制限なし', async () => {
     expect(providerHttpQueuePolicy()).toEqual({ perTenant: 100, total: 300, waitMs: 30_000, sharePercent: 100 });
     const fetchFn = async () => ok();
-    for (let i = 0; i < 200; i++) await runAsCaller('name:A', () => fetchProviderResponse(`https://x.example/${i}`, { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn }));
+    for (let i = 0; i < 200; i++) await runAsCaller('name:A', () => fetchProviderResponse(`https://x.example/${i}`, { timeoutMs: 5000, fetchFn }));
   });
 
   test('strict: 待てる数は 1 人 30・全体 120、待ち時間は 10 秒。予算は 1 分に 120 回（121 回目で断る）', async () => {
     process.env.SORA_ISOLATION = 'strict';
     expect(providerHttpQueuePolicy()).toEqual({ perTenant: 30, total: 120, waitMs: 10_000, sharePercent: 100 });
     const fetchFn = async () => ok();
-    for (let i = 0; i < 120; i++) await runAsCaller('name:A', () => fetchProviderResponse(`https://x.example/${i}`, { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn }));
-    const error = await busyOf(runAsCaller('name:A', () => fetchProviderResponse('https://x.example/over', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn })));
+    for (let i = 0; i < 120; i++) await runAsCaller('name:A', () => fetchProviderResponse(`https://x.example/${i}`, { timeoutMs: 5000, fetchFn }));
+    const error = await busyOf(runAsCaller('name:A', () => fetchProviderResponse('https://x.example/over', { timeoutMs: 5000, fetchFn })));
     expect(error.reason).toBe('tenant_budget');
-    await runAsCaller('name:B', () => fetchProviderResponse('https://x.example/b', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn }));
+    await runAsCaller('name:B', () => fetchProviderResponse('https://x.example/b', { timeoutMs: 5000, fetchFn }));
   });
 
   test('strict の予算の窓は 1 分: 45 秒では使い切ったまま（あと 15 秒）、61 秒たつと通る', async () => {
@@ -252,7 +252,7 @@ describe('水準（SORA_ISOLATION）の既定の値', () => {
     let time = 1_000_000;
     const gate = createProviderHttpGate({ now: () => time });
     const fetchFn = async () => ok();
-    const one = (name: string) => runAsCaller('name:A', () => fetchProviderResponse(`https://x.example/${name}`, { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn, gate }));
+    const one = (name: string) => runAsCaller('name:A', () => fetchProviderResponse(`https://x.example/${name}`, { timeoutMs: 5000, fetchFn, gate }));
     for (let i = 0; i < 120; i++) await one(String(i));
     time += 45_000;
     const error = await busyOf(one('over'));
@@ -262,26 +262,19 @@ describe('水準（SORA_ISOLATION）の既定の値', () => {
     await one('later');
   });
 
-  test('resetProviderHttpState は、予算・順番・ホストごとの間隔を最初に戻す', async () => {
+  test('resetProviderHttpState は、予算・順番を最初に戻す', async () => {
     process.env.SORA_ISOLATION = 'strict';
     const fetchFn = async () => ok();
-    for (let i = 0; i < 120; i++) await fetchProviderResponse(`https://x.example/${i}`, { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn });
+    for (let i = 0; i < 120; i++) await fetchProviderResponse(`https://x.example/${i}`, { timeoutMs: 5000, fetchFn });
     expect(providerHttpGate.budget.usedBy('legacy')).toBe(120);
     // 順番: 同時数（4）を握ったまま、止まった取得を残す
     const stuck = () => new Promise<Response>(() => undefined);
-    for (let i = 0; i < 4; i++) runAsCaller('name:S', () => fetchProviderResponse(`https://stuck.example/${i}`, { sourceId: 's', timeoutMs: 60_000, format: 'json', fetchFn: stuck })).catch(() => undefined);
+    for (let i = 0; i < 4; i++) runAsCaller('name:S', () => fetchProviderResponse(`https://stuck.example/${i}`, { timeoutMs: 60_000, fetchFn: stuck })).catch(() => undefined);
     await tick();
     expect(providerHttpGate.queue.activeCount).toBe(4);
-    // 間隔: 同じホストへ 1000ms 空ける印をつける
-    let t = 0;
-    const slept: number[] = [];
-    const clock = { now: () => t, sleep: async (ms: number) => { slept.push(ms); t += ms; }, minIntervalMs: 1000 };
-    await fetchProviderResponse('https://spaced.example/0', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn, gate: createProviderHttpGate(), ...clock });
     resetProviderHttpState();
     expect(providerHttpGate.budget.usedBy('legacy')).toBe(0);
     expect(providerHttpGate.queue.activeCount).toBe(0);
-    await fetchProviderResponse('https://spaced.example/1', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn, gate: createProviderHttpGate(), ...clock });
-    expect(slept).toEqual([]);
-    await fetchProviderResponse('https://x.example/again', { sourceId: 's', timeoutMs: 5000, format: 'json', fetchFn });
+    await fetchProviderResponse('https://x.example/again', { timeoutMs: 5000, fetchFn });
   });
 });

@@ -121,7 +121,6 @@ systemRoutes.get('/health', async (c) => {
     cachedEntries: getCacheSize(),
     chromiumAvailable: !!CHROME_EXECUTABLE_PATH,
     yahooMcpAvailable: existsSync(YAHOO_MCP_EXECUTABLE_PATH),
-    mcpConnected: true,
     activeMcpSessions: mcpSessionManager.getActiveSessionCount(),
     timestamp: new Date().toISOString(),
   });

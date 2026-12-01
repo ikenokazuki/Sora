@@ -10,13 +10,10 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { reapUid } from './browser_reap.js';
-import { DEFAULT_LAUNCHER, missingDropCapabilities } from './browser_launch_plan.js';
+import { DEFAULT_LAUNCHER, MAX_UID, missingDropCapabilities } from './browser_launch_plan.js';
 import { BrowserSlots } from './browser_slots.js';
 import { envRaw, type Env, type EnvName } from './config.js';
 import { minimalChildEnv } from './security/child_env.js';
-
-/** 4294967295 は、uid_t の -1（変更しない）の意味なので使えない */
-const MAX_UID = 4_294_967_294;
 
 /** 別の uid に落とせない（strict）・uid が空かない。運用者への案内の文で、利用者に見せる文ではない */
 export class ChildDropError extends Error {

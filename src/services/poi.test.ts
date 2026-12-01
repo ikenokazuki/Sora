@@ -106,6 +106,9 @@ describe('openpoi center geocoding', () => {
     expect(r.centerResolved).toMatchObject({
       source: 'nominatim', needsVerification: true, address: '東京都渋谷区神宮前 原宿',
     });
+    // v5.0.0 で、needsVerification の写しの ambiguous と、いつも空の candidates を外した
+    expect(Object.keys(r.centerResolved ?? {})).not.toContain('ambiguous');
+    expect(Object.keys(r.centerResolved ?? {})).not.toContain('candidates');
     expect(urls).toHaveLength(1);
     expect(new URL(urls[0]).searchParams.get('center')).toBe('139.709008,35.669968');
   });

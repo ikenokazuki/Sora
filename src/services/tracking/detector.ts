@@ -70,13 +70,3 @@ export function detectCandidates(
 
   return candidates;
 }
-
-/**
- * キャリアコードのみの配列を返す簡易版
- */
-export function detectCandidateCarrierCodes(
-  trackingNumber: string,
-  hints?: TrackingDetectionHints,
-): CarrierCode[] {
-  return detectCandidates(trackingNumber, hints).map((c) => c.carrier);
-}

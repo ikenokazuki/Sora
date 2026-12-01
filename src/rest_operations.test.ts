@@ -132,9 +132,9 @@ describe('finalizeOpenApi（OpenAPI の整備）', () => {
 describe('listRestTools / describeRestTool', () => {
   const doc = generateOpenApiDocument();
 
-  test('既定のモジュールでは、台帳の正本のうち 52 件が載り、名前を挙げたときだけのモジュールの操作は載らない', () => {
+  test('既定のモジュールでは、台帳の正本のうち 51 件が載り、名前を挙げたときだけのモジュールの操作は載らない', () => {
     const names = listRestTools(doc).map((tool) => tool.name);
-    expect(names).toHaveLength(52);
+    expect(names).toHaveLength(51);
     for (const hidden of ['get_lyrics', 'recognize_song', 'recognize_song_signature', 'list_hts_releases', 'get_hts_release']) {
       expect(names).not.toContain(hidden);
     }

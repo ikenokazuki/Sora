@@ -52,7 +52,7 @@ export function createEonetProvider(fetchFn?: ProviderFetch): CountryIntelProvid
     async run(input: ProviderInput, signal: AbortSignal) {
       let res: Response;
       try {
-        res = await fetchProviderResponse(buildEonetUrl(), { sourceId: 'eonet', timeoutMs: 10000, format: 'json', signal, fetchFn: runFetch });
+        res = await fetchProviderResponse(buildEonetUrl(), { timeoutMs: 10000, signal, fetchFn: runFetch });
       } catch (e) {
         rethrowIfBusy(e);
         if (signal.aborted) throw e;

@@ -28,8 +28,6 @@ describe('formatCompactScrapeResult', () => {
       title: { value: 'テスト記事タイトル', source: 'dom' },
       description: { value: '記事の概要説明文です', source: 'meta' },
     },
-    qualityDistribution: { '80-100': 1 },
-    avgQuality: 85,
   };
 
   it('Compact モード (デフォルト) では不要な内部メトリクスを完全除外すること', () => {
@@ -52,8 +50,6 @@ describe('formatCompactScrapeResult', () => {
     expect(compact.evidence).toBeUndefined();
     expect(compact.missingFields).toBeUndefined();
     expect(compact.qualityReasons).toBeUndefined();
-    expect(compact.qualityDistribution).toBeUndefined();
-    expect(compact.avgQuality).toBeUndefined();
 
     // 不要な固定定数も除外
     expect(compact.contentType).toBeUndefined();

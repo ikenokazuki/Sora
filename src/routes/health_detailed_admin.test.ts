@@ -184,7 +184,7 @@ describe('GET /health?detailed=true の隔離の状態', () => {
   };
   const admin = { authorization: `Bearer ${ADMIN}` };
   const DETAILED_KEYS = ['activeBrowserSessions', 'cachedEntries', 'dependencies', 'service', 'status', 'timestamp', 'uptimeSeconds', 'version'];
-  const PLAIN_KEYS = ['activeMcpSessions', 'cachedEntries', 'chromiumAvailable', 'mcpConnected', 'service', 'status', 'timestamp', 'version', 'yahooMcpAvailable'];
+  const PLAIN_KEYS = ['activeMcpSessions', 'cachedEntries', 'chromiumAvailable', 'service', 'status', 'timestamp', 'version', 'yahooMcpAvailable'];
 
   test('strict の管理者には、isolation（水準・ブラウザ・ゲートウェイ・鍵の表）が付く', async () => {
     await strict(async () => {

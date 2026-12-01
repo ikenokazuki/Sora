@@ -31,16 +31,3 @@ export function getCarrierAdapter(carrier: CarrierCode): TrackingCarrierAdapter 
 export function getAllCarrierAdapters(): TrackingCarrierAdapter[] {
   return ALL_CARRIER_ADAPTERS;
 }
-
-export function getCarrierName(carrier: CarrierCode): string {
-  const adapter = getCarrierAdapter(carrier);
-  return adapter ? adapter.name : carrier;
-}
-
-export function getCarrierTrackingUrl(carrier: CarrierCode, trackingNumber: string): string {
-  const adapter = getCarrierAdapter(carrier);
-  if (adapter) {
-    return adapter.trackingUrl(trackingNumber);
-  }
-  return `https://www.google.com/search?q=${encodeURIComponent(trackingNumber)}`;
-}

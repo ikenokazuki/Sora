@@ -51,7 +51,7 @@ export function createBingNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
         const markets = [...new Set([preferredMarket, 'en-US'])];
         for (const market of markets) {
           const response = await fetchProviderResponse(buildBingNewsUrl(query, market), {
-            sourceId: 'bing_news', timeoutMs: 6000, format: 'xml', signal, fetchFn: runFetch,
+            timeoutMs: 6000, signal, fetchFn: runFetch,
           });
           const now = new Date();
           const body = await response.text();

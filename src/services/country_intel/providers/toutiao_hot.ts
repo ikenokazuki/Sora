@@ -67,7 +67,7 @@ export function createToutiaoHotProvider(fetchFn?: ProviderFetch): CountryIntelP
       if (input.region.countryCode !== 'CN') return { items: [] as AcquisitionItem[], coverage: [] };
       let res: Response;
       try {
-        res = await fetchProviderResponse(TOUTIAO_HOT_URL, { sourceId: 'toutiao_hot', timeoutMs: 8000, format: 'json', signal, fetchFn: runFetch });
+        res = await fetchProviderResponse(TOUTIAO_HOT_URL, { timeoutMs: 8000, signal, fetchFn: runFetch });
       } catch (e) {
         rethrowIfBusy(e);
         if (signal.aborted) throw e;

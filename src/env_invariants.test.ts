@@ -97,11 +97,13 @@ describe('(2) 旧名（LEGACY）が残っていない', () => {
 
 describe('(3) 設定ファイル・文書・CI の名前が登録簿にある', () => {
   const KNOWN = new Set([...Object.keys(SETTINGS), ...Object.keys(EXTERNAL), ...NOT_SETTINGS]);
+  // 文書にだけ出てよい名前。SORA_URL は、文書の例（docs/code-execution.md）で呼び出し側のスクリプトが読む名前で、サーバーの設定ではない（checkEnv は警告する）
+  const DOCS_ONLY = new Set(['SORA_URL']);
 
   test('Containerfile・smithery.yaml・run_test.sh・workflow・README・docs の SORA_* が登録簿にある', () => {
     const targets = ['Containerfile', 'smithery.yaml', 'run_test.sh', ...workflowFiles(), 'README.md', ...docsFiles()];
     // `SORA_*`・`SORA_GCC_` のような接頭辞の言及（`_` で終わる語）は、その接頭辞の名前が登録簿にあればよい
-    const known = (w: string) => KNOWN.has(w) || (w.endsWith('_') && [...KNOWN].some((k) => k.startsWith(w)));
+    const known = (w: string) => KNOWN.has(w) || DOCS_ONLY.has(w) || (w.endsWith('_') && [...KNOWN].some((k) => k.startsWith(w)));
     const hits = targets.flatMap((f) => lines(f).flatMap((line, i) =>
       words(line).filter((w) => w.startsWith('SORA_') && w === w.toUpperCase() && !known(w)).map((w) => `${f}:${i + 1}: ${w}`)));
     expect(hits).toEqual([]);
