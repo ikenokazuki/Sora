@@ -794,6 +794,30 @@ describe('資源の上限と後始末', () => {
     ).toBe(true);
   });
 
+  test('全体の上限で断るときも、相手が要求を送る前には応答を書かない（要求の前に届いた応答は、HTTP のクライアントが誤りにする）', async () => {
+    const echo = await startEchoServer();
+    const { resolve } = fakeResolver({ 'echo.test': ['127.0.0.1'] });
+    const { port } = await startGateway({ resolve, allowedPorts: [echo.port], maxConnections: 1, ...treatLoopbackAsPublic });
+    const first = await rawRequest(port, connectHead(`echo.test:${echo.port}`));
+    expect(first.status).toBe(200);
+
+    const socket = net.connect(port, '127.0.0.1');
+    const chunks: Buffer[] = [];
+    socket.on('data', (chunk: Buffer) => chunks.push(chunk));
+    socket.on('error', () => {});
+    await new Promise<void>((resolveConnect) => socket.once('connect', () => resolveConnect()));
+    await Bun.sleep(150);
+    expect(Buffer.concat(chunks).length).toBe(0); // 要求を送る前には、何も届かない
+
+    socket.write(connectHead(`echo.test:${echo.port}`));
+    expect(await waitUntil(() => Buffer.concat(chunks).toString('latin1').includes('\r\n\r\n'), 3000)).toBe(true);
+    const reply = Buffer.concat(chunks).toString('latin1');
+    expect(reply.startsWith('HTTP/1.1 503')).toBe(true);
+    expect(reply.toLowerCase()).toContain('x-sora-egress-deny: limit');
+    socket.destroy();
+    first.socket.destroy();
+  });
+
   test('既定の同時の接続数の上限は 2,048（ふつうの重いページは 1 枚で約 240 本を開く）', () => {
     expect(DEFAULT_MAX_CONNECTIONS).toBe(2048);
   });

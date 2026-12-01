@@ -343,7 +343,14 @@ export class EgressGateway {
     this.track(client);
     client.on('error', () => client.destroy());
     if (this.activeClients >= this.limits.maxConnections) {
-      this.deny(client, new GatewayError(503, '同時の接続数の上限', 'limit'));
+      // 要求が届く前に応答を書くと、HTTP のクライアント（wreq-js など）は「要求の前に届いた応答」を誤りにし、混んでいることが伝わらない。
+      // 最初のバイトが届いてから断る。届かない相手は、断ったあとと同じ時間で切る（枠に数えない接続を長く持たない）
+      const wait = setTimeout(() => client.destroy(), this.limits.denyLingerMs);
+      client.once('close', () => clearTimeout(wait));
+      client.once('data', () => {
+        clearTimeout(wait);
+        this.deny(client, new GatewayError(503, '同時の接続数の上限', 'limit'));
+      });
       return;
     }
     this.activeClients++;
