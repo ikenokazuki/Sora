@@ -5,7 +5,6 @@ import * as scraper from '../scraper.js';
 import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 import { fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
 import { CheckProductComplianceResultSchema } from '../types.js';
-import { resetCrossBreakerForTest } from './cbp_cross.js';
 import { resetHtsDataForTest } from './hts_data.js';
 import { setHtsModelForTest } from './hts_model.js';
 import { checkProductCompliance } from './trade.js';
@@ -30,7 +29,6 @@ afterAll(() => {
 });
 beforeEach(() => {
   clearCache();
-  resetCrossBreakerForTest();
   resetHtsDataForTest();
   setHtsModelForTest(fakeHtsModel([[/mug|tableware/i, modelAnswer(['6912004400', '6912004500'])]]));
   warn = spyOn(console, 'warn').mockImplementation(() => {});

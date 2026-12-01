@@ -1,13 +1,13 @@
 // HTS 推測（POST /trade/hts-predict、MCP lookup_hts の htsCode なし）の評価。
 // 実データ（USITC 全件・CBP 判例）に問い合わせる。dev で調整し、test は報告だけに使う（eval/hts_predict_cases.json の split）。
 // 指標: 1位の6桁一致、1位の見出し（4桁）一致、候補（上位）内の6桁一致、信頼度ごとの的中率、待ち時間。
-// --no-cross は CBP 判例への通信を遮断する（判例の寄与と、判例が使えないときの経路を測る）。
+// --no-cross は判例の照会を失敗させる（判例の寄与と、判例が使えないときの経路を測る）。
 // Usage: bun scripts/eval-hts-predict.ts [--split dev|test] [--no-cross] [--limit N] [--out eval/results/hts-predict-<ts>.json]
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { predictHtsCode } from '../src/services/trade.js';
-import { crossSource } from '../src/services/cbp_cross.js';
+import { setCrossSearchForTest } from '../src/services/cbp_cross.js';
 import { ensureCrossIndex } from '../src/services/cross_index.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -21,13 +21,9 @@ const noCross = args.includes('--no-cross');
 const limit = parseInt(arg('--limit') ?? '', 10) || Infinity;
 
 if (noCross) {
-  process.env.SORA_HTS_CROSS_SOURCE = 'api'; // 手元の索引も使わない（API への通信は下で止める）
-  const original = globalThis.fetch;
-  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (new URL(raw).hostname === 'rulings.cbp.gov') return new Response('blocked by --no-cross', { status: 503 });
-    return original(input as never, init);
-  }) as typeof fetch;
+  setCrossSearchForTest(() => {
+    throw new Error('blocked by --no-cross');
+  });
 }
 
 interface Case {
@@ -41,7 +37,7 @@ interface Case {
 const data = JSON.parse(readFileSync(join(here, '../eval/hts_predict_cases.json'), 'utf8')) as { cases: Case[] };
 const cases = data.cases.filter((c) => !split || c.split === split).slice(0, limit);
 // 手元の判例の索引（既定）は、最初の照会の前に用意を済ませる（準備中の間は判例なしで答えるため）
-if (!noCross && crossSource() === 'local') await ensureCrossIndex();
+if (!noCross) await ensureCrossIndex();
 
 const digits = (s: string) => s.replace(/\D/g, '');
 const matches = (code: string, expected: string[]) => expected.some((p) => digits(code).startsWith(p));

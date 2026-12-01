@@ -1,8 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { clearCache } from '../cache.js';
-import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
+import { crossFixture, installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 import { type FakeHtsModel, fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
-import { resetCrossBreakerForTest } from './cbp_cross.js';
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { HTS_EXPORT_URL, resetHtsDataForTest } from './hts_data.js';
 import { HTS_MODEL_VERSION, setHtsModelForTest } from './hts_model.js';
@@ -52,7 +51,6 @@ describe('HTS prediction and product compliance', () => {
   });
   beforeEach(() => {
     clearCache();
-    resetCrossBreakerForTest();
     resetHtsDataForTest();
     model = fakeHtsModel(MODEL_RULES);
     setHtsModelForTest(model);
@@ -239,38 +237,23 @@ describe('HTS prediction and product compliance', () => {
     });
 
     it('reads Japanese product text (the model has a reader for it), and does not query the English ruling index for it', async () => {
-      const asked: string[] = [];
-      const fixtureFetch = globalThis.fetch;
-      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (new URL(raw).hostname === 'rulings.cbp.gov') asked.push(raw);
-        return fixtureFetch(input as never, init);
-      }) as typeof fetch;
-      try {
-        const res = await predictHtsCode({ productName: '陶器のマグカップ', description: '食器' });
-        expect(res.detectedSubheading).toBe('6912.00');
-        expect(res.evidence.model.reader).toBe('ja');
-        expect(res.bestMatch.reason).toContain('日本語');
-        expect(res.evidence.crossStatus).toBe('no_rulings');
-        expect(asked).toEqual([]);
-        expect(model.calls[0]).toMatchObject({ name: '陶器のマグカップ', description: '食器' });
-      } finally {
-        globalThis.fetch = fixtureFetch;
-      }
+      crossFixture.asked = [];
+      const res = await predictHtsCode({ productName: '陶器のマグカップ', description: '食器' });
+      expect(res.detectedSubheading).toBe('6912.00');
+      expect(res.evidence.model.reader).toBe('ja');
+      expect(res.bestMatch.reason).toContain('日本語');
+      expect(res.evidence.crossStatus).toBe('no_rulings');
+      expect(crossFixture.asked).toEqual([]);
+      expect(model.calls[0]).toMatchObject({ name: '陶器のマグカップ', description: '食器' });
       await expect(predictHtsCode({ productName: '   ' })).rejects.toBeInstanceOf(TradeInputError);
     });
 
     it('still gives the same answer when the ruling database is unreachable (rulings are evidence, not part of the prediction)', async () => {
-      const fixtureFetch = globalThis.fetch;
-      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        if (new URL(raw).hostname === 'rulings.cbp.gov') return new Response('down', { status: 503 });
-        return fixtureFetch(input as never, init);
-      }) as typeof fetch;
+      crossFixture.fail = new Error('判例の索引を読めません（disk I/O error）');
       try {
         const res = await predictHtsCode({ productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic' });
         expect(res.evidence.crossStatus).toBe('unavailable');
-        expect(res.evidence.crossNote).toContain('503: down'); // 拒否の理由（応答の本文）も残す
+        expect(res.evidence.crossNote).toContain('disk I/O error'); // 理由も残す
         expect(res.evidence.rulings).toEqual([]);
         expect(res.evidence.otherRulings).toBeUndefined();
         expect(res.detectedSubheading).toBe('6912.00');
@@ -281,7 +264,7 @@ describe('HTS prediction and product compliance', () => {
         expect(compliance.overallStatus).not.toBe('needs_more_info');
         expect(compliance.fda?.fdFlag).toBe('FD1');
       } finally {
-        globalThis.fetch = fixtureFetch;
+        crossFixture.fail = undefined;
       }
     });
 
@@ -313,21 +296,10 @@ describe('HTS prediction and product compliance', () => {
       expect(crossQueriesFor('PU Leather Coaster', 'plastic').slice(0, 2)).toEqual(['plastic leather coaster', 'plastic coaster']);
       expect(crossQueriesFor('PU Leather Coaster')[0]).toBe('pu leather coaster');
       expect(crossQueriesFor('Wooden Building Blocks for Toddlers', 'wood')).toContain('wood building blocks');
-      // 実際に CBP へ出る照会語にも反映される
-      const asked: string[] = [];
-      const fixtureFetch = globalThis.fetch;
-      globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-        const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-        const u = new URL(raw);
-        if (u.hostname === 'rulings.cbp.gov') asked.push(u.searchParams.get('term') ?? '');
-        return fixtureFetch(input as never, init);
-      }) as typeof fetch;
-      try {
-        await predictHtsCode({ productName: 'Ceramic Coffee Mug', description: 'Coffee mug', material: 'plastic' });
-      } finally {
-        globalThis.fetch = fixtureFetch;
-      }
-      expect(asked[0]).toBe('plastic coffee mug');
+      // 実際に判例の索引を引く照会語にも反映される
+      crossFixture.asked = [];
+      await predictHtsCode({ productName: 'Ceramic Coffee Mug', description: 'Coffee mug', material: 'plastic' });
+      expect(crossFixture.asked[0]).toBe('plastic coffee mug');
     });
 
     it('asks for the material when the answer is not high-confidence and none was given, and not otherwise', async () => {

@@ -93,7 +93,6 @@ export function buildHtsDatabase(rows: HtsExportRow[], db: Database, fetchedAt: 
       leaf INTEGER NOT NULL
     );
     CREATE INDEX lines_digits ON lines(digits);
-    CREATE VIRTUAL TABLE lines_fts USING fts5(description, path, tokenize='porter unicode61');
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   `);
 
@@ -152,15 +151,10 @@ export function buildHtsDatabase(rows: HtsExportRow[], db: Database, fetchedAt: 
   }
 
   const insertLine = db.prepare('INSERT INTO lines VALUES (?,?,?,?,?,?,?,?,?,?,?)');
-  const insertFts = db.prepare('INSERT INTO lines_fts(rowid, description, path) VALUES (?,?,?)');
   db.transaction(() => {
     for (const [i, r] of records.entries()) {
       const leaf = hasCodeBelow[i] ? 0 : 1;
       insertLine.run(r.id, r.code, r.digits, r.indent, r.description, r.path, r.general, r.special, r.other, r.rate_from, leaf);
-      // 検索の対象は、申告に使う行（葉で、コードがあり、98・99 章を除く）
-      if (leaf === 1 && r.digits.length >= 8 && !/^9[89]/.test(r.digits)) {
-        insertFts.run(r.id, r.description, r.path.split(PATH_SEP).join(' '));
-      }
     }
     db.prepare('INSERT INTO meta VALUES (?, ?)').run('fetched_at', fetchedAt.toISOString());
     db.prepare('INSERT INTO meta VALUES (?, ?)').run('schema_version', SCHEMA_VERSION);
@@ -312,11 +306,6 @@ export function queryTerms(text: string, maxTerms = 40): string[] {
     if (terms.size >= maxTerms) break;
   }
   return [...terms];
-}
-
-/** 検索語を FTS5 の OR クエリにする。 */
-export function toFtsQuery(text: string, maxTerms = 40): string {
-  return queryTerms(text, maxTerms).map((w) => `"${w}"`).join(' OR ');
 }
 
 /** 英字の語（数量の単位を除く）を含むか。 */

@@ -16,7 +16,7 @@ import { LIMITS, cappedProviderIds, inapplicableProviderIds, planCountryResearch
 import { runProviderPass, type AcquiredItem, type CountryIntelProvider, type EnrichBudget, type ProviderCache } from './provider_registry.js';
 import type { ProviderRun } from './types.js';
 import { countWriteFailure } from '../../db.js';
-import { getCountryContext, latestHotSnapshots, pruneHotObservations, queryBaselineObservations, saveCountryContext, saveHotObservations } from './db.js';
+import { getCountryContext, latestHotSnapshots, pruneHotObservations, saveCountryContext, saveHotObservations } from './db.js';
 import { HOT_CONTEXT_PROVIDERS, buildRecentContext } from './recent_context.js';
 import { toHotObservationInputs } from './hot_collector.js';
 import { buildDomainContext, evidenceToFacts } from './domain_details.js';
@@ -517,7 +517,7 @@ export async function researchCountryContext(
     window: request.period,
     observedAt: nowDate.toISOString(),
   }, calendarsInWindow, relevantIds);
-  // 問い合わせのたびの観測（ad_hoc）は、基準（baseline）に使わないので保存しない
+  // 問い合わせのたびの観測（ad_hoc）は、基準（baseline）に使わないので保存しない。基準の値も渡さない（ad_hoc の信号は、基準と比べない。signals.ts）
   const signals: IntelligenceSignal[] = observations.map((observation) =>
     deriveIntelligenceSignal({
       metricKey: observation.metricKey,
@@ -529,11 +529,6 @@ export async function researchCountryContext(
       evidenceIds: observation.evidenceIds,
       providerIds: observation.providerIds,
       coverage: coverage.overall,
-      baselineSamples: queryBaselineObservations(
-        observation.regionId,
-        observation.metricKey,
-        observation.window,
-      ).map((stored) => stored.currentValue),
     }),
   );
   const domainInput = { regionId: region.id, signals, coverage: coverage.overall };

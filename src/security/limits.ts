@@ -83,8 +83,6 @@ export interface Limits {
   savedStateMaxAgeMs: number;
   /** ホスト名で引く Map（throttleDomain の覚え・DNS の検証結果の覚え）の件数の上限。それぞれの Map ごと。超えたら、役目を終えた項目を先に、次に入れた順に古い方から外す */
   hostMapMaxEntries: number;
-  /** ウォッチの履歴（watch_history）の件数の上限。対象ごと。超えたら、書いた時刻の古い行から消す（いま足した行は消さない） */
-  watchHistoryPerTarget: number;
   /** 地名の検索（Nominatim。geocoding.ts）の順番を待つ要求の数の上限。tenant ごと。超えたら、待たせずに断る（429） */
   geocodeQueuePerTenant: number;
   /** 地名の検索の順番を待つ要求の数の上限。全体（tenant の合計）。超えたら、待たせずに断る（429） */
@@ -214,7 +212,6 @@ export const STANDARD_LIMITS: Readonly<Limits> = Object.freeze({
   savedStateRowsPerTenant: 5000,
   savedStateMaxAgeMs: 90 * 86_400_000,
   hostMapMaxEntries: 10_000,
-  watchHistoryPerTarget: 1000,
   geocodeQueuePerTenant: 100,
   geocodeQueueTotal: 300,
   geocodeQueueWaitMs: 120_000,
@@ -292,7 +289,6 @@ export const STRICT_LIMITS: Readonly<Limits> = Object.freeze({
   savedStateRowsPerTenant: 100,
   savedStateMaxAgeMs: 14 * 86_400_000,
   hostMapMaxEntries: 2000,
-  watchHistoryPerTarget: 100,
   geocodeQueuePerTenant: 5,
   geocodeQueueTotal: 30,
   geocodeQueueWaitMs: 20_000,

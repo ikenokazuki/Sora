@@ -43,9 +43,10 @@ const REMOVED = [
   'SORA_YAHOO_THROTTLE', 'SORA_WEB_RETRY_WAIT_MS', 'SORA_WEB_NATIVE_RANKING', 'SORA_RRF_ENABLED', 'SORA_WEB_QUERY_UNION', 'SORA_X_SOURCE_ISOLATION', 'SORA_REALTIME_ANCHOR',
   'ALLOW_LOCAL_NO_AUTH', 'TRUST_PROXY', 'SORA_AUTH_LOOPBACK_NO_KEY', 'SORA_AUTH_TRUST_PROXY', 'SORA_AUTH_PROXY_HOPS',
   'SORA_GCC_CERTIFIER', 'SORA_GCC_CUSTODIAN',
+  'SORA_HTS_CROSS_SOURCE', 'CROSS_SOURCE',
 ];
 
-/** 旧名だけのとき警告する、改名・統合の 21 個（設計メモの対応表から手で写した）。 */
+/** 旧名だけのとき警告する、改名・統合の 20 個（設計メモの対応表から手で写した。CROSS_SOURCE は、置き換え先を廃止したので REMOVED へ）。 */
 const RENAMED_WARN: Record<string, string> = {
   LOG_FORMAT: 'SORA_LOG_FORMAT',
   ADMIN_ALERT_WEBHOOK_URL: 'SORA_ALERT_WEBHOOK_URL',
@@ -58,7 +59,6 @@ const RENAMED_WARN: Record<string, string> = {
   YAHOO_MCP_PATH: 'SORA_YAHOO_MCP_PATH',
   SORA_SCRAPE_DEADLINE_MS: 'SORA_SEARCH_SCRAPE_DEADLINE_MS',
   FXTWITTER_TIMEOUT_MS: 'SORA_X_DETAIL_TIMEOUT_MS',
-  CROSS_SOURCE: 'SORA_HTS_CROSS_SOURCE',
   UPS_CLIENT_ID: 'SORA_TRACKING_UPS_CLIENT_ID',
   UPS_CLIENT_SECRET: 'SORA_TRACKING_UPS_CLIENT_SECRET',
   FEDEX_API_KEY: 'SORA_TRACKING_FEDEX_CLIENT_ID',
@@ -120,9 +120,9 @@ function fastestOf3(fn: () => unknown): number {
 
 describe('registry', () => {
   test('counts match the design (51 + 13 settings, 13 standard names, 45 old names)', () => {
-    expect(Object.keys(SETTINGS)).toHaveLength(64);
+    expect(Object.keys(SETTINGS)).toHaveLength(63);
     expect(Object.keys(EXTERNAL)).toHaveLength(13);
-    expect(Object.keys(LEGACY)).toHaveLength(45);
+    expect(Object.keys(LEGACY)).toHaveLength(46);
     expect(Object.keys(LEGACY).filter((n) => LEGACY[n].policy === 'error').sort()).toEqual(Object.keys(REFUSED).sort());
     expect(Object.keys(LEGACY).filter((n) => !LEGACY[n].to).sort()).toEqual([...REMOVED].sort());
     for (const [old, [to]] of Object.entries(REFUSED)) expect(LEGACY[old].to).toBe(to as never);
@@ -437,7 +437,6 @@ describe('envEnum', () => {
   test('unknown values give the default (or undefined)', () => {
     expect(envEnum('SORA_LOG_FORMAT', { SORA_LOG_FORMAT: 'yaml' })).toBe('text');
     expect(envEnum('SORA_ADDRESS_MODE', { SORA_ADDRESS_MODE: 'sometimes' })).toBe('lazy');
-    expect(envEnum('SORA_HTS_CROSS_SOURCE', {})).toBe('local');
     expect(envEnum('SORA_FETCH_TRUST_STORE', { SORA_FETCH_TRUST_STORE: 'system' })).toBeUndefined();
     expect(envEnum('SORA_FETCH_TRUST_STORE', { SORA_FETCH_TRUST_STORE: '  ' })).toBeUndefined();
   });
@@ -678,7 +677,7 @@ describe('checkEnv', () => {
       if (old.startsWith('SORA_')) expect(message, old).not.toContain(others);
       else expect(message, old).toContain(others);
     }
-    expect(REMOVED.filter((old) => !old.startsWith('SORA_')).sort()).toEqual(['ALLOW_LOCAL_NO_AUTH', 'TRUST_PROXY']);
+    expect(REMOVED.filter((old) => !old.startsWith('SORA_')).sort()).toEqual(['ALLOW_LOCAL_NO_AUTH', 'CROSS_SOURCE', 'TRUST_PROXY']);
   });
 
   test('the keyless loopback pass and the X-Forwarded-For settings are gone: no longer settings, only removed names', () => {
@@ -695,6 +694,17 @@ describe('checkEnv', () => {
       expect(Object.keys(SETTINGS)).not.toContain(name);
       expect(LEGACY[name]).toEqual({ policy: 'warn' });
       expect(checkEnv({ [name]: '{"name":"Example LLC"}' }).warnings).toEqual([`${name} は v5.0.0 で廃止しました（読みません）。設定を消してください`]);
+    }
+  });
+
+  // CBP の検索 API は 2026 年 11 月から 403 で使えないので、照会先は手元の索引だけにした
+  test('the ruling source setting is gone: SORA_HTS_CROSS_SOURCE and its old name CROSS_SOURCE are removed names', () => {
+    for (const name of ['SORA_HTS_CROSS_SOURCE', 'CROSS_SOURCE']) {
+      expect(Object.keys(SETTINGS)).not.toContain(name);
+      expect(LEGACY[name]).toEqual({ policy: 'warn' });
+      const [warning, ...rest] = checkEnv({ [name]: 'api' }).warnings;
+      expect(rest).toEqual([]);
+      expect(warning).toStartWith(`${name} は v5.0.0 で廃止しました（読みません）。`);
     }
   });
 
