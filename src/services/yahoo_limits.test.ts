@@ -634,6 +634,7 @@ describe('順番・予算で断られても、劣化した結果を作らない�
     spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { throw new Error('network'); }) as never));
     exhaust('name:A');
     await expect(runAsCaller('name:A', () => findOfficialXHandle('君と見るそら'))).rejects.toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
+    fakeSpawn('{"items":[]}'); // 直取得が失敗したあとの代替のバイナリも、外へ出さない
     expect(await runAsCaller('name:B', () => findOfficialXHandle('君と見るそら'))).toBeUndefined();
   });
 
@@ -645,6 +646,7 @@ describe('順番・予算で断られても、劣化した結果を作らない�
     await expect(runAsCaller('name:A', () => createWebAnchorHints('=LOVE ライブ 予定').webTitles())).rejects.toMatchObject({ reason: 'tenant_budget' });
     spies.pop()?.mockRestore();
     spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { throw new Error('network'); }) as never));
+    fakeSpawn('{"items":[]}'); // 直取得が失敗したあとの代替のバイナリも、外へ出さない
     resetYahooCallGate();
     clearYahooSearchCache();
     expect(await createWebAnchorHints('=LOVE ライブ 予定 別').webTitles()).toEqual([]);
