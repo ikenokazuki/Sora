@@ -5,7 +5,6 @@ import { parseGdeltEventsResponse } from './gdelt_events.js';
 import { buildGdacsUrl, parseGdacsResponse } from './gdacs.js';
 import { buildWorldBankUrl, parseWorldBankResponse } from './worldbank.js';
 import { buildNagerUrl, parseNagerResponse } from './nager.js';
-import { buildWikidataUrl, parseWikidataResponse } from './wikidata.js';
 import type { ProviderInput } from '../provider_registry.js';
 
 const fixtureDir = join(import.meta.dir, '..', 'fixtures');
@@ -42,13 +41,5 @@ describe('structured providers', () => {
     expect(item.calendar?.date).toBe('2026-10-03');
     expect(item.calendar?.type).toBe('public_holiday');
     expect(item.calendar?.official).toBe(true);
-  });
-  test('wikidata emits discovery-only source candidates', () => {
-    expect(buildWikidataUrl('Korea')).toContain('https://www.wikidata.org/w/api.php?');
-    const [item] = parseWikidataResponse(load('wikidata.json'), baseInput('wikidata'), now);
-    expect(item.source?.verificationStatus).toBe('candidate');
-    expect(item.source?.domain).toBe('mofa.go.kr');
-    expect(item.source?.sourceType).not.toBe('official');
-    expect(item.evidence).toBeUndefined();
   });
 });

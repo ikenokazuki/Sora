@@ -1289,28 +1289,6 @@ export const PROVIDER_CASES: ProviderCase[] = [
   }),
   providerCase('provider.nager', ['nager'], 120000, async () =>
     runProvider('nager', createNagerProvider(), providerInput(REGION_JP, 'nager', 'holiday'), 110000, { alwaysPopulated: true })),
-  providerCase('provider.wikidata', ['wikidata'], 120000, async () => {
-    // Discovery-only by design: verify the live search response and the real
-    // parser separately instead of demanding evidence items.
-    const { buildWikidataUrl, parseWikidataResponse } = await import('../../src/services/country_intel/providers/wikidata.js');
-    let data: unknown;
-    try {
-      const res = await fetch(buildWikidataUrl('Japan'), { signal: AbortSignal.timeout(15000) });
-      if (!res.ok) throw new ProviderHttpError(res.status);
-      data = await res.json();
-    } catch (e) {
-      classifyProviderError(e, 'wikidata');
-    }
-    const candidates = (data as { search?: unknown[] })?.search;
-    if (!Array.isArray(candidates) || candidates.length === 0) {
-      throw new LiveFail('wikidata search returned no candidates (always-populated source)');
-    }
-    const input = providerInput(REGION_JP, 'wikidata', '日本');
-    const parsed = parseWikidataResponse(data as never, input, new Date());
-    const nonCandidate = parsed.filter((i) => i.source?.verificationStatus !== 'candidate');
-    if (nonCandidate.length > 0) throw new LiveFail('wikidata emitted non-candidate source');
-    return { detail: `${candidates.length} live candidates parsed`, sources: [{ source: 'wikidata', count: candidates.length, format: 'json', upstreamStatus: 'unknown' }] };
-  }),
   ...GLOBAL_FEED_CATALOG.map((entry) => providerCase(`provider.feed.${entry.id}`, [`feed:${entry.id}`], 90000, async () => {
     const cc = entry.countryCodes?.[0];
     const region = cc

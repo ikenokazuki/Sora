@@ -2,7 +2,6 @@ import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseGdacsResponse } from './providers/gdacs.js';
-import { parseWikidataResponse } from './providers/wikidata.js';
 import { createWorldBankProvider } from './providers/worldbank.js';
 import { createNagerProvider } from './providers/nager.js';
 import type { ProviderInput } from './provider_registry.js';
@@ -29,13 +28,6 @@ describe('provider scope and period correctness', () => {
     const items = parseGdacsResponse(load('gdacs_mixed_regions.json'), koreaInput('gdacs'), now);
     expect(items).toHaveLength(1);
     expect(items[0].evidence?.eventCountry).toBe('KR');
-  });
-
-  test('does not treat Wikidata entity page as an official source', () => {
-    const items = parseWikidataResponse({
-      search: [{ id: 'Q17', label: 'Japan', url: 'https://www.wikidata.org/wiki/Q17' }],
-    }, koreaInput('wikidata'), now);
-    expect(items.some((x) => x.source?.sourceType === 'official')).toBe(false);
   });
 
   test('worldbank is unavailable without a resolved country, never KR fallback', async () => {

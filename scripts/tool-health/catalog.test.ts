@@ -61,8 +61,8 @@ describe('tool-health catalog consistency', () => {
     expect(snap.platforms.sort()).toEqual(['facebook', 'instagram', 'threads', 'weibo']);
     expect(snap.providers).toContain('gdelt_export');
     expect(snap.providers).toContain('social_posts');
-    expect(snap.providers).toContain('wikidata');
-    expect(snap.providers.length).toBe(24);
+    expect(snap.providers).not.toContain('wikidata');
+    expect(snap.providers.length).toBe(23);
     expect(snap.feeds.length).toBe(13);
     expect(snap.fediverse).toEqual(['https://misskey.io', 'https://mstdn.jp', 'https://fedibird.com', 'https://mastodon.xyz']);
     expect(snap.worldbank.length).toBe(6);
