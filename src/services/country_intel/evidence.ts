@@ -21,6 +21,19 @@ export function canonicalizeEvidenceUrl(url: string): string {
   return canonical.toString();
 }
 
+// Bun の Date.parse が読まない地域の時刻の略号のうち、意味が 1 つに決まるもの（IST・BST・CST などは国で違うので入れない）
+const ZONE_OFFSETS: Readonly<Record<string, string>> = {
+  JST: '+0900', KST: '+0900', HKT: '+0800', SGT: '+0800', AWST: '+0800', ACST: '+0930', AEST: '+1000', AEDT: '+1100',
+  NZST: '+1200', NZDT: '+1300', WET: '+0000', WEST: '+0100', CET: '+0100', CEST: '+0200', EET: '+0200', EEST: '+0300', MSK: '+0300',
+};
+
+/** フィードの日付（RFC 822・ISO 8601 など）を ISO 8601（UTC）にする。読めなければ undefined（その日付は空にする） */
+export function feedDateToIso(value: string | undefined): string | undefined {
+  const text = value?.trim().replace(/\b[A-Z]{3,4}$/u, (zone) => ZONE_OFFSETS[zone] ?? zone);
+  const ms = text ? Date.parse(text) : Number.NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+}
+
 const COUNTRY_SECOND_LEVEL_LABELS = new Set(['ac', 'co', 'com', 'edu', 'gov', 'net', 'org', 'mil']);
 
 export function canonicalPublisherDomain(url: string): string | undefined {

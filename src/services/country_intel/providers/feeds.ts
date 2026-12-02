@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import * as cheerio from 'cheerio';
-import { normalizeEvidence } from '../evidence.js';
+import { feedDateToIso, normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
@@ -67,7 +67,7 @@ export function parseFeed(xml: string, sourceId: string): FeedEntry[] {
       title: entryText(item['title']),
       link: entryLink(item['link']),
       description: entryText(item['description']) ?? entryText(item['content:encoded']),
-      publishedAt: entryText(item['pubDate']) ?? entryText(item['dc:date']) ?? entryText(item['updated']),
+      publishedAt: feedDateToIso(entryText(item['pubDate']) ?? entryText(item['dc:date']) ?? entryText(item['updated'])),
       guid: entryText(item['guid']),
       language,
       sourceUrl: sourceUrl(item['source']),
@@ -80,7 +80,7 @@ export function parseFeed(xml: string, sourceId: string): FeedEntry[] {
       title: entryText(item['title']),
       link: entryLink(item['link']),
       description: entryText(item['summary']) ?? entryText(item['content']),
-      publishedAt: entryText(item['published']) ?? entryText(item['updated']),
+      publishedAt: feedDateToIso(entryText(item['published']) ?? entryText(item['updated'])),
       guid: entryText(item['id']),
       language: undefined,
     }));
@@ -91,7 +91,7 @@ export function parseFeed(xml: string, sourceId: string): FeedEntry[] {
       title: entryText(item['title']),
       link: entryLink(item['link']),
       description: entryText(item['description']),
-      publishedAt: entryText(item['dc:date']),
+      publishedAt: feedDateToIso(entryText(item['dc:date'])),
       guid: entryText(item['link']),
       language: undefined,
     }));

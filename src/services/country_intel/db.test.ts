@@ -349,3 +349,14 @@ test('persists evidence details with context links and survives reopen', () => {
   expect(getEvidenceDetails('ctx-detail-1', 'legacy', ['evd-test-1'])).toEqual(details);
   expect(getEvidenceDetails('ctx-other', 'legacy', ['evd-test-1'])).toEqual([]);
 });
+
+test('saves the report when a provider date in an evidence detail is unreadable, and leaves that date empty (audit C1)', () => {
+  const now = Date.now();
+  const itemEvidence = evidence('evidence-bad-date', now);
+  const detail = { ...makeDetail(3), publishedAt: 'Mon, 01 Dec 2026 11:00:00 IST', occurredAt: 'soon' };
+  saveCountryContext(report('ctx-bad-date', now, itemEvidence, event('event-bad-date', itemEvidence.id, now)), [detail]);
+  const [saved] = getEvidenceDetails('ctx-bad-date', 'legacy', ['e-003']);
+  expect(saved.publishedAt).toBeUndefined();
+  expect(saved.occurredAt).toBeUndefined();
+  expect(saved.blocks).toEqual(detail.blocks);
+});
