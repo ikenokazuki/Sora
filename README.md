@@ -2494,10 +2494,10 @@ YouTube のチャンネル（URL・`@ハンドル`・`UC…` のチャンネル 
 
 保存した HTS の版の一覧と、1 つの版の全件を返します。**`SORA_MODULES` に `hts-archive` を名前で挙げたときだけ有効**です（`all` には含まれません）。挙げなければ 404（`MODULE_DISABLED`）を返し、この仕様書（`/openapi.json`）にも現れません。保存の仕組みは「Module 15: HTS Release Archive」を参照してください。
 
-- **`GET /trade/hts/releases`**: `{ "checkedAt", "lastError", "releases": [...] }`。`checkedAt` は最後に確かめた時刻、`lastError` は最後の確認の失敗（成功なら `null`）です。まだ 1 度も確かめていなければ `{ "checkedAt": null, "lastError": null, "releases": [] }` です。
+- **`GET /trade/hts/releases`**: `{ "checkedAt", "lastError", "releases": [...] }`。`checkedAt` は最後に確かめた時刻、`lastError` は最後の確認の失敗（成功なら `null`）です。まだ 1 度も確かめていなければ `{ "checkedAt": null, "lastError": null, "releases": [] }` です。保存先が無い（`SORA_HTS_DIR` が無く、`SORA_DB_PATH` が `:memory:`）ときは、確認が動かないので、`lastError` にそう書きます。
   - `releases` は新しく保存したものが先頭で、各行は `id`（保存した版の名前）、`release`（取得したときに一覧で current だった版の名前）、`title`、`description`、`date`（一覧の `MM/DD/YYYY` のまま）、`fetchedAt`、`sha256`、`rowCount`（行の数）、`bytes`（保存した gzip の大きさ）です。
   - `sha256` は `records` を決まった形にした JSON の SHA-256 です。Python の `json.dumps(records, sort_keys=True, separators=(',', ':'), ensure_ascii=False)` を UTF-8 にしたものと同じ値になります。2 つの版の `sha256` が同じなら、中身も同じです。
-- **`GET /trade/hts/releases/:id`**: `{ "id", "release", "title", "description", "date", "fetchedAt", "records" }`。`records` は USITC の `exportList` の応答のまま（約 12MB）です。要求の `Accept-Encoding` に `gzip` があれば、保存した gzip のまま `Content-Encoding: gzip` で返します（`curl --compressed` など）。
+- **`GET /trade/hts/releases/:id`**: `{ "id", "release", "title", "description", "date", "fetchedAt", "records" }`。`records` は USITC の `exportList` の応答のまま（約 12MB）です。要求の `Accept-Encoding` に `gzip` があれば（`gzip;q=0` は断りとして扱います）、保存した gzip のまま `Content-Encoding: gzip` で返します（`curl --compressed` など）。
   - `id` が `^[0-9A-Za-z_-]{1,80}$` に合わなければ 400 `INVALID_INPUT`、保存されていなければ 404 `NOT_FOUND` です。
 
 ---

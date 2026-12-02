@@ -294,7 +294,7 @@
 
 - **HTS の版の保存（モジュール `hts-archive`、#68）。** 米国 USITC の HTS の全件の JSON を、版ごとに保存します。`SORA_MODULES=all,hts-archive` のように名前を挙げたときだけ動き（`all` には入らない）、挙げなければ起動時の処理・タイマー・取得はありません。MCP のツールは無く、REST だけです。
   - 起動から 1 分後に 1 回、そのあと 24 時間ごとに `exportList` を取り、`records` の中身（キーを並べ替えた JSON の SHA-256）が最後に保存した版と違うときだけ、`releaseList` で `current` の版の名前を付けて保存します。同じ名前のまま中身が変わったときは、取得の時刻を付けた別の版にします。
-  - 保存先は `SORA_HTS_DIR` の `releases/` です（版ごとの gzip と `index.json`）。`GET /trade/hts/releases` で一覧、`GET /trade/hts/releases/:id` で 1 つの版を返します。無効のときは 404 `MODULE_DISABLED` です。
+  - 保存先は `SORA_HTS_DIR` の `releases/` です（版ごとの gzip と `index.json`）。`GET /trade/hts/releases` で一覧、`GET /trade/hts/releases/:id` で 1 つの版を返します（`Accept-Encoding` に `gzip` があれば gzip のまま。`gzip;q=0` は断りとして扱います）。無効のときは 404 `MODULE_DISABLED` です。保存先が無い（`SORA_HTS_DIR` が無く、`SORA_DB_PATH` が `:memory:`）と確認は動かず、一覧の `lastError` にそう書きます。
 - **HTS の推測の判例の索引を作り直しました（cross-index-2、#118）。** 前の索引は、2012〜2021 年の判例について、`evidence.rulings` の判例番号と URL が別の判例を指していることがありました。
   - 前の索引のもとのデータは、この期間の判例番号と中身（原文・コード）の対応が確かめられませんでした。別の公開データと判例番号が重なる 11,030 件のうち、6 桁のコードが合ったのは 28.3% です（2022〜2025 年は 96.4%）。票に使う中身は合っていたので、推測のコードへの影響は小さく、影響があったのは根拠に出す判例番号です。
   - 2012 年からの判例を、判例番号と中身の対応が確かめられた公開データ（`fklc/cbp-rulings-past-2012`、MIT）に替えました。2011 年までの判例と、判例番号の無い判例は前のままです。判例は 2026 年 7 月までになりました（前は 2025 年まで）。

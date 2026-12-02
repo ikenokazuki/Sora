@@ -49,6 +49,8 @@ interface ReleaseListRow {
   status?: string;
 }
 
+const NO_STORAGE = 'HTS の版の保存先がありません（SORA_HTS_DIR を指定してください）。版を保存していません';
+
 function archiveDir(): string | undefined {
   const dir = htsDirectory();
   return dir ? join(dir, 'releases') : undefined;
@@ -66,8 +68,10 @@ export function canonicalSha256(records: unknown): string {
 
 export function readArchiveIndex(): ArchiveIndex {
   const dir = archiveDir();
-  const file = dir ? join(dir, 'index.json') : undefined;
-  if (!file || !existsSync(file)) return { checkedAt: null, lastError: null, releases: [] };
+  // 保存先が無いと、確認は始まらない（startHtsArchive）。動いていないことを一覧で知らせる
+  if (!dir) return { checkedAt: null, lastError: NO_STORAGE, releases: [] };
+  const file = join(dir, 'index.json');
+  if (!existsSync(file)) return { checkedAt: null, lastError: null, releases: [] };
   return JSON.parse(readFileSync(file, 'utf8')) as ArchiveIndex;
 }
 
@@ -92,7 +96,7 @@ async function get(url: string, timeoutMs: number): Promise<string> {
 
 async function runCheck(now: () => Date): Promise<ArchiveIndex> {
   const dir = archiveDir();
-  if (!dir) throw new Error('HTS の版の保存先がありません（SORA_HTS_DIR を指定してください）');
+  if (!dir) throw new Error(NO_STORAGE);
   mkdirSync(dir, { recursive: true });
   const index = readArchiveIndex();
   const checkedAt = now().toISOString();
