@@ -19,7 +19,7 @@ import { TenantBudget } from '../security/tenant_budget.js';
 import { ProviderPressureController, getYahooQueryBudget, defaultYahooPressureOptions } from '../retrieval/provider_pressure.js';
 import { setYahooSearchCache, getYahooFreshCache, getYahooStaleCache } from '../retrieval/yahoo_cache.js';
 import { getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
-import { searchYahooRealtimePage } from './yahoo_realtime_api.js';
+import { parseRetryAfterMs, searchYahooRealtimePage, type YahooRealtimePageOptions } from './yahoo_realtime_api.js';
 import {
   anchorCandidates,
   detectAliasFromOfficialPosts,
@@ -208,15 +208,7 @@ export class YahooProviderError extends Error {
   }
 }
 
-/** Parse Retry-After (delta seconds or HTTP date) into milliseconds. */
-export function parseRetryAfterMs(value: string | null, now: number = Date.now()): number | undefined {
-  if (!value) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-  const date = Date.parse(value);
-  if (!Number.isFinite(date)) return undefined;
-  return Math.max(0, date - now);
-}
+export { parseRetryAfterMs };
 
 /** Provider-wide Yahoo Web pressure controller (spec section 11). Never shared with X Realtime. */
 export const yahooWebPressure = new ProviderPressureController(defaultYahooPressureOptions());
@@ -1486,6 +1478,8 @@ export interface YahooRealtimeQueryBatch {
   queryIndex: number;
   items: any[];
   throttled?: boolean;
+  /** 429 の Retry-After（ミリ秒） */
+  retryAfterMs?: number;
   wave?: number;
   sort?: 'recent' | 'popular';
 }
@@ -1554,10 +1548,16 @@ function readRealtimeProviderList(res: any): any[] {
   throw new Error('Invalid realtime provider response shape');
 }
 
+/** X のリアルタイム検索の 1 ページ（Yahoo の JSON の直取得）。Web 検索の直取得と同じく、順番は通らず、利用者ごとの予算を 1 回使う（使い切っていれば、提供元へ出さずに断る） */
+function searchYahooRealtimePageBudgeted(options: YahooRealtimePageOptions): ReturnType<typeof searchYahooRealtimePage> {
+  yahooGate.spend();
+  return searchYahooRealtimePage(options);
+}
+
 /** 既定の realtime 取得。Yahoo JSON を直接呼び、MCP互換形状で返す。バイナリ不使用。 */
 export async function callYahooRealtimeJson(toolName: string, args: Record<string, any>): Promise<any> {
   void toolName;
-  const page = await searchYahooRealtimePage({
+  const page = await searchYahooRealtimePageBudgeted({
     query: args.query,
     sort: args.sort,
     limit: args.limit,
@@ -1586,9 +1586,11 @@ async function fetchRealtimeBatch(
     const rawList = readRealtimeProviderList(mcpRes);
     return { query, queryIndex, wave, sort, items: rawList.map((item: any) => normalizeRealtimeItem(item)) };
   } catch (batchErr) {
+    if (batchErr instanceof ResourceBusyError) throw batchErr; // 順番・予算の断りは、提供元の失敗にしない（429 で断る）
     errors?.push({ query, message: errorMessage(batchErr) || String(batchErr) });
     if (isYahooRateLimitedError(batchErr)) {
-      return { query, queryIndex, wave, sort, items: [], throttled: true };
+      const retryAfterMs = (batchErr as { retryAfterMs?: unknown }).retryAfterMs;
+      return { query, queryIndex, wave, sort, items: [], throttled: true, ...(typeof retryAfterMs === 'number' ? { retryAfterMs } : {}) };
     }
     try { incrementSecurityCounter('sora_x_provider_error_total'); } catch {}
     return { query, queryIndex, wave, sort, items: [] };
@@ -1609,6 +1611,8 @@ async function runRealtimeWave(
     queries.map((q, i) => fetchRealtimeBatch(q, startIndex + i, sort, limit, page, callMcp, wave, errors)),
   );
 
+  const busy = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected' && r.reason instanceof ResourceBusyError);
+  if (busy) throw busy.reason;
   return settled.map((r, i) => {
     if (r.status === 'fulfilled') return r.value;
     errors?.push({ query: queries[i], message: 'wave settled without a response' });
@@ -1624,7 +1628,7 @@ const REALTIME_TERM_TOTAL_TTL_MS = 24 * 60 * 60 * 1000;
  */
 export async function fetchRealtimeTermTotals(
   terms: string[],
-  searchPage: typeof searchYahooRealtimePage = searchYahooRealtimePage,
+  searchPage: typeof searchYahooRealtimePage = searchYahooRealtimePageBudgeted,
 ): Promise<Record<string, number>> {
   const totals: Record<string, number> = {};
   await Promise.all(terms.map(async (term) => {
@@ -1634,7 +1638,7 @@ export async function fetchRealtimeTermTotals(
       totals[term] = cached.total;
       return;
     }
-    const page = await searchPage({ query: term }).catch(() => null);
+    const page = await searchPage({ query: term }).catch(rethrowBusy(null));
     if (page?.total === undefined) return;
     totals[term] = page.total;
     setToCache(key, { total: page.total }, REALTIME_TERM_TOTAL_TTL_MS);
@@ -1674,7 +1678,7 @@ async function resolveRealtimeAnchor(
   const detect = async () => {
     const candidates = anchorCandidates(terms);
     const [titles, totals] = candidates.length > 1
-      ? await Promise.all([hints.webTitles().catch(rethrowBusy([])), termTotals(candidates).catch(() => ({}))])
+      ? await Promise.all([hints.webTitles().catch(rethrowBusy([])), termTotals(candidates).catch(rethrowBusy({}))])
       : [[], {}];
     return detectRealtimeAnchor(terms, titles, totals);
   };
@@ -1709,6 +1713,8 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
   throttled?: boolean;
   partial?: boolean;
   providerErrors?: Array<{ query: string; message: string }>;
+  /** 429 で止めたとき（throttled）の Retry-After（ミリ秒） */
+  retryAfterMs?: number;
 }> {
   const builtQuery = buildYahooRealtimeQuery(options);
   const originalQuery = builtQuery || (typeof options === 'object' ? options.query || '' : options);
@@ -1827,13 +1833,19 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     };
   };
 
+  /** 429 で止めた結果の印。Retry-After（いちばん長いもの）があれば残す */
+  const throttledResult = <T extends object>(done: T, from: YahooRealtimeQueryBatch[]) => {
+    const retryAfterMs = Math.max(0, ...from.map((b) => b.retryAfterMs ?? 0));
+    return { ...done, throttled: true, ...(retryAfterMs > 0 ? { retryAfterMs } : {}) };
+  };
+
   if (options.disableFallback === true) {
     const q = builtQuery;
     const batches = q ? await runRealtimeWave([q], 0, sort, limit, page, callMcp, 1, providerErrors) : [];
     if (batches.some((b) => b.throttled)) {
       const dfCov = evaluateRealtimeRetrievalCoverage([], requirements);
       const dfDone = await finish([], 0, 'throttled', dfCov, q ? [q] : []);
-      return { ...dfDone, throttled: true };
+      return throttledResult(dfDone, batches);
     }
     const merged = mergeRealtimeQueryBatches(batches);
     throwIfTotalFailure(merged.items);
@@ -1896,7 +1908,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     if (sawThrottle) {
       const w1Cov = evaluateRealtimeRetrievalCoverage(mergeRealtimeQueryBatches(batches).items, requirements);
       const w1Done = await finish(batches, executedWaves, 'throttled', w1Cov, exactVariants);
-      return { ...w1Done, throttled: true };
+      return throttledResult(w1Done, batches);
     }
   }
   let coverage = evaluateRealtimeRetrievalCoverage(mergeRealtimeQueryBatches(batches).items, requirements);
@@ -1956,7 +1968,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     executedWaves = 2;
     if (sawThrottle) {
       const w2Done = await finish(batches, executedWaves, 'throttled', evaluate(), exactVariants);
-      return { ...w2Done, throttled: true };
+      return throttledResult(w2Done, batches);
     }
   }
   coverage = evaluate();
@@ -1997,7 +2009,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
   coverage = evaluate();
   if (sawThrottle) {
     const done = await finish(batches, executedWaves, 'throttled', coverage, exactVariants);
-    return { ...done, throttled: true };
+    return throttledResult(done, batches);
   }
   throwIfTotalFailure(mergeRealtimeQueryBatches(batches).items);
   if (coverage.hasFullCoverage) {
@@ -2076,7 +2088,7 @@ export async function fetchTweetsForUrlOrUser(
     if (cleanTitle.length > 2) searchQueries.push(cleanTitle);
   }
 
-  const searchPage: typeof searchYahooRealtimePage = options._searchPage || searchYahooRealtimePage;
+  const searchPage: typeof searchYahooRealtimePage = options._searchPage || searchYahooRealtimePageBudgeted;
   let matchedItems: any[] = [];
   let authorName = '';
 
@@ -2092,7 +2104,9 @@ export async function fetchTweetsForUrlOrUser(
         authorName = items[0].author_name || (items[0] as any).author || handle;
         break;
       }
-    } catch {}
+    } catch (error) {
+      if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りで、欠けた結果を作らない（scrape の共有のキャッシュに入る）
+    }
   }
 
   // リアルタイム検索でヒットしなかった場合、または個別ポストでスニペット/タイトルがある場合のフォールバック

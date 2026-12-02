@@ -14,6 +14,7 @@ import {
   searchYahooWeb,
   searchYahooRealtime,
 } from './yahoo.js';
+import { searchRealtimeCached } from '../yahoo_search_cache.js';
 const SAVED_ENV: Record<string, string | undefined> = {
   SORA_YAHOO_MCP_PATH: process.env.SORA_YAHOO_MCP_PATH,
   SORA_YAHOO_MIN_INTERVAL_MS: process.env.SORA_YAHOO_MIN_INTERVAL_MS,
@@ -237,5 +238,40 @@ describe('Web 検索: 候補の数を、混み具合の問い合わせの数で�
     const { counts, deps } = failing();
     await searchYahooWeb({ query, noCache: true }, deps);
     expect(counts).toEqual({ direct: 3, mcp: 3 });
+  });
+});
+
+// 以前は、X のリアルタイム検索の 429 が、ただの誤りで、429 で止める処理が効かず、1 回の要求で 5 回の検索と語ごとの総件数・Web 検索まで呼んだ
+describe('X のリアルタイム検索の 429', () => {
+  const rateLimited = () => Object.assign(new Error('Yahoo realtime HTTP 429'), { code: 'YAHOO_RATE_LIMITED', status: 429, retryAfterMs: 120_000 });
+
+  test('最初の波で止め、語ごとの総件数・Web 検索を呼ばず、Retry-After を残す', async () => {
+    let providerCalls = 0;
+    let termCalls = 0;
+    let webTitleCalls = 0;
+    const res: any = await searchYahooRealtime({
+      query: '君と見るそら ライブ 会場 物販',
+      detailEnrichment: false,
+      _callMcp: (async () => { providerCalls++; throw rateLimited(); }) as never,
+      _termTotals: (async (terms: string[]) => { termCalls += terms.length; return {}; }) as never,
+      anchorHints: { webTitles: async () => { webTitleCalls++; return []; }, officialPosts: async () => [] },
+    });
+    expect(res.stopReason).toBe('throttled');
+    expect(res.throttled).toBe(true);
+    expect(res.retryAfterMs).toBe(120_000);
+    expect(providerCalls).toBeLessThanOrEqual(2);
+    expect([termCalls, webTitleCalls]).toEqual([0, 0]);
+  });
+
+  test('search_realtime（REST・MCP）は、429 で 1 件も取れなければ、空の成功にせず、Retry-After つきの失敗にする', async () => {
+    const error: any = await searchRealtimeCached({
+      query: 'id:kimisora_JPN',
+      noCache: true,
+      detailEnrichment: false,
+      _callMcp: (async () => { throw rateLimited(); }) as never,
+    } as never).then(() => undefined, (e: unknown) => e);
+    expect(error).toBeInstanceOf(YahooProviderError);
+    expect(error.status).toBe(429);
+    expect(error.retryAfterMs).toBe(120_000);
   });
 });

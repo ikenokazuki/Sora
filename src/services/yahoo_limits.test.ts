@@ -377,6 +377,23 @@ describe('callYahooMcp（同梱バイナリ）', () => {
   });
 });
 
+// 以前は、X のリアルタイム検索（Yahoo の JSON の直取得）が、利用者ごとの予算を数えなかった
+describe('X のリアルタイム検索（順番は通らず、予算だけ）', () => {
+  const page = JSON.stringify({ timeline: { head: { totalResultsAvailable: 1 }, entry: [{ id: '1', screenName: 'a', displayText: 'x', createdAt: 1758000000 }] } });
+  test('予算を 1 回ずつ使う（strict）。使い切ったら、提供元へ出さずに断る', async () => {
+    let fetched = 0;
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: new Response(page) }; }) as never));
+    process.env.SORA_ISOLATION = 'strict';
+    await runAsCaller('name:A', () => searchYahooRealtime({ query: 'id:kimisora_JPN', disableFallback: true, detailEnrichment: false }));
+    expect(fetched).toBe(1);
+    expect(yahooGate.budget.usedBy('name:A')).toBe(1);
+    for (let i = 1; i < 60; i++) runAsCaller('name:A', () => yahooGate.spend());
+    const busy = await busyOf(runAsCaller('name:A', () => searchYahooRealtime({ query: 'id:other', disableFallback: true, detailEnrichment: false })));
+    expect(busy).toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
+    expect(fetched).toBe(1);
+  });
+});
+
 describe('fetchYahooWebDirect（Web 検索の直取得。順番は通らず、予算だけ）', () => {
   const html = '<html><body><div class="sw-Card"></div></body></html>';
   test('予算を 1 回使う（strict）。使い切ったら、提供元へ出さずに断る', async () => {

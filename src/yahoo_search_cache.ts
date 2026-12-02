@@ -10,6 +10,7 @@ import {
   searchYahooNews,
   searchYahooRealtime,
   searchYahooVideo,
+  YahooProviderError,
   type YahooRealtimeOptions,
   type YahooVideoSearchOptions,
 } from './services/yahoo.js';
@@ -60,6 +61,10 @@ export function searchRealtimeCached({ noCache, ...options }: YahooRealtimeOptio
   const verbose = options.verbose === true;
   return withCache(`${buildRealtimeSearchCacheKey(options)}:${verbose ? 'verbose' : 'compact'}`, noCache, async () => {
     const r = await searchYahooRealtime({ ...options, ...(options.query ? { anchorHints: createWebAnchorHints(options.query) } : {}) });
+    // Yahoo の 429 で止めて 1 件も無いときは、空の成功にせず、失敗にする（REST は 502 と Retry-After）
+    if (r.throttled && r.count === 0) {
+      throw new YahooProviderError('Yahoo のリアルタイム検索が、Yahoo に制限されています（HTTP 429）。時間をおいて再試行してください', 429, r.retryAfterMs);
+    }
     return {
       query: r.originalQuery,
       effectiveQuery: r.effectiveQuery,

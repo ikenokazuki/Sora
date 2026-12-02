@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
 import { ResourceBusyError } from '../errors.js';
+import { YahooProviderError } from '../services/yahoo.js';
 import * as scraper from '../scraper.js';
 import * as searchWebFormats from '../search_web_formats.js';
 import * as yahooSearchCache from '../yahoo_search_cache.js';
@@ -54,4 +55,15 @@ describe('Yahoo の順番・予算で断られたら、429 と Retry-After（RES
     expect(res.headers.get('retry-after')).toBeNull();
     expect(await res.json()).toMatchObject({ code: failure?.code ?? 'SEARCH_ERROR' });
   });
+});
+
+// X のリアルタイム検索が Yahoo の 429 で 1 件も取れなかったとき: これまでどおり 502 の SEARCH_UPSTREAM_ERROR（取り直せる）に、Yahoo の Retry-After を付ける
+test.each(['/search/realtime', '/realtime'])('POST %s: Yahoo の 429 は 502 と Retry-After', async (path) => {
+  const mock = spyOn(yahooSearchCache, 'searchRealtimeCached');
+  spies.push(mock);
+  mock.mockRejectedValue(new YahooProviderError('Yahoo のリアルタイム検索が、Yahoo に制限されています（HTTP 429）', 429, 120_000));
+  const res = await app().request(path, post());
+  expect(res.status).toBe(502);
+  expect(res.headers.get('retry-after')).toBe('120');
+  expect(await res.json()).toMatchObject({ code: 'SEARCH_UPSTREAM_ERROR', retryable: true });
 });
