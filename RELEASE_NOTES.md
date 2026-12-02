@@ -134,6 +134,7 @@
 - **strict の運用を、起動のあとに確かめるスクリプト `scripts/vps-check.sh` を足しました（`docs/operations/vps.md` の 6 章）。** コンテナの起動の設定（`docker inspect`・`podman inspect`）・起動のログ・HTTP（鍵の関所・内部の宛先の拒否・Chromium の起動・公開のページと PDF・利用者ごとのウォッチの分離）・コンテナの中のプロセス（`/proc`: seccomp・capability・Chromium と PDF の解析が root でないこと）・コンテナの中から、メタデータの IP やホストのサービスにつなげないかを、1 回流して、`[PASS]`・`[WARN]`・`[FAIL]`・`[SKIP]` で見ます（`[FAIL]` が 1 つでもあれば、終了コード 1）。`docker` か `podman` だけが要り、Sora と同じイメージの bun を、使い捨てのコンテナで動かします。動いているコンテナを読むだけで、Sora の動きは変わりません。CI の `scripts/verify-image.sh` の 15 が、推奨の運用の strict のコンテナで、このスクリプトを通します。
 - **タイマーに渡す ms の設定（`SORA_BROWSER_IDLE_TTL_MS`・`SORA_SEARCH_SCRAPE_DEADLINE_MS`・`SORA_YAHOO_MIN_INTERVAL_MS`）は、2147483647 を超える値を起動のときに断ります。** Bun はそれを超える待ち時間を 1ms にするので、意味が逆になっていました。uid の設定（`SORA_BROWSER_UID`・`SORA_PDF_UID`・`SORA_RS_TRAFILATURA_UID`）も、uid の最大（4294967294）を超える値を起動のときに断ります。
 - **起動のときの警告を足しました。** `SORA_PUBLIC_URL` と `SORA_TRACKING_PAGE_SECRET` の片方だけ（荷物ごとの表示ページは無効のまま）と、出口のゲートウェイを使わないときの `SORA_EGRESS_PORTS`（効きません）です。`SORA_MODULES` で `disaster`（住所を引くツールのモジュール）を外したときは、`SORA_ADDRESS_PRELOAD` の事前取得をしません。
+- **【重要・更新してください】依存のライブラリを、知られた脆弱性を直した版に上げました。** MCP の SDK（`@modelcontextprotocol/sdk` 1.30.0 → 1.32.2）・Hono（4.13.3 → 4.13.23）・zod（4.4.3 → 4.6.7）・fast-xml-parser（5.11.0 → 5.12.1）・fast-uri（3.1.8 → 3.1.9）です。どれも、外から届く要求の受け付けと検証、または取得したサイトマップ・RSS・字幕の解析で使います。MCP の SDK と zod は、1 つの大きな要求で、検証の途中にメモリを使い果たしうる不具合を直した版です。自分でイメージを作る場合は、`bun install --frozen-lockfile` で入れ直してください。
 
 ## HTS の推測を関税分類モデルに入れ替え（#128）
 
