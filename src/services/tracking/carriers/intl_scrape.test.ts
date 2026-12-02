@@ -1,8 +1,10 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { resolveChromiumPath } from '../../../browser_engine.js';
+import * as browserTrack from './browser_track.js';
 import {
   extractDatedEvents, findStatusHeadline, looksLikeChallenge, scopedBodyText, statusFromText,
 } from './browser_track.js';
+import { trackPackage } from '../../tracking.js';
 import { parseUpsTrackPage } from './ups.js';
 import { parseFedexTrackPage } from './fedex.js';
 import { parseDhlTrackPage } from './dhl.js';
@@ -74,6 +76,55 @@ describe('intl tracking page parsing (fixtures)', () => {
   });
   test('headline picks the status line', () => {
     expect(findStatusHeadline('foo\nDelivered today\nbar')).toContain('Delivered');
+  });
+});
+
+// 本物のページは 300 字を超える（案内の文など）。本文を 1 行につぶすと、行ごとの履歴と状態の行を読めない
+const FILLER = '<p>' + 'Track another package. Manage your deliveries, get alerts and change delivery options. '.repeat(4) + '</p>';
+const LONG_UPS = `<html><body><main><h1>Delivered</h1>${FILLER}
+<table><tr><td>January 5, 2026, 10:30 AM</td><td>Delivered</td><td>Tokyo, JP</td></tr>
+<tr><td>January 4, 2026, 8:00 PM</td><td>Departed Facility</td><td>Osaka, JP</td></tr></table></main></body></html>`;
+const LONG_FEDEX = `<html><body><main><h1>Delivered</h1>${FILLER}<p>January 5, 2026 at 10:30 AM - Delivered, Front door</p><p>January 4, 2026 at 8:00 PM - On FedEx vehicle for delivery</p></main></body></html>`;
+const LONG_DHL = `<html><body><main><div class="c-tracking-result"><p>DELIVERED</p>${FILLER}<p>January 5, 2026 Shipment delivered</p><p>January 4, 2026 Arrived at Delivery Facility</p></div></main></body></html>`;
+
+describe('ブラウザで読んだ追跡ページは、要素の区切りを行として読む', () => {
+  test('300 字を超えるページでも、UPS・FedEx・DHL の状態の行と日付つきの履歴を返す', () => {
+    const got = [
+      parseUpsTrackPage(LONG_UPS, 'Tracking | UPS'),
+      parseFedexTrackPage(LONG_FEDEX, 'https://www.fedex.com/fedextrack/', 'Detailed Tracking'),
+      parseDhlTrackPage(LONG_DHL, 'Tracking - DHL'),
+    ].map((r) => (r && 'status' in r ? [r.status, r.statusText, r.events.map((e) => e.date)] : r));
+    expect(got).toEqual([
+      ['delivered', 'Delivered', ['January 5, 2026', 'January 4, 2026']],
+      ['delivered', 'Delivered', ['January 5, 2026', 'January 4, 2026']],
+      ['delivered', 'DELIVERED', ['January 5, 2026', 'January 4, 2026']],
+    ]);
+  });
+
+  test('scopedBodyText はブロックの要素ごとに改行し、表のセルは空白で区切る', () => {
+    expect(scopedBodyText('<main><h1>Delivered</h1><table><tr><td>a</td><td>b</td></tr><tr><td>c</td></tr></table><p>x<br>y</p></main>')).toBe('Delivered\na b\nc\nx\ny');
+  });
+
+  describe('自動判別', () => {
+    const KEYS = ['SORA_TRACKING_FEDEX_CLIENT_ID', 'SORA_TRACKING_FEDEX_CLIENT_SECRET'];
+    const saved: Record<string, string | undefined> = {};
+    let render: ReturnType<typeof spyOn<typeof browserTrack, 'renderTrackingPage'>>;
+    let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
+    beforeEach(() => {
+      for (const k of KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
+      render = spyOn(browserTrack, 'renderTrackingPage').mockImplementation(async (url) => ({ title: 'Detailed Tracking', finalUrl: url, bodyText: 'Delivered', html: LONG_FEDEX }));
+      fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => new Response('not found', { status: 404 })) as never);
+    });
+    afterEach(() => {
+      render.mockRestore();
+      fetchSpy.mockRestore();
+      for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    });
+
+    test('資格情報なしの FedEx で配達済みのページなら、not_found にせず配達済みを返す', async () => {
+      const r = await trackPackage({ trackingNumber: '123456789012345', carrier: 'auto', noCache: true });
+      expect([r.carrier, r.status, r.events.length]).toEqual(['fedex', 'delivered', 2]);
+    });
   });
 });
 

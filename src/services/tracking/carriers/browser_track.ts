@@ -85,12 +85,18 @@ export function looksLikeChallenge(title: string, bodyText: string): boolean {
   return CHALLENGE_PATTERNS.some((re) => re.test(text));
 }
 
-/** header/footer/nav/script/style を除いた本文テキスト。キーワード判定の誤爆を抑える。 */
+/**
+ * header/footer/nav/script/style を除いた本文テキスト。キーワード判定の誤爆を抑える。ブロックの要素（段落・行など）ごとに改行し、
+ * 表のセルは空白で区切る（状態の行と日付つきの履歴は、行ごとに読む。1 行につぶすと、300 字を超えるページで何も読めない）
+ */
 export function scopedBodyText(html: string): string {
   try {
     const $ = cheerio.load(html);
     $('script, style, noscript, header, footer, nav, [role="navigation"], [role="contentinfo"]').remove();
-    return $.text().replace(/\s+/g, ' ').trim();
+    $('br').replaceWith('\n');
+    $('td, th').after(' ');
+    $('p, div, li, tr, h1, h2, h3, h4, h5, h6, dt, dd, table, section, article, main').after('\n');
+    return $.text().replace(/[^\S\n]+/g, ' ').replace(/\s*\n\s*/g, '\n').trim();
   } catch {
     return '';
   }
