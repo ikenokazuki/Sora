@@ -84,6 +84,20 @@ export const dhlAdapter: TrackingCarrierAdapter = {
           signal,
         });
 
+        // 見つからない番号は 404（本文の detail は "No shipment with given tracking number found."）
+        if (res.status === 404) {
+          const body = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal }).catch(() => undefined);
+          return {
+            carrier,
+            carrierName: dhlAdapter.name,
+            trackingNumber: num,
+            status: 'not_found',
+            statusText: `DHL: ${body?.detail || body?.title || 'no shipment with given tracking number found'}`,
+            events: [],
+            trackingUrl,
+          };
+        }
+
         if (res.ok) {
           const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
           const shipment = data?.shipments?.[0];
