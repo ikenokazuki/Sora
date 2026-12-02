@@ -101,7 +101,8 @@ function deny(c: any, reason: 'host' | 'origin', host?: string) {
     ? `Host '${host ?? ''}' is not allowed. Add it to SORA_ALLOWED_HOSTS (comma-separated, e.g. localhost:3016). `
       + 'Browser clients also need SORA_ALLOWED_ORIGINS (e.g. http://localhost:3016).'
     : 'Origin is not allowed. Add it to SORA_ALLOWED_ORIGINS (comma-separated, e.g. http://localhost:3016).';
-  return c.json({ error: 'Forbidden: untrusted host or origin for MCP endpoint', hint }, 403);
+  // 誤りの形は REST の守り（rest_origin.ts）と同じ
+  return c.json({ error: 'Forbidden: untrusted host or origin for MCP endpoint', code: reason === 'host' ? 'HOST_NOT_ALLOWED' : 'ORIGIN_NOT_ALLOWED', status: 403, retryable: false, hint }, 403);
 }
 
 /** 要求の Host（小文字化済み）。Host ヘッダーが無いときだけ URL のホストで代える。解釈できなければ undefined。 */

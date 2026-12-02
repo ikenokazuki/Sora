@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
 import { randomUUID } from 'crypto';
 import {
   PORT,
@@ -20,7 +21,7 @@ import { installUnhandledRejectionGuard } from './process_guard.js';
 import { checkStartupEnv } from './startup_check.js';
 
 // ドメイン別サブルーター
-import { formatError } from './routes/utils.js';
+import { busyResponse, formatError } from './routes/utils.js';
 import { mcpSessionManager, mcpRoutes } from './routes/mcp_route.js';
 import { systemRoutes } from './routes/system.js';
 import { scrapeRoutes } from './routes/scrape.js';
@@ -156,6 +157,16 @@ app.route('/', youtubeRoutes);
 app.route('/', songRecognitionRoutes);
 app.route('/', htsArchiveRoutes);
 app.route('/', toolsRoutes);
+
+// 知らないパスと、経路が受け止めなかった誤りも、ほかの誤りと同じ形（formatError）で答える。中の誤りの文は返さない（DB のパスなどを出さない）
+app.notFound((c) => formatError(c, 'Not Found', 'NOT_FOUND', 404, false));
+app.onError((err, c) => {
+  if (err instanceof HTTPException) return err.getResponse();
+  const busy = busyResponse(c, err);
+  if (busy) return busy;
+  console.error(`[Sora] Unhandled error on ${c.req.method} ${c.req.path}:`, err);
+  return formatError(c, 'Internal Server Error', 'INTERNAL_ERROR', 500, false);
+});
 
 // ==========================================
 // 4. グレースフル・シャットダウン (ブラウザプロセス・DB完全解放)

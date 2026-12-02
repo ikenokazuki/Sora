@@ -2441,6 +2441,10 @@ export function generateOpenApiDocument() {
             },
             '401': { description: 'detailed=true を strict で呼ぶとき、管理者の鍵が無い・誤り' },
             '403': { description: 'detailed=true を strict で呼ぶとき、管理者でない鍵' },
+            '503': {
+              description: 'detailed=true で SQLite が使えないとき。本文は誤りの形ではなく、200 と同じ健康の報告（status: "degraded"）',
+              content: { 'application/json': { schema: zodToOpenApiSchema(HealthResponseSchema) } },
+            },
           },
         },
       },
