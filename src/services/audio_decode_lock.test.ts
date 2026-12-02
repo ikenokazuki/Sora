@@ -219,6 +219,10 @@ describe.skipIf(!resolveChromiumPath())('デコード用のコンテキストと
     const { browser } = await getBrowser();
     const server = hitServer();
     const context = await browser.createBrowserContext();
+    // Sora のブラウザは、ゲートウェイを使わないとき、新しいページ・iframe・移動の文書の要求も、Sora の IP の方針で検査する（ローカルのサーバーは断る）。
+    // この対照は、デコードの閉じ方だけを見るので、内部への取得を許す設定で、その検査を外す
+    const allowPrivate = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     try {
       const page = await context.newPage();
       const result = await page.evaluate(reachOut, server.target, server.port, true);
@@ -237,6 +241,8 @@ describe.skipIf(!resolveChromiumPath())('デコード用のコンテキストと
       expect(speculated()).toBe(true);
       expect(server.contacts()).toBeGreaterThan(9);
     } finally {
+      if (allowPrivate === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+      else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = allowPrivate;
       await context.close();
       server.stop();
     }
