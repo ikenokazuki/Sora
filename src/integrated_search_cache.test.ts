@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import * as yahoo from './services/yahoo.js';
 import * as scraper from './scraper.js';
+import * as youtube from './services/youtube.js';
 import { integratedSearch } from './scraper.js';
 import { ResourceBusyError } from './errors.js';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
@@ -180,6 +181,8 @@ test('動画のページの読み取りが、順番・予算で断られた応�
     if (options.url.includes('youtube.com')) throw new ResourceBusyError('ブラウザの枠が混み合っています', 'queue_full', 6);
     return real(options);
   }) as never);
+  // 別の利用者の読み取りは、本物の scrape で読むが、動画のページは作り物にする（以前は本物の YouTube に取りに行っていた）
+  const ytPage = spyOn(youtube, 'getYoutubePage').mockResolvedValue({ title: 'v', content: '# v\n\n## 字幕\n\n### 0m00s\n\nテストの字幕です', contentStatus: 'body' });
   try {
     await search(query, { tenantId: 'name:A', videos: 1 });
     scrape.mockImplementation(real as never);
@@ -188,6 +191,7 @@ test('動画のページの読み取りが、順番・予算で断られた応�
   } finally {
     video.mockRestore();
     scrape.mockRestore();
+    ytPage.mockRestore();
   }
 });
 

@@ -1,4 +1,4 @@
-// テスト用の外部 API の固定応答。USITC・iTunes・気象庁（予報・警報・地震）・P2P地震情報・Yahoo! 道路交通情報を、
+// テスト用の外部 API の固定応答。USITC・iTunes・気象庁（予報・警報・地震）・P2P地震情報・Yahoo! 道路交通情報と、詳細のヘルスチェックの疎通確認（気象庁・e-Gov）を、
 // ネットワークなしで同じ形の応答で返す。実 API との突き合わせは live-tools.yml（tool-health）で行う。
 // 形は各 API の実際の応答に合わせ、中身はテストに必要な最小限にしている。CBP の分類判例は、手元の索引の検索を写しに差し替える（crossFixture）。
 import crossExcerpt from './cross_search_excerpt.json';
@@ -263,6 +263,9 @@ export function externalApiFixtureResponse(url: URL): Response | undefined {
     if (m?.[1] === 'warning/data/r8') return json(jmaWarning(m[2]));
   }
   if (url.hostname === 'api.p2pquake.net' && url.pathname === '/v2/history') return json(p2pHistory());
+  // 詳細のヘルスチェック（GET /health?detailed=true）の疎通確認。見るのは状態だけなので、中身は最小限
+  if (url.hostname === 'www.jma.go.jp' && url.pathname === '/bosai/common/const/area.json') return json({ centers: {}, offices: {}, class10s: {}, class15s: {}, class20s: {} });
+  if (url.hostname === 'laws.e-gov.go.jp' && url.pathname === '/api/2/keyword' && url.searchParams.get('keyword') === 'test') return json({ total_count: 0, items: [] });
   if (url.hostname === 'roadway.yahoo.co.jp') return new Response(roadwayHtml(url), { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
   return undefined;
 }

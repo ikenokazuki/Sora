@@ -1,20 +1,29 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { integratedSearch, scrapeUrl } from './scraper.js';
+import * as httpFetcher from './http_fetcher.js';
 import * as yahoo from './services/yahoo.js';
 import { getYoutubePage } from './services/youtube.js';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
 import * as tenantCache from './security/tenant_cache.js';
-import * as httpFetcher from './http_fetcher.js';
 
 // YouTube の動画を scrape と search_deep で読む。字幕・題名・説明文はすべてテスト用の作り物。
 let seq = 0;
 const vid = () => `s${String(++seq).padStart(10, '0')}`;
 
 interface Fake { title?: string; tracks?: boolean; status?: string; reason?: string; events?: Array<[number, string]>; delayMs?: number }
-/** player と timedtext だけを差し替え、それ以外（テスト用のローカルのページなど）は本物の fetch に渡す。 */
+/**
+ * player と timedtext（標準の fetch）と、動画のページ（fetchWithSafeRedirects）を差し替え、それ以外（テスト用のローカルのページなど）は本物に渡す。
+ * 動画のページは、再生器の応答の無い作り物のページにする（以前は本物の YouTube に取りに行き、外へ出られないときの失敗で、公開日などが無い結果になっていた）
+ */
 function stubYoutube(o: Fake = {}) {
   const real = globalThis.fetch;
   const calls: string[] = [];
+  const realFetchPage = httpFetcher.fetchWithSafeRedirects;
+  const watchPage = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, ...rest: unknown[]) => {
+    if (!url.startsWith('https://www.youtube.com/watch')) return (realFetchPage as (...args: unknown[]) => unknown)(url, ...rest);
+    calls.push('watch');
+    return { finalUrl: url, response: new Response('<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } }) };
+  }) as never);
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith('https://www.youtube.com/youtubei/v1/player')) {
@@ -33,7 +42,7 @@ function stubYoutube(o: Fake = {}) {
     }
     return real(input as never, init);
   }) as typeof fetch;
-  return { calls, restore: () => { globalThis.fetch = real; } };
+  return { calls, restore: () => { globalThis.fetch = real; watchPage.mockRestore(); } };
 }
 
 let restore: (() => void) | undefined;
@@ -167,8 +176,6 @@ describe('scrapeUrl: YouTube の動画のキャッシュの時間', () => {
   test('字幕の無い動画は 1 分、字幕のある動画は 30 分', async () => {
     const set = spyOn(tenantCache, 'setToTenantCache');
     spies.push(set);
-    // 動画のページ（公開日など）は読めない扱いにする（外へ出さない）
-    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockRejectedValue(new Error('offline (test)')));
     restore = stubYoutube({ tracks: false }).restore;
     const none = await scrapeUrl({ tenantId: 'legacy', url: `https://www.youtube.com/watch?v=${vid()}` });
     expect(none.contentStatus).toBe('metadata_only');
