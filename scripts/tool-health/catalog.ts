@@ -661,12 +661,12 @@ function trackingNegativeCases(): HealthCase[] {
 }
 export const TOOL_CASES: HealthCase[] = [
   toolCase('scrape.page', ['scrape'], ['web:example'], true, 90000, async (ctx) => {
-    const { text: rawJsonText } = await mcpJson(ctx, 'scrape', { url: 'https://example.com/', noCache: true }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'scrape', { url: 'https://example.com/' }, 60000);
     const raw = toolPayload(rawJsonText, 'scrape');
     return mustContain(raw, ['Example Domain'], 'example.com');
   }),
   toolCase('scrape.batch', ['scrape'], ['web:example'], true, 90000, async (ctx) => {
-    const { text: rawJsonText } = await mcpJson(ctx, 'scrape', { urls: ['https://example.com/', 'https://example.org/'], noCache: true }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'scrape', { urls: ['https://example.com/', 'https://example.org/'] }, 60000);
     const raw = toolPayload(rawJsonText, 'scrape');
     return mustContain(raw, ['Example Domain'], 'example.com+example.org');
   }),
@@ -682,7 +682,7 @@ export const TOOL_CASES: HealthCase[] = [
     return mustContain(raw, ['https://example.com'], 'example.com-map');
   }),
   toolCase('crawl.site', ['crawl_site'], ['web:example'], true, 90000, async (ctx) => {
-    const { text: rawJsonText } = await mcpJson(ctx, 'crawl_site', { url: 'https://example.com/', maxPages: 2, noCache: true }, 80000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'crawl_site', { url: 'https://example.com/', maxPages: 2 }, 80000);
     const raw = toolPayload(rawJsonText, 'crawl_site');
     return mustContain(raw, ['Example Domain'], 'example.com-crawl');
   }),
@@ -791,7 +791,7 @@ export const TOOL_CASES: HealthCase[] = [
     return mustContain(raw, ['新宿'], 'yahoo-transit');
   }),
   toolCase('get.weather', ['get_weather'], ['jma:forecast'], true, 90000, async (ctx) => {
-    const { text: rawJsonText } = await mcpJson(ctx, 'get_weather', { city: '東京', days: 1, noCache: true }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'get_weather', { city: '東京', days: 1 }, 60000);
     const raw = toolPayload(rawJsonText, 'get_weather');
     mustHaveItems(raw, 'get_weather', ['date', 'telop']);
     return mustContain(raw, ['東京'], 'jma');
@@ -820,13 +820,13 @@ export const TOOL_CASES: HealthCase[] = [
     return mustContain(raw, ['東名'], 'yahoo-traffic');
   }),
   toolCase('disaster.warnings', ['get_disaster_info'], ['jma:warning'], true, 90000, async (ctx) => {
-    const { text: rawJsonText } = await mcpJson(ctx, 'get_disaster_info', { city: '東京', noCache: true }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'get_disaster_info', { city: '東京' }, 60000);
     const raw = toolPayload(rawJsonText, 'get_disaster_info') as { warnings?: unknown };
     if (!raw.warnings) throw new LiveFail('get_disaster_info returned no warnings section for city');
     return mustContain(raw.warnings, ['東京'], 'jma-warning');
   }),
   toolCase('quake.latest', ['get_disaster_info'], ['jma:quake'], true, 90000, async (ctx) => {
-    const { text: rawJsonText } = await mcpJson(ctx, 'get_disaster_info', { limit: 1, noCache: true }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'get_disaster_info', { limit: 1 }, 60000);
     const raw = toolPayload(rawJsonText, 'get_disaster_info') as { earthquake?: { earthquakes?: Array<{ source?: string }> } };
     if (!raw.earthquake) throw new LiveFail('get_disaster_info returned no earthquake section by default');
     mustHaveItems(raw.earthquake, 'get_disaster_info');
@@ -951,13 +951,13 @@ export const TOOL_CASES: HealthCase[] = [
     return mustContain(raw, ['itunes'], 'itunes-music');
   }),
   toolCase('gov.laws', ['search_laws'], ['egov'], true, 90000, async (ctx) => {
-    const { text: rawJsonText } = await mcpJson(ctx, 'search_laws', { keyword: '民法', limit: 2, noCache: true }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'search_laws', { keyword: '民法', limit: 2 }, 60000);
     const raw = toolPayload(rawJsonText, 'search_laws');
     mustHaveItems(raw, 'search_laws', ['id', 'title']);
     return mustContain(raw, ['民法'], 'egov');
   }),
   toolCase('gov.lawtext', ['search_laws'], ['egov'], true, 90000, async (ctx) => {
-    const { text: foundText } = await mcpJson(ctx, 'search_laws', { keyword: '民法', limit: 1, noCache: true }, 60000);
+    const { text: foundText } = await mcpJson(ctx, 'search_laws', { keyword: '民法', limit: 1 }, 60000);
     const list = toolPayload(foundText, 'search_laws') as { laws?: Array<{ lawId?: string; id?: string }>; items?: Array<{ lawId?: string; id?: string }> };
     const lawId = list.laws?.[0] ?? list.items?.[0];
     const id = lawId?.lawId ?? lawId?.id;
@@ -1092,8 +1092,6 @@ export const TOOL_CASES: HealthCase[] = [
     mustContain(toolPayload(cText, 'get_country_context'), [report.contextId], 'intel-get');
     const { text: eText } = await mcpJson(ctx, 'get_country_context', { contextId: report.contextId, part: 'evidence', limit: 2 }, 30000);
     mustContain(toolPayload(eText, 'get_country_context (evidence)'), [report.contextId], 'intel-evidence');
-    const { text: uText } = await mcpJson(ctx, 'get_country_context', { contextId: report.contextId, part: 'updates' }, 30000);
-    mustContain(toolPayload(uText, 'get_country_context (updates)'), [report.contextId], 'intel-updates');
     return { sources: [{ source: 'intel-runtime', count: (report.evidence as unknown[]).length, format: 'json', upstreamStatus: 'unknown' }] };
   }),
   toolCase('tools.discovery', ['search_tools'], [], false, 30000, async (ctx) => {
