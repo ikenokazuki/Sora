@@ -15,6 +15,7 @@ import {
   createWebAnchorHints,
   createYahooGate,
   fetchYahooWebDirect,
+  findOfficialXHandle,
   isYahooRateLimitedError,
   recordYahooWebResult,
   resetYahooBreaker,
@@ -607,6 +608,16 @@ describe('順番・予算で断られても、劣化した結果を作らない�
     const plain = { webTitles: async () => { throw new Error('boom'); }, officialPosts: async () => [] };
     const res = await searchYahooRealtime({ ...(realtime() as object), anchorHints: plain } as never);
     expect(res.items.length).toBeGreaterThan(0);
+  });
+
+  // 以前は、公式 X アカウントの探索が、Web 検索の断りを握りつぶし（公式なしの結果になり）、欠けた結果がキャッシュに入った
+  test('findOfficialXHandle: Web 検索の順番・予算の断りは握らず、投げる。混み合い以外の失敗は、これまでどおり「見つからない」', async () => {
+    process.env.SORA_ISOLATION = 'strict';
+    clearYahooSearchCache();
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { throw new Error('network'); }) as never));
+    exhaust('name:A');
+    await expect(runAsCaller('name:A', () => findOfficialXHandle('君と見るそら'))).rejects.toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
+    expect(await runAsCaller('name:B', () => findOfficialXHandle('君と見るそら'))).toBeUndefined();
   });
 
   test('createWebAnchorHints: Web 検索の断りは握らず、webTitles の失敗として投げる。混み合い以外は空', async () => {

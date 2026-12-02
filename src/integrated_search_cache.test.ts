@@ -188,3 +188,40 @@ test('動画のページの読み取りが、順番・予算で断られた応�
     scrape.mockRestore();
   }
 });
+
+// 以前は、X の検索・公式 X アカウントの探索の順番・予算の断りを握りつぶし（X なし・公式なしの欠けた結果）、共有のキャッシュに入れていた
+test('X の検索が順番・予算で断られた応答は、キャッシュに入れない', async () => {
+  stubWebSearch('realtime-busy');
+  const query = 'integrated cache realtime busy';
+  const rt = spyOn(yahoo, 'searchYahooRealtime').mockRejectedValueOnce(new ResourceBusyError('Yahoo への問い合わせの、この利用者の予算を使い切りました', 'tenant_budget', 9, 'yahoo'));
+  rt.mockResolvedValue({ items: [], count: 0 } as never);
+  try {
+    const first = await search(query, { tenantId: 'name:A', includeRealtime: true });
+    expect(first.results.length).toBeGreaterThan(0);
+    const second = await search(query, { tenantId: 'name:B', includeRealtime: true });
+    expect(second.cached).toBeFalsy();
+  } finally {
+    rt.mockRestore();
+  }
+});
+
+test('公式 X アカウントの探索が順番・予算で断られても、検索は返り、その応答はキャッシュに入れない', async () => {
+  const url = `http://127.0.0.1:${server.port}/official-busy`;
+  webSpy = spyOn(yahoo, 'searchYahooWeb').mockResolvedValue({
+    items: [{ title: 'Blue Widget', url, snippet: 'Blue widget page' }, { title: 'Blue Widget (@bluewidget) / X', url: 'https://x.com/bluewidget', snippet: 'x' }],
+    count: 2,
+  } as never);
+  const query = 'integrated cache official busy';
+  const rt = spyOn(yahoo, 'searchYahooRealtime').mockResolvedValue({ items: [], count: 0, anchorTerm: 'Blue Widget' } as never);
+  const official = spyOn(yahoo, 'findOfficialXHandle').mockRejectedValueOnce(new ResourceBusyError('Yahoo への問い合わせの、この利用者の予算を使い切りました', 'tenant_budget', 9, 'yahoo'));
+  official.mockResolvedValue(undefined);
+  try {
+    const first = await search(query, { tenantId: 'name:A', includeRealtime: true });
+    expect(first.results.length).toBeGreaterThan(0);
+    const second = await search(query, { tenantId: 'name:B', includeRealtime: true });
+    expect(second.cached).toBeFalsy();
+  } finally {
+    rt.mockRestore();
+    official.mockRestore();
+  }
+});

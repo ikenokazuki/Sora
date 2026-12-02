@@ -2152,7 +2152,10 @@ async function integratedSearchTracked(options: {
     if (!posts) {
       posts = searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false })
         .then((r) => r.items)
-        .catch(() => []);
+        .catch((e: unknown) => {
+          if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、共有のキャッシュには入れない
+          return [];
+        });
       officialPostsByHandle.set(handle, posts);
     }
     return posts;
@@ -2178,7 +2181,11 @@ async function integratedSearchTracked(options: {
             return handle ? fetchOfficialPosts(handle) : [];
           },
         },
-      }).catch(() => null)
+      }).catch((e: unknown) => {
+        // X の検索（アンカー判定の Web 検索・公式アカウントの探索を含む）の順番・予算の断りは、X なしの結果にして握るが、共有のキャッシュには入れない
+        if (e instanceof ResourceBusyError) busyHit = true;
+        return null;
+      })
     : Promise.resolve(null);
   const webParsedRes = await webSearchPromise;
 
@@ -2468,7 +2475,13 @@ async function integratedSearchTracked(options: {
   // 別名の検出で公式を探していればそれを使い（取得済み）、そうでなければ自動抽出した公式だけを確かめる
   if (includeRealtime && !officialAccountId && realtimeMcpRes?.anchorTerm) {
     const anchoredHandle = anchorOfficialHandle
-      ?? (targetOfficialHandle ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults) : undefined);
+      ?? (targetOfficialHandle
+        ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults).catch((e: unknown) => {
+          if (!(e instanceof ResourceBusyError)) throw e;
+          busyHit = true; // 公式の探索の断りは、見つからない扱いにして握るが、共有のキャッシュには入れない
+          return undefined;
+        })
+        : undefined);
     if (anchoredHandle && anchoredHandle !== targetOfficialHandle) {
       targetOfficialHandle = anchoredHandle;
       officialRealtimePromise = fetchOfficialPosts(anchoredHandle);

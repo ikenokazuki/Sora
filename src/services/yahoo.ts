@@ -2386,7 +2386,8 @@ export async function findOfficialXHandle(anchor: string, webItems: any[] = []):
   const pick = (items: any[]) => extractOfficialXHandleFromWebResults(items.filter((i) => termHits(anchor, String(i?.title || ''))));
   const fromQuery = pick(webItems);
   if (fromQuery) return fromQuery;
-  const res: any = await searchYahooWeb({ query: anchor, includeDomains: ['x.com'], disableFallback: true }).catch(() => null);
+  // 順番・予算の断りは握らない（握ると、公式なしの欠けた結果が、共有のキャッシュに入る）
+  const res: any = await searchYahooWeb({ query: anchor, includeDomains: ['x.com'], disableFallback: true }).catch(rethrowBusy(null));
   return pick(Array.isArray(res?.items) ? res.items : []);
 }
 
