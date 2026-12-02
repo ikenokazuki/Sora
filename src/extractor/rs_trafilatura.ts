@@ -16,6 +16,7 @@ import { childEnv } from '../security/child_env.js';
 import { incrementSecurityCounter } from '../security/metrics.js';
 import { markImagesForRs, restoreRsImages } from './rs_images.js';
 import { ChildDropError } from '../child_uid.js';
+import { CONVERT_CHILD_MAX_OUTPUT_BYTES } from '../html_convert_protocol.js';
 import { LAUNCHER_REFUSED_EXIT_CODE, type RsLaunch, rsLaunchRefused, withRsUid } from './rs_uid.js';
 
 export interface RsMainContent {
@@ -43,15 +44,26 @@ const RS_DRAIN_GRACE_MS = 500;
 const spawnRs = (launch: RsLaunch, input: Uint8Array) =>
   Bun.spawn(launch.command, { stdin: input, stdout: 'pipe', stderr: 'ignore', env: launch.env ?? childEnv(), ...(launch.cwd ? { cwd: launch.cwd } : {}) });
 
-/** 子の標準出力を読み、子が終わるのを待つ。子が終わっても、孫がパイプを握り続けるときは、少し待って打ち切り、読めた分を返す */
+/**
+ * 子の標準出力を読み、子が終わるのを待つ。子が終わっても、孫がパイプを握り続けるときは、少し待って打ち切り、読めた分を返す。
+ * 出力が上限（変換の子と同じ CONVERT_CHILD_MAX_OUTPUT_BYTES）を超えたら、子を止めて例外（破られた子が、本体のメモリを増やさないように。strict は変換の子の中なので、その上限が効く）
+ */
 async function readUntilExit(proc: ReturnType<typeof spawnRs>): Promise<{ stdout: string; code: number }> {
   const reader = proc.stdout.getReader();
   const chunks: Uint8Array[] = [];
+  let total = 0;
+  let tooLarge = false;
   const reading = (async () => {
     try {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        total += value.byteLength;
+        if (total > CONVERT_CHILD_MAX_OUTPUT_BYTES) {
+          tooLarge = true;
+          proc.kill('SIGKILL');
+          break;
+        }
         chunks.push(value);
       }
     } catch {}
@@ -62,6 +74,7 @@ async function readUntilExit(proc: ReturnType<typeof spawnRs>): Promise<{ stdout
   if (grace) clearTimeout(grace);
   reader.cancel().catch(() => {});
   await reading;
+  if (tooLarge) throw new Error(`rs-trafilatura の出力が上限（${CONVERT_CHILD_MAX_OUTPUT_BYTES} バイト）を超えました`);
   return { stdout: new TextDecoder().decode(Buffer.concat(chunks)), code };
 }
 

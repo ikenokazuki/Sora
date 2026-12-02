@@ -5,7 +5,7 @@ import { type ChildKilled, type ChildKillReason, type ChildLimits, type ChildLin
 import { envPath } from './config.js';
 import { extractMainContentWithRs } from './extractor/rs_trafilatura.js';
 import { withExtractionUid } from './extractor/rs_uid.js';
-import { type ConvertRequest, type ConvertWant, ConvertDoneSchema, ConvertErrorSchema, encodeConvertRequest } from './html_convert_protocol.js';
+import { CONVERT_CHILD_MAX_OUTPUT_BYTES, type ConvertRequest, type ConvertWant, ConvertDoneSchema, ConvertErrorSchema, encodeConvertRequest } from './html_convert_protocol.js';
 import { convertHtmlToMarkdown } from './html_parser.js';
 
 export type { ConvertWant };
@@ -143,8 +143,6 @@ export function convertQueuePolicy(): QueuePolicy {
 /** 別プロセスの変換の順番。同時に動かすのは、機械のメモリから決めた数（1 か 2）で、全員で共有する。本体の中の変換は、順番を取らない */
 export const convertSlots = new SimpleSemaphore(convertChildConcurrency(MACHINE_MEMORY_BYTES), { resource: 'convert', policy: convertQueuePolicy });
 
-/** 別プロセスの出力の合計の上限（バイト）。結果の JSON は、ページの大きさの数倍まで（頼んだ欄による）。乗っ取られた子が、親のメモリを増やさないように */
-const CONVERT_CHILD_MAX_OUTPUT_BYTES = 64 * MB;
 /** 別プロセスの RSS を調べる間隔（ミリ秒） */
 const CONVERT_CHILD_POLL_MS = 25;
 /** 別プロセスが結果を返したあと、終わるのを待つ時間（ミリ秒）。過ぎたら止める */
