@@ -28,6 +28,8 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
     },
     CountryContextReportSchema,
     async (opts) => {
+      // 空白だけの region は、REST と同じく入力の誤り（調べる処理の zod の誤りを、そのまま返さない）
+      if (!opts.region.trim()) return usageError('region に国・地域名かコードを入れてください（例: "South Korea"、"KR"、"台湾"）。');
       try {
         const research = options?.intelResearch ?? (async (request: unknown, dependencies?: { tenantId?: string }) => {
           const { researchCountryWithDefaults } = await import('../services/country_intel/runtime.js');
