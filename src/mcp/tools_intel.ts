@@ -22,7 +22,7 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
       topics: z.array(z.enum(COUNTRY_INTEL_TOPICS)).optional().describe('ニュース検索の分野語 (economy, politics, tourism, health, disasters) にだけ効く。証拠・節は絞らない'),
       period: z.enum(['7d', '30d', '90d']).optional().default('30d').describe('イベントの時間の範囲にだけ効く (ニュース検索は7日固定。デフォルト: "30d")'),
       includeSocial: z.boolean().optional().default(false).describe('SNS投稿観測を含めるか (日本はYahooリアルタイムの日本語投稿も取得。地域・言語の不足は明示)'),
-      social: IntelSocialInputSchema.optional().describe('SNS観測条件 (platforms/queries/urls/lookbackHours)。渡すと includeSocial は true になる'),
+      social: IntelSocialInputSchema.optional().describe('SNS観測条件 (platforms/queries/urls/lookbackHours)。weibo・threads・instagram・facebook の検索にだけ効く (Bluesky・Fediverse・Yahooリアルタイムは最新の投稿)。渡すと includeSocial は true になる'),
       noCache: z.boolean().optional().default(false).describe('キャッシュをバイパスするか'),
       verbose: z.boolean().optional().default(false).describe('全件の詳細出力を要求するか (既定は分野別の代表証拠)'),
     },
