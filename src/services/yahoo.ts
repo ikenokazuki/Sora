@@ -579,7 +579,8 @@ export async function searchYahooWeb(options: YahooWebSearchOptions, deps?: Yaho
     () => searchYahooWebUncached(options, deps, flightKey),
     () => { try { incrementSecurityCounter('yahoo_singleflight_join_total'); } catch {} },
   );
-  if (res && Array.isArray(res.items) && res.items.length > 0 && !res.throttled) {
+  // 古い結果の予備（stale）は、保存し直さない（新しい結果として残すと、失敗が続く間、古い結果が期限切れにならない）
+  if (res && Array.isArray(res.items) && res.items.length > 0 && !res.throttled && !res.stale) {
     setYahooSearchCache(flightKey, res);
   }
   return res;

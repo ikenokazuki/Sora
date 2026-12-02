@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeEach } from 'bun:test';
 import { searchYahooWeb, resetYahooWebPressure, resetYahooBreaker, resetYahooCallGate, yahooWebSearchFlightKey } from './yahoo.js';
-import { setYahooSearchCache, clearYahooSearchCache } from '../retrieval/yahoo_cache.js';
+import { setYahooSearchCache, clearYahooSearchCache, getYahooFreshCache } from '../retrieval/yahoo_cache.js';
 
 beforeEach(() => {
   clearYahooSearchCache();
@@ -104,6 +104,21 @@ describe('web search distinguishes upstream failure from empty results', () => {
     expect(r.items[0].title).toBe('stale');
     expect(r.stale).toBe(true);
     expect(r.throttled).toBe(true);
+  });
+  // 以前は、古い結果の予備（429 以外の失敗）を、新しい結果として保存し直し、失敗が続く間、古い結果が期限切れにならなかった
+  test('a stale fallback after a non-429 failure is not saved again as fresh', async () => {
+    const opts = { query: 'stale restore check', disableFallback: true };
+    const key = yahooWebSearchFlightKey(opts);
+    setYahooSearchCache(key, { items: [{ title: 'stale', url: 'https://e/stale' }], count: 1 }, 5 * 60_000, 30 * 60_000, Date.now() - 10 * 60_000);
+    let calls = 0;
+    const fail = { fetchYahooWebDirect: async () => { calls++; throw new Error('ECONNRESET'); }, callYahooMcp: async () => { calls++; throw new Error('spawn ENOENT'); } } as any;
+    const r1 = await searchYahooWeb(opts, fail);
+    expect(r1.stale).toBe(true);
+    expect(getYahooFreshCache(key)).toBeNull();
+    const before = calls;
+    const r2 = await searchYahooWeb(opts, fail);
+    expect(r2.stale).toBe(true);
+    expect(calls - before).toBe(2); // 取り直しを試す（新しいキャッシュから返さない）
   });
   test('10 concurrent identical searches issue one provider request', async () => {
     let calls = 0;
