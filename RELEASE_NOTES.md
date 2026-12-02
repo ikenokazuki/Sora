@@ -23,7 +23,7 @@
 - **MCP の応答の形が変わるツールがあります。**
   - `lookup_address`・`lookup_hts`・`get_youtube` は、旧ツールの応答の先頭に `mode` 欄が付きます（`normalize` / `reverse` / `postal`、`verify` / `predict`、`video` / `channel`）。ほかの欄は旧ツールと同じです。
   - `get_place_info`（旧 `get_elevation`）は `{ location, elevation, include }` の節に分けます。キャッシュの欄（`cached`・`cachedAt`・`ageSeconds`）は `elevation` の中に入ります。
-  - `get_disaster_info` は `{ include, warnings, earthquake }`、`check_regulations` は `{ agencies, cpsc, fda }` の形で、頼んだ節だけを返します。節の中身は旧ツールの応答のままです。2 つとも頼んで片方が失敗すると、その失敗のエラーだけを返します（もう片方の節は返しません）。
+  - `get_disaster_info` は `{ include, warnings, earthquake }`、`check_regulations` は `{ agencies, cpsc, fda }` の形で、頼んだ節だけを返します。節の中身は旧ツールの応答のままです。`check_regulations` で 2 つとも頼んで片方が失敗すると、その失敗のエラーだけを返します（もう片方の節は返しません）。`get_disaster_info` で 2 つとも頼んで片方が失敗すると、取れた節と、失敗した節の誤りの文（`errors`。例: `{ "warnings": "Disaster warnings error: …" }`）を返します。頼んだ節が全部失敗したときだけ `isError` です（文は失敗した節ごとに 1 行）。
 - **`get_disaster_info` を引数なしで呼ぶと、最近の地震を返します。** 旧 `search_disaster_warnings` は、地域を省くと東京地方の警報を返していました。警報は `city` か `areaCode` が必要で、`include: ["warnings"]` で地域が無いと入力の誤りです。REST の `/disaster/warnings` は、今までどおり東京地方が既定です。
 - **`check_regulations` の判定に CPSC を含むとき（既定）は、`targetAge` が必要です。** 旧 `check_fda_regulated` のように `htsCode` だけで呼ぶと入力の誤りで、`targetAge` を足すか `agencies: ["fda"]` にするよう案内します（不明なら `targetAge: "unknown"`）。
 - **`lookup_hts` で HTS コードを照合するときは、商品の説明を `description` で渡します**（旧 `verify_hts_code` の `productDescription`）。REST の `/trade/hts-verify` は `productDescription` のままです。

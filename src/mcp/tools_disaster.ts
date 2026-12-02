@@ -112,14 +112,19 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
           if (invalid) return usageError(invalid);
         }
       }
+      // 節ごとに取り、失敗した節は errors に（種類ごとの文は旧ツールのまま）。取れた節があれば返し、全部が失敗したときだけ isError
       const answer: Record<string, unknown> = { include: kinds };
+      const errors: Record<string, string> = {};
       for (const kind of kinds) {
         try {
           answer[kind] = await DISASTER_SECTIONS[kind].build(args);
         } catch (err) {
-          return { isError: true, content: [{ type: 'text', text: `${DISASTER_SECTIONS[kind].label} error: ${errorMessage(err) || err}` }] };
+          errors[kind] = `${DISASTER_SECTIONS[kind].label} error: ${errorMessage(err) || err}`;
         }
       }
+      const failed = Object.values(errors);
+      if (failed.length === kinds.length) return { isError: true, content: [{ type: 'text', text: failed.join('\n') }] };
+      if (failed.length > 0) answer.errors = errors;
       return { content: [{ type: 'text', text: toolJson(answer) }] };
     },
     { defaultEnabled: true, keywords: ['気象警報', '警報', '注意報', '特別警報', '危険警報', '防災', '気象庁', '大雨', '土砂災害', '暴風', '大雪', '波浪', '雷', '台風', '地震情報', '地震', '震度', '震源地', 'マグニチュード', '津波', 'P2P地震情報', 'search_disaster_warnings', 'search_earthquake'] },
