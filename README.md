@@ -1094,6 +1094,8 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
 
 閉じたあと（無操作の 5 分・作ってからの最長の時間・数の上限・サーバーの再起動）に同じ `sessionId` を使うと、新しいセッションを作り、応答の `warnings` で知らせます（前のログインの状態と開いていたページは引き継がれません）。
 
+**セッションの持ち主の確かめ方は、REST と MCP で違います（意図した違いです）。** どちらも、別の利用者（tenant）のセッションは見つかりません。そのうえで、REST は本文の `ownerToken` を読まず、鍵ファイルを使わない運用（`SORA_API_KEY` の鍵が 1 つか、鍵なし）では、`Authorization: Bearer`（または `X-API-Key`）の値を持ち主の印にします（鍵ファイルの名前つきの鍵では、印を使わず、tenant だけで確かめます。鍵の入れ替えの間も、同じ tenant の別の鍵で続けられるようにするためです）。MCP の `browser_action` は、引数の `ownerToken` を持ち主の印にします。そのため、鍵が 1 つの運用で REST で作ったセッションを MCP で続けるときは、`ownerToken` に同じ鍵の値を渡します。MCP で `ownerToken` を付けて作ったセッションは、鍵ファイルの運用では REST から続けられません（REST が印を送らないため）。
+
 ---
 
 ### 3.4 万能深層Web検索 (`POST /search` / `/search/deep` / `/search/integrated` / `/deep-search`) & Web 検索 (`POST /search/web`)
