@@ -606,11 +606,29 @@ describe('地震（get_disaster_info の earthquake、REST は /disaster/earthqu
       expect(r.earthquakes[0].hypocenter.name).toBe('震源5');
     });
 
-    it('既定の震度では今までどおり limit×2 件を取る', async () => {
+    it('既定の震度では limit×4 件を取る（同じ地震の報を 1 つにまとめるので、多めに取る）', async () => {
       const calls = stubFetch(jmaDownP2pUp([10, 20, 30, 40, 10, 10, 10]));
       const r = await fetchRecentEarthquakes({ limit: 3, noCache: true });
-      expect(new URL(calls.find((c) => c.includes('p2pquake'))!).searchParams.get('limit')).toBe('6');
+      expect(new URL(calls.find((c) => c.includes('p2pquake'))!).searchParams.get('limit')).toBe('12');
       expect(r.count).toBe(3);
+    });
+
+    it('同じ地震の報（震度速報・震源・震度情報など）は、新しい報 1 つにまとめる。津波の欄の無い報は「心配なし」にしない', async () => {
+      const report = (id: string, type: string, time: string, extra: Record<string, unknown>) => ({
+        id, code: 551, issue: { type }, time: `${time}.000`,
+        earthquake: { time, maxScale: 30, hypocenter: { name: '', magnitude: -1, depth: -1 }, ...extra },
+        points: [],
+      });
+      stubFetch((url) => (url.hostname === 'www.jma.go.jp' ? new Response('unavailable', { status: 503 }) : url.hostname === 'api.p2pquake.net' ? [
+        report('b2', 'DetailScale', '2026/11/02 10:00:00', { domesticTsunami: 'None', hypocenter: { name: '茨城県南部', magnitude: 4.1, depth: 50 } }),
+        report('b1', 'ScalePrompt', '2026/11/02 10:00:00', { domesticTsunami: 'Checking' }),
+        report('a1', 'ScalePrompt', '2026/11/01 09:00:00', {}),
+      ] : undefined));
+      const r = await fetchRecentEarthquakes({ limit: 5, noCache: true });
+      expect(r.earthquakes.map((e) => [e.id, e.hypocenter.name, e.tsunami])).toEqual([
+        ['b2', '茨城県南部', '津波の心配なし'],
+        ['a1', '震源地不明', '津波の有無は不明（詳細を取得できませんでした）'],
+      ]);
     });
   });
 
