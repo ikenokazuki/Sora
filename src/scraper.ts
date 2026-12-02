@@ -1590,6 +1590,14 @@ const CRAWL_ATTEMPT_FACTOR = 3;
 /** crawl が上限で打ち切って、取得できていないページがありうるときの警告 */
 const CRAWL_PATTERN_WARNING = 'includePatterns・excludePatterns の照合が上限に達したので、途中から新しいリンクをたどっていません。取得できていないページがあることがあります';
 const CRAWL_ATTEMPT_WARNING = `取得を試みる回数の上限（最大ページ数の ${CRAWL_ATTEMPT_FACTOR} 倍）に達したので、残りのリンクはたどっていません。取得できていないページがあることがあります`;
+/** 取得できなかった（例外になった）ページの知らせに、URL と理由を書く件数。理由は、それぞれ短く切る */
+const CRAWL_FAILED_SHOWN = 3;
+const CRAWL_FAILED_REASON_MAX = 200;
+const crawlFailedWarning = (failed: Array<{ url: string; error: unknown }>): string => {
+  const shown = failed.slice(0, CRAWL_FAILED_SHOWN).map(({ url, error }) => `${url}（${(errorMessage(error) || '不明な誤り').slice(0, CRAWL_FAILED_REASON_MAX)}）`);
+  const rest = failed.length - shown.length;
+  return `取得できなかったページが ${failed.length} 件あります: ${shown.join('、')}${rest > 0 ? ` ほか ${rest} 件` : ''}`;
+};
 
 async function crawlSiteUrlCore(options: {
   url: string;
@@ -1622,7 +1630,7 @@ async function crawlSiteUrlCore(options: {
   count: number;
   totalPages: number;
   pages: CrawledPage[];
-  /** 上限で打ち切って、取得できていないページがありうるときの知らせ */
+  /** 取得できなかったページ（件数と理由）と、上限で打ち切って、取得できていないページがありうるときの知らせ */
   warnings?: string[];
 }> {
   assertCrawlInputs(options);
@@ -1657,6 +1665,8 @@ async function crawlSiteUrlCore(options: {
   const queue: Array<{ url: string; depth: number }> = [{ url: initialUrl, depth: 0 }];
   const pages: ScrapeResult[] = [];
   let seedError: unknown;
+  /** 起点以外の、取得できなかったページ（時間切れ・接続の誤り・遮断・混雑など）。ページには入れず、warnings で知らせる */
+  const failed: Array<{ url: string; error: unknown }> = [];
 
   // 後読みは、/ の長い並びのリンク（ページの側が決める）で、二乗の時間にならないため
   const visitKey = (u: string) => u.split('#')[0].replace(/(?<!\/)\/+$/, '');
@@ -1728,6 +1738,7 @@ async function crawlSiteUrlCore(options: {
       if (pages.length >= targetLimit) break;
       if ('error' in r) {
         if (r.item.depth === 0) seedError = r.error;
+        else failed.push({ url: r.item.url, error: r.error });
         continue;
       }
       const { item, scraped } = r;
@@ -1758,6 +1769,7 @@ async function crawlSiteUrlCore(options: {
   if (pages.length === 0 && seedError !== undefined) throw seedError;
 
   const warnings: string[] = [];
+  if (failed.length > 0) warnings.push(crawlFailedWarning(failed));
   if (patternBudgetSpent) warnings.push(CRAWL_PATTERN_WARNING);
   // ページが足りないのに、まだ見ていないリンクが残るのは、試みの回数の上限で止まったときだけ（ほかの終わり方は、リンクの待ち行列を使い切る）
   if (pages.length < targetLimit && queue.some((item) => !visited.has(visitKey(item.url)))) warnings.push(CRAWL_ATTEMPT_WARNING);

@@ -1306,7 +1306,7 @@ export const CrawlResponseSchema = z.object({
   count: z.number().describe('クロール成功ページ数'),
   totalPages: z.number().describe('探索対象総ページ数'),
   pages: z.array(ScrapeResponseSchema).describe('クロールされた各ページのスクレイプ結果配列'),
-  warnings: z.array(z.string()).optional().describe('上限で打ち切って、取得できていないページがありうる知らせ'),
+  warnings: z.array(z.string()).optional().describe('取得できなかったページ (件数と理由) と、上限で打ち切って、取得できていないページがありうる知らせ'),
 });
 
 // --- 3. ブラウザ自動操作 レスポンススキーマ ---
