@@ -46,14 +46,21 @@ export function createNagerProvider(fetchFn?: ProviderFetch): CountryIntelProvid
       if (!cc) {
         return { items: [], coverage: ['calendar'], status: 'unavailable' as const, errorCode: 'PROVIDER_REGION_UNSUPPORTED' };
       }
-      const year = new Date().getUTCFullYear();
-      let res: Response;
-      try { res = await runFetch(buildNagerUrl(year, cc), { signal }); }
-      catch (e) { if (signal.aborted) throw e; throw new ProviderNetworkError(String(e)); }
-      if (!res.ok) throw new ProviderHttpError(res.status);
-      if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Nager unexpected content type');
-      const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as NagerHoliday[];
-      if (!Array.isArray(data)) throw new ProviderHttpError(502, undefined, 'Nager envelope missing holidays');
+      // 報告の期間（今から period 日前まで。report.ts）が去年に掛かるときは、去年の祝日も読む（年が明けてすぐの期間で、年末の祝日を落とさない）
+      const now = Date.now();
+      const periodDays = input.request.period === '7d' ? 7 : input.request.period === '90d' ? 90 : 30;
+      const years = [...new Set([new Date(now - periodDays * 86_400_000).getUTCFullYear(), new Date(now).getUTCFullYear()])];
+      const data: NagerHoliday[] = [];
+      for (const year of years) {
+        let res: Response;
+        try { res = await runFetch(buildNagerUrl(year, cc), { signal }); }
+        catch (e) { if (signal.aborted) throw e; throw new ProviderNetworkError(String(e)); }
+        if (!res.ok) throw new ProviderHttpError(res.status);
+        if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Nager unexpected content type');
+        const holidays = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as NagerHoliday[];
+        if (!Array.isArray(holidays)) throw new ProviderHttpError(502, undefined, 'Nager envelope missing holidays');
+        data.push(...holidays);
+      }
       return { items: parseNagerResponse(data, input), coverage: ['calendar'] };
     },
   };
