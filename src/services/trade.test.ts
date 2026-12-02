@@ -1050,3 +1050,35 @@ describe('checkCpscCertificate on a code the CPSC list does not carry', () => {
     expect(res.missingInputs).toEqual(['targetAge', 'material']);
   });
 });
+
+describe('HTS codes written with spaces or hyphens (audit B1)', () => {
+  let restore: (() => void) | undefined;
+  beforeAll(() => {
+    restore = installExternalApiFixtures();
+  });
+  afterAll(() => restore?.());
+  beforeEach(() => {
+    clearCache();
+    resetHtsDataForTest();
+  });
+
+  it('gives CPSC, FDA and the HTS check the same answer as the dotted form', async () => {
+    const strip = <T extends { htsCode?: string }>(r: T) => ({ ...r, htsCode: undefined });
+    for (const [dotted, ...others] of [
+      ['6506.10.30.45', '6506 10 30 45', '6506-10-30-45'],
+      ['8506.10.00.10', '8506 10 00 10', '8506-10-00-10'],
+      ['6912.00.35.10', '6912 00 35 10', '6912-00-35-10'],
+    ]) {
+      const cpsc = await checkCpscCertificate({ htsCode: dotted, targetAge: 'adult' });
+      const fda = checkFdaRegulated({ htsCode: dotted, foodContact: true });
+      const verify = await verifyHtsCode({ htsCode: dotted, productDescription: 'x' });
+      for (const code of others) {
+        expect(JSON.stringify(await checkCpscCertificate({ htsCode: code, targetAge: 'adult' })).replaceAll(code, dotted)).toBe(JSON.stringify(cpsc));
+        expect(checkFdaRegulated({ htsCode: code, foodContact: true })).toEqual(fda);
+        expect(strip(await verifyHtsCode({ htsCode: code, productDescription: 'x' }))).toEqual(strip(verify));
+      }
+    }
+    // CPSC の一覧のヘルメットは、空白で書いても eFiling が要る
+    expect((await checkCpscCertificate({ htsCode: '6506 10 30 45', targetAge: 'adult' })).eFilingRequired).toBe(true);
+  });
+});

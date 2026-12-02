@@ -254,8 +254,9 @@ function evaluate1610d(options: CpscCertificateCheckOptions): {
   return { missingInputs, clarifyingQuestions, missingFacts };
 }
 
+/** 数字だけにする（"6506.10.30.45"・"6506 10 30 45"・"6506-10-30-45" は同じ。GCC・hts_data の getHtsLine と同じ） */
 function normalizeHtsCode(htsCode: string): string {
-  return htsCode.replace(/\./g, '').trim();
+  return htsCode.replace(/\D/g, '');
 }
 
 /** 完全一致(10桁)で該当カテゴリを検索 */
