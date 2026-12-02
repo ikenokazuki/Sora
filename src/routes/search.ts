@@ -23,7 +23,7 @@ import {
   TrendSearchRequestSchema,
 } from '../types.js';
 import { buildYahooRealtimeQuery, YahooProviderError } from '../services/yahoo.js';
-import { fetchXPostDetail } from '../services/x_detail.js';
+import { fetchXPostDetail, XDetailUpstreamError } from '../services/x_detail.js';
 import { busyResponse, dropNullFields, formatError, jsonBodyOr400 } from './utils.js';
 import { SearchWebRequestSchema, searchWebForRest } from '../search_web_formats.js';
 import { formatIntegratedSearchHostResponse } from '../integrated_search_host_response.js';
@@ -111,6 +111,7 @@ searchRoutes.post('/realtime/post', async (c) => {
     }
     return c.json(result);
   } catch (err) {
+    if (err instanceof XDetailUpstreamError) return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
     return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'X投稿の取得に失敗しました', 'SEARCH_ERROR', 500);
   }
 });

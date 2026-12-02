@@ -4,7 +4,8 @@
  * Provides bounded, fail-soft detail enrichment for selected X posts.
  * - Single status ID only (^\d+$)
  * - Cached (5-min TTL) & Single-flight deduplication
- * - 1500ms timeout (SORA_X_DETAIL_TIMEOUT_MS) with zero-retry fail-soft fallback
+ * - 1500ms timeout (SORA_X_DETAIL_TIMEOUT_MS), zero retries. Upstream failures throw XDetailUpstreamError
+ *   (the realtime enrichment stays fail-soft; the direct fetch reports them as upstream errors)
  * - Disabled if SORA_X_DETAIL_PROVIDER=off
  */
 
@@ -15,6 +16,7 @@ import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport
 import { currentCaller } from '../security/caller.js';
 import { tokenizeAndSelectTerms, type ParsedSection } from '../extractor/markdown_sections.js';
 import { parseXDiscoverySeed } from '../x_source_isolation.js';
+import { errorMessage } from '../errors.js';
 
 export interface XPostDetail {
   statusId: string;
@@ -30,7 +32,16 @@ export interface XPostDetail {
 }
 
 export interface XPostDetailProvider {
+  /** 見つからない・検証できない投稿は null。提供元の失敗（5xx・429・時間切れ・通信の失敗）は XDetailUpstreamError で投げる */
   fetchStatus(statusId: string): Promise<XPostDetail | null>;
+}
+
+/** 提供元（FxTwitter）の失敗。投稿が無いのではないので、取り直せる */
+export class XDetailUpstreamError extends Error {
+  constructor(message: string) {
+    super(`FxTwitter から投稿を取得できませんでした（${message}）。時間をおいて再試行してください`);
+    this.name = 'XDetailUpstreamError';
+  }
 }
 
 const DETAIL_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
@@ -85,6 +96,9 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
         const { response: res } = await fetchWithSafeRedirects(url, this.timeoutMs, 2, { Accept: 'application/json' });
 
         if (!res.ok) {
+          await res.body?.cancel().catch(() => {});
+          // 5xx・429 は提供元の失敗。ほかの 4xx（404 など）は、見つからない・見られない投稿
+          if (res.status >= 500 || res.status === 429) throw new XDetailUpstreamError(`HTTP ${res.status}`);
           return null;
         }
 
@@ -147,9 +161,10 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
 
         setToCache(cacheKey, result, DETAIL_CACHE_TTL);
         return result;
-      } catch {
-        // Fail-soft: timeouts, network errors, JSON parse errors immediately return null
-        return null;
+      } catch (err) {
+        // 時間切れ・通信の失敗・読めない応答は、提供元の失敗（見つからないにしない）。強調の取得（enrichRealtimeItemsWithXDetail）は握って続ける
+        if (err instanceof XDetailUpstreamError) throw err;
+        throw new XDetailUpstreamError(errorMessage(err) || String(err));
       }
     });
   }
@@ -413,7 +428,7 @@ export async function enrichRealtimeItemsWithXDetail(
     if (!/^\d+$/.test(statusId)) continue;
 
     fxCalls++;
-    const detail = await provider.fetchStatus(statusId);
+    const detail = await provider.fetchStatus(statusId).catch(() => null); // fail-soft: 提供元の失敗でも、元の投稿のまま返す
 
     if (detail?.text) {
       const originalText = item.text;
