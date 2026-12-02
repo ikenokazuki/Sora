@@ -94,3 +94,18 @@ describe('recent context', () => {
     }
   });
 });
+
+test('orders recent reports by time, not by the text of the date (audit fork C #4)', () => {
+  const items: never[] = [];
+  const evidenceById = new Map();
+  const add = (providerId: string, id: string, publishedAt: string) => {
+    const ev = { id, url: 'https://e.example/' + id, title: id, publishedAt, regionId: china.id, sourceType: 'international_media' as const, primarySource: false, latencyClass: 'near_realtime' as const, retrievedAt: '2026-09-23T12:00:00Z' };
+    (items as unknown[]).push({ providerId, areas: ['media_activity'], item: { evidence: ev } });
+    evidenceById.set(id, ev);
+  };
+  for (let i = 0; i < 20; i++) add('official_web', 'old' + i, 'Wed, 16 Sep 2026 0' + (i % 10) + ':00:00 GMT');
+  add('official_web', 'newest', '2026-09-23T19:55:00+08:00');
+  add('cctv_news', 'newer', '2026-09-23T11:00:00.000Z');
+  const recent = buildRecentContext({ now: NOW, region: china, items, runs: [], evidenceById, detailsById: new Map(), limitations: [] });
+  expect(recent.reports?.slice(0, 2).map((r) => r.evidenceId)).toEqual(['newest', 'newer']);
+});

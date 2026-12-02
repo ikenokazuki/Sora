@@ -178,7 +178,8 @@ const SINGLE_OBSERVATION_CAP = 5;
 
 function oneLineEvidence(evidence: CountryEvidence): string {
   const title = evidence.title?.normalize('NFKC').replace(/\s+/gu, ' ').trim() || evidence.url;
-  const date = evidence.publishedAt?.slice(0, 10) ?? 'date unknown';
+  const published = Date.parse(evidence.publishedAt ?? '');
+  const date = Number.isFinite(published) ? new Date(published).toISOString().slice(0, 10) : 'date unknown';
   const publisher = evidence.publisher?.normalize('NFKC').replace(/\s+/gu, ' ').trim();
   const tail = publisher ? publisher + ', ' + date : date;
   return (title + ' — ' + tail).slice(0, 200);
@@ -221,9 +222,9 @@ export function promoteSingleObservations(
       if (section.eventIds.length > 0 || section.evidenceIds.length > 0) continue;
       candidates.sort((a, b) => {
         if (a.primarySource !== b.primarySource) return a.primarySource ? -1 : 1;
-        const at = a.publishedAt ?? '';
-        const bt = b.publishedAt ?? '';
-        if (at !== bt) return at < bt ? 1 : -1;
+        const at = Date.parse(a.publishedAt ?? '') || 0;
+        const bt = Date.parse(b.publishedAt ?? '') || 0;
+        if (at !== bt) return bt - at;
         return a.id < b.id ? -1 : 1;
       });
       const picked = candidates.slice(0, SINGLE_OBSERVATION_CAP);

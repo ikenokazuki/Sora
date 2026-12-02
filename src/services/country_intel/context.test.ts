@@ -133,3 +133,15 @@ test('keeps mapped evidence limited when its successful provider returned no ite
   expect(coverage.byArea.politics).toBe('limited');
   expect(coverage.missingEvidence).toContain('politics');
 });
+
+test('a single observation line shows the date and puts the newest first, whatever the date format (audit fork C #4)', async () => {
+  const { promoteSingleObservations } = await import('./context.js');
+  const empty = () => ({ eventIds: [], evidenceIds: [], summaryFacts: [] });
+  const situation = { politics: empty(), economy: empty(), security: empty(), disasters: empty(), health: empty(), humanitarian: empty(), social: empty() } as never as Parameters<typeof promoteSingleObservations>[0];
+  const ev = (id: string, publishedAt: string) => ({ id, url: 'https://feeds.example/' + id, title: 'Korea exports ' + id, publisher: 'BBC News', publishedAt, primarySource: false }) as CountryEvidence;
+  const byId = new Map([ev('e1', 'Wed, 25 Nov 2026 09:00:00 GMT'), ev('e2', '2026-11-26T08:00:00+09:00')].map((e) => [e.id, e]));
+  promoteSingleObservations(situation, [{ topic: 'economy', evidenceIds: ['e2', 'e1'] } as never], byId, new Map([['e1', 'direct'], ['e2', 'direct']]), new Set());
+  // e1（11-25 09:00Z）が e2（11-25 23:00Z）より古い
+  expect(situation.economy.evidenceIds).toEqual(['e2', 'e1']);
+  expect(situation.economy.summaryFacts[2]).toBe('Korea exports e1 — BBC News, 2026-11-25');
+});
