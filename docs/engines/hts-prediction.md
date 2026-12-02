@@ -82,7 +82,7 @@ Sora の `lookup_hts` は、`htsCode` を省くと、商品名・説明（英語
 推測（`htsCode` を省いたとき）の手順です。
 
 1. 入力を確かめます。`productName` が空なら、REST では 400（`INVALID_INPUT`）、MCP では `isError` の応答です。`htsPrefix`（もう分かっている頭の桁）があれば、点と空白を除いて、2・4・6・8・10 桁の数字かを確かめます。
-2. モデルに渡す文を作ります。`productName`・`material`・`productCategory`・`description` を、それぞれの欄として渡します。否定された語（"not ceramic"、"without battery"、"non-..."）は、渡す前に外します。`targetAge`・`foodContact`・`hasBattery` はモデルに渡しません（モデルの学習に無い欄です）。この 3 つは、下の 8 の CPSC・FDA の判定に使います。年齢・性別・電池で動くことが分類に効く品は、品名か説明に書きます。
+2. モデルに渡す文を作ります。`productName`・`material`・`productCategory`・`description` を、それぞれの欄として渡します。否定された語（"not ceramic"、"without battery"、"non-..."）は、渡す前に外します。`targetAge`・`foodContact`・`hasBattery` はモデルに渡しません（モデルの学習に無い欄です）。`targetAge`・`foodContact` は、下の 9 の CPSC・FDA の判定に使います。`hasBattery` は判定にも使いません（CPSC の電池の規則は電池の種類で決まり、推測には `batteryType` がありません。`check_regulations` か `check_product_compliance` の `batteryType` で確かめます）。年齢・性別・電池で動くことが分類に効く品は、品名か説明に書きます。
 3. 次の二つを並行して行います。
    - モデルの推測。上位 5 件の 10 桁と、それぞれの候補の中での割合、6 桁までが正しい確率・10 桁が正しい確率、候補が最初に分かれる段の質問が返ります。`htsPrefix` があれば、その下の行だけから選びます。
    - 判例の照会。照会語は、具体的なものから順に、品名の全ての語、前置詞（for・with など）より前の名詞句、その後ろ 4・3・2・1 語です。`material` があれば、素材つき（"plastic coaster"）を先頭に置きます。10 件集まるまで続けます。照会は AND 条件で、語が多いと 0 件になるためです。品名に英語の語が無いときは、照会しません（索引が英語のため。`crossStatus` は `no_rulings`）。

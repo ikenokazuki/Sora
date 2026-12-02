@@ -164,7 +164,7 @@
   - `candidates` は、モデルの上位の10桁の行（最大 5 件）です（これまでは、6桁ごとの代表の行）。`sources` は `model` と `cbp-ruling` です（`hts-text` は無くなりました）。
   - `decisionPoints` は、モデルの候補が最初に分かれる段の質問です。`missingInputs` の `classificationDetail` と `clarifyingQuestions` に入るのは、モデルが「聞いたほうがよい」と判断したときと、`confidence` が `low` のときだけです。
   - 新しい欄 `evidence.model`（モデルの名前・版・モデルの関税率表の版）。
-  - `targetAge`・`foodContact`・`hasBattery` は、推測には使わず、CPSC・FDA の判定にだけ使います。
+  - `targetAge`・`foodContact` は、推測には使わず、CPSC・FDA の判定にだけ使います。`hasBattery` は、推測にも CPSC・FDA の判定にも使いません（電池の種類で決まる 16 CFR 1263 は、`check_regulations` か `check_product_compliance` の `batteryType` で確かめます）。
 - **精度**: 評価セット（`eval/hts_predict_cases.json`）の1位の6桁は、dev 52 件で 41 → 48 件、test 51 件で 36 → 44 件です。短い通販の商品名（モデルの側のテスト用 422 品）では、6桁 14.0% → 38.4%、10桁 7.1% → 24.9% です。**1位の10桁は、そのまま申告に使える精度ではありません。** 数と限界は `docs/engines/hts-prediction.md` にあります。
 - **運用者へ**: モデルは Sora に同梱していません。HTS の推測が初めて呼ばれたときに、zeiban のリリース（v0.2.1）から 3 つのファイル（`zeiban.wasm`・`zeiban.json`・`zeiban.bin`、約 62MB）を取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。推測を使わなければ、取得もメモリの増えもありません。
   - モデルは WebAssembly として、同じプロセスの中で動きます（子プロセスなし。外からの取り込みの無いモジュール）。読み込むとメモリが約 80MB 増え、1 件の計算は約 25 ミリ秒（同期）です。
