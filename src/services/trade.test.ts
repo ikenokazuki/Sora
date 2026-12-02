@@ -210,7 +210,7 @@ describe('HTS prediction and product compliance', () => {
     });
 
     it('asks only what the CPSC/FDA checks actually need, not what keywords suggest', async () => {
-      // 食器: 食品接触の有無で FDA の扱いが分かれる。電池や年齢は聞かない
+      // 食器: 食品接触の有無で FDA の扱いが分かれる。電池は聞かない
       const mug = await predictHtsCode({ productName: 'Travel Coffee Mug', description: 'Insulated mug for hot drinks' });
       expect(mug.missingInputs).toContain('foodContact');
       expect(mug.missingInputs).not.toContain('hasBattery');
@@ -219,9 +219,10 @@ describe('HTS prediction and product compliance', () => {
       const table = await predictHtsCode({ productName: 'Solid Oak Dining Table', description: 'Modern minimalist wooden dining table for home furniture.' });
       expect(table.bestMatch.htsCode).toStartWith('9403.60');
       expect(table.missingInputs).toEqual(['targetAge', 'material']);
-      // CPSC・FDA のどちらの対象でもない電池では、何も聞かない
+      // CPSC の一覧に無い電池では、年齢だけを聞く（12 歳以下向けなら CPSIA の CPC と eFiling が要る。audit fork B #5）
       const battery = await predictHtsCode({ productName: 'Rechargeable Power Bank', description: 'Portable lithium-ion battery pack with USB cable.' });
-      expect(battery.missingInputs).toBeUndefined();
+      expect(battery.missingInputs).toEqual(['targetAge']);
+      expect((await predictHtsCode({ productName: 'Rechargeable Power Bank', targetAge: 'adult' })).missingInputs).toBeUndefined();
     });
 
     it('returns the cosmetic and food classes with their FDA flags', async () => {
@@ -1055,6 +1056,17 @@ describe('checkCpscCertificate on a code the CPSC list does not carry', () => {
     const plain = await checkCpscCertificate({ htsCode: '7318.15.0000', targetAge: 'adult' });
     const extra = await checkCpscCertificate({ htsCode: '7318.15.0000', targetAge: 'adult', productCategory: 'toy', description: 'a toy' } as never);
     expect(extra).toEqual(plain);
+  });
+
+  it('asks for the age on an unlisted code when it is unknown, since a child product needs a CPC and eFiling (audit fork B #5)', async () => {
+    const unknown = await checkCpscCertificate({ htsCode: '4202.92.30.31', targetAge: 'unknown', material: 'polyester' });
+    const child = await checkCpscCertificate({ htsCode: '4202.92.30.31', targetAge: 'child', material: 'polyester' });
+    expect(child.certificateType).toBe('CCC');
+    expect(unknown.inputCompleteness).toBe('partial');
+    expect(unknown.missingInputs).toEqual(['targetAge']);
+    expect(unknown.clarifyingQuestions?.[0]).toContain('12歳以下');
+    // 大人と分かっていれば聞かない
+    expect((await checkCpscCertificate({ htsCode: '4202.92.30.31', targetAge: 'adult' })).missingInputs).toBeUndefined();
   });
 
   it('keeps asking for targetAge and material on a listed code', async () => {

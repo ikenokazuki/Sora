@@ -690,6 +690,8 @@ export async function checkCpscCertificate(
     };
   }
 
+  // 年齢が分からないと、12 歳以下向けなら上の CPC（CCC）と eFiling になるので、年齢を聞く
+  const askAge = options.targetAge === 'unknown' && !/^0+$/.test(normalized);
   return {
     certificateRequired: 'unknown',
     certificateType: 'unknown',
@@ -703,7 +705,10 @@ export async function checkCpscCertificate(
       'CPSC公式に個別確認してください。非規制品目であれば、ACE通関エラー防止のため免責コード（Disclaimer）での申告を通関業者へ指示してください。',
     ],
     disclaimer: DISCLAIMER,
-    inputCompleteness: 'complete',
+    inputCompleteness: askAge ? 'partial' : 'complete',
+    ...(askAge
+      ? { missingInputs: ['targetAge'], clarifyingQuestions: ['この製品の対象年齢層は12歳以下の子供向けですか？それとも大人・一般向けですか？（子供向けなら CPSIA により CPC（CCC）と eFiling が要ります）'] }
+      : {}),
     impactExplanation:
       'CPSCのeFiling重点リストには掲載がありませんが、12歳以下の子供向け製品全般や特定安全基準品目はCPSC証明書が必要です。このリストだけでは判定できません。',
   };
