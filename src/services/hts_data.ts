@@ -1,6 +1,6 @@
 // 米国 USITC の HTS（関税率表）全件のローカルコピー。使われたときだけ取得し、SQLite に保存する。
 // export は中間行（"Other:" など説明だけの行）と率を含む完全な木で、各行に祖先の説明（path）と継承した率を持たせる。
-// 検索は FTS5（porter）で、説明と path を引く。起動時の処理・タイマー・事前取得は持たない。
+// 引くのはコードの行と、その下の行だけ（推測の10桁は関税分類モデルが決める）。起動時の処理・タイマー・事前取得は持たない。
 import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
