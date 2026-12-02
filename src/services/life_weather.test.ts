@@ -322,14 +322,31 @@ describe('get_weather の天気の文と日付の名前（気象庁の写し）'
     setSystemTime();
   });
 
-  it('表に無い天気の符号を「晴れ」にしない（文があれば文から、無ければ「不明」）', async () => {
+  it('表に無い天気の符号を「晴れ」にしない（文があれば文から、無ければ符号の頭の数字から）', async () => {
     setSystemTime(new Date('2026-11-05T19:30:00+09:00'));
     const { forecasts } = await fetchWeatherForecast({ city: '青森', days: 8, noCache: true });
-    // 短期予報の 270 は文（くもり　時々　雪か雨）から。週間予報の 260 は文が無い
+    // 短期予報の 270 は文（くもり　時々　雪か雨）から。週間予報の 260 は文が無いので、頭の 2（曇）から
     expect(forecasts.map((f: any) => [f.date, f.image.match(/(\d+)\.svg$/)?.[1], f.telop])).toEqual([
       ['2026-11-05', '300', '雨'], ['2026-11-06', '203', '曇時々雨'], ['2026-11-07', '270', '曇り'],
-      ['2026-11-08', '260', '不明'], ['2026-11-09', '260', '不明'], ['2026-11-10', '260', '不明'],
+      ['2026-11-08', '260', '曇り'], ['2026-11-09', '260', '曇り'], ['2026-11-10', '260', '曇り'],
       ['2026-11-11', '202', '曇一時雨'], ['2026-11-12', '200', '曇り'],
+    ]);
+  });
+
+  it('文も無く、符号の頭が 1〜4 でない（符号の無い）日だけ「不明」（絵も付けない）', async () => {
+    setSystemTime(new Date('2026-11-05T19:30:00+09:00'));
+    const body = structuredClone((JMA_FORECASTS as Record<string, any>)['020000']);
+    const codes: string[] = body[1].timeSeries[0].areas[0].weatherCodes; // 津軽の週間予報（11-06〜11-12）
+    codes[2] = '450';
+    codes[5] = '999';
+    codes[6] = '';
+    const fixture = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) =>
+      String(input instanceof Request ? input.url : input).includes('/forecast/020000.json') ? Response.json(body) : fixture(input)) as typeof fetch;
+    const { forecasts } = await fetchWeatherForecast({ city: '青森', days: 8, noCache: true });
+    expect(forecasts.slice(3).map((f: any) => [f.date, f.image?.match(/(\d+)\.svg$/)?.[1], f.telop])).toEqual([
+      ['2026-11-08', '450', '雪'], ['2026-11-09', '260', '曇り'], ['2026-11-10', '260', '曇り'],
+      ['2026-11-11', '999', '不明'], ['2026-11-12', undefined, '不明'],
     ]);
   });
 

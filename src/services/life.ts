@@ -253,7 +253,13 @@ const WEATHER_CODE_TELOP: Record<string, string> = {
   '411': '雪のち晴', '413': '雪のち曇', '414': '雪のち雨',
 };
 
-/** 天気の符号の文。表に無い符号（週間予報の 260 など）は天気の文の頭から、文も無ければ「不明」（晴れにしない） */
+/** 気象庁の天気の符号の頭の数字（1 晴・2 曇・3 雨・4 雪）の天気 */
+const WEATHER_CODE_FAMILY: Record<string, string> = { '1': '晴れ', '2': '曇り', '3': '雨', '4': '雪' };
+
+/**
+ * 天気の符号の文。表に無い符号（週間予報の 260 など）は、天気の文の頭から、文が無ければ符号の頭の数字から決める。
+ * どちらでも決まらない（符号が無い・頭が 1〜4 でない）ときだけ「不明」（晴れにしない）
+ */
 function getTelopFromCode(code: string | undefined, weatherText?: string): string {
   if (code && WEATHER_CODE_TELOP[code]) return WEATHER_CODE_TELOP[code];
   if (weatherText) {
@@ -262,7 +268,7 @@ function getTelopFromCode(code: string | undefined, weatherText?: string): strin
     if (weatherText.startsWith('雨')) return '雨';
     if (weatherText.startsWith('雪')) return '雪';
   }
-  return '不明';
+  return (code && WEATHER_CODE_FAMILY[code[0]]) || '不明';
 }
 
 const DATE_LABELS = ['今日', '明日', '明後日'];
