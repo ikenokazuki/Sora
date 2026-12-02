@@ -13,7 +13,8 @@ function parseSqlDate(value?: string): string | undefined {
 }
 
 export function parseGdeltEventsResponse(fixture: GdeltEventsFixture, input: ProviderInput, now = new Date()): AcquisitionItem[] {
-  return (fixture.events ?? []).filter((e) => e.SOURCEURL).map((row) => {
+  // SOURCEURL が URL でない行（GDELT の codebook の "BBC Monitoring" など）は飛ばす
+  return (fixture.events ?? []).filter((e) => /^https?:\/\//i.test(e.SOURCEURL ?? '') && URL.canParse(e.SOURCEURL!)).map((row) => {
     const eventCountry = normalizeProviderCountryCode('gdelt_geo', row.ActionGeo_CountryCode);
     const mentionedCountries = [row.Actor1CountryCode, row.ActionGeo_CountryCode]
       .map((code) => normalizeProviderCountryCode('gdelt_geo', code))
