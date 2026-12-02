@@ -67,7 +67,7 @@ describe('validateHostIpDns: 名前を解決できないとき', () => {
 
     test('解決した IP を、呼び出し側への文に入れない（Sora で内部の名前を引けないように）。IP はサーバーのログにだけ書く', async () => {
       lookup.mockResolvedValue([{ address: '10.0.0.5', family: 4 }]);
-      const error = await validateHostIpDns('rebind-message.example').catch((e: unknown) => e as Error);
+      const error = (await validateHostIpDns('rebind-message.example').catch((e: unknown) => e)) as Error;
       expect(error.message).toContain('rebind-message.example');
       expect(error.message).not.toContain('10.0.0.5');
       expect(warn.mock.calls.flat().join(' ')).toContain('rebind-message.example -> 10.0.0.5');
