@@ -80,6 +80,10 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
             { headers: { 'content-type': 'text/html; charset=utf-8' } },
           );
         }
+        // .pdf の URL の HTML（404 の画面・閲覧用のページ）と、型が PDF でない PDF
+        if (path === '/missing.pdf') return new Response(`<!doctype html><html><head><title>見つかりません</title></head><body><main><h1>見つかりません</h1><p>${filler}</p></main></body></html>`, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        if (path === '/viewer.pdf') return html(`${filler} 閲覧用のページです。`);
+        if (path === '/octet.pdf') return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/octet-stream' } });
         if (path.endsWith('.pdf')) return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
         if (path.endsWith('.png')) return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/clip') {
@@ -161,6 +165,19 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         await drain();
       }
     }, 60_000);
+  });
+
+  describe('.pdf の URL', () => {
+    test('HTML の応答（404 の画面・閲覧用のページ）は PDF として読まない（404 は unavailable）。型が PDF でない PDF は、中身（%PDF-）で PDF と分かる', async () => {
+      const missing = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/missing.pdf`, mode: 'fast', noCache: true });
+      expect([missing.contentType, missing.contentStatus]).toEqual(['text/html', 'unavailable']);
+      const viewer = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/viewer.pdf`, mode: 'fast', noCache: true });
+      expect(viewer.contentType).toBe('text/html');
+      expect(viewer.content).toContain('閲覧用のページです。');
+      const octet = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/octet.pdf`, mode: 'fast', noCache: true });
+      expect(octet.contentType).toBe('application/pdf');
+      expect(octet.content).toContain(pdfText);
+    });
   });
 
   describe('cookies', () => {

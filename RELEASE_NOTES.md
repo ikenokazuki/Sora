@@ -87,6 +87,7 @@
 - **`watch` の確認は、ページそのものを読めなかったとき（HTTP の状態が 400 以上、TikTok の確認の画面）を、変化でなく確認の失敗にします。** これまでは、一時的な 503 の誤りの画面を中身として比べ、`changed: true` と Webhook を送り、前回値を誤りの文に置き換えていました（戻ったときに 2 回目の偽の変化）。いまは、前回値を変えず、Webhook も送りません。画像などのファイル（種類と大きさを本文にするもの）の監視は、これまでどおり、大きさの変化を変化と言います。REST の `POST /watch/check`（`id` を指定）は 502 `WATCH_PAGE_UNAVAILABLE`（`retryable: true`）、一括の確認は結果の `errorCode`、MCP は `isError` です。v4.2.0 からある不具合です。
 - **`watch` の誤りの形を README のとおりにしました。** 重い形・長すぎる `selector` の登録は、保存の前に 400（`INVALID_INPUT`）で断ります（これまでは 200 で保存して登録の枠を使い、誤りを `initialError` に入れ、確認はいつも 500 でした）。知らない `id` の確認は 404（`WATCH_NOT_FOUND`。これまでは 500 `WATCH_ERROR`）です。
   - `scrape` などの `cookies` で `domain` を省くと、ブラウザで開く取得（`mode: "browser"`・`renderJs`・自動の切り替え）が失敗していたのを直しました（`mode: "browser"` は 500、`auto` は「時間切れなど」の警告で静的な結果）。静的な取得と同じく、取得先のホストの Cookie として送ります。
+  - パスが `.pdf` で終わる URL が HTML（404 の画面・閲覧用のページ）を返したとき、PDF として読んで 500 にしていたのを直しました。PDF かは、`Content-Type` と中身の先頭（`%PDF-`）で決めます。HTML は、ほかのページと同じに読みます（404 は `contentStatus: "unavailable"`）。
 
 ## 先に気づく変更（運用者）
 
