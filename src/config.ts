@@ -355,7 +355,7 @@ export const SETTINGS = {
   // --- 住所 ---
   SORA_ADDRESS_MODE: {
     area: 'address', kind: 'enum', values: ['lazy', 'eager', 'off'], default: 'lazy', legacy: ['SORA_ADDRESS'], legacyOnly: 'error',
-    doc: '住所データ機能の動作モード。`lazy`: `lookup_address`（REST は `/geo/postal-code` / `/geo/address/normalize` / `/geo/reverse`）が呼ばれたときだけ必要な市区町村を取得する（`get_place_info` / `search_poi` の座標解決は、取得済みのデータだけをローカル優先で使い、取得は頼まない）。`eager`: `lazy` に加えて、座標解決でデータが無い地域を見つけたとき、待たずに裏で取得を始める。`off`: `lookup_address` を登録せず、REST は 404 `ADDRESS_DISABLED`（OpenAPI と `GET /tools` にも載せない。取得も子プロセスも起こさない）',
+    doc: '住所データ機能の動作モード。`lazy`: `lookup_address`（REST は `/geo/postal-code` / `/geo/address/normalize` / `/geo/reverse`）が呼ばれたときだけ必要な市区町村を取得する（`get_place_info` / `search_poi` の座標解決は、取得済みのデータだけをローカル優先で使い、取得は頼まない）。`eager`: `lazy` に加えて、座標解決でデータが無い地域を見つけたとき、待たずに裏で取得を始める。`off`: `lookup_address` を登録せず、REST は 404 `ADDRESS_DISABLED`（OpenAPI・`GET /tools`・`GET /` にも載せない。取得も子プロセスも起こさない）',
   },
   SORA_ADDRESS_DIR: {
     area: 'address', kind: 'path',
