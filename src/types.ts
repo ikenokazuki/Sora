@@ -1614,7 +1614,7 @@ export const WeatherDayForecastSchema = z.object({
     T12_18: z.string().describe('12-18時の降水確率'),
     T18_24: z.string().describe('18-24時の降水確率'),
   }).describe('時間帯別降水確率'),
-  image: z.string().describe('気象庁公式天気アイコン SVG URL'),
+  image: z.string().optional().describe('気象庁公式天気アイコン SVG URL（天気の符号が無い日は省く）'),
 });
 
 export const WeatherResponseSchema = z.object({
@@ -1639,6 +1639,7 @@ export const WeatherResponseSchema = z.object({
   }).optional().describe('気象概況（livedoor 天気互換）'),
   forecasts: z.array(WeatherDayForecastSchema).describe('日別天気予報配列 (1〜8日分)'),
   link: z.string().optional().describe('気象庁の予報ページ URL'),
+  warnings: z.array(z.string()).optional().describe('欠けた部分の知らせ (概況を取得できなかったなど)'),
   ...CACHE_META_SHAPE,
 });
 
