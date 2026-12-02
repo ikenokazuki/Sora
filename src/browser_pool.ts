@@ -315,21 +315,16 @@ export class BrowserHandle<B extends BrowserLike, A> {
 
   /**
    * 使った回数が上限に達していれば、閉じる（待たない）。始めたら true。
-   * 共有ブラウザは、これまでどおり、すぐ数え直して閉じる。tenant ごとのプロセスは、使っていないときだけ閉じる（セッションを持つプロセスを、回転で壊さない。使っていれば、次の機会に試す）。
+   * 共有ブラウザも tenant ごとのプロセスも、使っていないときだけ閉じる（browser_action のセッションのコンテキストを持つブラウザを、回転で壊さない。使っていれば、次の機会に試す）。
    * 使っていないかの判定のあと（await のあと）に、使われ始めていたら、閉じない
    */
   rotateIfWorn(): boolean {
     if (this.usageCount < MAX_BROWSER_USES) return false;
-    if (!this.deps.retireWhenIdle) {
-      this.usageCount = 0;
-      void this.close();
-      return true;
-    }
     const checkedUse = this.lastUse;
     void this.isIdle().then((idle) => {
       if (!idle || this.retired || this.lastUse !== checkedUse || this.deps.inUse()) return;
       this.usageCount = 0;
-      return this.retire();
+      return this.deps.retireWhenIdle ? this.retire() : this.close();
     });
     return true;
   }
