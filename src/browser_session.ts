@@ -755,8 +755,8 @@ export async function handleBrowserSessionAction(
         if (!envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK') && deniesHost(new URL(targetUrl).hostname)) {
           throw new Error(`Access to private or blocked host is forbidden: ${options.url}`);
         }
-        const currentUrl = page.url();
-        if (!currentUrl || currentUrl === 'about:blank' || currentUrl !== options.url) {
+        // 比べるのは、正規化した URL（toBrowserUrl。page.url() と同じ形）。末尾の / などの違いだけで読み直して、ページの状態を失わない
+        if (page.url() !== targetUrl) {
           await throttleDomain(new URL(targetUrl).hostname);
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, deadline - Date.now())) });
           await bypassCloudflareTurnstile(page);

@@ -55,6 +55,7 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
   const base = () => `http://127.0.0.1:${server.port}`;
   const restore: Array<() => void> = [];
   let svgHits = 0;
+  let rootHits = 0;
   const submitted: string[] = [];
 
   beforeAll(() => {
@@ -81,6 +82,7 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
           submitted.push(new URL(req.url).search);
           return new Response('<!doctype html><html><body><p>送りました</p></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
+        if (path === '/') rootHits++;
         if (path === '/page.png') return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/mislabeled.png') return new Response(PNG_1X1, { headers: { 'content-type': 'application/octet-stream' } });
         return new Response('<!doctype html><html><body>画像ではなくページです</body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -116,6 +118,20 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
       // 前の呼び出しの本文の取り出しで、hidden の input が消えていない（送信に入る）
       await scraper.executeBrowserActions({ sessionId, actions: [{ type: 'click', selector: '#go' }, { type: 'wait', ms: 500 }], extract: { markdown: false } });
       expect(submitted).toEqual(['?csrf=TOKEN123&user=u']);
+    } finally {
+      await closeBrowserSession(sessionId);
+    }
+  }, 60_000);
+
+  browserTest('url が今のページと正規化の違い（末尾の /）だけなら、読み直さない（ページの状態を保つ）', async () => {
+    rootHits = 0;
+    const opened = await scraper.executeBrowserActions({ createSession: true, url: base(), extract: { markdown: false } });
+    const sessionId = opened.sessionId as string;
+    try {
+      expect(opened.url).toBe(`${base()}/`);
+      await scraper.executeBrowserActions({ sessionId, url: base(), extract: { markdown: false } });
+      await scraper.executeBrowserActions({ sessionId, url: `${base()}/`, extract: { markdown: false } });
+      expect(rootHits).toBe(1);
     } finally {
       await closeBrowserSession(sessionId);
     }
