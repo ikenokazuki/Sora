@@ -131,10 +131,14 @@ function toDetail(url: string, title: string, p: GdacsProperties, evidenceId: st
   };
 }
 
+/** GDACS の API の時刻は、オフセットを書かない UTC（"2026-07-31T01:00:00"）。Date.parse がサーバーの時間帯で読まないよう Z を付ける */
+const asUtc = (value?: string): string | undefined => (value && /T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(value) ? value + 'Z' : value);
+
 export function parseGdacsApi(fixture: GdacsFixture, input: ProviderInput, now = new Date()): AcquisitionItem[] {
   return (fixture.features ?? []).flatMap((feature) => {
-    const p = feature.properties;
-    if (!p) return [];
+    const raw = feature.properties;
+    if (!raw) return [];
+    const p = { ...raw, fromdate: asUtc(raw.fromdate), todate: asUtc(raw.todate), datemodified: asUtc(raw.datemodified) };
     const url = resolveGdacsUrl(p);
     if (!url) return [];
     const affected = matchGdacsRegion(p, input);

@@ -63,6 +63,7 @@
   - CPSC の判定（`check_regulations` の `cpsc`・`lookup_hts` の推測・`check_product_compliance`）で、CPSC の一覧に無いコードの品は、`targetAge` が `unknown`（推測と総合判定で省いたときも）なら、年齢を聞きます（`missingInputs: ["targetAge"]`・`inputCompleteness: "partial"`）。12 歳以下向けなら CPC（CCC）と eFiling が要るのに、これまでは何も聞かずに `complete` と返していました（v4.2.0 にもある不具合）。
   - 国・地域の情報の Wikipedia の Current events（`wiki_current`）の項目が、どれも同じ頁の URL なので、重複の除去で 1 つにまとまっていたのを直しました（`providerCoverage` の件数と、報告の根拠の数が合いませんでした）。根拠の `url` は、項目が出典に挙げる記事の URL です（根拠の詳細の `sourceRecordUrl` は、これまでどおり Current events の頁です）。
   - `get_country_context` の `part: "evidence"` の `evidenceIds: []`（REST の `GET /intelligence/context/{contextId}/evidence?ids=`）を、省いたのと同じに扱い、最初のページを返します。これまでは、`items: []` で `nextCursor` も無いページでした。
+  - 国・地域の情報の GDACS の API の時刻（オフセットの無い UTC）を、サーバーの時間帯（`TZ`）によらず UTC として読みます。`TZ` を設定した運用では、出来事の時刻と期間の絞り込みが、その時差だけずれていました（公開イメージは `TZ` を設定しないので、ずれません）。
   - X の URL の判定を 1 つにしました（`x.com`・`twitter.com` と、その `www.`・`mobile.`）。`fetch_social_post` と REST の `/realtime/post` が `www.x.com` などの投稿の URL を読めるようになり、ほかのサイトの URL の中に X の URL があっても X の近道を使いません。`scrape` の X の近道は、ページそのもの（`html`・`rawHtml`・`links`・`screenshot`）やブラウザでの描画を求められたときは使いません（YouTube と同じ）。
   - `search_road_traffic` の道路ごとのページで、区間が始点と終点の 2 列に分かれた行の `section`・`status`・`cause` がずれていたのを直しました。
   - `search_route`（REST の `/transit/route`）の `date`・`time` は、数字の桁の数だけでなく、実在する日付と 0000〜2359 の時刻だけを受けます（`time: "2575"`・`date: "20261332"` などは入力の誤りで、REST は 400）。REST だけの `year`・`month`・`day` も、組み合わせた日付（省いた部分は `date` か日本時間の今日）が実在するかを確かめます（`month: 2, day: 31` などは 400）。これまでは、そのまま乗換案内に送っていました。
