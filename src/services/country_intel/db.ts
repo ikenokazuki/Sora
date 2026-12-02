@@ -302,7 +302,8 @@ export function getEvidencePage(contextId: string, tenantId: string, options: { 
   const limit = Math.min(Math.max(options.limit ?? 40, 1), 100);
   const live = isLiveContext(contextId, tenantId, now);
   const totalStored = live ? countContextEvidence(contextId) : 0;
-  if (options.ids) {
+  // 空の ids は、指定しなかったのと同じ（MCP の args と同じ扱い）
+  if (options.ids?.length) {
     // limit 件ずつ ids の窓を進める。窓の中でこの報告に無い ID は missingIds で返す。
     const ids = [...new Set(options.ids)];
     const k = Bun.hash(ids.join('\n')).toString(36);
