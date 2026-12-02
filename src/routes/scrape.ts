@@ -80,19 +80,8 @@ async function readValidatedRequestBody<S extends z.ZodType>(
 
 // 単一 URL / PDF スクレイプ (マルチフォーマット対応)
 scrapeRoutes.post('/scrape', async (c) => {
-  let rawBody: unknown;
-  try {
-    rawBody = await c.req.json();
-  } catch {
-    return formatError(c, 'Invalid JSON body', 'INVALID_JSON', 400, false);
-  }
-
-  const parsed = ScrapeRequestSchema.safeParse(dropNullFields(rawBody));
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const message = issue ? `${issue.path.join('.') || 'url'}: ${issue.message}` : 'url is required';
-    return formatError(c, message, 'INVALID_INPUT', 400, false, parsed.error.format());
-  }
+  const parsed = await readValidatedRequestBody(c, ScrapeRequestSchema);
+  if ('error' in parsed) return parsed.error;
 
   try {
     const verbose = resolveVerbose(c, parsed.data.verbose);
@@ -111,19 +100,8 @@ scrapeRoutes.post('/scrape', async (c) => {
 
 // 単一 URL スクレイプ SSE ストリーミング (POST /scrape/stream)
 scrapeRoutes.post('/scrape/stream', async (c) => {
-  let rawBody: unknown;
-  try {
-    rawBody = await c.req.json();
-  } catch {
-    return formatError(c, 'Invalid JSON body', 'INVALID_JSON', 400, false);
-  }
-
-  const parsed = ScrapeRequestSchema.safeParse(dropNullFields(rawBody));
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const message = issue ? `${issue.path.join('.') || 'url'}: ${issue.message}` : 'url is required';
-    return formatError(c, message, 'INVALID_INPUT', 400, false, parsed.error.format());
-  }
+  const parsed = await readValidatedRequestBody(c, ScrapeRequestSchema);
+  if ('error' in parsed) return parsed.error;
   // 入力の誤りは、ストリームを開く前に 400 で返す（/scrape と同じ）
   try {
     assertScrapeInputs(parsed.data);
@@ -158,13 +136,10 @@ scrapeRoutes.post('/scrape/stream', async (c) => {
         });
       }
     } catch (err) {
-      await stream.writeSSE({
-        event: 'error',
-        data: JSON.stringify({
-          error: errorMessage(err) || 'Scrape failed',
-          ...(busyEventFields(err) ?? { code: 'SCRAPE_ERROR' }),
-        }),
-      });
+      // /scrape と同じ分類（/crawl/stream と同じく code・status・retryable を持つ）
+      const msg = errorMessage(err) || 'Scrape failed';
+      const fields = busyEventFields(err) ?? (err instanceof ScrapeInputError ? { code: 'INVALID_INPUT', status: 400, retryable: false } : classifyFetchError(msg, 'SCRAPE_ERROR'));
+      await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: msg, ...fields }) });
     }
   });
 });
