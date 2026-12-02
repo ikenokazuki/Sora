@@ -18,7 +18,7 @@ import {
   WatchRegisterRequestSchema,
   WatchCheckRequestSchema,
 } from '../types.js';
-import { formatError, watchLimitResponse } from './utils.js';
+import { busyResponse, formatError, watchLimitResponse } from './utils.js';
 import { errorCode, errorMessage, ScrapeInputError } from '../errors.js';
 
 export function createWatchRoutes(deps: WatchRouteDeps = {}) {
@@ -54,7 +54,7 @@ watchRoutes.post('/watch/register', async (c) => {
     const overLimit = watchLimitResponse(c, err);
     if (overLimit) return overLimit;
     if (err instanceof ScrapeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return formatError(c, errorMessage(err) || 'Watch target registration failed', 'WATCH_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Watch target registration failed', 'WATCH_ERROR', 500);
   }
 });
 
@@ -85,7 +85,7 @@ watchRoutes.post('/watch/check', async (c) => {
     }
     if (errorCode(err) === 'WATCH_PAGE_UNAVAILABLE') return formatError(c, errorMessage(err) || 'Watch page unavailable', 'WATCH_PAGE_UNAVAILABLE', 502, true);
     if (errorCode(err) === 'WATCH_NOT_FOUND') return formatError(c, errorMessage(err) || 'Watch target not found', 'WATCH_NOT_FOUND', 404, false);
-    return formatError(c, errorMessage(err) || 'Watch check failed', 'WATCH_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Watch check failed', 'WATCH_ERROR', 500);
   }
 });
 

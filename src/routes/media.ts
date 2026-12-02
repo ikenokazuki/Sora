@@ -3,7 +3,7 @@ import {
   inspectImage,
   InspectImageRequestSchema,
 } from '../scraper.js';
-import { formatError } from './utils.js';
+import { busyResponse, formatError } from './utils.js';
 import { errorMessage } from '../errors.js';
 
 export const mediaRoutes = new Hono();
@@ -30,6 +30,6 @@ mediaRoutes.post('/media/inspect-image', async (c) => {
     const result = await inspectImage(parsed.data);
     return c.json(result);
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'Image inspection failed', 'MEDIA_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Image inspection failed', 'MEDIA_ERROR', 500);
   }
 });

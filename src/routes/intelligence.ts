@@ -3,7 +3,7 @@ import { CountryContextRequestSchema } from '../services/country_intel/types.js'
 import { getEvidencePage } from '../services/country_intel/db.js';
 import { getPersistedCountryContext, normalizeCountryRequest, type researchCountryContext } from '../services/country_intel/report.js';
 import { researchCountryWithDefaults } from '../services/country_intel/runtime.js';
-import { formatError } from './utils.js';
+import { busyResponse, formatError } from './utils.js';
 
 export interface IntelligenceRouteDeps {
   research?: typeof researchCountryContext;
@@ -36,7 +36,7 @@ export function createIntelligenceRoutes(deps: IntelligenceRouteDeps = {}) {
     try {
       return c.json(await research(parsed.data, { tenantId: tenantOf(c) }));
     } catch (error) {
-      return formatError(c, error instanceof Error ? error.message : 'Country context failed', 'INTEL_ERROR', 500);
+      return busyResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Country context failed', 'INTEL_ERROR', 500);
     }
   });
 

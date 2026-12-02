@@ -3,7 +3,7 @@ import { errorMessage } from '../errors.js';
 import { isModuleActive } from '../mcp/registry.js';
 import { getLyrics } from '../services/lyrics.js';
 import { LyricsRequestSchema } from '../types.js';
-import { formatError } from './utils.js';
+import { busyResponse, formatError } from './utils.js';
 
 /** 歌詞全文の取得 (POST /lyrics)。モジュール 'lyrics' を SORA_MODULES に名前で挙げたときだけ応答する。 */
 export function createLyricsRoutes(run: typeof getLyrics = getLyrics) {
@@ -25,7 +25,7 @@ export function createLyricsRoutes(run: typeof getLyrics = getLyrics) {
     try {
       return c.json(await run(parsed.data));
     } catch (err) {
-      return formatError(c, errorMessage(err) || 'Lyrics lookup failed', 'LYRICS_UPSTREAM_ERROR', 502, true);
+      return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Lyrics lookup failed', 'LYRICS_UPSTREAM_ERROR', 502, true);
     }
   });
   return routes;
