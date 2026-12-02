@@ -156,6 +156,8 @@ export function assertSessionId(sessionId: string | undefined): void {
 }
 
 /** 指定した sessionId のセッションが無くて、新しく作ったときの警告。無かった理由（期限・数の上限・閉じた・再起動）は、区別しない */
+/** extract.screenshot・clipSelector で、画像を撮れなかったときの文（scrape の formats の screenshot と同じく、成功のまま知らせる） */
+const SCREENSHOT_MISSED_WARNING = 'extract.screenshot・clipSelector を指定しましたが、画像を取れませんでした（clipSelector に合う要素が無い・撮影の失敗）';
 const sessionRecreatedWarning = (lim: Readonly<Limits>): string =>
   `指定した sessionId のセッションが無かったので、新しく作りました。前に同じ sessionId で操作していた場合、ログインの状態と開いていたページは引き継がれていません（セッションは、${SESSION_TTL_MS / 60_000} 分使わないとき・作ってから ${lim.browserSessionMaxMs / 3_600_000} 時間たったとき・数の上限を超えたときに閉じ、サーバーの再起動でも消えます）`;
 
@@ -833,6 +835,7 @@ export async function handleBrowserSessionAction(
             } catch {}
           }
         }
+        if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
       }
 
       // closeSession は、抽出まで済ませてから閉じる
