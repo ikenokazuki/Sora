@@ -34,7 +34,8 @@ export interface LinkcoreOutcome {
 }
 
 export interface LinkcoreDeps {
-  search?: (query: string) => Promise<{ items?: Array<{ url?: string; title?: string }>; throttled?: boolean }>;
+  /** failed: 全部の経路が失敗した（searchYahooWeb の印。本当の 0 件ではない） */
+  search?: (query: string) => Promise<{ items?: Array<{ url?: string; title?: string }>; throttled?: boolean; failed?: boolean }>;
   fetchPage?: (url: string) => Promise<string>;
 }
 
@@ -108,7 +109,7 @@ async function findSeeds(artist: string, title: string, search: NonNullable<Link
     } catch {
       return { seeds: [], unavailable: true };
     }
-    if (res.throttled) return { seeds: [], unavailable: true };
+    if (res.throttled || res.failed) return { seeds: [], unavailable: true };
     const seeds = [...new Set((res.items ?? []).flatMap((item) => {
       const id = SEED_URL.exec(item.url ?? '')?.[1];
       const by = /\sby\s+(.+?)\s*\|\s*TuneCore Japan/.exec(item.title ?? '')?.[1];

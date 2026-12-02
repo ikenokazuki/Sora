@@ -36,6 +36,17 @@ describe('web search distinguishes upstream failure from empty results', () => {
     expect(r.items).toEqual([]);
     expect(r.providerErrors).toEqual([]);
   });
+  // 以前は、全部の経路が失敗した空の結果と、本当の 0 件を、呼び出し側（歌詞など）が見分けられなかった
+  test('every route failing is marked failed; a genuine empty answer is not', async () => {
+    const down = await searchYahooWeb({ query: 'x', disableFallback: true, noCache: true }, { fetchYahooWebDirect: directDown, callYahooMcp: async () => { throw new Error('Yahoo MCP tool "yahoo_web_search" timed out after 15000ms'); } } as any);
+    expect(down.items).toEqual([]);
+    expect(down.failed).toBe(true);
+    const empty = await searchYahooWeb({ query: 'y', disableFallback: true, noCache: true }, { fetchYahooWebDirect: directEmpty, callYahooMcp: async () => { throw new Error('spawn ENOENT'); } } as any);
+    expect(empty.items).toEqual([]);
+    expect(empty.failed).toBeUndefined(); // 直取得は 0 件と答えた
+    const viaBinary = await searchYahooWeb({ query: 'z', disableFallback: true, noCache: true }, { fetchYahooWebDirect: directDown, callYahooMcp: async () => ({ content: [{ text: JSON.stringify({ items: [] }) }] }) } as any);
+    expect(viaBinary.failed).toBeUndefined(); // 代替のバイナリが 0 件と答えた
+  });
   test('direct fetch is the primary route and skips the binary', async () => {
     let mcpCalls = 0;
     const r = await searchYahooWeb(

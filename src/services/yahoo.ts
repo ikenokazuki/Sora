@@ -606,6 +606,8 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
   const candidateQueries = options.disableFallback
     ? [options.query]
     : extractRealtimeFallbackQueries(options.query);
+  // どれかの経路が答えたか（0 件を含む）。どれも答えなかった空の結果には failed を付ける（呼び出し側が、本当の 0 件と見分けて、保存しないように）
+  let answered = false;
 
   /**
    * 1 つの候補の検索（主の検索と追加の検索の共通）。直取得を先に、失敗か 0 件なら代替の同梱バイナリ（ブレーカーが開いている間は呼ばない）。
@@ -620,6 +622,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
     let directLimited = false;
     try {
       const directItems = await fetchDirect(query, 10, undefined, { updated: options.updated, ...(site ? { includeDomains: [site] } : {}) });
+      answered = true;
       recordYahooWebSuccess();
       if (directItems.length > 0) return { items: directItems.map(normDirectItem) };
     } catch (err) {
@@ -641,6 +644,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
         return countYahooBinaryResult(new Error(message)) || directLimited ? 'limited' : null;
       }
       const json = JSON.parse(content);
+      answered = true;
       countYahooBinaryResult();
       // 直取得が 429 なら、代替が 0 件のときは、この検索をやめる（429 の直取得を、次の候補で重ねない）
       return directLimited && !(Array.isArray(json?.items) && json.items.length > 0) ? 'limited' : json;
@@ -780,6 +784,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
     items: [],
     count: 0,
     providerErrors,
+    ...(!answered && providerErrors.length > 0 ? { failed: true } : {}),
   };
 }
 

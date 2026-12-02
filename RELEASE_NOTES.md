@@ -50,6 +50,8 @@
 - **`browser_action` の直し。** `closeSession` は、`url`・`actions`・`extract` を済ませてから閉じます（これまでは、何もせずに閉じるか、抽出の前に返していました。閉じるだけの呼び出しは、これまでどおりです）。`evaluate` の戻り値を `actionOutputs[].result` で返します（JSON にした値。`extract.maxChars` を超えたら、切り詰めた JSON の文字列）。失敗したステップがあれば `success` は `false` で、`error` に最初に失敗したステップを書きます。MCP で `url` も `sessionId` も無い呼び出しは、REST と同じく入力の誤りです。
 - **入力の検査を MCP と REST でそろえました。** REST の `/geo/elevation` は、地点が無い・`address` と `lat`・`lon` の両方・`lat` か `lon` だけを 400 にします（これまでは 500 か、黙って `address` を使いました）。GET の `/traffic/flight`・`/traffic/road`・`/gov/diet-minutes` は POST と同じスキーマで確かめます（例: `limit=500` は 400）。MCP の `search_poi` の形の違う `bbox` と、MCP の `search_realtime` の検索の条件の無い呼び出しは、入力の誤りです。
 - **`search_keywords` のトレンド（REST の `/search/trend`）は、「トレンド」の順位つきの一覧だけを返し、`keyword` に順位の数字を入れません。** これまでは「1防災セット」のように順位が付き、急上昇ワードの一覧や話題の投稿・運行情報のリンクも混ざっていました。
+- **検索・X・動画の結果の直し。**
+  - Web 検索（`search_web`・REST の `/search/web`）は、全部の経路が失敗した空の結果に `failed: true` を付けます（本当の 0 件には付けません）。歌詞（`get_lyrics`）の AWA・TuneCore は、この失敗を `search-unavailable` にし、キャッシュしません。これまでは、裏の Yahoo の検索が 503・時間切れで失敗すると `no-match` になり、その答えが全員に 30 分残りました。
 - **そのほかの直し。**
   - `get_weather`（REST の `/weather`）の短期予報の降水確率と気温を、気象庁のデータのそれぞれの時刻で、日と時間帯に入れます（これまでは、どの日にも最初の降水確率を入れ、17 時の発表では明日の気温を今日に入れていました）。値の無い枠は `--%`・`null` です。
   - `get_weather`（REST の `/weather`）の週間予報で、表に無い天気の符号（260 くもり一時雪など）を「晴れ」にしていたのを直しました。表に無い符号は、天気の文があれば文から、無ければ符号の頭の数字（1 晴れ・2 曇り・3 雨・4 雪）から決め、どちらでも決まらないときだけ `telop: "不明"` です。天気の符号の無い日は `image` を省きます。`dateLabel` は日本時間の今日からの日数にし（4 日目を `4日後` としていたのを `3日後` に）、0〜5 時に前の日の分を「今日」として返していたのをやめました。概況（`overview`）を取れないときは、つながらない・HTTP の誤り・JSON でない のどれでも予報を返し、`warnings` で知らせます（これまでは、JSON でない応答で全体が失敗し、つながらないときは黙って空でした）。v4.2.0 からある不具合です。

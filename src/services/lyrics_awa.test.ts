@@ -139,6 +139,8 @@ describe('findAwaLyrics', () => {
   test('a failing or throttled search is search-unavailable', async () => {
     expect((await findAwaLyrics(ARTIST, '曲A', { search: async () => { throw new Error('boom'); }, fetchPage: fakeSite({}).fetchPage })).status).toBe('search-unavailable');
     expect((await findAwaLyrics(ARTIST, '曲A', { search: async () => ({ items: [], throttled: true }), fetchPage: fakeSite({}).fetchPage })).status).toBe('search-unavailable');
+    // 503・時間切れで全部の経路が失敗した Web 検索（failed）も、no-match にしない（以前は、歌詞の no-match が共有で 30 分残った）
+    expect((await findAwaLyrics(ARTIST, '曲A', { search: async () => ({ items: [], failed: true }), fetchPage: fakeSite({}).fetchPage })).status).toBe('search-unavailable');
   });
 
   test('a page that fails to load is an error for the caller to handle', async () => {

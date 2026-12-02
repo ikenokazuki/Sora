@@ -220,6 +220,8 @@ describe('findLinkcoreLyrics', () => {
     expect(thrown.status).toBe('search-unavailable');
     const throttled = await findLinkcoreLyrics(ARTIST, '曲A', { search: async () => ({ items: [], throttled: true }), fetchPage: fakeSite({}).fetchPage });
     expect(throttled.status).toBe('search-unavailable');
+    const failed = await findLinkcoreLyrics(ARTIST, '曲A', { search: async () => ({ items: [], failed: true }), fetchPage: fakeSite({}).fetchPage });
+    expect(failed.status).toBe('search-unavailable');
   });
 
   test('skips a release page that fails to load', async () => {

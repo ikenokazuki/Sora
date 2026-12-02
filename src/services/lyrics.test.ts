@@ -329,6 +329,15 @@ describe('getLyrics: AWA before TuneCore', () => {
     expect(again).toMatchObject({ found: true, source: 'awa' });
   });
 
+  test('a failed AWA search (every route failed, not 429) is not cached as no-match', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const failed = async () => ({ items: [], failed: true });
+    const r = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: { search: failed }, linkcore: { search: failed } });
+    expect(r).toMatchObject({ found: false, reason: 'search-unavailable' });
+    const again = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaWith(title, artist, 'とりもどし').deps });
+    expect(again).toMatchObject({ found: true, source: 'awa' });
+  });
+
   test('an AWA page that cannot be read does not stop TuneCore', async () => {
     const artist = uniq('歌手'); const title = uniq('曲');
     const broken = { search: awaWith(title, artist, 'x').deps.search, fetchPage: async () => { throw new Error('AWA HTTP 500'); } };
