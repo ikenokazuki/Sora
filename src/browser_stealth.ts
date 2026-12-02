@@ -520,7 +520,7 @@ async function renderWithStealthBrowser(
         const captureHtml = async () => {
           await waitForTimeTreeResponses(timeTreePending, deadline);
           await inlineShadowDomContent(page);
-          const visibleHtml = await pruneInvisibleElements(page, true) ?? await page.content();
+          const visibleHtml = await pruneInvisibleElements(page) ?? await page.content();
           await waitForTimeTreeResponses(timeTreePending, deadline);
           return enrichTimeTreeHtml(visibleHtml, timeTreeResponses);
         };

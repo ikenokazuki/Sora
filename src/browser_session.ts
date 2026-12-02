@@ -775,16 +775,13 @@ export async function handleBrowserSessionAction(
       let html: string | undefined;
       let screenshot: string | undefined;
 
-      if (extract.html || extract.markdown !== false) {
-        await pruneInvisibleElements(page);
-      }
-
       if (extract.html) {
         html = await page.content().catch(() => '');
       }
 
       if (extract.markdown !== false) {
-        const rawHtml = html || (await page.content().catch(() => ''));
+        // 見えない要素は、写しから外す（セッションのページの DOM は変えない。hidden の input などを、次の操作が使う）
+        const rawHtml = (await pruneInvisibleElements(page)) || (await page.content().catch(() => ''));
         if (rawHtml) {
           // strict と要素の多いページは、別プロセスで変換する（html_convert.ts）
           const { markdown } = (await convertPage({ html: rawHtml, url: finalUrl, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;

@@ -736,17 +736,18 @@ export async function setupPageSecurity(
 
 /**
  * 画面上に非表示となっている不要ノード（CSS display:none, visibility:hidden, hidden属性, aria-hidden等）を
- * DOMツリーから安全に剪定（Prune）し、LLM誤読・ハルシネーションを防ぐ。
+ * 剪定（Prune）した HTML を返し、LLM誤読・ハルシネーションを防ぐ。
+ * 剪定するのは DOM の写しだけ。ページの DOM は変えない（browser_action のセッションでは、hidden の input や閉じたメニューを、次の操作が使う）
  */
-export async function pruneInvisibleElements(page: Page, cloneOnly = false): Promise<string | undefined> {
+export async function pruneInvisibleElements(page: Page): Promise<string | undefined> {
   try {
     if (page.isClosed()) return;
     return await page
-      .evaluate((cloneOnly: boolean) => {
+      .evaluate(() => {
         try {
-          const root = cloneOnly ? document.documentElement.cloneNode(true) as HTMLElement : document.documentElement;
+          const root = document.documentElement.cloneNode(true) as HTMLElement;
           const allElements = Array.from(document.body?.querySelectorAll('*') ?? []);
-          const outputElements = cloneOnly ? Array.from(root.querySelector('body')?.querySelectorAll('*') ?? []) : allElements;
+          const outputElements = Array.from(root.querySelector('body')?.querySelectorAll('*') ?? []);
           // 1. 標準的な不可視・テンプレート要素の先行除去
           const staticTags = root.querySelectorAll('noscript, template, [hidden]');
           staticTags.forEach((el) => {
@@ -755,7 +756,7 @@ export async function pruneInvisibleElements(page: Page, cloneOnly = false): Pro
             } catch {}
           });
 
-          // 2. DOMツリーの走査とComputed Styleによる不可視要素の剪定
+          // 2. DOMツリーの走査とComputed Styleによる不可視要素の剪定（見た目はページの要素で調べ、写しの同じ位置の要素を外す）
           if (!document.body) return;
           for (const [index, el] of allElements.entries()) {
             const output = outputElements[index];
@@ -781,9 +782,9 @@ export async function pruneInvisibleElements(page: Page, cloneOnly = false): Pro
               }
             } catch {}
           }
-          if (cloneOnly) return `<!DOCTYPE html>${root.outerHTML}`;
+          return `<!DOCTYPE html>${root.outerHTML}`;
         } catch {}
-      }, cloneOnly)
+      })
       .catch(() => undefined);
   } catch {}
 }
