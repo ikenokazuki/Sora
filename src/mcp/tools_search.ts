@@ -46,6 +46,7 @@ export function registerToolSearch(context: ToolRegistrationContext, enabled: Re
         if (enabled.gov) activeCategories.push('gov (法令)');
         if (enabled.trade) activeCategories.push('trade (輸出/HTS/CPSC/FDA)');
         if (enabled.media) activeCategories.push('media (画像検査)');
+        if (enabled.intel) activeCategories.push('intel (国・地域の情報)');
         if (enabled.lyrics) activeCategories.push('lyrics (歌詞・自己責任)');
         if (enabled.youtube) activeCategories.push('youtube (YouTube の字幕・説明文)');
         if (enabled.shazam) activeCategories.push('shazam (楽曲認識・Shazam)');
