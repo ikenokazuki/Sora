@@ -72,7 +72,7 @@ describe('social sensing providers', () => {
   });
   test('region bullets keep mentions and drop the rest', () => {
     const wiki = ['* [[Typhoon Ragasa]] makes landfall in [[Japan]], killing 3.', '* Election results announced in [[France]].', '** sub bullet Japan nested, skipped.', '* Plain line without links.'].join('\n');
-    expect(extractRegionBullets(wiki, JP.region)).toEqual(['Typhoon Ragasa makes landfall in Japan, killing 3.']);
+    expect(extractRegionBullets(wiki, JP.region)).toEqual([{ text: 'Typhoon Ragasa makes landfall in Japan, killing 3.' }]);
   });
   test('gdelt export parses tone and summarizes region rows', () => {
     const cols = new Array(61).fill('');
@@ -229,5 +229,26 @@ describe('baidu hot search', () => {
     const result = await createBaiduHotProvider(fetchFn).run(CN, AbortSignal.timeout(5000));
     expect(result.items.length).toBeGreaterThan(0);
     expect(result.items[0].evidence?.publisher).toBe('Baidu Hot Search');
+  });
+});
+
+describe('wiki current bullets on one page (audit fork C #5)', () => {
+  test('each bullet keeps its own evidence, cited by the source link it gives', async () => {
+    const { createWikiCurrentProvider } = await import('./wiki_current.js');
+    const { researchCountryContext } = await import('../report.js');
+    const { resolveRegion } = await import('../region.js');
+    const wikitext = [
+      '* [[South Korea]]n President announces new cabinet ministers. [https://www.yna.co.kr/view/AKR1 (Yonhap)]',
+      '* A magnitude 5.1 earthquake strikes off the coast of South Korea. [https://www.reuters.com/world/asia/quake (Reuters)]',
+      '* South Korea and Japan sign a trade agreement in Seoul. [https://apnews.com/article/trade (AP)]',
+    ].join('\n');
+    const fetchFn = (async () => new Response(JSON.stringify({ parse: { wikitext: { '*': wikitext } } }), { status: 200 })) as never;
+    const provider = createWikiCurrentProvider(fetchFn, new Date('2026-12-01T12:00:00Z'));
+    const run = await provider.run({ request: { region: 'South Korea' } as never, region: resolveRegion('South Korea'), queries: [] }, AbortSignal.timeout(5000));
+    const report = await researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    expect(report.evidence).toHaveLength(3);
+    expect(run.items.map((item) => item.evidence?.url)).toEqual(['https://www.yna.co.kr/view/AKR1', 'https://www.reuters.com/world/asia/quake', 'https://apnews.com/article/trade']);
+    // 根拠の詳細の出典は、Current events の頁のまま
+    expect(run.items[0].detail?.sourceRecordUrl).toBe('https://en.wikipedia.org/wiki/Portal:Current_events/2026_December_1');
   });
 });
