@@ -340,10 +340,10 @@ const NO_LARGE_FIELDS: ConvertWant = { links: false, images: false, jsonLd: fals
 /** ブラウザが送れず、外して開いた headers を知らせる文。名前だけを書く（値は資格情報のこともある） */
 const unsendableHeaderWarning = (names: string[]) => `ブラウザが送れない headers は外して開きました: ${names.map((name) => JSON.stringify(name)).join('、')}`;
 
-/** ブラウザで描画できず、静的な取得の結果を返したことを知らせる文（付いた結果は、短い時間だけキャッシュする） */
 /** mode: "browser"・renderJs で PDF を読んだときの文（ブラウザでは本文が空になるので、ブラウザを使わずに読んだ） */
 const PDF_NOT_RENDERED_WARNING = 'PDF はブラウザで描画できない（本文が空になる）ので、ブラウザを使わずに PDF として読みました';
 
+/** ブラウザで描画できず、静的な取得の結果を返したことを知らせる文（付いた結果は、短い時間だけキャッシュする） */
 const BROWSER_FALLBACK_WARNING = 'ブラウザで描画できなかった（時間切れなど）ので、静的な取得の結果を返しました。JavaScript で表示する内容が欠けていることがあります';
 
 const SCREENSHOT_UNAVAILABLE_WARNING =
