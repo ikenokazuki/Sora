@@ -1555,7 +1555,7 @@ export const ChiebukuroSearchItemSchema = z.object({
   postedAt: z.string().optional().describe('投稿日時'),
   updatedAt: z.string().optional().describe('更新日時'),
   status: z.string().optional().describe('解決ステータス (解決済み、投票受付中など)'),
-  bestAnswer: z.string().optional().describe('ベストアンサー本文'),
+  answer_count: z.number().optional().describe('回答数'),
   snippet: z.string().optional().describe('回答または質問のスニペット要約'),
   siteName: z.string().optional().describe('サイト名 ("Yahoo!知恵袋")'),
   source: z.literal('chiebukuro').optional().describe('ソース ("chiebukuro")'),

@@ -58,6 +58,7 @@
   - `search_media` の `type: "video"`（REST の `/search/video`）で `transcripts` を付けたとき、字幕を取れなかった動画（`transcript.status: "unavailable"`）を含む結果は、1 分だけキャッシュします（これまでは 30 分で、その間は字幕を取り直しませんでした）。REST の `noCache` を、字幕の取得にも渡します（これまでは、覚えた字幕を使いました）。
   - `scrape` で YouTube の動画を読んだ結果のうち、字幕が無い・配信中の動画（`contentStatus: "metadata_only"`）と、TikTok の動画で字幕の取得に失敗した結果は、1 分だけキャッシュします。これまでは 30 分で、あとで付いた自動字幕や、取り直せば読める字幕を、その間は読みませんでした（`get_youtube` の字幕なしの記録は、前から 1 分です）。
   - `fetch_social_post` の X（REST の `/realtime/post`）は、FxTwitter の失敗（5xx・429・時間切れ・通信の失敗）を、見つからない投稿にしません。REST は 404 `NOT_FOUND` でなく 502 `SEARCH_UPSTREAM_ERROR`（`retryable: true`）、MCP は `X post not found` でなく、FxTwitter から取得できなかった旨の `isError` です。見つからない投稿（404 など）は、これまでどおりです。
+  - `search_chiebukuro`（REST の `/search/chiebukuro`）の宣言（MCP の説明・OpenAPI）から、値を入れたことのない `bestAnswer` を外しました（同梱の検索バイナリには、ベストアンサーの欄がありません）。投稿日時・更新日時は、宣言どおり `postedAt`・`updatedAt` にも入れます（バイナリの `posted_at`・`updated_at` も、これまでどおり残ります）。回答数 `answer_count` を宣言に足しました。
 - **そのほかの直し。**
   - `get_weather`（REST の `/weather`）の短期予報の降水確率と気温を、気象庁のデータのそれぞれの時刻で、日と時間帯に入れます（これまでは、どの日にも最初の降水確率を入れ、17 時の発表では明日の気温を今日に入れていました）。値の無い枠は `--%`・`null` です。
   - `get_weather`（REST の `/weather`）の週間予報で、表に無い天気の符号（260 くもり一時雪など）を「晴れ」にしていたのを直しました。表に無い符号は、天気の文があれば文から、無ければ符号の頭の数字（1 晴れ・2 曇り・3 雨・4 雪）から決め、どちらでも決まらないときだけ `telop: "不明"` です。天気の符号の無い日は `image` を省きます。`dateLabel` は日本時間の今日からの日数にし（4 日目を `4日後` としていたのを `3日後` に）、0〜5 時に前の日の分を「今日」として返していたのをやめました。概況（`overview`）を取れないときは、つながらない・HTTP の誤り・JSON でない のどれでも予報を返し、`warnings` で知らせます（これまでは、JSON でない応答で全体が失敗し、つながらないときは黙って空でした）。v4.2.0 からある不具合です。

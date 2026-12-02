@@ -64,7 +64,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'search_chiebukuro',
     'yahoo',
-    '【必須・Web検索代替不可】Yahoo! 知恵袋の Q&A・人々の悩み・生活の知恵・利用者のリアルな体験談や口コミは、一般Web検索ではなく必ず本ツールで検索してください。質問タイトル・本文スニペット・回答数・解決ステータスを返す。返却: { source, query, count, items: [{ title, url, status, bestAnswer, snippet }] }',
+    '【必須・Web検索代替不可】Yahoo! 知恵袋の Q&A・人々の悩み・生活の知恵・利用者のリアルな体験談や口コミは、一般Web検索ではなく必ず本ツールで検索してください。質問タイトル・本文スニペット・回答数・解決ステータスを返す。返却: { source, query, count, items: [{ title, url, status, answer_count, postedAt, snippet }] }',
     {
       query: z.string().min(1).describe('知恵袋検索キーワード (例: "おすすめ プログラミング言語", "引越し 挨拶")'),
       limit: ChiebukuroSearchRequestSchema.shape.limit,

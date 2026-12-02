@@ -1,4 +1,5 @@
-import { describe, expect, test, beforeEach } from 'bun:test';
+import { describe, expect, spyOn, test, beforeEach } from 'bun:test';
+import * as yahooModule from './yahoo.js';
 import { searchYahooWeb, resetYahooWebPressure, resetYahooBreaker, resetYahooCallGate, yahooWebSearchFlightKey } from './yahoo.js';
 import { setYahooSearchCache, clearYahooSearchCache, getYahooFreshCache } from '../retrieval/yahoo_cache.js';
 
@@ -146,5 +147,33 @@ describe('web search distinguishes upstream failure from empty results', () => {
     );
     expect(calls).toBe(1);
     expect(results.every((r) => r.items.length === 1)).toBe(true);
+  });
+});
+
+// 同梱バイナリの知恵袋の欄（posted_at・updated_at・answer_count）を、文書の欄（postedAt・updatedAt）にも入れる。
+// 以前は、文書の bestAnswer・postedAt・updatedAt が作られず、ベストアンサーの欄（best_answer）を読むコードは届かなかった
+describe('searchYahooChiebukuro の欄', () => {
+  test('posted_at・updated_at を postedAt・updatedAt に入れ、bestAnswer は作らない', async () => {
+    const spy = spyOn(yahooModule, 'callYahooMcp').mockResolvedValue({ content: [{ type: 'text', text: JSON.stringify({ items: [
+      { title: '質問', url: 'https://detail.chiebukuro.yahoo.co.jp/qa/question_detail/q1', snippet: '本文', posted_at: '2026/11/30 10:00', updated_at: '2026/12/01 09:00', answer_count: 3, status: '解決済み' },
+      { title: '日時なし', url: 'https://detail.chiebukuro.yahoo.co.jp/qa/question_detail/q2', snippet: 'x' },
+    ] }) }] } as never);
+    try {
+      const r = await yahooModule.searchYahooChiebukuro({ query: '質問' });
+      const first = r.items.find((i: any) => i.title === '質問');
+      expect(first).toMatchObject({ postedAt: '2026/11/30 10:00', updatedAt: '2026/12/01 09:00', answer_count: 3, publishedTime: '2026/11/30 10:00' });
+      expect('bestAnswer' in first).toBe(false);
+      const second = r.items.find((i: any) => i.title === '日時なし');
+      expect('postedAt' in second).toBe(false);
+      expect('updatedAt' in second).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('文書（スキーマ・MCP の説明）に bestAnswer が無く、answer_count がある', async () => {
+    const { ChiebukuroSearchItemSchema } = await import('../types.js');
+    expect(Object.keys(ChiebukuroSearchItemSchema.shape)).not.toContain('bestAnswer');
+    expect(Object.keys(ChiebukuroSearchItemSchema.shape)).toContain('answer_count');
   });
 });

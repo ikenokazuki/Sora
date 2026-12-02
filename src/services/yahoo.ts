@@ -2335,11 +2335,14 @@ export async function searchYahooChiebukuro(options: {
     const json = JSON.parse(content);
     json.source = 'chiebukuro';
     if (Array.isArray(json.items)) {
+      // 同梱バイナリの欄は posted_at・updated_at・answer_count（ベストアンサーの欄は無い）。日時は文書の欄（postedAt・updatedAt）にも入れる
       const normalized = json.items.map((item: any) => ({
         source: 'chiebukuro' as const,
         siteName: 'Yahoo!知恵袋',
         publishedTime: item.posted_at || item.updated_at,
-        snippet: item.best_answer || item.snippet || item.description || item.content,
+        ...(item.posted_at ? { postedAt: item.posted_at } : {}),
+        ...(item.updated_at ? { updatedAt: item.updated_at } : {}),
+        snippet: item.snippet || item.description || item.content,
         ...item,
       }));
       json.items = rerankSearchResults(normalized, options.query);
