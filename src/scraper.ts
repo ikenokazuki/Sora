@@ -808,9 +808,9 @@ export async function scrapeUrl(options: {
   }
 
   /** 結果を置く。状態を使った取得なら tenant のキー、使わなければ共有のキー（資格情報つきの取得は、どちらにも置かない） */
-  const cacheResult = (result: ScrapeResult) => {
+  const cacheResult = (result: ScrapeResult, ttlMs = scrapeCacheTtl(result)) => {
     if (!useSharedCache) return;
-    setToTenantCache(tenantId, cacheKey, result, scrapeCacheTtl(result));
+    setToTenantCache(tenantId, cacheKey, result, ttlMs);
   };
 
   const scrapeTask = async () => {
@@ -839,7 +839,8 @@ export async function scrapeUrl(options: {
     if (!wantsPage && isModuleActive('youtube') && parseYouTubeUrl(url)) {
       const page = await getYoutubePage(url, { noCache: options.noCache, query: options.query, maxChars });
       result = await finalizeScrapeResult(videoPageResult(url, page, 'YouTube', maxChars), finalizeOpts);
-      cacheResult(result);
+      // 字幕が無い・配信中・取得の失敗は、字幕の記録と同じく短くだけ残す（あとで自動字幕が付く・配信が終わる）
+      cacheResult(result, page.contentStatus === 'body' ? scrapeCacheTtl(result) : CACHE_TTL_EMPTY);
       return result;
     }
 
@@ -1096,7 +1097,7 @@ export async function scrapeUrl(options: {
       if (page) {
         const video = videoPageResult(url, page, 'TikTok', maxChars);
         result = await finalizeScrapeResult({ ...video, ...withBrowserWarnings(video.warnings) }, finalizeOpts);
-        cacheResult(result);
+        cacheResult(result, page.captionFailed ? CACHE_TTL_EMPTY : scrapeCacheTtl(result)); // 字幕の取得の失敗は、取り直せるように短くだけ残す
         return result;
       }
     }

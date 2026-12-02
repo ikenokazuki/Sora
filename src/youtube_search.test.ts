@@ -2,6 +2,9 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { integratedSearch, scrapeUrl } from './scraper.js';
 import * as yahoo from './services/yahoo.js';
 import { getYoutubePage } from './services/youtube.js';
+import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
+import * as tenantCache from './security/tenant_cache.js';
+import * as httpFetcher from './http_fetcher.js';
 
 // YouTube の動画を scrape と search_deep で読む。字幕・題名・説明文はすべてテスト用の作り物。
 let seq = 0;
@@ -156,5 +159,24 @@ describe('search_deep (integratedSearch) with videos', () => {
     const { video } = stubSearches();
     await integratedSearch({ tenantId: 'legacy', query: '特異値分解 動画なし', includeRealtime: false, noCache: true });
     expect(video).not.toHaveBeenCalled();
+  });
+});
+
+// 以前は、字幕の無い動画・配信中の動画（metadata_only）の scrape を 30 分キャッシュしていた（字幕の記録は 1 分。あとで自動字幕が付く）
+describe('scrapeUrl: YouTube の動画のキャッシュの時間', () => {
+  test('字幕の無い動画は 1 分、字幕のある動画は 30 分', async () => {
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    spies.push(set);
+    // 動画のページ（公開日など）は読めない扱いにする（外へ出さない）
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockRejectedValue(new Error('offline (test)')));
+    restore = stubYoutube({ tracks: false }).restore;
+    const none = await scrapeUrl({ tenantId: 'legacy', url: `https://www.youtube.com/watch?v=${vid()}` });
+    expect(none.contentStatus).toBe('metadata_only');
+    expect(set.mock.calls.at(-1)?.[3]).toBe(CACHE_TTL_EMPTY);
+    restore();
+    restore = stubYoutube().restore;
+    const ok = await scrapeUrl({ tenantId: 'legacy', url: `https://www.youtube.com/watch?v=${vid()}` });
+    expect(ok.contentStatus).toBe('body');
+    expect(set.mock.calls.at(-1)?.[3]).toBe(CACHE_TTL_DEFAULT);
   });
 });

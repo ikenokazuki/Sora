@@ -37,6 +37,8 @@ export interface TiktokPage {
   publishedTime?: string;
   author?: string;
   contentStatus: 'body' | 'metadata_only';
+  /** 字幕の取得に失敗した（取り直すと読めることがある。scrape は短くだけキャッシュする） */
+  captionFailed?: true;
 }
 
 /** TikTok の動画のページ（`/@ユーザー/video/動画 ID`）の URL から、ユーザーと動画 ID を読む。ホストは完全一致で判定する。 */
@@ -125,6 +127,7 @@ export async function getTiktokPage(html: string, url: string, options: { title?
   const caption = pickCaption(item);
   let transcript = `## 字幕\n\n${NO_CAPTIONS}`;
   let contentStatus: TiktokPage['contentStatus'] = 'metadata_only';
+  let captionFailed = false;
   if (caption) {
     try {
       const cues = parseWebVtt(await fetchCaptionText(caption.url));
@@ -136,7 +139,8 @@ export async function getTiktokPage(html: string, url: string, options: { title?
       }
     } catch (err) {
       transcript = `## 字幕\n\n${FETCH_FAILED}（${errorMessage(err) || err}）`;
+      captionFailed = true;
     }
   }
-  return { title, content: `${head}\n\n${transcript}`, description: desc ? desc.slice(0, 200) : undefined, publishedTime, author, contentStatus };
+  return { title, content: `${head}\n\n${transcript}`, description: desc ? desc.slice(0, 200) : undefined, publishedTime, author, contentStatus, ...(captionFailed ? { captionFailed: true as const } : {}) };
 }

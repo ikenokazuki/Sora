@@ -2,6 +2,8 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import * as browserEngine from './browser_engine.js';
 import * as browserStealth from './browser_stealth.js';
 import * as httpFetcher from './http_fetcher.js';
+import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
+import * as tenantCache from './security/tenant_cache.js';
 import { scrapeUrl } from './scraper.js';
 import { getTiktokPage, parseTikTokVideoUrl, parseWebVtt } from './services/tiktok.js';
 
@@ -128,6 +130,21 @@ describe('scrapeUrl with a TikTok video URL', () => {
     const r = await scrapeUrl({ tenantId: 'legacy', url: 'https://www.tiktok.com/@test_user/video/7000000000000000004', headers: { TE: 'trailers' }, noCache: true });
     expect(r.siteName).toBe('TikTok');
     expect(r.warnings).toEqual([expect.stringContaining('"TE"')]);
+  });
+
+  // 以前は、字幕の取得の失敗（metadata_only のまま）を、30 分キャッシュしていた
+  test('a failed caption fetch is cached for 1 minute only; a video without captions keeps the usual 30 minutes', async () => {
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    cleanups.push(() => set.mockRestore());
+    const ttl = () => set.mock.calls.at(-1)?.[3];
+    stubCaptionFetch('denied', 403);
+    stubBrowser(withCaptions);
+    const failed = await scrapeUrl({ tenantId: 'legacy', url: 'https://www.tiktok.com/@test_user/video/7000000000000000005' });
+    expect(failed.content).toContain('字幕を取得できませんでした');
+    expect(ttl()).toBe(CACHE_TTL_EMPTY);
+    stubBrowser(withoutCaptions);
+    await scrapeUrl({ tenantId: 'legacy', url: 'https://www.tiktok.com/@test_user/video/7000000000000000006' });
+    expect(ttl()).toBe(CACHE_TTL_DEFAULT);
   });
 
   test('a TikTok page still on the challenge ("Please wait...") comes back unavailable', async () => {
