@@ -877,7 +877,7 @@ export async function scrapeUrl(options: {
     const wantsScreenshot = formats.includes('screenshot');
     const isForcedBrowser = options.mode === 'browser' || options.renderJs === true || (tiktokVideo && !isFastMode && Boolean(resolveChromiumPath()));
     const fullPage = options.fullPage ?? true;
-    // ブラウザを使った結果（本文・画像）に足す警告。静的な取得は headers をそのまま送るので、付けない
+    // ブラウザを使った結果（本文・画像）に足す警告。静的な取得は、Proxy- で始まるものと hop-by-hop のもののほかは headers をそのまま送るので、付けない
     const unsendableHeaders = unsendableBrowserHeaderNames(options.headers);
     const withBrowserWarnings = (own: string[] = []): { warnings?: string[] } => {
       const warnings = unsendableHeaders.length > 0 ? [...own, unsendableHeaderWarning(unsendableHeaders)] : own;
