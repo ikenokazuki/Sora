@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'b
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ConvertLimitError, convertChildConcurrency, convertChildLimits, convertChildMemoryMb, convertPage, convertSlots, convertsInChild, countTagsUpTo, rememberLast, resetConvertWarnings, RS_UNAVAILABLE_WARNINGS, STANDARD_CHILD_MIN_TAGS } from './html_convert.js';
+import { ConvertLimitError, CONVERTED_IN_PROCESS_WARNING, convertChildConcurrency, convertChildLimits, convertChildMemoryMb, convertPage, convertSlots, convertsInChild, countTagsUpTo, rememberLast, resetConvertWarnings, RS_UNAVAILABLE_WARNINGS, STANDARD_CHILD_MIN_TAGS } from './html_convert.js';
 import { convertHtmlToMarkdown } from './html_parser.js';
 import { detectMemoryLimitBytes } from './memory_limit.js';
 import { getSecurityMetrics } from './security/metrics.js';
@@ -143,6 +143,46 @@ describe('convertPage: 子の上限と約束', () => {
     }
     expect(metric('sora_convert_child_killed_memory_total')).toBe(before + 1);
     expect(convertSlots.activeCount).toBe(0);
+  });
+
+  test('standard は、メモリの上限で止めたページ・子を起動できなかったページを、本体の中で 1 回だけ変換し直し、警告を付ける（v4.2.0 と同じ経路）', async () => {
+    const before = metric('sora_convert_child_killed_memory_total');
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      for (const child of [{ limits: { memoryMb: 1 } }, { command: [join(tmpdir(), 'sora-no-such-convert-child')] }]) {
+        const { parsed, warnings } = await convertPage({ html: BIG, url: URL_A, maxChars: 10_000 }, { child: { level: 'standard', onSpawn, ...child } });
+        expect(parsed.markdown).toBe(inline(BIG).markdown);
+        expect(warnings).toEqual([CONVERTED_IN_PROCESS_WARNING]);
+        expect(convertSlots.activeCount).toBe(0);
+      }
+    } finally {
+      warn.mockRestore();
+    }
+    expect(spawned).toHaveLength(1);
+    expect(metric('sora_convert_child_killed_memory_total')).toBe(before + 1);
+  });
+
+  test('standard でも、時間の上限・約束違反で止めた子は、本体の中で変換し直さない（失敗のまま）', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const timedOut = await convertPage({ html: BIG, url: URL_A, maxChars: 10_000 }, { child: { level: 'standard', command: fakeChild('setInterval(() => {}, 1000);'), limits: { hardMs: 200 } } }).catch((e: unknown) => e);
+      expect((timedOut as ConvertLimitError).reason).toBe('time');
+      const broken = await convertPage({ html: BIG, url: URL_A, maxChars: 10_000 }, { child: { level: 'standard', command: fakeChild("console.log('not json');") } }).catch((e: unknown) => e);
+      expect((broken as ConvertLimitError).reason).toBe('protocol');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('strict は、子を起動できなくても失敗のまま（本体の中で変換しない）', async () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const error = await convertPage({ html: ARTICLE, url: URL_A, maxChars: 10_000 }, { child: { level: 'strict', command: [join(tmpdir(), 'sora-no-such-convert-child')] } }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ConvertLimitError);
+      expect((error as ConvertLimitError).reason).toBe('crashed');
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test('時間の上限を過ぎた子は止め、「タイムアウト」の失敗にする（REST は 408）', async () => {

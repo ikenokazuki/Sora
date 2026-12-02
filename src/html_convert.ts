@@ -89,6 +89,9 @@ export const RS_UNAVAILABLE_WARNINGS = {
   images: '本文の抽出（rs-trafilatura）の、画像を戻す処理が使えなかったので、本文の中の画像が抜けていることがあります',
 } as const;
 
+/** standard で、別プロセスの変換をメモリの上限で止めた（または起動できなかった）ページを、本体の中で変換し直したときの、応答の warnings の文 */
+export const CONVERTED_IN_PROCESS_WARNING = 'ページが大きく、別プロセスで変換できなかった（メモリの上限・起動の失敗）ので、サーバーの本体の中で変換しました（結果は変わりません。変換の間、ほかの要求が遅れることがあります）';
+
 /** 変換する HTML と、convertHtmlToMarkdown に渡す引数 */
 export interface ConvertInput {
   html: string;
@@ -304,7 +307,8 @@ function logKilled(outcome: ChildKilled, url: string): void {
 /**
  * 取得したページの HTML を変換する（頼まれたら、本文の抽出も）。strict はすべて、standard は要素の多いページだけ、別プロセスで動かす（convertsInChild）。
  * 別プロセスのとき: 順番（convertSlots）を取り、本文の抽出と同じ uid の範囲から借りた uid に落として、時間・メモリ・出力量の上限の中で動かす。
- * 上限を超えたら ConvertLimitError（それまでの結果は無い）。子が変換の例外を返したら、同じ名前・同じ文で投げ直す。
+ * 上限を超えたら ConvertLimitError（それまでの結果は無い）。ただし standard の、メモリの上限・起動の失敗は、本体の中で変換し直す（CONVERTED_IN_PROCESS_WARNING）。
+ * 子が変換の例外を返したら、同じ名前・同じ文で投げ直す。
  * warnings は、本文の抽出が使えなかったときの、利用者向けの文
  */
 export async function convertPage(input: ConvertInput, options: ConvertOptions = {}): Promise<{ parsed: ConvertResult; warnings: string[] }> {
@@ -322,6 +326,12 @@ export async function convertPage(input: ConvertInput, options: ConvertOptions =
     const outcome = await withExtractionUid(command, (launch) => runLimitedChild<ChildFinal>(stdin, childLimits, readChildLine, { ...launch, onSpawn: options.child?.onSpawn }));
     if (outcome.kind === 'killed') {
       logKilled(outcome, input.url);
+      // standard は、メモリの上限で止めた・起動できなかったページを、本体の中で 1 回だけ変換し直す（v4.2.0 と同じ経路。メモリが 1GB の機械では、子の上限は 256MB）。
+      // 順番の枠は持ったまま（ほかの子の変換と重ねて、メモリの最大を増やさない）。strict は、失敗のまま
+      if (level === 'standard' && (outcome.reason === 'memory' || outcome.notStarted)) {
+        const retried = await convertInProcess(input, options);
+        return { parsed: retried.parsed, warnings: [...retried.warnings, CONVERTED_IN_PROCESS_WARNING] };
+      }
       throw new ConvertLimitError(killedMessage(outcome.reason, childLimits), outcome.reason);
     }
     const final = outcome.value;

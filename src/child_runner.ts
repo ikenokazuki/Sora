@@ -25,7 +25,7 @@ export interface ChildLimits {
 export type ChildKillReason = 'time' | 'memory' | 'output' | 'crashed' | 'protocol';
 
 /** 止めた・止まった。それまでに届いた行（onLine に渡したもの）は、呼び出し側が持っている。detail と stderrTail は記録用（利用者には見せない） */
-export type ChildKilled = { kind: 'killed'; reason: ChildKillReason; detail: string; stderrTail: string };
+export type ChildKilled = { kind: 'killed'; reason: ChildKillReason; detail: string; stderrTail: string; /** 起動できなかった（reason は crashed） */ notStarted?: true };
 
 /** 1 行を検査した結果: undefined = 続きを待つ・violation = 約束違反（子を止める）・final = 終わりの行（このあとの出力は約束違反） */
 export type ChildLineVerdict<F> = undefined | { violation: string } | { final: F };
@@ -135,7 +135,7 @@ export async function runLimitedChild<F>(
   try {
     proc = spawnChild(options.command, stdin, options.env ?? minimalChildEnv(), options.cwd);
   } catch (error) {
-    return { kind: 'killed', reason: 'crashed', detail: `起動できませんでした（${error instanceof Error ? error.message : String(error)}）`, stderrTail: '' };
+    return { kind: 'killed', reason: 'crashed', detail: `起動できませんでした（${error instanceof Error ? error.message : String(error)}）`, stderrTail: '', notStarted: true };
   }
   trackChild(proc);
   options.onSpawn?.(proc.pid);
