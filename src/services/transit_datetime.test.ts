@@ -70,6 +70,12 @@ describe('POST /transit/route の検証', () => {
       { from: '東京', to: '新宿', via: ['a', 'b', 'c', 'd'] },
       { from: '東京', to: '新宿', sortBy: 'cheapest' },
       { from: '東京', to: '新宿', date: '2026-10-05' },
+      // 形は合うが、ありえない日付・時刻
+      { from: '東京', to: '新宿', date: '20261332' },
+      { from: '東京', to: '新宿', date: '20260230' },
+      { from: '東京', to: '新宿', time: '2575' },
+      { from: '東京', to: '新宿', time: '2400' },
+      { from: '東京', to: '新宿', time: '0960' },
       { from: '東京', to: '新宿', hour: 25 },
       { from: '東京', to: '新宿', month: 13 },
       { from: 123, to: '新宿' },

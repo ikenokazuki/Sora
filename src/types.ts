@@ -501,8 +501,12 @@ export const TRANSIT_ROUTE_INPUT_SHAPE = {
   from: z.string().min(1, 'from は必須です').describe('出発駅・バス停・施設名 (例: "東京", "新大阪")'),
   to: z.string().min(1, 'to は必須です').describe('到着駅・バス停・施設名 (例: "新宿", "京都")'),
   via: z.array(z.string()).max(3).optional().describe('経由駅リスト (最大3駅, 例: ["品川"])'),
-  date: z.string().regex(/^\d{8}$/).optional().describe('検索日 (YYYYMMDD形式, 例: "20260825")'),
-  time: z.string().regex(/^\d{4}$/).optional().describe('検索時刻 (HHMM形式, 例: "0930")'),
+  // 形だけでなく、ありえない日付（20261332・20260230）と時刻（2575・2400）も断る
+  date: z.string().regex(/^\d{8}$/).refine((v) => {
+    const d = new Date(Date.UTC(Number(v.slice(0, 4)), Number(v.slice(4, 6)) - 1, Number(v.slice(6, 8))));
+    return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10).replaceAll('-', '') === v;
+  }, 'date は実在する日付 (YYYYMMDD) にしてください').optional().describe('検索日 (YYYYMMDD形式, 例: "20260825")'),
+  time: z.string().regex(/^(?:[01]\d|2[0-3])[0-5]\d$/, 'time は 0000〜2359 (HHMM) にしてください').optional().describe('検索時刻 (HHMM形式, 例: "0930")'),
   timeType: z.enum(['departure', 'arrival', 'first_train', 'last_train']).optional()
     .describe('時刻指定タイプ: "departure"(出発時刻), "arrival"(到着時刻), "first_train"(始発), "last_train"(終電)'),
   ticket: z.enum(['ic', 'cash']).optional().describe('運賃タイプ: "ic"(IC運賃), "cash"(きっぷ運賃)'),
