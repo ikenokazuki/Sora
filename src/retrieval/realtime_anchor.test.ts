@@ -252,11 +252,26 @@ describe('selectRealtimeItems', () => {
     expect(res.items.map((i) => i.id)).toEqual(['1', '4', '5']);
   });
 
-  test('上限内のどの投稿にも無い語を含む投稿は、上限を超えて残す', () => {
+  // 以前は、上限を超えて最大 5 件を足し、limit: 2 で 5 件返った（limit は上限のはず）
+  test('上限内のどの投稿にも無い語を含む投稿は、上限の中の後ろの投稿と入れ替えて残す（上限は超えない）', () => {
     const items = [p('1', 0, 'a', '=LOVE ライブ'), p('2', 0, 'b', '=LOVE ライブ'), p('3', 0, 'c', '=LOVE 開場は17時')];
     const res = selectRealtimeItems(items, { cap: 2, focus: 'official', terms: ['=LOVE', '開場'] });
-    expect(res.items.map((i) => i.id)).toEqual(['1', '2', '3']);
-    expect(res.omitted).toBe(0);
+    expect(res.items.map((i) => i.id)).toEqual(['1', '3']);
+    expect(res.omitted).toBe(1);
+  });
+
+  test('入れ替えで、ほかの語を含む投稿が上限から外れるなら、入れ替えない', () => {
+    const items = [p('1', 0, 'a', '=LOVE'), p('2', 0, 'b', 'ライブ'), p('3', 0, 'c', '開場は17時')];
+    const res = selectRealtimeItems(items, { cap: 2, focus: 'official', terms: ['=LOVE', 'ライブ', '開場'] });
+    expect(res.items.map((i) => i.id)).toEqual(['1', '2']);
+    expect(res.omitted).toBe(1);
+  });
+
+  test('語の数が多くても、上限を超えない', () => {
+    const items = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((t, i) => p(String(i + 1), 0, t, `語${t}`));
+    const res = selectRealtimeItems(items, { cap: 2, focus: 'official', terms: items.map((i) => i.text) });
+    expect(res.items).toHaveLength(2);
+    expect(res.omitted).toBe(5);
   });
 
   test('別名で含む投稿も、その語を含むとみなす', () => {
