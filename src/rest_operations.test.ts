@@ -50,14 +50,15 @@ describe('台帳（REST_TOOLS・OTHER_OPERATIONS）', () => {
   const routesOf = (value: Route | Route[] | null | undefined): Route[] => (value == null ? [] : Array.isArray(value) ? value : [value]);
   const keyOf = (route: Route) => operationKey(route.method, route.path.replace(/:(\w+)/g, '{$1}'));
 
-  test('REST_MAP のすべての経路が台帳にあり、MCP のツールのカテゴリは、最初の経路のカテゴリと同じ', () => {
+  test('REST_MAP のすべての経路が台帳にあり、MCP のツールのカテゴリは、どの経路のカテゴリとも同じ（SORA_MODULES で MCP と REST が一緒に切り替わる）', () => {
     const catalog = toolCatalogOf(createMcpServer({ deferTools: false, modules: ['all', ...EXPLICIT_ONLY_MODULES] }));
     const byKey = new Map(REST_TOOLS.map((tool) => [operationKey(tool.method, tool.path), tool]));
     for (const [name, value] of Object.entries(REST_MAP)) {
-      const routes = routesOf(value);
-      for (const route of routes) expect(byKey.has(keyOf(route)), `${name}: ${keyOf(route)}`).toBe(true);
       const entry = catalog.get(name);
-      if (entry && routes.length > 0) expect(byKey.get(keyOf(routes[0]))?.category, name).toBe(entry.category);
+      for (const route of routesOf(value)) {
+        expect(byKey.has(keyOf(route)), `${name}: ${keyOf(route)}`).toBe(true);
+        if (entry) expect(byKey.get(keyOf(route))?.category, `${name}: ${keyOf(route)}`).toBe(entry.category);
+      }
     }
   });
 });

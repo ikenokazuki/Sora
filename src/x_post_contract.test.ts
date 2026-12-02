@@ -131,6 +131,26 @@ describe('fetch_social_post (X) contract', () => {
     expect(doc.paths['/realtime/post'].post.responses['404']).toBeDefined();
   });
 
+  test('REST /realtime/post follows the web module like MCP fetch_social_post (SORA_MODULES)', async () => {
+    const previous = process.env.SORA_MODULES;
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    // statusId が数字でないので、どちらの設定でも取得まで進まない（外へ要求しない）
+    const call = () => app.request('/realtime/post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statusId: 'abc' }) });
+    try {
+      process.env.SORA_MODULES = 'web';
+      expect((await call()).status).toBe(400);
+      expect(Boolean((generateOpenApiDocument() as any).paths['/realtime/post'])).toBe(true);
+      process.env.SORA_MODULES = 'yahoo';
+      const res = await call();
+      expect(res.status).toBe(404);
+      expect(await res.json()).toMatchObject({ code: 'MODULE_DISABLED' });
+      expect((generateOpenApiDocument() as any).paths['/realtime/post']).toBeUndefined();
+    } finally {
+      warn.mockRestore();
+      if (previous === undefined) delete process.env.SORA_MODULES; else process.env.SORA_MODULES = previous;
+    }
+  });
+
   tLive(
     'fetches a post discovered by live search',
     async () => {

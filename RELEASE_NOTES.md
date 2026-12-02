@@ -36,7 +36,7 @@
 - **読み込み中の本文（ページ・PDF・サイトマップなど）の量に、上限があります。** 全体は機械のメモリの 25%（256MB〜1GB）で、`strict` は 1 人 64MB までです。超えた取得は、その読み込みだけを止めて 429（`RESOURCE_BUSY`・`Retry-After: 5`）にします。
 - **`strict` では、1 つの鍵が 1 日（UTC）に出せる要求が、既定で 5,000 回までです。** 一括（`urls`）は URL の件数、crawl は取得を試みた回数で数えます。超えると 429（`RATE_LIMIT_EXCEEDED`・`Retry-After` は次の UTC の日の始まりまでの秒）で、応答に `X-RateLimit-Limit`・`X-RateLimit-Remaining` が付きます。運用者が `SORA_AUTH_DAILY_LIMIT` を設定していれば、その値です。`standard` は、これまでどおり無制限です。
 - **使い方に合わない引数は、入力の誤りになります。** まとめたツールで、選んだ使い方に無い引数を既定と違う値で渡すと（例: `scrape` の `urls` と `fullPage: false`、`search_media` の `type: "news"` と `page: 2`）、`isError` の「入力の誤り: …」に正しい使い方を添えて返します。旧ツールでは、宣言の無い引数は黙って捨てていました。既定と同じ値（LLM がスキーマの既定値をそのまま入れた場合）は通ります。
-- **X の個別投稿の取得が、モジュール `web` に移りました。** 旧 `fetch_x_post`（モジュール `yahoo`）は、`fetch_social_post`（`web`）の X の URL・`statusId` になりました。`SORA_MODULES` で `web` を外すと使えず、`yahoo` を外しても使えます。
+- **X の個別投稿の取得が、モジュール `web` に移りました。** 旧 `fetch_x_post`（モジュール `yahoo`）は、`fetch_social_post`（`web`）の X の URL・`statusId` になりました。`SORA_MODULES` で `web` を外すと使えず、`yahoo` を外しても使えます。REST の `POST /realtime/post` も同じく `web` です（OpenAPI と `GET /tools` のタグも `web`。v4.2.0 は `yahoo`）。
 - **`scrape`・`crawl_site`（REST の `/scrape`・`/scrape/batch`・`/crawl` と、その stream も）は、`formats` に `markdown` を含めないと `content` を省きます**（`search_web`・`search_deep` と同じ）。`formats` を省いたときは、これまでどおり `content` を返します。あわせて、`includeMedia` のときは `ogImage` を、キャッシュから返した結果には `cachedAt`・`ageSeconds` も返します。
 - **`/scrape/stream` の `done` の結果を、`/scrape` と同じ整形にしました**（`verbose` のときだけ、元の結果）。`/crawl/stream` の `done` にも、`/crawl` と同じ `warnings` が付きます。
 - **REST の `/scrape`・`/scrape/stream` で、`mode: "fast"` と `renderJs: true`、`mode: "browser"` と `fastOnly: true` の組は 400 です**（これまでは黙ってブラウザを使いました）。`fastOnly`・`renderJs` だけの指定は、これまでどおりです。

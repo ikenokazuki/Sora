@@ -42,7 +42,7 @@ export const REST_TOOLS: readonly RestTool[] = [
   t('search_chiebukuro', 'POST', '/search/chiebukuro', 'yahoo'),
   t('search_trend', 'POST', '/search/trend', 'yahoo'),
   t('search_realtime', 'POST', '/search/realtime', 'yahoo'),
-  t('fetch_x_post', 'POST', '/realtime/post', 'yahoo'),
+  t('fetch_x_post', 'POST', '/realtime/post', 'web'),
   t('suggest_keywords', 'POST', '/search/suggest', 'yahoo'),
   t('search_route', 'POST', '/transit/route', 'life'),
   t('get_weather', 'POST', '/weather', 'life'),
