@@ -1,8 +1,10 @@
-import { afterAll, afterEach, beforeAll, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
 import * as yahoo from './services/yahoo.js';
 import * as scraper from './scraper.js';
 import { integratedSearch } from './scraper.js';
 import { ResourceBusyError } from './errors.js';
+import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
+import * as tenantCache from './security/tenant_cache.js';
 
 // search_deep（integratedSearch）のキャッシュ。以前はキーに maxChars が無く、maxChars: 300 で呼んだ直後に
 // maxChars: 30000 で呼んでも、300 文字の結果が `cached: true` で返っていた（逆なら、節約のために小さくした値が無視される）。
@@ -224,4 +226,95 @@ test('公式 X アカウントの探索が順番・予算で断られても、�
     rt.mockRestore();
     official.mockRestore();
   }
+});
+
+// 以前は、X の検索の失敗（realtime: { count: 0 }。誤りの印なし）・古い Web の結果・読めなかった動画を含む応答を、共有のキャッシュに 30 分入れていた
+describe('欠けた結果（X の失敗・古い Web・読めなかった動画）は、degraded で知らせ、短くだけキャッシュする', () => {
+  const ttlOf = (spy: ReturnType<typeof spyOn>, query: string) =>
+    (spy.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v14:${query}:`))?.[3];
+
+  test('X の検索の失敗', async () => {
+    stubWebSearch('degraded-realtime');
+    const query = 'integrated degraded realtime';
+    const rt = spyOn(yahoo, 'searchYahooRealtime').mockRejectedValue(new Error('Yahoo realtime provider failed: q: Yahoo realtime HTTP 503'));
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const first = await search(query, { includeRealtime: true });
+      expect(first.degraded).toEqual(['realtime']);
+      expect(first.realtime.count).toBe(0);
+      expect(ttlOf(set, query)).toBe(CACHE_TTL_EMPTY);
+    } finally {
+      rt.mockRestore();
+      set.mockRestore();
+    }
+  });
+
+  test('X の検索の一部の失敗（partial）', async () => {
+    stubWebSearch('degraded-realtime-partial');
+    const query = 'integrated degraded realtime partial';
+    const rt = spyOn(yahoo, 'searchYahooRealtime').mockResolvedValue({ items: [{ id: '1', text: 'post', url: 'https://x.com/a/status/1' }], count: 1, partial: true, providerErrors: [{ query: 'q', message: 'Yahoo realtime HTTP 503' }] } as never);
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const first = await search(query, { includeRealtime: true });
+      expect(first.degraded).toEqual(['realtime']);
+      expect(ttlOf(set, query)).toBe(CACHE_TTL_EMPTY);
+    } finally {
+      rt.mockRestore();
+      set.mockRestore();
+    }
+  });
+
+  test('古い Web の結果（stale・throttled）', async () => {
+    const url = `http://127.0.0.1:${server.port}/degraded-web`;
+    webSpy = spyOn(yahoo, 'searchYahooWeb').mockResolvedValue({ items: [{ title: 'Blue Widget', url, snippet: 'Blue widget page' }], count: 1, stale: true, throttled: true, stopReason: 'provider_rate_limited' } as never);
+    const query = 'integrated degraded web';
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const first = await search(query);
+      expect(first.degraded).toEqual(['web']);
+      expect(ttlOf(set, query)).toBe(CACHE_TTL_EMPTY);
+    } finally {
+      set.mockRestore();
+    }
+  });
+
+  test('動画の検索の失敗と、読めなかった動画', async () => {
+    stubWebSearch('degraded-videos');
+    const query = 'integrated degraded videos';
+    const video = spyOn(yahoo, 'searchYahooVideo').mockRejectedValue(new Error('Yahoo video search failed: 503'));
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const first = await search(query, { videos: 1 });
+      expect(first.degraded).toEqual(['videos']);
+      expect(ttlOf(set, query)).toBe(CACHE_TTL_EMPTY);
+      video.mockResolvedValue({ items: [{ title: 'v', url: 'https://www.youtube.com/watch?v=abcdefghijk' }] } as never);
+      const real = scraper.scrapeUrl;
+      const scrape = spyOn(scraper, 'scrapeUrl').mockImplementation((async (options: Parameters<typeof real>[0]) => {
+        if (options.url.includes('youtube.com')) throw new Error('YouTube request failed');
+        return real(options);
+      }) as never);
+      try {
+        const again = await search(query, { videos: 1, noCache: true });
+        expect(again.degraded).toEqual(['videos']);
+      } finally {
+        scrape.mockRestore();
+      }
+    } finally {
+      video.mockRestore();
+      set.mockRestore();
+    }
+  });
+
+  test('欠けていない結果は、degraded を付けず、これまでどおり 30 分', async () => {
+    stubWebSearch('not-degraded');
+    const query = 'integrated not degraded';
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const first = await search(query);
+      expect(first.degraded).toBeUndefined();
+      expect(ttlOf(set, query)).toBe(CACHE_TTL_DEFAULT);
+    } finally {
+      set.mockRestore();
+    }
+  });
 });

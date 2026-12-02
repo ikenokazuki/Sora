@@ -492,6 +492,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 | 遅いページに引きずられたくない | `scrapeDeadlineMs` | opt-in（運用者が `SORA_SEARCH_SCRAPE_DEADLINE_MS` を設定していなければ無効）。半数のページが揃ってから 5 秒待っても終わらないページ、または上限に達したページを打ち切り、`deadlineExceeded: true` とスニペット代替で返す。遅いが本文のあるページも落ちるため、待ち時間を優先する場合のみ指定 |
 | 不足していれば追加取得したい | `adaptiveScrape` / `scrapeBudget` | 根拠が不足している間だけ候補を追加で取得（opt-in） |
 | 足りているかを知りたい | 応答の `contextSufficiency` | 常に付与（`scrapeContent: true`）。`partial` の `reasons`（`unmentioned:語` / `unanswered:語` / `few-success`）を見て、`responseMode: "full"` での再取得や追加調査を判断できます。`no_gap_detected` は十分の保証ではありません |
+| 欠けた部分があるかを知りたい | 応答の `degraded` | X の検索の失敗・一部の失敗（`realtime`）、制限中・失敗の Web 検索の古い結果か空（`web`）、動画の検索・読み取りの失敗（`videos`）があるときだけ付きます。この応答は 1 分だけキャッシュするので、少し待つか `noCache: true` で取り直せます |
 
 まず既定のまま呼び、`contextSufficiency` が `partial` / `insufficient` のときだけ追加の手を打つ使い方を想定しています。
 
