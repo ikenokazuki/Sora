@@ -30,7 +30,7 @@ FD フラグは、FD1 が用途により該当（食品に触れる物質）、F
 
 ## 決め方
 
-1. HTS コードから点を除き、章（先頭 2 桁）と見出し（先頭 4 桁）を取ります。
+1. HTS コードを数字だけにし（点・空白・ハイフンを除きます）、章（先頭 2 桁）と見出し（先頭 4 桁）を取ります。
 2. 第 2 類なら、FDA の対象外（`fdaRegulatedLikely: false`、`fdFlag: "none"`）です。USDA の要件を確かめるよう案内します。
 3. 見出しが見出しの表にあれば、`confidence: "hts-flag-match"` で答えます。
    - `FCS` で、`foodContact` が `false` なら、FDA の対象外（`fdaRegulatedLikely: false`）です。`fdFlag` は FD1 のままで、ACE の免責（Disclaimer）の申告を案内します。
