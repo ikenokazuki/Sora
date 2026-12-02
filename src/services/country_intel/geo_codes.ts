@@ -112,16 +112,22 @@ export function isIso2(code: string): boolean {
   return iso2Set.has(code.normalize('NFKC').trim().toUpperCase());
 }
 
-/** FIPS 10-4 → ISO alpha-2。主要国の curated subset。未知は undefined。 */
+/**
+ * FIPS 10-4 → ISO alpha-2。主要国の curated subset。未知は undefined。
+ * FIPS 10-4 は ISO 3166 と違う（AS がオーストラリア、AU はオーストリア。SP スペイン、SN シンガポール、SF 南アフリカ、
+ * NI ナイジェリア、PL ポーランド、EZ チェコ、CI チリ、SZ スイス、VM ベトナム、RP フィリピン）。
+ * 同じ 2 文字が ISO で別の国になるコード（AU・ES・SG・ZA・NG・PO）は、FIPS の国として入れる。
+ */
 const FIPS_TO_ISO2: Readonly<Record<string, string>> = Object.freeze({
   KS: 'KR', JA: 'JP', FR: 'FR', US: 'US', TW: 'TW', ID: 'ID',
   CH: 'CN', RS: 'RU', GM: 'DE', UK: 'GB', IT: 'IT', CA: 'CA',
-  AU: 'AU', BR: 'BR', IN: 'IN', MX: 'MX', TH: 'TH', VN: 'VN',
-  PH: 'PH', MY: 'MY', SG: 'SG', NZ: 'NZ', ES: 'ES', NL: 'NL',
-  BE: 'BE', CHZ: 'CH', SW: 'SE', NO: 'NO', DA: 'DK', FI: 'FI',
-  PO: 'PL', CZ: 'CZ', HU: 'HU', GR: 'GR', TU: 'TR', IS: 'IL',
-  SA: 'SA', EG: 'EG', ZA: 'ZA', NG: 'NG', KE: 'KE', AR: 'AR',
-  CL: 'CL', CO: 'CO', PE: 'PE', VE: 'VE',
+  AS: 'AU', BR: 'BR', IN: 'IN', MX: 'MX', TH: 'TH', VM: 'VN',
+  RP: 'PH', MY: 'MY', SN: 'SG', NZ: 'NZ', SP: 'ES', NL: 'NL',
+  BE: 'BE', SZ: 'CH', SW: 'SE', NO: 'NO', DA: 'DK', FI: 'FI',
+  PL: 'PL', EZ: 'CZ', HU: 'HU', GR: 'GR', TU: 'TR', IS: 'IL',
+  SA: 'SA', EG: 'EG', SF: 'ZA', NI: 'NG', KE: 'KE', AR: 'AR',
+  CI: 'CL', CO: 'CO', PE: 'PE', VE: 'VE',
+  AU: 'AT', ES: 'SV', SG: 'SN', ZA: 'ZM', NG: 'NE', PO: 'PT',
 });
 
 export function fipsToIso2(code: string): string | undefined {
