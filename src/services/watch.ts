@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { scrapeUrl } from '../scraper.js';
+import { assertScrapeInputs, scrapeUrl } from '../scraper.js';
 import { deliverWebhook } from '../enrichment.js';
 import {
   dbClaimWatchCheck,
@@ -21,6 +21,23 @@ export class WatchSelectorNotFoundError extends Error {
   constructor(selector: string, url: string) {
     super(`Watch selector not found: ${selector} (${url})`);
     this.name = 'WatchSelectorNotFoundError';
+  }
+}
+
+export class WatchNotFoundError extends Error {
+  readonly code = 'WATCH_NOT_FOUND';
+  constructor(targetId: string) {
+    super(`Watch target not found: ${targetId}`);
+    this.name = 'WatchNotFoundError';
+  }
+}
+
+/** 取得したページを本文として読めない（contentStatus: 'unavailable'。HTTP の状態が 400 以上・画像などのファイル・中身の無いページ）。確認の失敗で、変化ではない */
+export class WatchPageUnavailableError extends Error {
+  readonly code = 'WATCH_PAGE_UNAVAILABLE';
+  constructor(url: string, reason: string) {
+    super(`Watch page unavailable: ${reason} (${url})`);
+    this.name = 'WatchPageUnavailableError';
   }
 }
 
@@ -60,6 +77,8 @@ export async function registerWatchTarget(options: {
 }, scrapeImpl: typeof scrapeUrl = scrapeUrl
 ): Promise<{ target: WatchTargetRecord; initialResult?: WatchCheckResult; initialError?: { code: string; message: string } }> {
   const lim = options.limits ?? currentLimits();
+  // セレクタの形（長さ・重い形）は、確認のときの scrape と同じ検査を、保存の前に当てる（断った登録は残さない。REST は 400）
+  if (options.selector !== undefined) assertScrapeInputs({ selectors: { content: options.selector } });
   // 1 人の登録数の上限。自分の既存のウォッチの更新（同じ id）は数えない。数えてから保存するまでに await が無いので、同時の登録でも超えない
   if (!(options.id && dbGetWatchTarget(options.id, options.tenantId))) {
     const current = dbCountWatchTargets(options.tenantId);
@@ -114,9 +133,7 @@ async function checkAndStore(
   lim: Readonly<Limits>,
 ): Promise<{ result: WatchCheckResult; sendWebhook?: () => Promise<boolean> }> {
   const target = dbGetWatchTarget(targetId, tenantId);
-  if (!target) {
-    throw new Error(`Watch target not found: ${targetId}`);
-  }
+  if (!target) throw new WatchNotFoundError(targetId);
 
   // 同じウォッチの確認の最小の間隔（設計 6。穴 18・24）。間隔があるとき（0 でない）だけ、取得の前に、確認の権利を同期で取る
   // （同時の確認でも 1 つだけが通る。間隔が 0 のときは何も書かず、これまでと同じ）。取得に失敗しても、上流には届いているので、間隔に数える
@@ -151,6 +168,11 @@ async function checkAndStore(
     throw err;
   }
 
+  // 誤りの画面などを中身として比べない（基準を変えず、Webhook も送らない。戻ったときの 2 回目の偽の変化も出ない）
+  if (scraped.contentStatus === 'unavailable') {
+    const reason = /^HTTP \d{3}[^\n]*/.exec(scraped.content ?? '')?.[0] ?? '本文を読めないページです（画像などのファイルか、中身の無いページ）';
+    throw new WatchPageUnavailableError(target.url, reason);
+  }
   if (target.selector && typeof scraped.extracted?.content !== 'string') {
     throw new WatchSelectorNotFoundError(target.selector, target.url);
   }

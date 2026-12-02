@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { createWatchRoutes, type WatchRouteDeps } from './watch.js';
-import { WatchSelectorNotFoundError } from '../services/watch.js';
+import { WatchNotFoundError, WatchPageUnavailableError, WatchSelectorNotFoundError } from '../services/watch.js';
+import { ScrapeInputError } from '../errors.js';
 
 describe('F7 watch route errors', () => {
   test('selector miss maps to 502 with code and retryable=false', async () => {
@@ -13,6 +14,32 @@ describe('F7 watch route errors', () => {
     const body = await res.json() as { code: string; retryable: boolean };
     expect(body.code).toBe('WATCH_SELECTOR_NOT_FOUND');
     expect(body.retryable).toBe(false);
+  });
+  test('読めないページは 502 WATCH_PAGE_UNAVAILABLE（retryable: true）', async () => {
+    const app = createWatchRoutes({
+      checkWatchTarget: async () => { throw new WatchPageUnavailableError('https://example.com/p', 'HTTP 503 が返ったため、本文として扱いません。'); },
+    });
+    const res = await app.request('/watch/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'wt_1' }) });
+    expect(res.status).toBe(502);
+    const body = await res.json() as { code: string; retryable: boolean };
+    expect(body.code).toBe('WATCH_PAGE_UNAVAILABLE');
+    expect(body.retryable).toBe(true);
+  });
+  test('知らない id の確認は 404 WATCH_NOT_FOUND', async () => {
+    const app = createWatchRoutes({
+      checkWatchTarget: async () => { throw new WatchNotFoundError('wt_x'); },
+    });
+    const res = await app.request('/watch/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'wt_x' }) });
+    expect(res.status).toBe(404);
+    expect((await res.json() as { code: string }).code).toBe('WATCH_NOT_FOUND');
+  });
+  test('重いセレクタの登録は 400 INVALID_INPUT', async () => {
+    const app = createWatchRoutes({
+      registerWatchTarget: async () => { throw new ScrapeInputError('selectors の "div:has(p:has(a))" は使えません'); },
+    });
+    const res = await app.request('/watch/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://example.com/p', selector: 'div:has(p:has(a))' }) });
+    expect(res.status).toBe(400);
+    expect((await res.json() as { code: string }).code).toBe('INVALID_INPUT');
   });
   test('batch results carry errorCode per target', async () => {
     const app = createWatchRoutes({
