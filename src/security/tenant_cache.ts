@@ -3,11 +3,16 @@
 // scrapeUrl・integratedSearch・mapSiteUrl・searchWebForRest が、同じ規則で使う。
 import { getFromCache, setToCache } from '../cache.js';
 import { incrementSecurityCounter } from './metrics.js';
-import { tenantCacheKey, tenantStateUsed } from './tenant_state.js';
+import { markTenantStateUsed, tenantCacheKey, tenantStateUsed } from './tenant_state.js';
 
-/** 読む: その tenant のキー、共有のキーの順。外れは、1 回の読みにつき 1 回だけ数える */
+/**
+ * 読む: その tenant のキー、共有のキーの順。外れは、1 回の読みにつき 1 回だけ数える。
+ * tenant のキーの結果は、tenant の状態で得たものなので、いまの範囲に印を付ける（それを材料にした外側の結果も、共有のキーに置かない）
+ */
 export function getFromTenantCache<T>(tenantId: string, key: string): ReturnType<typeof getFromCache<T>> {
-  return getFromCache<T>(tenantCacheKey(tenantId, key), { countMiss: false }) ?? getFromCache<T>(key);
+  const own = getFromCache<T>(tenantCacheKey(tenantId, key), { countMiss: false });
+  if (own) markTenantStateUsed();
+  return own ?? getFromCache<T>(key);
 }
 
 /**

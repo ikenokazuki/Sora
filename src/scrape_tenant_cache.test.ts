@@ -6,6 +6,7 @@ import { dbSaveTenantCookies, dbSaveTenantStorage } from './db.js';
 import { closeHttpSession } from './http_fetcher.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './security/metrics.js';
 import { scrapeUrl } from './scraper.js';
+import { trackTenantState } from './security/tenant_state.js';
 
 /**
  * 共有キャッシュと tenant（設計 5。穴 16。E25）。
@@ -148,6 +149,29 @@ describe('保存済みのセッションで得た結果は、別の tenant に�
     const results = await Promise.all([scrape(alice, 'slow-same'), scrape(alice, 'slow-same'), scrape(alice, 'slow-same')]);
     for (const r of results) expect(r).toMatchObject({ private: true });
     expect(hits).toBe(1);
+  });
+
+  test('同時の取得にまとめられた呼び出しにも、tenant の状態を使った印が付く（外側のキャッシュが、その結果を共有のキーに置かない）', async () => {
+    delayMs = 150;
+    const alice = tenant('alice', 'ALICE');
+    const [first, joined] = await Promise.all([trackTenantState(() => scrape(alice, 'slow-join')), trackTenantState(() => scrape(alice, 'slow-join'))]);
+    expect(hits).toBe(1);
+    expect([first.value.private, joined.value.private]).toEqual([true, true]);
+    expect([first.used, joined.used]).toEqual([true, true]);
+  });
+
+  test('tenant のキーから読んだ結果にも、tenant の状態を使った印が付く', async () => {
+    const alice = tenant('alice', 'ALICE');
+    await scrape(alice, 'mine');
+    const again = await trackTenantState(() => scrape(alice, 'mine'));
+    expect(again.value).toMatchObject({ private: true, cached: true });
+    expect(again.used).toBe(true);
+    // 共有のキーから読んだ結果には、付けない
+    const bob = tenant('bob');
+    await scrape(bob, 'shared');
+    const shared = await trackTenantState(() => scrape(tenant('carol'), 'shared'));
+    expect(shared.value).toMatchObject({ public: true, cached: true });
+    expect(shared.used).toBe(false);
   });
 
   test('noCache は、読みも書きもしない（従来どおり）', async () => {

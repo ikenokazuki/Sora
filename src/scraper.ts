@@ -37,7 +37,7 @@ import {
 import { bypassesSharedCache, isSensitiveHeaderName } from './security/credential_scope.js';
 import { type Limits, limits as currentLimits } from './security/limits.js';
 import { getFromTenantCache, setToTenantCache } from './security/tenant_cache.js';
-import { tenantCacheKey, trackTenantState } from './security/tenant_state.js';
+import { markTenantStateUsed, tenantCacheKey, trackTenantState } from './security/tenant_state.js';
 import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
 import { stripHighlightInternals } from './highlight_surface.js';
@@ -1175,11 +1175,14 @@ export async function scrapeUrl(options: {
     onProgress?.({ stage: 'done', message: 'Scraping completed successfully', data: result });
     return result;
   };
-  const tracked = () => trackTenantState(scrapeTask).then(({ value }) => value);
+  const tracked = () => trackTenantState(scrapeTask);
   // Credential-scoped requests must not share in-flight results either.
-  if (!useSharedCache) return tracked();
-  // 取得の途中でまとめるのも、同じ tenant の中だけ（別の tenant が、状態で見える内容を受け取らない）
-  return runWithSingleFlight(ownKey, tracked);
+  if (!useSharedCache) return (await tracked()).value;
+  // 取得の途中でまとめるのも、同じ tenant の中だけ（別の tenant が、状態で見える内容を受け取らない）。
+  // まとめられた呼び出しは取得を走らせないので、先の取得が状態を使ったなら、ここで自分の範囲にも印を付ける（外側のキャッシュが、共有のキーに置かない）
+  const { value, used } = await runWithSingleFlight(ownKey, tracked);
+  if (used) markTenantStateUsed();
+  return value;
 }
 
 // ==========================================
