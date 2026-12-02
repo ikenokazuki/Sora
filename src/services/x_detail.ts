@@ -12,6 +12,7 @@ import { getFromCache, setToCache, runWithSingleFlight } from '../cache.js';
 import { envBool, envInt, envUrl } from '../config.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
+import { currentCaller } from '../security/caller.js';
 import { tokenizeAndSelectTerms, type ParsedSection } from '../extractor/markdown_sections.js';
 import { parseXDiscoverySeed } from '../x_source_isolation.js';
 
@@ -72,7 +73,8 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
       return cached;
     }
 
-    return runWithSingleFlight(`x-detail:${statusId}`, async () => {
+    // 合流は利用者ごと（照会は呼んだ利用者の予算・枠で動き、その断りをほかの利用者に返さない）。結果のキャッシュは共有
+    return runWithSingleFlight(`x-detail:${statusId}:${currentCaller()}`, async () => {
       // Check cache again inside single-flight
       const doubleCheck = getFromCache<XPostDetail>(cacheKey);
       if (doubleCheck) return doubleCheck;
