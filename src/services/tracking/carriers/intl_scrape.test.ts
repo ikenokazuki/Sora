@@ -161,3 +161,49 @@ describe.skipIf(!process.env.SORA_LIVE_TESTS)('intl tracking live (bogus numbers
     expect(['delivered', 'in_transit', 'registered', 'returned', 'not_found', 'unknown']).toContain(d.status);
   }, 110000);
 });
+
+describe('UPS・FedEx・DHL の API の応答', () => {
+  const KEYS = ['SORA_TRACKING_UPS_CLIENT_ID', 'SORA_TRACKING_UPS_CLIENT_SECRET', 'SORA_TRACKING_FEDEX_CLIENT_ID', 'SORA_TRACKING_FEDEX_CLIENT_SECRET', 'SORA_TRACKING_DHL_API_KEY'];
+  const saved: Record<string, string | undefined> = {};
+  let api: (url: string) => Response = () => new Response('x', { status: 404 });
+  const spies: Array<{ mockRestore: () => void }> = [];
+  beforeEach(() => {
+    for (const k of KEYS) { saved[k] = process.env[k]; process.env[k] = 'test-key'; }
+    // ブラウザは使えない（案内へ退避する経路）。API は手元の偽の応答
+    spies.push(spyOn(browserTrack, 'renderTrackingPage').mockImplementation(async () => undefined));
+    spies.push(spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request) => api(String(input instanceof Request ? input.url : input))) as never));
+    spies.push(spyOn(console, 'warn').mockImplementation(() => {}));
+  });
+  afterEach(() => {
+    for (const spy of spies.splice(0)) spy.mockRestore();
+    for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  });
+
+  test('FedEx が 200 の中で「見つからない」と答えたら not_found（in_transit にしない）', async () => {
+    api = (url) => url.includes('/oauth/token')
+      ? Response.json({ access_token: 't', expires_in: 3600 })
+      : Response.json({ output: { completeTrackResults: [{ trackingNumber: '123456789012', trackResults: [{ trackingNumberInfo: { trackingNumber: '123456789012' }, error: { code: 'TRACKING.TRACKINGNUMBER.NOTFOUND', message: 'Tracking number cannot be found. Please correct the tracking number and try again.' } }] }] } });
+    const r = await trackPackage({ trackingNumber: '123456789012', carrier: 'fedex', noCache: true });
+    expect([r.status, r.statusText]).toEqual(['not_found', expect.stringContaining('cannot be found')]);
+  });
+
+  test('UPS が 200 で荷物を返さず warnings だけなら not_found', async () => {
+    api = (url) => url.includes('/oauth/token')
+      ? Response.json({ access_token: 't' })
+      : Response.json({ trackResponse: { shipment: [{ inquiryNumber: '1Z999AA10123456784', warnings: [{ code: 'TW0001', message: 'Tracking Information Not Found' }] }] } });
+    const r = await trackPackage({ trackingNumber: '1Z999AA10123456784', carrier: 'ups', noCache: true });
+    expect([r.status, r.statusText]).toEqual(['not_found', expect.stringContaining('Tracking Information Not Found')]);
+  });
+
+  test('鍵を断られたら（401）、「鍵が設定されていない」と言わず、API の失敗と理由を書く', async () => {
+    api = () => new Response('{"errors":[{"code":"10401","message":"ClientId is Invalid"}]}', { status: 401 });
+    const ups = await trackPackage({ trackingNumber: '1Z999AA10123456784', carrier: 'ups', noCache: true });
+    const fedex = await trackPackage({ trackingNumber: '123456789012', carrier: 'fedex', noCache: true });
+    const dhl = await trackPackage({ trackingNumber: '1234567890', carrier: 'dhl', noCache: true });
+    for (const r of [ups, fedex, dhl]) {
+      expect(r.status).toBe('unknown');
+      expect(r.statusText).not.toContain('not configured');
+      expect(r.statusText).toContain('HTTP 401');
+    }
+  });
+});

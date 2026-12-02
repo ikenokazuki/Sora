@@ -50,6 +50,7 @@
   - `track_package` の `preferredCarriers` の社は、番号の形が合えば候補の先頭にします（12 桁の番号で UPS を指定しても照会されなかった）。荷物の確かさの判定（`verification`）は、社ごとに決まった `serviceType` を証拠に数えません（イベントの無い配達完了を `strong` にしていた）。
   - `track_package` の自動判別（`carrier` を省くか `auto`）で、日本郵便の本物の履歴を `not_found` にしていたのを直しました。日本郵便のラベル（到着・持ち出し中・保管・窓口でお渡し・郵便受箱に配達・転送・通関手続中など）を状態として読めず、状態の分からない結果を荷物の証拠に数えずに捨てていました（`not_found` を 5 分キャッシュ）。西濃運輸・福山通運も同じ判定を使います。「保管期間経過のため差出人に返送」は `returned` です。v4.2.0 からある不具合です。
   - UPS・FedEx・DHL の資格情報なしのブラウザでの追跡で、ページの文を 1 行につぶしてから行ごとに読んでいたため、ふつうの長さ（300 字を超える）のページでは、履歴（`events`）も状態の行（`statusText`）も取れていませんでした。自動判別では、配達済みの荷物を `not_found` と答えていました。いまは、段落・表の行などの区切りを改行として残して読みます。v4.2.0 からある不具合です。
+  - `track_package` の UPS・FedEx の API が 200 の中で「見つからない」と答えた番号（FedEx の `trackResults[].error`、UPS の荷物の無い `shipment` と `warnings`）を、`in_transit`「配送状況確認済」にしていたのを `not_found` にしました。UPS・FedEx・DHL の鍵を設定していて API に断られた（401 など）ときの案内の文は、「鍵が設定されていない」ではなく、API の失敗と理由（`token HTTP 401` など）を書きます。v4.2.0 からある不具合です。
   - `search_deep` の各ページに `media` を付けます（説明どおり）。`adaptiveScrape` の追加取得は、補充で取得に失敗した予備も使ったと数え、同じページを取り直しません。
   - X の URL の判定を 1 つにしました（`x.com`・`twitter.com` と、その `www.`・`mobile.`）。`fetch_social_post` と REST の `/realtime/post` が `www.x.com` などの投稿の URL を読めるようになり、ほかのサイトの URL の中に X の URL があっても X の近道を使いません。`scrape` の X の近道は、ページそのもの（`html`・`rawHtml`・`links`・`screenshot`）やブラウザでの描画を求められたときは使いません（YouTube と同じ）。
   - `search_road_traffic` の道路ごとのページで、区間が始点と終点の 2 列に分かれた行の `section`・`status`・`cause` がずれていたのを直しました。

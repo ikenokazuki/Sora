@@ -70,6 +70,8 @@ export const dhlAdapter: TrackingCarrierAdapter = {
     const trackingUrl = dhlAdapter.trackingUrl(num);
 
     const apiKey = dhlApiKey();
+    /** 鍵はあるが API で照会できなかった理由（断られた鍵など）。案内の文で「鍵が未設定」と言わないため */
+    let apiFailure: string | undefined;
 
     if (apiKey) {
       try {
@@ -111,9 +113,12 @@ export const dhlAdapter: TrackingCarrierAdapter = {
               },
             };
           }
+        } else {
+          apiFailure = `HTTP ${res.status}`;
         }
       } catch (err) {
-        console.warn('DHL Express API call failed, falling back to direct URL guidance:', errorMessage(err) || String(err));
+        apiFailure = errorMessage(err) || String(err);
+        console.warn('DHL Express API call failed, falling back to direct URL guidance:', apiFailure);
       }
     }
 
@@ -145,7 +150,9 @@ export const dhlAdapter: TrackingCarrierAdapter = {
       carrierName: dhlAdapter.name,
       trackingNumber: num,
       status: 'unknown',
-      statusText: 'DHL Express API credentials are not configured; verify the shipment on the official DHL tracking page.',
+      statusText: apiFailure
+        ? `DHL Express API request failed (${apiFailure}); verify the shipment on the official DHL tracking page.`
+        : 'DHL Express API credentials are not configured; verify the shipment on the official DHL tracking page.',
       events: [],
       trackingUrl,
       details: {
