@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
 import { envInt } from './config.js';
 import { McpSessionManager } from './mcp.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './security/metrics.js';
@@ -217,4 +217,53 @@ describe('GET（サーバーから送る流れ）', () => {
     expect(stream.headers.get('content-type')).toContain('text/event-stream');
     await stream.body?.cancel();
   });
+});
+
+describe('セッションなしの単発の要求の同時数（利用者ごと）', () => {
+  // 単発の要求も、1 回ごとに MCP のサーバーを 1 つ作る（数 MB）。終わらない取得を並べた利用者が、メモリを使い続けられないよう、
+  // 1 人の利用者が同時に動かせる数を、セッションと同じ上限（全体×割合）までにする。割合が 100%（standard）なら、上限を置かない
+  let server: ReturnType<typeof Bun.serve>;
+  let previousAllow: string | undefined;
+  beforeAll(() => {
+    previousAllow = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      async fetch() {
+        await sleep(400);
+        return new Response(`<html><body><main><h1>slow</h1><p>${'本文 '.repeat(100)}</p></main></body></html>`, { headers: { 'content-type': 'text/html' } });
+      },
+    });
+  });
+  afterAll(() => {
+    server.stop(true);
+    if (previousAllow === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = previousAllow;
+  });
+
+  /** セッションなしで、遅いページの scrape を呼ぶ。HTTP の状態と Retry-After を返す */
+  const slowCall = async (manager: McpSessionManager, tenantId: string, n: number) => {
+    const res = await manager.handleRequest(new Request('http://localhost/mcp', {
+      method: 'POST',
+      headers: rpcHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', id: n, method: 'tools/call', params: { name: 'scrape', arguments: { url: `http://127.0.0.1:${server.port}/p${n}?t=${encodeURIComponent(tenantId)}`, mode: 'fast' } } }),
+    }), { tenantId });
+    await res.text();
+    return { status: res.status, retryAfter: res.headers.get('retry-after') };
+  };
+
+  test('上限（全体×割合）を超えて同時に送った要求は 429（Retry-After: 5）。ほかの利用者は通る。standard（割合 100%）は断らない', async () => {
+    const strictManager = newManager({ maxSessions: 10, tenantSharePercent: 20 }); // 1 人 2 件
+    const [a1, a2, a3, bob] = await Promise.all([1, 2, 3].map((n) => slowCall(strictManager, 'name:alice', n)).concat(slowCall(strictManager, 'name:bob', 4)));
+    expect([a1.status, a2.status, a3.status].sort()).toEqual([200, 200, 429]);
+    expect([a1, a2, a3].find((r) => r.status === 429)?.retryAfter).toBe('5');
+    expect(bob.status).toBe(200);
+    expect(getSecurityMetrics().sora_mcp_stateless_tenant_limit_total).toBe(1);
+    expect((await slowCall(strictManager, 'name:alice', 5)).status).toBe(200); // 終われば、また動かせる
+
+    const standardManager = newManager({ maxSessions: 2, tenantSharePercent: 100 });
+    const results = await Promise.all([6, 7, 8].map((n) => slowCall(standardManager, 'name:alice', n)));
+    expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+  }, 30_000);
 });

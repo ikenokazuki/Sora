@@ -135,6 +135,8 @@ export class McpSessionManager {
   private pendingInitializations = 0;
   /** 同じく、利用者ごとの数 */
   private readonly pendingByTenant = new Map<string, number>();
+  /** セッションなしの単発の要求で、いま動いている数（利用者ごと）。単発の要求も、1 回ごとに MCP のサーバーを 1 つ作る（数 MB） */
+  private readonly statelessByTenant = new Map<string, number>();
 
   constructor(options?: { sessionTtlMs?: number; maxSessions?: number; minIdleBeforeEvictMs?: number; tenantSharePercent?: number }) {
     this.sessionTtlMs = options?.sessionTtlMs ?? 60 * 60 * 1000; // 1時間 TTL
@@ -297,14 +299,35 @@ export class McpSessionManager {
         activatedTools.add(message.params.name.replace(/^default\./, ''));
       }
     }
-    const statelessServer = createMcpServer({ sessionState: { activatedTools, tenantId } });
-    const statelessTransport = new WebStandardStreamableHTTPServerTransport({
-      sessionIdGenerator: undefined,
-      enableJsonResponse: true,
-    });
-    await statelessServer.connect(statelessTransport);
-    const res = await statelessTransport.handleRequest(req, { parsedBody });
-    return sanitizeMcpResponse(res);
+    // 1 人の利用者が同時に動かせる単発の要求は、セッションと同じ数（全体×割合）まで。割合が 100%（standard）なら、置かない（セッションと同じ）
+    const perTenant = this.perTenantLimit();
+    const inFlight = this.statelessByTenant.get(tenantId) ?? 0;
+    if (perTenant < this.maxSessions && inFlight >= perTenant) {
+      incrementSecurityCounter('sora_mcp_stateless_tenant_limit_total');
+      return new Response(
+        JSON.stringify({
+          jsonrpc: '2.0',
+          error: { code: -32000, message: 'Too many concurrent MCP requests without a session for this user. Retry after the running requests finish.' },
+          id: null,
+        }),
+        { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '5' } },
+      );
+    }
+    this.statelessByTenant.set(tenantId, inFlight + 1);
+    try {
+      const statelessServer = createMcpServer({ sessionState: { activatedTools, tenantId } });
+      const statelessTransport = new WebStandardStreamableHTTPServerTransport({
+        sessionIdGenerator: undefined,
+        enableJsonResponse: true,
+      });
+      await statelessServer.connect(statelessTransport);
+      const res = await statelessTransport.handleRequest(req, { parsedBody });
+      return await sanitizeMcpResponse(res);
+    } finally {
+      const left = (this.statelessByTenant.get(tenantId) ?? 1) - 1;
+      if (left > 0) this.statelessByTenant.set(tenantId, left);
+      else this.statelessByTenant.delete(tenantId);
+    }
   }
 
   private cleanupStaleSessions() {
