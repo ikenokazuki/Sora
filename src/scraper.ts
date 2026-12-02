@@ -341,6 +341,9 @@ const NO_LARGE_FIELDS: ConvertWant = { links: false, images: false, jsonLd: fals
 const unsendableHeaderWarning = (names: string[]) => `ブラウザが送れない headers は外して開きました: ${names.map((name) => JSON.stringify(name)).join('、')}`;
 
 /** ブラウザで描画できず、静的な取得の結果を返したことを知らせる文（付いた結果は、短い時間だけキャッシュする） */
+/** mode: "browser"・renderJs で PDF を読んだときの文（ブラウザでは本文が空になるので、ブラウザを使わずに読んだ） */
+const PDF_NOT_RENDERED_WARNING = 'PDF はブラウザで描画できない（本文が空になる）ので、ブラウザを使わずに PDF として読みました';
+
 const BROWSER_FALLBACK_WARNING = 'ブラウザで描画できなかった（時間切れなど）ので、静的な取得の結果を返しました。JavaScript で表示する内容が欠けていることがあります';
 
 const SCREENSHOT_UNAVAILABLE_WARNING =
@@ -882,7 +885,9 @@ export async function scrapeUrl(options: {
     // TikTok の動画は、静的な取得では WAF の確認画面しか返らないので、最初からブラウザで開く（ページそのものを求められたときは除く）
     const tiktokVideo = !wantsPage && parseTikTokVideoUrl(url) !== undefined;
     const wantsScreenshot = formats.includes('screenshot');
-    const isForcedBrowser = options.mode === 'browser' || options.renderJs === true || (tiktokVideo && !isFastMode && Boolean(resolveChromiumPath()));
+    const browserRequested = options.mode === 'browser' || options.renderJs === true;
+    // PDF は、ブラウザでは本文が空になる。パスが .pdf の URL は、ブラウザを頼まれても、まず静的に取得し、PDF なら PDF として読む（HTML なら、ブラウザで描画する）
+    const isForcedBrowser = (browserRequested && !isPdfPath(url)) || (tiktokVideo && !isFastMode && Boolean(resolveChromiumPath()));
     const fullPage = options.fullPage ?? true;
     // ブラウザを使った結果（本文・画像）に足す警告。静的な取得は、Proxy- で始まるものと hop-by-hop のもののほかは headers をそのまま送るので、付けない
     const unsendableHeaders = unsendableBrowserHeaderNames(options.headers);
@@ -956,6 +961,7 @@ export async function scrapeUrl(options: {
           throw e;
         }
         const { fullContent, ...pdfResult } = parsed;
+        if (browserRequested) pdfResult.warnings = [...(pdfResult.warnings ?? []), PDF_NOT_RENDERED_WARNING];
         result = await finalizeScrapeResult(pdfResult, { ...finalizeOpts, highlightSource: fullContent });
         cacheResult(result);
         return result;
@@ -979,15 +985,17 @@ export async function scrapeUrl(options: {
       const bodyOnlyMarkdown = parsed.markdown.replace(/^---[\s\S]*?---\n*/, '').trim();
 
       const chromePath = resolveChromiumPath();
+      // ブラウザを頼まれたのに静的に取得したのは、.pdf の URL が HTML だったときだけ。頼まれたとおり、ブラウザで描画する
       const isSpaOrBlank =
-        !isFastMode &&
+        browserRequested ||
+        (!isFastMode &&
         chromePath &&
         (detectSpaOrBotPage({
           html,
           bodyOnlyMarkdown,
           status: response.status,
           headers: Object.fromEntries(response.headers.entries()),
-        }) || (parsed.quality !== undefined && parsed.quality < 45));
+        }) || (parsed.quality !== undefined && parsed.quality < 45)));
       if (isSpaOrBlank) botUpgradeCount++;
       // formats に screenshot があれば、auto でもブラウザで画像を撮る（fast を明示したとき、Chromium がないとき、
       // PDF・画像などのファイルは撮らず、finalizeScrapeResult が警告を付ける）
@@ -996,7 +1004,7 @@ export async function scrapeUrl(options: {
       // Late escalation (spec section 52): recall extraction on the static
       // body can demonstrate answers and skip the browser launch.
       let recallSaved = false;
-      if (isSpaOrBlank && options.query) {
+      if (isSpaOrBlank && options.query && !browserRequested) {
         try {
           const decision = shouldEscalateToBrowser({
             spaDetected: true,

@@ -178,6 +178,29 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
       expect(octet.contentType).toBe('application/pdf');
       expect(octet.content).toContain(pdfText);
     });
+
+    test('mode: "browser"・renderJs でも、PDF は PDF として読み、ブラウザを使わなかったことを warnings に書く（ブラウザでは本文が空になる）', async () => {
+      const render = spyOn(browserStealth, 'fetchWithStealthBrowser');
+      try {
+        for (const options of [{ mode: 'browser' as const }, { renderJs: true }]) {
+          const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/browser-doc.pdf`, noCache: true, ...options });
+          expect(result.contentType).toBe('application/pdf');
+          expect(result.content).toContain(pdfText);
+          expect(result.warnings?.join('\n')).toContain('PDF はブラウザで描画できない');
+        }
+        expect(render).not.toHaveBeenCalled();
+      } finally {
+        render.mockRestore();
+      }
+    });
+
+    const browserTest = resolveChromiumPath() ? test : test.skip;
+    browserTest('mode: "browser" で、.pdf の URL が HTML を返したら、ブラウザで描画する', async () => {
+      const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/viewer.pdf`, mode: 'browser', noCache: true });
+      expect(result.renderedWithBrowser).toBe(true);
+      expect(result.content).toContain('閲覧用のページです。');
+      expect(result.warnings).toBeUndefined();
+    }, 60_000);
   });
 
   describe('cookies', () => {

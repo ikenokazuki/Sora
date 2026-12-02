@@ -88,6 +88,7 @@
 - **`watch` の誤りの形を README のとおりにしました。** 重い形・長すぎる `selector` の登録は、保存の前に 400（`INVALID_INPUT`）で断ります（これまでは 200 で保存して登録の枠を使い、誤りを `initialError` に入れ、確認はいつも 500 でした）。知らない `id` の確認は 404（`WATCH_NOT_FOUND`。これまでは 500 `WATCH_ERROR`）です。
   - `scrape` などの `cookies` で `domain` を省くと、ブラウザで開く取得（`mode: "browser"`・`renderJs`・自動の切り替え）が失敗していたのを直しました（`mode: "browser"` は 500、`auto` は「時間切れなど」の警告で静的な結果）。静的な取得と同じく、取得先のホストの Cookie として送ります。
   - パスが `.pdf` で終わる URL が HTML（404 の画面・閲覧用のページ）を返したとき、PDF として読んで 500 にしていたのを直しました。PDF かは、`Content-Type` と中身の先頭（`%PDF-`）で決めます。HTML は、ほかのページと同じに読みます（404 は `contentStatus: "unavailable"`）。
+  - パスが `.pdf` で終わる URL を `mode: "browser"`・`renderJs` で取得すると、空の本文（`text/html`・`unavailable`）を警告なしで返していたのを直しました。まず静的に取得し、PDF なら PDF として読んで、ブラウザを使わなかったことを `warnings` に書きます。HTML なら、頼まれたとおりブラウザで描画します。
 
 ## 先に気づく変更（運用者）
 
