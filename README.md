@@ -1952,7 +1952,7 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジン（3.21）と連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。
 
 - `htsCode` を省略すると、3.21 の推測で決めたコードを使います。`htsCode` を渡した場合はそれを検証し、商品情報から推測した章（Chapter）と食い違えば `【HTSコード乖離注意】` を付けます。
-- 推測の確度が低い（`low`）、または英語の情報が無いときは、既定のコードで進めず `overallStatus: "needs_more_info"` と確認質問（候補付きの `htsPrediction`）を返します。
+- 推測の確度が低い（`low`）ときは、既定のコードで進めず `overallStatus: "needs_more_info"` と確認質問（候補付きの `htsPrediction`）を返します。`htsCode` を省いていて、関税分類モデルか関税率表を用意できないときは、500（`TRADE_ERROR`）で理由を返します（利用者に聞いても直らないので、`needs_more_info` にしません）。
 - 対象年齢（`targetAge`）と素材（`material`）は、文章から推定せず、呼び出し側が渡した値だけを使います（文章に書かれた事実なら、LLM が渡して構いません）。不足すれば CPSC の判定が `clarifyingQuestions` で尋ねます。
 - 衣料は `material` を繊維の組成（`"100% polyester"` の形）で渡し、`fabricSurface`・`fabricWeightOzPerSqYd`（oz/sq yd）で 16 CFR 1610.1(d) の免除を決めます（足りなければ `clarifyingQuestions` で尋ねます）。
 - 電池は `hasBattery` と `batteryType` を渡したときだけ反映します（`button_coin` は CPSC の Reese's Law（16 CFR 1263）、`other` は DOT/PHMSA の危険物表示の確認）。`button_coin` は `hasBattery` を省いても電池ありとして扱い、`hasBattery: false` と一緒だと矛盾で 400（`INVALID_INPUT`）です。

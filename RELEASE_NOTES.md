@@ -59,6 +59,7 @@
   - HTS コードを空白やハイフンで区切って書いたとき（例: `6506 10 30 45`）も、点で区切ったときと同じに、CPSC の一覧と FDA の表に照らします（`check_regulations`・`check_product_compliance`・`lookup_hts` の照合と、REST の `/trade/cpsc-check`・`/trade/fda-check`・`/trade/hts-verify`・`/trade/compliance`）。これまでは点だけを外していたので、一覧に載るヘルメットのコードで `eFilingRequired: false` を返すなど、答えを誤っていました（v4.2.0 にもある不具合）。GCC の証明書は、もとから同じに扱っています。
   - 国・地域の情報（`research_country_context`・REST の `POST /intelligence/country`）で、提供元の日付が読めない 1 件（RSS の `… JST` など）のために、報告全体が失敗していた（REST は 500）のを直しました。よく使う地域の時刻の略号（JST・KST・CET など。IST のように国で意味の違うものは除きます）は読み、読めない日付は空にして、ほかの根拠と一緒に報告を返します。RSS・Atom の日付は、ISO 8601（UTC）の形で返します。`recentContext.reports` の新しい順と、単独の観測の行（`summaryFacts`）の日付も、日付の形（RFC 822・オフセットつきの ISO 8601）によらず時刻で決めます（これまでは文字列で比べ、新しい記事が上位 20 件から落ちることがありました）。どちらも v4.2.0 にもある不具合です。
   - 国・地域の情報の GDELT（`gdelt_export`）の国コードの表を、FIPS 10-4 に合わせて直しました。これまでは、オーストリアの行（FIPS の AU）をオーストラリアに、エルサルバドル（ES）をスペインに、セネガル（SG）をシンガポールに、ザンビア（ZA）を南アフリカに、ニジェール（NG）をナイジェリアに、ポルトガル（PO）をポーランドにして、別の国の出来事を根拠に入れていました。ベトナム・フィリピン・チェコ・チリ・スイスの行は拾えませんでした。あわせて、`SOURCEURL` が URL でない行（`BBC Monitoring` など）が 1 行あると、`gdelt_export` の取得全体が `PROVIDER_NETWORK` で失敗していたのを、その行だけを飛ばすようにしました（どちらも v4.2.0 にもある不具合）。
+  - `check_product_compliance`（REST の `/trade/compliance`）で、空白だけの `htsCode` を、渡さなかったのと同じに扱います。これまでは、推測したコードで判定しながら、推測が返した質問（素材など）を落としていました。
   - X の URL の判定を 1 つにしました（`x.com`・`twitter.com` と、その `www.`・`mobile.`）。`fetch_social_post` と REST の `/realtime/post` が `www.x.com` などの投稿の URL を読めるようになり、ほかのサイトの URL の中に X の URL があっても X の近道を使いません。`scrape` の X の近道は、ページそのもの（`html`・`rawHtml`・`links`・`screenshot`）やブラウザでの描画を求められたときは使いません（YouTube と同じ）。
   - `search_road_traffic` の道路ごとのページで、区間が始点と終点の 2 列に分かれた行の `section`・`status`・`cause` がずれていたのを直しました。
   - `search_route`（REST の `/transit/route`）の `date`・`time` は、数字の桁の数だけでなく、実在する日付と 0000〜2359 の時刻だけを受けます（`time: "2575"`・`date: "20261332"` などは入力の誤りで、REST は 400）。REST だけの `year`・`month`・`day` も、組み合わせた日付（省いた部分は `date` か日本時間の今日）が実在するかを確かめます（`month: 2, day: 31` などは 400）。これまでは、そのまま乗換案内に送っていました。
@@ -169,7 +170,7 @@
 - **運用者へ**: モデルは Sora に同梱していません。HTS の推測が初めて呼ばれたときに、zeiban のリリース（v0.2.1）から 3 つのファイル（`zeiban.wasm`・`zeiban.json`・`zeiban.bin`、約 62MB）を取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。推測を使わなければ、取得もメモリの増えもありません。
   - モデルは WebAssembly として、同じプロセスの中で動きます（子プロセスなし。外からの取り込みの無いモジュール）。読み込むとメモリが約 80MB 増え、1 件の計算は約 25 ミリ秒（同期）です。
   - 外に出られない環境では、3 つのファイルを置いた場所を、新しい設定 `SORA_HTS_MODEL_URL`（`https://` か `file://`）で指定します。SHA-256 は固定なので、別の版のファイルは読めません。
-  - 取得か読み込みに失敗すると、推測は理由つきのエラーになり、1 時間は取り直しません（`check_product_compliance` は、`htsCode` を省いたときに `needs_more_info` を返します）。
+  - 取得か読み込みに失敗すると、推測は理由つきのエラーになり、1 時間は取り直しません。`check_product_compliance` も、`htsCode` を省いたときはエラー（REST は 500 `TRADE_ERROR`、MCP は `isError`）で、利用者に商品の情報（`productDetails`）を聞く `needs_more_info` にはしません（サーバー側の失敗で、聞いても直らないためです）。`htsCode` を渡したときは、推測なしで判定を続けます。
 
 ## ツールの統合
 

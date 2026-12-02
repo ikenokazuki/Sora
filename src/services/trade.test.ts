@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { clearCache } from '../cache.js';
 import { crossFixture, installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 import { type FakeHtsModel, fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
+import { within } from '../test_fixtures/browser_slots.js';
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { HTS_EXPORT_URL, resetHtsDataForTest } from './hts_data.js';
 import { HTS_MODEL_VERSION, setHtsModelForTest } from './hts_model.js';
@@ -497,15 +498,26 @@ describe('HTS prediction and product compliance', () => {
       expect(res.fda?.fdFlag).toBe('FD1');
     });
 
-    it('says why when the model cannot be used, instead of proceeding with a default code', async () => {
+    it('fails with the reason when the model cannot be used, instead of asking the user for product details (audit fork B #4)', async () => {
       setHtsModelForTest(() => {
         throw new Error('関税分類モデルを用意できませんでした（HTTP 503）');
       });
-      const res = await checkProductCompliance({ productName: 'PU Leather Coaster', description: 'Round coaster of PU leather, 8.8 cm' });
-      expect(res.overallStatus).toBe('needs_more_info');
-      expect(res.clarifyingQuestions?.[0]).toContain('関税分類モデルを用意できませんでした');
-      expect(res.missingInputs).toEqual(['productDetails']);
-      expect(res.htsPrediction).toBeUndefined();
+      // サーバー側の失敗なので、利用者に商品の情報を聞く needs_more_info にしない（既定のコードでも進めない）
+      await expect(within(checkProductCompliance({ productName: 'PU Leather Coaster', description: 'Round coaster of PU leather, 8.8 cm' }), 3000)).rejects.toThrow('関税分類モデルを用意できませんでした');
+      // htsCode を渡していれば、推測は章の食い違いを調べるためだけなので、判定を続ける
+      const given = await checkProductCompliance({ productName: 'Ceramic Coffee Mug', htsCode: '6912.00.44.00', foodContact: true });
+      expect(given.overallStatus).not.toBe('needs_more_info');
+      expect(given.htsPrediction).toBeUndefined();
+    });
+
+    it('treats a whitespace-only htsCode as absent and keeps the prediction questions (audit fork B #3)', async () => {
+      // 確度 medium の推測は、素材を聞く
+      setHtsModelForTest(fakeHtsModel([[/mug/i, modelAnswer(['6912004400', '6912004500'], { six: 0.7 })]]));
+      const omitted = await checkProductCompliance({ productName: 'Coffee mug', targetAge: 'adult', foodContact: true });
+      const blank = await checkProductCompliance({ productName: 'Coffee mug', targetAge: 'adult', foodContact: true, htsCode: ' ' });
+      expect(omitted.missingInputs).toContain('material');
+      expect(blank.missingInputs).toEqual(omitted.missingInputs);
+      expect(blank.clarifyingQuestions).toEqual(omitted.clarifyingQuestions);
     });
 
     it('asks for the product name when there is nothing to classify', async () => {
