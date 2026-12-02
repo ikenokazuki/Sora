@@ -447,10 +447,11 @@ async function renderWithStealthBrowser(
       }
 
       if (customCookies && customCookies.length > 0) {
+        // domain を省いた Cookie は、保存した Cookie と同じく、取得先のホストのものにする（静的な取得と同じ。省くと Chromium が受け付けない）
         const puppeteerCookies = customCookies.map((c) => ({
           name: c.name,
           value: c.value,
-          domain: c.domain,
+          domain: c.domain || domain,
           path: c.path || '/',
           httpOnly: c.httpOnly,
           secure: c.secure,

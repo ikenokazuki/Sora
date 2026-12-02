@@ -163,6 +163,19 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
     }, 60_000);
   });
 
+  describe('cookies', () => {
+    const browserTest = resolveChromiumPath() ? test : test.skip;
+
+    browserTest('domain を省いた cookies は、取得先のホストに送る（ブラウザでも。静的な取得と同じ）', async () => {
+      for (const mode of ['fast', 'browser'] as const) {
+        const path = `/cookie-${mode}`;
+        const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, mode, cookies: [{ name: 'sid', value: 'abc' }], noCache: true });
+        expect(result.content, mode).toContain('静的に取れる');
+        expect(seen.findLast((s) => s.path === path)?.headers.get('cookie'), mode).toContain('sid=abc');
+      }
+    }, 60_000);
+  });
+
   describe('maskPii', () => {
     test('html・rawHtml・title・description にもかかる（静的な取得）', async () => {
       const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/mask`, mode: 'fast', formats: ['markdown', 'html', 'rawHtml'], maskPii: true, noCache: true });
