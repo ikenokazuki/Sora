@@ -7,6 +7,8 @@ import * as cache from './cache.js';
 import { app } from './index.js';
 import { createMcpServer } from './mcp.js';
 import * as yahoo from './services/yahoo.js';
+import * as youtube from './services/youtube.js';
+import { searchVideoCached } from './yahoo_search_cache.js';
 import { defaultXDetailProvider } from './services/x_detail.js';
 
 const sent: Array<{ tool: string; args: Record<string, any> }> = [];
@@ -146,5 +148,32 @@ describe('MCP の Yahoo の検索のキャッシュ', () => {
     expect(body.cached).toBe(true);
     expect(body.data.items.map((i: any) => i.id)).toEqual(['2100000000000000001']);
     expect(realtimeCalls).toHaveLength(1);
+  });
+});
+
+// 以前は、字幕の取得に失敗した動画検索の結果を 30 分覚え、noCache も字幕の抜粋に渡さなかった
+describe('動画の検索の字幕', () => {
+  const video = { title: 'v', url: 'https://www.youtube.com/watch?v=abcdefghijk', platform: 'YouTube', source: 'video' };
+  const withTranscript = (status: string) => async (result: any) => ({ ...result, items: result.items.map((i: any) => ({ ...i, transcript: { status, reason: status === 'ok' ? undefined : 'request-failed', message: 'x' } })) });
+
+  test('字幕の取得に失敗した結果は、1 分だけ残す。取れた結果は 30 分', async () => {
+    spies.push(spyOn(yahoo, 'searchYahooVideo').mockResolvedValue({ source: 'video', items: [video] } as never));
+    const attach = spyOn(youtube, 'attachVideoTranscripts').mockImplementation(withTranscript('unavailable') as never);
+    spies.push(attach);
+    setSpy = spyOn(cache, 'setToCache');
+    spies.push(setSpy);
+    await searchVideoCached({ query: 'yahoo cache video transcript failed', transcripts: 1 });
+    expect(ttlOf('search:video:yahoo cache video transcript failed:::t1x2000')).toEqual([cache.CACHE_TTL_EMPTY]);
+    attach.mockImplementation(withTranscript('ok') as never);
+    await searchVideoCached({ query: 'yahoo cache video transcript ok', transcripts: 1 });
+    expect(ttlOf('search:video:yahoo cache video transcript ok:::t1x2000')).toEqual([cache.CACHE_TTL_DEFAULT]);
+  });
+
+  test('noCache を字幕の抜粋まで渡す', async () => {
+    spies.push(spyOn(yahoo, 'searchYahooVideo').mockResolvedValue({ source: 'video', items: [video] } as never));
+    const attach = spyOn(youtube, 'attachVideoTranscripts').mockImplementation(withTranscript('ok') as never);
+    spies.push(attach);
+    await searchVideoCached({ query: 'yahoo cache video nocache', transcripts: 1, noCache: true });
+    expect(attach.mock.calls[0]?.[2]).toMatchObject({ count: 1, noCache: true });
   });
 });
