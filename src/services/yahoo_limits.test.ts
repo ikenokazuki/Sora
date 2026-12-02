@@ -543,15 +543,24 @@ describe('順番・予算で断られても、劣化した結果を作らない�
     clearYahooSearchCache();
     const query = '東京 ライブ 予定 2026年11月20日';
     const weak = [{ title: 'weak', url: 'https://example.com/w', snippet: 'x' }];
-    const deps = { fetchYahooWebDirect: async () => weak } as never; // 直取得は偽物（予算を使わない）。追加の検索は、本物の入口（予算）を通る
+    const rescueHit = [{ title: 'rescue hit', url: 'https://example.org/r', snippet: '東京 ライブ 予定' }];
+    // 直取得は偽物。1 回目（主の検索）は予算を使わずに弱い結果、2 回目（追加の検索。主の検索と同じ経路）は本物の入口（予算）を通る
+    const deps = () => {
+      let n = 0;
+      return {
+        fetchYahooWebDirect: async () => {
+          if (++n === 1) return weak;
+          yahooGate.spend();
+          return rescueHit;
+        },
+      } as never;
+    };
     exhaust('name:A');
-    await expect(runAsCaller('name:A', () => searchYahooWeb({ query }, deps))).rejects.toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
+    await expect(runAsCaller('name:A', () => searchYahooWeb({ query }, deps()))).rejects.toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
     // 予算に余裕のある B は、A の弱い結果を受け取らない（キャッシュに入っていない）
-    const calls = fakeSpawn('{"items":[{"title":"rescue hit","url":"https://example.org/r","description":"東京 ライブ 予定"}]}');
-    const b: any = await runAsCaller('name:B', () => searchYahooWeb({ query }, deps));
+    const b: any = await runAsCaller('name:B', () => searchYahooWeb({ query }, deps()));
     expect(b.cached).toBeUndefined();
     expect(b.adaptiveUnion).toBe(true);
-    expect(calls).toHaveLength(1);
   });
 
   const LOVE_TITLES = ['=LOVE（イコールラブ）オフィシャルサイト', 'SCHEDULE | =LOVE（イコールラブ）公式サイト', '=LOVE 全国ツアー2026 ライブ日程 - チケットぴあ'];
