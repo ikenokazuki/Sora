@@ -406,7 +406,7 @@ export const SETTINGS = {
   // --- 追跡 ---
   SORA_TRACKING_PAGE_SECRET: {
     area: 'tracking', kind: 'str', secret: true,
-    doc: '荷物ごとの表示ページ（照会結果の `pageUrl`、`GET /t/:carrier/:number`）の署名に使う秘密鍵。`SORA_PUBLIC_URL` と両方を設定したときだけ表示ページが有効になり、照会結果に `pageUrl` が付きます。未設定なら表示ページは `404` で、起動時の処理もありません。値を変えると、発行済みの URL はすべて無効になります',
+    doc: '荷物ごとの表示ページ（照会結果の `pageUrl`、`GET /t/:carrier/:number`）の署名に使う秘密鍵。`SORA_PUBLIC_URL` と両方を設定したときだけ表示ページが有効になり、照会結果に `pageUrl` が付きます。未設定なら表示ページは `404` で、起動時の処理もありません。値を変えると、発行済みの URL はすべて無効になります。32 文字以上にします（例: `openssl rand -hex 32`。署名に期限が無いので、短い秘密は、発行した URL 1 つから総当たりで見つけられます）。短いと、`SORA_ISOLATION=strict` では起動せず、`standard` では起動のときに警告します',
   },
   SORA_TRACKING_UPS_CLIENT_ID: {
     area: 'tracking', kind: 'str', secret: true, legacy: ['UPS_CLIENT_ID'], legacyOnly: 'warn',

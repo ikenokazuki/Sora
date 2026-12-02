@@ -1,10 +1,23 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { envStr, envUrl } from '../../config.js';
+import { envStr, envUrl, type Env } from '../../config.js';
 import type { TrackingResult } from './types.js';
 
 // 荷物ごとの表示ページ（GET /t/:carrier/:number?sig=…）。佐川急便のように、公式に送り状番号を渡せる URL が無い
 // 運送会社でも、利用者に案内できる URL を Sora が発行する。SORA_TRACKING_PAGE_SECRET と SORA_PUBLIC_URL の
 // 両方を設定したときだけ有効（既定は無効）。署名で Sora が発行した URL だけを通し、任意の番号を照会する踏み台にしない。
+
+/**
+ * 署名の秘密の最短の長さ（文字）。署名には期限が無いので、短い秘密は、発行した URL 1 つから、手元で総当たりで見つけられる
+ * （見つかれば、任意の番号の表示ページを作れる）。strict は、短いと起動しない。standard は警告する（startup_check.ts）
+ */
+export const TRACKING_PAGE_SECRET_MIN_LENGTH = 32;
+
+/** 署名の秘密が短すぎるときの文（値は出さない）。設定していない・十分に長いときは undefined */
+export function trackingPageSecretProblem(env: Env): string | undefined {
+  const secret = envStr('SORA_TRACKING_PAGE_SECRET', env);
+  if (!secret || secret.length >= TRACKING_PAGE_SECRET_MIN_LENGTH) return undefined;
+  return `SORA_TRACKING_PAGE_SECRET が短すぎます（設定済み、長さ ${secret.length}）。${TRACKING_PAGE_SECRET_MIN_LENGTH} 文字以上にしてください（例: openssl rand -hex 32）。短い秘密は、発行した URL 1 つから、手元で総当たりで見つけられます。変えると、発行済みの URL は無効になります`;
+}
 
 function pageConfig(): { secret: string; baseUrl: string } | undefined {
   const secret = envStr('SORA_TRACKING_PAGE_SECRET');

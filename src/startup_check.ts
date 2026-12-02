@@ -11,6 +11,7 @@ import { getProxyConfig, withoutProxyCredentials } from './net/proxy_config.js';
 import { loadApiKeyStore } from './security/api_keys.js';
 import { isolationLevel } from './security/limits.js';
 import { strictConfigProblems } from './security/strict_config.js';
+import { trackingPageSecretProblem } from './services/tracking/page.js';
 
 /** 同梱の実行ファイルのパスと、ファイルが無いときに起きること。 */
 const BUNDLED = {
@@ -54,11 +55,15 @@ export function checkStartupEnv({
   // 共有のサービス（SORA_ISOLATION=strict）が求めるものを満たさなければ、弱い側に黙って戻らず、起動を断る（設計 0。段階 8）。
   // 水準の書き方の誤りは、checkEnv が数えているので、重ねない。実際の試し起動（Chromium の起動・前回の残りの掃除）は、待ち受ける前に、browser_startup.ts が行う
   if (envError('SORA_ISOLATION', env) === undefined) {
-    if (isolationLevel(env) === 'strict') errors.push(...strictConfigProblems(env, transport), ...strictLaunch(env));
+    const strict = isolationLevel(env) === 'strict';
+    if (strict) errors.push(...strictConfigProblems(env, transport), ...strictLaunch(env));
     // 効かない設定を、黙って抱えさせない: ブラウザのプロセスの数は、strict(利用者ごとに別のプロセス)のときだけ効く
     else if (envInt('SORA_BROWSER_MAX_PROCESSES', env) !== undefined) {
       warnings.push('SORA_BROWSER_MAX_PROCESSES は、SORA_ISOLATION=strict のときだけ効きます。いまは standard なので、効きません(全員で 1 つの共有ブラウザです)');
     }
+    // 荷物ごとの表示ページの署名の秘密が短い: strict は起動しない、standard は警告
+    const pageSecretProblem = trackingPageSecretProblem(env);
+    if (pageSecretProblem) (strict ? errors : warnings).push(pageSecretProblem);
   }
   // 鍵ファイル（名前つきの複数の鍵）。読めない・誤りがあるときは、匿名にせず、起動を止める（鍵が 1 つも無い状態は、認証なしと同じになる）。
   // 読んだ表は覚えるので、認証は要求のたびに読み直さない。stdio は認証を通らないので、読まない

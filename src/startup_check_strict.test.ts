@@ -48,6 +48,24 @@ function run(env: Env, options: { launch?: () => string[]; transport?: 'http' | 
 const errorLines = (lines: string[]) => lines.filter((line) => line.startsWith(`${PREFIX} エラー:`));
 
 describe('checkStartupEnv（strict）', () => {
+  test('荷物ごとの表示ページの署名の秘密（SORA_TRACKING_PAGE_SECRET）が 32 文字より短いと、strict は起動しない。standard は警告して起動する。値は出さない', () => {
+    const page = (secret: string): Env => ({ SORA_PUBLIC_URL: 'https://sora.example.com', SORA_TRACKING_PAGE_SECRET: secret });
+    const short = 'short-secret-0123456789abcdef01'; // 31 文字
+    const strictShort = run({ ...compliant(), ...page(short) });
+    expect(strictShort.exits).toEqual([1]);
+    expect(errorLines(strictShort.lines).join('\n')).toContain('SORA_TRACKING_PAGE_SECRET');
+    expect(strictShort.lines.join('\n')).not.toContain(short);
+
+    expect(run({ ...compliant(), ...page(`${short}2`) }).lines).toEqual([]);
+
+    const standardShort = run(page(short));
+    expect(standardShort.exits).toEqual([]);
+    expect(standardShort.lines).toHaveLength(1);
+    expect(standardShort.lines[0]).toStartWith(`${PREFIX} 警告:`);
+    expect(standardShort.lines[0]).toContain('SORA_TRACKING_PAGE_SECRET');
+    expect(standardShort.lines[0]).not.toContain(short);
+  });
+
   test('必要な設定がそろい、uid も分けられるなら、何も出さずに起動する', () => {
     const { lines, exits, launchCalls } = run(compliant());
     expect(lines).toEqual([]);
