@@ -9,6 +9,7 @@
  * alternatives に載せる（GET /tools/<name>）か、一覧に出さない。
  */
 import { isModuleActive } from './mcp/registry.js';
+import { addressEnabled } from './services/address_config.js';
 import { isPublicPath } from './security/public_paths.js';
 
 export type RestMethod = 'GET' | 'POST' | 'DELETE';
@@ -138,11 +139,27 @@ const TOOL_BY_ID = new Map(REST_TOOLS.map((tool) => [tool.id, tool]));
  * Hono の書き方（/watch/:id）でもよい
  */
 export function moduleOfOperation(method: string, path: string): string | undefined {
+  return canonicalToolOf(method, path)?.category;
+}
+
+/** 経路の正本の操作（別名・GET の形・進行状況の SSE は、その正本）。システム・ページ・台帳に無い経路は undefined */
+function canonicalToolOf(method: string, path: string): RestTool | undefined {
   const key = operationKey(method, path.replace(/:([A-Za-z_]\w*)/g, '{$1}'));
-  const tool = TOOL_BY_KEY.get(key);
-  if (tool) return tool.category;
   const other = OTHER_OPERATIONS[key];
-  return other?.of ? TOOL_BY_ID.get(other.of)?.category : undefined;
+  return TOOL_BY_KEY.get(key) ?? (other?.of ? TOOL_BY_ID.get(other.of) : undefined);
+}
+
+/** SORA_ADDRESS_MODE=off で 404（ADDRESS_DISABLED）になる住所の操作。MCP の lookup_address と同じく、文書と一覧から外す */
+const ADDRESS_TOOL_IDS = new Set(['search_postal_code', 'normalize_address', 'reverse_geocode']);
+
+/**
+ * 経路が今の設定で使えるか（OpenAPI・GET /tools・GET / に載せるか）: モジュールが有効で、住所の操作は SORA_ADDRESS_MODE が off でない。
+ * システム・ページ・台帳に無い経路は true
+ */
+export function isOperationActive(method: string, path: string): boolean {
+  const tool = canonicalToolOf(method, path);
+  if (!tool) return true;
+  return isRestModuleActive(tool.category) && (!ADDRESS_TOOL_IDS.has(tool.id) || addressEnabled());
 }
 
 /**
@@ -198,8 +215,8 @@ export function finalizeOpenApi<T extends { paths: object }>(doc: T): Omit<T, 'p
       const other = OTHER_OPERATIONS[key];
       const canonical = other?.of ? TOOL_BY_ID.get(other.of) : undefined;
       const category = tool?.category ?? canonical?.category ?? 'system';
-      // SORA_MODULES で絞ったモジュールの経路は、REST で 404 になる（routes/module_guard.ts）ので、文書にも載せない
-      if (category !== 'system' && !isRestModuleActive(category)) continue;
+      // SORA_MODULES で絞ったモジュールの経路（routes/module_guard.ts）と、SORA_ADDRESS_MODE=off の住所の経路は、REST で 404 になるので、文書にも載せない
+      if (!isOperationActive(method, path)) continue;
       const responses: Json = {};
       for (const [code, response] of Object.entries<Json>(op.responses ?? {})) {
         responses[code] = code.startsWith('2') || response.content || other?.kind === 'page' ? response : { ...response, content: ERROR_CONTENT };
