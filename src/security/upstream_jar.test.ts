@@ -8,6 +8,8 @@ import { dbGetTenantCookies, dbSaveTenantCookies } from '../db.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './metrics.js';
 import { withEnv } from '../test_fixtures/env.js';
 import { systemRoutes } from '../routes/system.js';
+import { runAsCaller } from './caller.js';
+import { PUBLIC_TENANT_ID } from './tenant_context.js';
 
 /**
  * strict では、tenant を指定しない取得（Sora 自身の上流への取得。Yahoo・YouTube・歌詞・TikTok の字幕・X・楽曲認識・画像の検査など）は、
@@ -114,7 +116,7 @@ afterAll(() => {
 afterEach(async () => {
   barriers.clear();
   // 池のセッションを閉じ（保存が走る）、保存した Cookie を消して、次の試験に持ち越さない
-  for (const tenant of ['legacy', 'tenantA', 'tenantB']) {
+  for (const tenant of ['legacy', 'tenantA', 'tenantB', PUBLIC_TENANT_ID]) {
     await closeHttpSession(HOST, tenant).catch(() => {});
     dbSaveTenantCookies(tenant, HOST, []);
   }
@@ -223,11 +225,29 @@ describe('strict で tenant を指定しない取得は、Cookie を持ち越さ
   });
 });
 
+describe('strict の public の取得（GCC・trade の商品ページ・国の情報の記事）も、利用者をまたいで Cookie を持ち越さない', () => {
+  test('ほかの利用者の public の取得で受けた Cookie は、付かない（取得ごとのセッション）', async () => {
+    await strict(async () => {
+      await runAsCaller('name:alice', () => settle('/set?n=pa', PUBLIC_TENANT_ID));
+      expect(await runAsCaller('name:bob', () => cookieSeen('/echo', PUBLIC_TENANT_ID))).toBeNull();
+      expect(sessions()).toEqual({ opened: 2, closed: 2 });
+    });
+  });
+});
+
 describe('standard は変わらない', () => {
   test('tenant を指定しない取得は、共有の（legacy の）セッションで Cookie を持ち越す', async () => {
     await standard(async () => {
       await settle('/set?n=std');
       expect(await cookieSeen()).toBe('std=1');
+      expect(sessions()).toEqual({ opened: 0, closed: 0 });
+    });
+  });
+
+  test('public の取得は、これまでどおり、public の池のセッションで Cookie を持ち越す', async () => {
+    await standard(async () => {
+      await settle('/set?n=pub', PUBLIC_TENANT_ID);
+      expect(await cookieSeen('/echo', PUBLIC_TENANT_ID)).toBe('pub=1');
       expect(sessions()).toEqual({ opened: 0, closed: 0 });
     });
   });

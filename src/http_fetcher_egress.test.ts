@@ -4,6 +4,7 @@ import { closeHttpSession, fetchWithSafeRedirects, NativeFetchSession } from './
 import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, stopEgressGateway } from './net/egress.js';
 import { createEgressTestKit, fakeResolver } from './net/egress_test_kit.js';
 import { runAsCaller } from './security/caller.js';
+import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './security/metrics.js';
 import { withEnv } from './test_fixtures/env.js';
 
@@ -160,6 +161,20 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
       expect(egressOwnerAtLimit('name:alice')).toBe(true);
       expect(egressOwnerAtLimit('legacy')).toBe(false);
     });
+  });
+
+  test('strict の public の取得の接続は、呼んでいる利用者の分に数える（同じホストを先に読んだ利用者の分にしない）', async () => {
+    const stalled = await startStalledOrigin();
+    const { resolve } = fakeResolver({ 'owner-c.test': ['127.0.0.1'] });
+    await withEnv({ SORA_ISOLATION: 'strict' }, async () => {
+      await getEgressGateway({ allowedPorts: [stalled.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
+      await runAsCaller('name:alice', () => fetchWithSafeRedirects(`http://owner-c.test:${stalled.port}/a`, 5000, 0, undefined, undefined, PUBLIC_TENANT_ID));
+      await runAsCaller('name:bob', () => fetchWithSafeRedirects(`http://owner-c.test:${stalled.port}/b`, 5000, 0, undefined, undefined, PUBLIC_TENANT_ID));
+      expect(stalled.connections).toHaveLength(2);
+      expect(egressOwnerAtLimit('name:alice')).toBe(true);
+      expect(egressOwnerAtLimit('name:bob')).toBe(true);
+    });
+    await closeHttpSession('owner-c.test', PUBLIC_TENANT_ID);
   });
 
   test('呼び出し側の Proxy-Authorization では、ゲートウェイが数える利用者を替えられない（上限を逃れられず、ほかの利用者の分にも数えられない）', async () => {
