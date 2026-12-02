@@ -1442,7 +1442,7 @@ URL またはピンポイント CSS セレクタの内容を、`POST /watch/chec
   - 単一ターゲット: `{ "id": "wt_abc123" }`
   - 全ターゲット一括: `{}`
   - 差分検知時に Webhook（SSRF 保護済み）へペイロード送信。応答の `webhookSent` は、送信の結果を待って、2xx で受け取られたときだけ `true`、送れなかったとき（つながらない・2xx 以外・SSRF 保護で止めた）は `false`。Webhook の無い監視と差分の無い確認では付かない。
-  - 本文として読めないページ（HTTP の状態が 400 以上・画像などのファイル・中身の無いページ。`scrape` の `contentStatus: "unavailable"`）は、確認の失敗です。前回値を変えず、Webhook も送りません（一時的な 503 を「変化」と言わず、戻ったときも変化と言いません）。`id` を指定した確認は 502（`WATCH_PAGE_UNAVAILABLE`、`retryable: true`）、一括の確認はその対象の結果に `errorCode: "WATCH_PAGE_UNAVAILABLE"` を付けます。知らない `id`（別の利用者の `id` も）の確認は 404（`WATCH_NOT_FOUND`）です。
+  - ページそのものを読めなかったとき（HTTP の状態が 400 以上、TikTok の確認の画面）は、確認の失敗です。前回値を変えず、Webhook も送りません（一時的な 503 を「変化」と言わず、戻ったときも変化と言いません）。画像などのファイル（`scrape` が種類と大きさを本文にするもの）は、これまでどおり、その文を比べます（大きさの変化は変化です）。`id` を指定した確認は 502（`WATCH_PAGE_UNAVAILABLE`、`retryable: true`）、一括の確認はその対象の結果に `errorCode: "WATCH_PAGE_UNAVAILABLE"` を付けます。知らない `id`（別の利用者の `id` も）の確認は 404（`WATCH_NOT_FOUND`）です。
 - **上限（水準 `SORA_ISOLATION` で決まる。4.6 の表）**: 1 人の登録数と、同じウォッチを続けて確認できる最小の間隔があります。登録数の上限を超える登録は 429（`WATCH_LIMIT_EXCEEDED`。`retryable: false`、本文の `details` に `limit` と `current`）、最小の間隔の中の確認（`id` を指定）は取得せずに 429（`WATCH_TOO_FREQUENT`。`Retry-After` はあと何秒か）です。`id` を省いた一括の確認は 200 のままで、間隔の中のウォッチは取得せず、結果に `skipped: true` と `retryAfterSec` を載せます（Webhook も送りません）。間隔は、前の確認の**始め**から数えます（取得に時間がかかっても伸びません）。ブラウザの枠が混み合って断られた確認（上流に届く前の失敗）は、数えません（すぐ確認し直せます）。間隔は**同じウォッチ（`id`）**にだけ効きます（削除して登録し直した新しいウォッチは、初回の確認ができます。1 回の登録と削除は 2 つの要求で、1 回の取得です）。`strict` で DB に書けないときは、取得せずに失敗にします。`standard`（未設定）の最小の間隔は無制限で、確認の記録も増えず、これまでどおりです。
 - **ターゲット一覧 (`GET /watch/list`)**
 - **ターゲット削除 (`DELETE /watch/:id`)**

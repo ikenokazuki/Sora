@@ -325,6 +325,39 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
     expect(deliver).not.toHaveBeenCalled();
   });
 
+  test('画像などのファイル（種類と大きさを本文にする）は、これまでどおり大きさの変化を変化と言う。HTTP の誤りのときだけ失敗', async () => {
+    // 本物の scrape で、手元の 127.0.0.1 のファイルを読む（scrape が付ける印と、ウォッチの見方がずれないように）
+    const previousLocal = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    let size = 1000;
+    let status = 200;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(new Uint8Array(size), { status, headers: { 'content-type': 'image/png', 'content-length': String(size) } }),
+    });
+    try {
+      const { target, initialResult } = await registerWatchTarget({ tenantId: TENANT, url: `http://127.0.0.1:${server.port}/flyer.png`, webhookUrl: 'https://hooks.example.com/x' });
+      expect(initialResult?.diffSummary).toContain('Initial baseline');
+      size = 2000;
+      const changed = await checkWatchTarget(target.id, TENANT);
+      expect([changed.changed, changed.webhookSent, changed.snapshotSnippet]).toEqual([true, true, expect.stringContaining('2,000 バイト')]);
+      const before = dbGetWatchTarget(target.id, TENANT);
+      status = 404;
+      let error: unknown;
+      try {
+        await checkWatchTarget(target.id, TENANT);
+      } catch (e) { error = e; }
+      expect((error as { code?: string }).code).toBe('WATCH_PAGE_UNAVAILABLE');
+      expect(dbGetWatchTarget(target.id, TENANT)?.last_hash).toBe(before?.last_hash);
+      expect(deliver).toHaveBeenCalledTimes(1);
+    } finally {
+      server.stop(true);
+      if (previousLocal === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+      else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = previousLocal;
+    }
+  });
+
   test('登録の最初の取得が読めないページなら、基準を作らず initialError で返す', async () => {
     const { target, initialError } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/down' }, unavailableScrape as never);
     expect(initialError?.code).toBe('WATCH_PAGE_UNAVAILABLE');

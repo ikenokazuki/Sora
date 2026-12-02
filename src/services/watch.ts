@@ -1,5 +1,5 @@
 import { createHash } from 'crypto';
-import { assertScrapeInputs, scrapeUrl } from '../scraper.js';
+import { assertScrapeInputs, scrapeUrl, unreadablePageReason } from '../scraper.js';
 import { deliverWebhook } from '../enrichment.js';
 import {
   dbClaimWatchCheck,
@@ -32,7 +32,7 @@ export class WatchNotFoundError extends Error {
   }
 }
 
-/** 取得したページを本文として読めない（contentStatus: 'unavailable'。HTTP の状態が 400 以上・画像などのファイル・中身の無いページ）。確認の失敗で、変化ではない */
+/** 取得したページそのものを読めなかった（HTTP の状態が 400 以上・TikTok の確認の画面）。確認の失敗で、変化ではない */
 export class WatchPageUnavailableError extends Error {
   readonly code = 'WATCH_PAGE_UNAVAILABLE';
   constructor(url: string, reason: string) {
@@ -168,11 +168,10 @@ async function checkAndStore(
     throw err;
   }
 
-  // 誤りの画面などを中身として比べない（基準を変えず、Webhook も送らない。戻ったときの 2 回目の偽の変化も出ない）
-  if (scraped.contentStatus === 'unavailable') {
-    const reason = /^HTTP \d{3}[^\n]*/.exec(scraped.content ?? '')?.[0] ?? '本文を読めないページです（画像などのファイルか、中身の無いページ）';
-    throw new WatchPageUnavailableError(target.url, reason);
-  }
+  // 誤りの画面などを中身として比べない（基準を変えず、Webhook も送らない。戻ったときの 2 回目の偽の変化も出ない）。
+  // 画像などのファイルは、種類と大きさの文を、これまでどおり比べる（大きさの変化を見られる）
+  const unreadable = unreadablePageReason(scraped);
+  if (unreadable) throw new WatchPageUnavailableError(target.url, unreadable);
   if (target.selector && typeof scraped.extracted?.content !== 'string') {
     throw new WatchSelectorNotFoundError(target.selector, target.url);
   }

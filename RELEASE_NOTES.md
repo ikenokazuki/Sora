@@ -55,7 +55,7 @@
   - X の URL の判定を 1 つにしました（`x.com`・`twitter.com` と、その `www.`・`mobile.`）。`fetch_social_post` と REST の `/realtime/post` が `www.x.com` などの投稿の URL を読めるようになり、ほかのサイトの URL の中に X の URL があっても X の近道を使いません。`scrape` の X の近道は、ページそのもの（`html`・`rawHtml`・`links`・`screenshot`）やブラウザでの描画を求められたときは使いません（YouTube と同じ）。
   - `search_road_traffic` の道路ごとのページで、区間が始点と終点の 2 列に分かれた行の `section`・`status`・`cause` がずれていたのを直しました。
   - `search_route`（REST の `/transit/route`）の `date`・`time` は、数字の桁の数だけでなく、実在する日付と 0000〜2359 の時刻だけを受けます（`time: "2575"`・`date: "20261332"` などは入力の誤りで、REST は 400）。これまでは、そのまま乗換案内に送っていました。
-- **`watch` の確認は、本文として読めないページ（HTTP の状態が 400 以上など）を、変化でなく確認の失敗にします。** これまでは、一時的な 503 の誤りの画面を中身として比べ、`changed: true` と Webhook を送り、前回値を誤りの文に置き換えていました（戻ったときに 2 回目の偽の変化）。いまは、前回値を変えず、Webhook も送りません。REST の `POST /watch/check`（`id` を指定）は 502 `WATCH_PAGE_UNAVAILABLE`（`retryable: true`）、一括の確認は結果の `errorCode`、MCP は `isError` です。v4.2.0 からある不具合です。
+- **`watch` の確認は、ページそのものを読めなかったとき（HTTP の状態が 400 以上、TikTok の確認の画面）を、変化でなく確認の失敗にします。** これまでは、一時的な 503 の誤りの画面を中身として比べ、`changed: true` と Webhook を送り、前回値を誤りの文に置き換えていました（戻ったときに 2 回目の偽の変化）。いまは、前回値を変えず、Webhook も送りません。画像などのファイル（種類と大きさを本文にするもの）の監視は、これまでどおり、大きさの変化を変化と言います。REST の `POST /watch/check`（`id` を指定）は 502 `WATCH_PAGE_UNAVAILABLE`（`retryable: true`）、一括の確認は結果の `errorCode`、MCP は `isError` です。v4.2.0 からある不具合です。
 - **`watch` の誤りの形を README のとおりにしました。** 重い形・長すぎる `selector` の登録は、保存の前に 400（`INVALID_INPUT`）で断ります（これまでは 200 で保存して登録の枠を使い、誤りを `initialError` に入れ、確認はいつも 500 でした）。知らない `id` の確認は 404（`WATCH_NOT_FOUND`。これまでは 500 `WATCH_ERROR`）です。
 
 ## 先に気づく変更（運用者）
