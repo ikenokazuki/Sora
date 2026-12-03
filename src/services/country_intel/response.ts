@@ -75,7 +75,7 @@ export function compactCountryReport(report: CountryContextReport): CountryConte
   const socialCounts = new Map<string, number>();
   for (const item of report.evidence
     .filter((item) => item.sourceType === 'social' && item.regionLink !== 'unrelated' && !required.has(item.id))
-    .sort((a, b) => (b.publishedAt ?? '').localeCompare(a.publishedAt ?? ''))) {
+    .sort((a, b) => (Date.parse(b.publishedAt ?? '') || 0) - (Date.parse(a.publishedAt ?? '') || 0))) {
     if ([...socialCounts.values()].reduce((sum, count) => sum + count, 0) >= 12) break;
     const provider = item.acquisition?.providerId ?? 'unknown';
     const count = socialCounts.get(provider) ?? 0;
