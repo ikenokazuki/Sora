@@ -1,16 +1,17 @@
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { inflateSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Page } from 'puppeteer-core';
 import { clearCache, setToCache } from './cache.js';
-import { getBrowser, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
+import { getBrowser, renderedHtmlSettings, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
 import { createMcpServer } from './mcp.js';
 import { browserRoutes } from './routes/browser.js';
 import { mediaRoutes } from './routes/media.js';
 import * as scraper from './scraper.js';
 import { closeBrowserSession, getActiveSessionCount } from './browser_session.js';
 import { BrowserActionRequestSchema, BrowserActionStepSchema, generateOpenApiDocument } from './types.js';
+import { within } from './test_fixtures/browser_slots.js';
 
 // browser_action・inspect_image の引数が、手元のサーバーで説明どおりに働くことを確かめる（外へは出ない）
 const browserTest = resolveChromiumPath() ? test : test.skip;
@@ -82,6 +83,14 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
           submitted.push(new URL(req.url).search);
           return new Response('<!doctype html><html><body><p>送りました</p></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
+        // 1KB の HTML の JavaScript が、大きな文（20 万字）を作るページ
+        if (path === '/grows') {
+          return new Response("<!doctype html><html><head><title>大きい</title></head><body><main><h1>大きいページ</h1><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'a'.repeat(200000);</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
+        // 同じ大きなページが、ページの世界の Blob の size と outerHTML を偽る（ページの世界で測ると、上限をすり抜けられる）
+        if (path === '/grows-lying') {
+          return new Response("<!doctype html><html><head><title>大きい</title></head><body><main><h1>大きいページ</h1><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'a'.repeat(200000); Object.defineProperty(Blob.prototype, 'size', { get: () => 0 }); Object.defineProperty(Element.prototype, 'outerHTML', { get: () => '<html></html>' });</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
         if (path === '/') rootHits++;
         if (path === '/page.png') return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/mislabeled.png') return new Response(PNG_1X1, { headers: { 'content-type': 'application/octet-stream' } });
@@ -95,6 +104,29 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prevAllow;
   });
   afterEach(() => { while (restore.length) restore.pop()!(); });
+
+  describe('ブラウザで描画した HTML の大きさの上限（静的な取得の本文と同じ。ここでは 64KB に下げる）', () => {
+    const saved = renderedHtmlSettings.maxBytes;
+    beforeEach(() => {
+      renderedHtmlSettings.maxBytes = 64 * 1024;
+    });
+    afterEach(() => {
+      renderedHtmlSettings.maxBytes = saved;
+    });
+
+    browserTest('上限を超える HTML は、本体へ送らずに断る（browser_action の html・本文、scrape の mode: "browser"）', async () => {
+      const url = `${base()}/grows`;
+      await expect(within(scraper.executeBrowserActions({ url, extract: { markdown: false, html: true } }), 30_000)).rejects.toThrow('描画したページの HTML');
+      await expect(within(scraper.executeBrowserActions({ url }), 30_000)).rejects.toThrow('描画したページの HTML');
+      await expect(within(scraper.scrapeUrl({ tenantId: 'legacy', url, mode: 'browser', noCache: true }), 30_000)).rejects.toThrow('描画したページの HTML');
+      // ページが Blob の size・outerHTML を偽っても、測るのはページから切り離した世界なので、すり抜けない
+      await expect(within(scraper.executeBrowserActions({ url: `${base()}/grows-lying`, extract: { markdown: false, html: true } }), 30_000)).rejects.toThrow('描画したページの HTML');
+      // 上限の中のページは、これまでどおり
+      const small = await scraper.executeBrowserActions({ url: `${base()}/form`, extract: { html: true } });
+      expect(small.html).toContain('TOKEN123');
+      expect(small.markdown).toContain('ログインの画面です。');
+    }, 90_000);
+  });
 
   browserTest('extract.clipSelector だけでも、要素の画像（img）は空白にならない', async () => {
     const clipOnly = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, clipSelector: '#pic' } });

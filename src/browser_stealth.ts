@@ -3,6 +3,7 @@ import {
   browserSemaphore,
   getBrowser,
   pruneInvisibleElements,
+  renderedHtml,
   recordBrowserUsage,
   resolveChromiumPath,
   setupPageSecurity,
@@ -496,9 +497,9 @@ async function renderWithStealthBrowser(
           navigation.catch(() => {}); // 上限で先に進んだ後の goto 失敗は無視する
           await Promise.race([navigation, idleCapped]);
         } catch (gotoErr) {
-          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行
-          const currentHtml = await page.content().catch(() => '');
-          if (!currentHtml || currentHtml.length <= 500) {
+          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）
+          const currentLength = await page.evaluate(() => document.documentElement?.outerHTML.length ?? 0).catch(() => 0);
+          if (currentLength <= 500) {
             throw gotoErr;
           }
         } finally {
@@ -521,7 +522,7 @@ async function renderWithStealthBrowser(
         const captureHtml = async () => {
           await waitForTimeTreeResponses(timeTreePending, deadline);
           await inlineShadowDomContent(page);
-          const visibleHtml = await pruneInvisibleElements(page) ?? await page.content();
+          const visibleHtml = await pruneInvisibleElements(page) ?? await renderedHtml(page);
           await waitForTimeTreeResponses(timeTreePending, deadline);
           return enrichTimeTreeHtml(visibleHtml, timeTreeResponses);
         };

@@ -95,6 +95,8 @@ describe('打ち切ったあと', () => {
       // 題名の返事が、打ち切りのあとに届く
       title: async () => { await Bun.sleep(500); return 'late'; },
       cookies: async () => [{ name: 'late', value: '1', domain: 'late.example.invalid' }],
+      // HTML は、ページから切り離した世界で、大きさを測って読む（空のページ）
+      mainFrame: () => ({ isolatedRealm: () => ({ evaluate: async () => ({ bytes: 0, html: '' }) }) }),
     };
     const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'about:blank' : methods[prop as string] ?? (async () => '')) });
     const spies = [

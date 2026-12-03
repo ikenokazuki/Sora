@@ -1,7 +1,8 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { toBrowserUrl } from './browser_engine.js';
+import { renderedHtml, toBrowserUrl } from './browser_engine.js';
+import { BodyTooLargeError } from './net/safe_transport.js';
 import {
   getBrowser,
   safeTruncateMarkdown,
@@ -359,6 +360,13 @@ function evaluateResult(value: unknown, maxChars: number): unknown {
   if (json === undefined) return undefined;
   return json.length <= maxChars ? JSON.parse(json) : json.slice(0, maxChars);
 }
+
+/** ページの HTML（読めなければ空）。大きさの上限を超えたときは、空にせず失敗にする（scrape・静的な取得と同じ） */
+const renderedHtmlOrEmpty = (page: Page): Promise<string> =>
+  renderedHtml(page).catch((error: unknown) => {
+    if (error instanceof BodyTooLargeError) throw error;
+    return '';
+  });
 
 /** 残りの時間がこれ以下（ミリ秒）なら、次のアクションを始めない（タイマーの誤差で、残りが少し残っても、始めないため） */
 const DEADLINE_SLACK_MS = 5;
@@ -778,12 +786,12 @@ export async function handleBrowserSessionAction(
       let screenshot: string | undefined;
 
       if (extract.html) {
-        html = await page.content().catch(() => '');
+        html = await renderedHtmlOrEmpty(page);
       }
 
       if (extract.markdown !== false) {
         // 見えない要素は、写しから外す（セッションのページの DOM は変えない。hidden の input などを、次の操作が使う）
-        const rawHtml = (await pruneInvisibleElements(page)) || (await page.content().catch(() => ''));
+        const rawHtml = (await pruneInvisibleElements(page)) || (await renderedHtmlOrEmpty(page));
         if (rawHtml) {
           // strict と要素の多いページは、別プロセスで変換する（html_convert.ts）
           const { markdown } = (await convertPage({ html: rawHtml, url: finalUrl, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;
