@@ -4,7 +4,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Page } from 'puppeteer-core';
 import { clearCache, setToCache } from './cache.js';
-import { getBrowser, renderedHtmlSettings, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
+import { closeSharedBrowser, getBrowser, isSharedBrowserConnected, recordBrowserUsage, renderedHtmlSettings, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
+import { MAX_BROWSER_USES } from './browser_pool.js';
 import { createMcpServer } from './mcp.js';
 import { browserRoutes } from './routes/browser.js';
 import { mediaRoutes } from './routes/media.js';
@@ -12,6 +13,7 @@ import * as scraper from './scraper.js';
 import { closeBrowserSession, getActiveSessionCount } from './browser_session.js';
 import { BrowserActionRequestSchema, BrowserActionStepSchema, generateOpenApiDocument } from './types.js';
 import { within } from './test_fixtures/browser_slots.js';
+import { waitFor } from './test_fixtures/wait.js';
 
 // browser_action・inspect_image の引数が、手元のサーバーで説明どおりに働くことを確かめる（外へは出ない）
 const browserTest = resolveChromiumPath() ? test : test.skip;
@@ -127,6 +129,22 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
       expect(small.markdown).toContain('ログインの画面です。');
     }, 90_000);
   });
+
+  browserTest('使った回数が上限の共有ブラウザは、セッションが開いている間は入れ替えず、セッションを閉じたら入れ替える（無操作の時間を待たない）', async () => {
+    await closeSharedBrowser();
+    const opened = await scraper.executeBrowserActions({ createSession: true, url: `${base()}/form`, extract: { markdown: false } });
+    const sessionId = opened.sessionId as string;
+    try {
+      for (let i = 0; i < MAX_BROWSER_USES; i++) recordBrowserUsage();
+      // 枠が空いても、セッションのコンテキストがあるので閉じない
+      await scraper.executeBrowserActions({ url: `${base()}/form`, extract: { markdown: false } });
+      await Bun.sleep(200);
+      expect(isSharedBrowserConnected()).toBe(true);
+    } finally {
+      await scraper.executeBrowserActions({ sessionId, closeSession: true });
+    }
+    await waitFor(() => !isSharedBrowserConnected(), 5000);
+  }, 60_000);
 
   browserTest('extract.clipSelector だけでも、要素の画像（img）は空白にならない', async () => {
     const clipOnly = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, clipSelector: '#pic' } });

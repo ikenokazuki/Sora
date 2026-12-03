@@ -258,6 +258,26 @@ describe('BrowserHandle: 1 つのブラウザの寿命（共有ブラウザの�
     expect(browser.connected).toBe(false);
     expect(handle.usageCount).toBe(0);
   });
+
+  test('入れ替えを先送りしたまま無操作で閉じたら、使った回数を 0 に戻す（次に起動した新しいブラウザを、1 回使っただけで入れ替えない）', async () => {
+    const r = rig();
+    r.ttl.value = 50;
+    const handle = r.handleFor('*shared*');
+    const first = await handle.get(undefined);
+    for (let i = 0; i < 250; i++) handle.recordUsage();
+    first.contexts = 2; // browser_action のセッションが開いている
+    handle.rotateIfWorn();
+    await sleep(10);
+    expect(first.connected).toBe(true);
+    first.contexts = 1; // セッションが閉じた。そのあと、無操作で閉じる
+    await until(() => !first.connected);
+    expect(handle.usageCount).toBe(0);
+    const second = await handle.get(undefined);
+    handle.recordUsage();
+    expect(handle.rotateIfWorn()).toBe(false);
+    await sleep(20);
+    expect(second.connected).toBe(true);
+  });
 });
 
 describe('BrowserPool: tenant ごとのブラウザのプロセス（別の番号 = 別の uid）', () => {

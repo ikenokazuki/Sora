@@ -1,7 +1,7 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { renderedHtml, toBrowserUrl } from './browser_engine.js';
+import { maybeRotateSharedBrowser, renderedHtml, toBrowserUrl } from './browser_engine.js';
 import { BodyTooLargeError } from './net/safe_transport.js';
 import {
   getBrowser,
@@ -203,7 +203,8 @@ function assertSessionsAllowed(tenantId: string): void {
 
 /**
  * セッションの資源（タイマー・文脈）を閉じる。登録簿からは外さない（外してから呼ぶ）。
- * ページは文脈と一緒に閉じる。先に page.close() を呼ばない（撮影が残っていると返らない。browser_deadline.ts）
+ * ページは文脈と一緒に閉じる。先に page.close() を呼ばない（撮影が残っていると返らない。browser_deadline.ts）。
+ * 閉じたら、使った回数が上限のブラウザの入れ替えを試す（セッションが開いている間は先送りしているので。枠が使われていれば、何もしない）
  */
 async function disposeSession(session: BrowserSession): Promise<void> {
   if (session.timer) {
@@ -214,6 +215,7 @@ async function disposeSession(session: BrowserSession): Promise<void> {
   } catch (err) {
     console.warn(`[Sora] Error closing session ${session.id}:`, err);
   }
+  maybeRotateSharedBrowser();
 }
 
 /** セッションのクローズ。tenant の空間の中の ID だけを引く（tenant を省くと legacy） */
