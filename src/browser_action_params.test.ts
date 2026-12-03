@@ -13,6 +13,8 @@ import * as scraper from './scraper.js';
 import { clearThrottledHosts, throttledHostCount } from './http_fetcher.js';
 import { closeBrowserSession, getActiveSessionCount } from './browser_session.js';
 import { BrowserActionRequestSchema, BrowserActionStepSchema, generateOpenApiDocument } from './types.js';
+import { createProdMetaBrowser } from './services/social/transport.js';
+import { scrapeUpsByBrowser } from './services/tracking/carriers/ups.js';
 import { within } from './test_fixtures/browser_slots.js';
 import { waitFor } from './test_fixtures/wait.js';
 
@@ -90,6 +92,10 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
         if (path === '/grows') {
           return new Response("<!doctype html><html><head><title>大きい</title></head><body><main><h1>大きいページ</h1><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'a'.repeat(200000);</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
+        // 荷物追跡の公式ページの形（配達済み）で、JavaScript が大きな文を作るページ
+        if (path === '/grows-delivered') {
+          return new Response("<!doctype html><html><head><title>Tracking</title></head><body><main><p>Delivered</p><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'x'.repeat(200000);</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
         // 同じ大きなページが、ページの世界の Blob の size と outerHTML を偽る（ページの世界で測ると、上限をすり抜けられる）
         if (path === '/grows-lying') {
           return new Response("<!doctype html><html><head><title>大きい</title></head><body><main><h1>大きいページ</h1><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'a'.repeat(200000); Object.defineProperty(Blob.prototype, 'size', { get: () => 0 }); Object.defineProperty(Element.prototype, 'outerHTML', { get: () => '<html></html>' });</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -129,6 +135,14 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
       expect(small.html).toContain('TOKEN123');
       expect(small.markdown).toContain('ログインの画面です。');
     }, 90_000);
+
+    browserTest('SNS の本文のブラウザ描画と、荷物追跡の公式ページの描画も、上限を超える HTML は読まない（SNS は失敗、荷物追跡は「読めなかった」の扱い）', async () => {
+      await expect(within(createProdMetaBrowser('name:cap').readPage(`${base()}/grows`, 15_000, new AbortController().signal), 30_000)).rejects.toThrow('描画したページの HTML');
+      // 荷物追跡は、HTML を読めなかったときと同じく、結果なし（呼び出し側は案内に戻る）。上限を上げれば、同じページを配達済みと読む
+      expect(await within(scrapeUpsByBrowser('1Z999AA10123456784', `${base()}/grows-delivered`, { tenantId: 'name:cap' }), 30_000)).toBeUndefined();
+      renderedHtmlSettings.maxBytes = saved;
+      expect(await within(scrapeUpsByBrowser('1Z999AA10123456784', `${base()}/grows-delivered`, { tenantId: 'name:cap' }), 30_000)).toMatchObject({ status: 'delivered' });
+    }, 120_000);
   });
 
   browserTest('使った回数が上限の共有ブラウザは、セッションが開いている間は入れ替えず、セッションを閉じたら入れ替える（無操作の時間を待たない）', async () => {
