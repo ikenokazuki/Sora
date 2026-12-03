@@ -70,6 +70,17 @@ describe('POST /transit/route の検証', () => {
       { from: '東京', to: '新宿', via: ['a', 'b', 'c', 'd'] },
       { from: '東京', to: '新宿', sortBy: 'cheapest' },
       { from: '東京', to: '新宿', date: '2026-10-05' },
+      // 形は合うが、ありえない日付・時刻
+      { from: '東京', to: '新宿', date: '20261332' },
+      { from: '東京', to: '新宿', date: '20260230' },
+      { from: '東京', to: '新宿', time: '2575' },
+      { from: '東京', to: '新宿', time: '2400' },
+      { from: '東京', to: '新宿', time: '0960' },
+      // REST だけの year・month・day も、組み合わせた日付（省いた部分は date か今日）が実在するか
+      { from: '東京', to: '新宿', month: 2, day: 31 },
+      { from: '東京', to: '新宿', year: 2025, month: 2, day: 29 },
+      { from: '東京', to: '新宿', month: 4, day: 31 },
+      { from: '東京', to: '新宿', date: '20260201', day: 31 },
       { from: '東京', to: '新宿', hour: 25 },
       { from: '東京', to: '新宿', month: 13 },
       { from: 123, to: '新宿' },
@@ -89,6 +100,14 @@ describe('POST /transit/route の検証', () => {
     expect(new URL(requested[0]).searchParams.get('from')).toBe('東京');
     expect((await post({ from: null, to: '新宿' })).status).toBe(400);
     expect(requested).toHaveLength(1);
+  });
+
+  test('year・month・day の実在する組み合わせ（うるう年の 2 月 29 日、date の月と day）は通る', () => {
+    for (const body of [
+      { from: '東京', to: '新宿', year: 2028, month: 2, day: 29 },
+      { from: '東京', to: '新宿', date: '20260131', day: 30 },
+      { from: '東京', to: '新宿', date: '20260228', month: 3, day: 31 },
+    ]) expect([TransitRouteRequestSchema.safeParse(body).success, JSON.stringify(body)]).toEqual([true, JSON.stringify(body)]);
   });
 
   test('REST だけが受けていた year・month・day・hour・minute は残り、日時として使われる', async () => {

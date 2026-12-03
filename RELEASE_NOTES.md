@@ -23,7 +23,7 @@
 - **MCP の応答の形が変わるツールがあります。**
   - `lookup_address`・`lookup_hts`・`get_youtube` は、旧ツールの応答の先頭に `mode` 欄が付きます（`normalize` / `reverse` / `postal`、`verify` / `predict`、`video` / `channel`）。ほかの欄は旧ツールと同じです。
   - `get_place_info`（旧 `get_elevation`）は `{ location, elevation, include }` の節に分けます。キャッシュの欄（`cached`・`cachedAt`・`ageSeconds`）は `elevation` の中に入ります。
-  - `get_disaster_info` は `{ include, warnings, earthquake }`、`check_regulations` は `{ agencies, cpsc, fda }` の形で、頼んだ節だけを返します。節の中身は旧ツールの応答のままです。2 つとも頼んで片方が失敗すると、その失敗のエラーだけを返します（もう片方の節は返しません）。
+  - `get_disaster_info` は `{ include, warnings, earthquake }`、`check_regulations` は `{ agencies, cpsc, fda }` の形で、頼んだ節だけを返します。節の中身は旧ツールの応答のままです。`check_regulations` で 2 つとも頼んで片方が失敗すると、その失敗のエラーだけを返します（もう片方の節は返しません）。`get_disaster_info` で 2 つとも頼んで片方が失敗すると、取れた節と、失敗した節の誤りの文（`errors`。例: `{ "warnings": "Disaster warnings error: …" }`）を返します。頼んだ節が全部失敗したときだけ `isError` です（文は失敗した節ごとに 1 行）。
 - **`get_disaster_info` を引数なしで呼ぶと、最近の地震を返します。** 旧 `search_disaster_warnings` は、地域を省くと東京地方の警報を返していました。警報は `city` か `areaCode` が必要で、`include: ["warnings"]` で地域が無いと入力の誤りです。REST の `/disaster/warnings` は、今までどおり東京地方が既定です。
 - **`check_regulations` の判定に CPSC を含むとき（既定）は、`targetAge` が必要です。** 旧 `check_fda_regulated` のように `htsCode` だけで呼ぶと入力の誤りで、`targetAge` を足すか `agencies: ["fda"]` にするよう案内します（不明なら `targetAge: "unknown"`）。
 - **`lookup_hts` で HTS コードを照合するときは、商品の説明を `description` で渡します**（旧 `verify_hts_code` の `productDescription`）。REST の `/trade/hts-verify` は `productDescription` のままです。
@@ -45,11 +45,18 @@
 - **`search_keywords` のトレンド（REST の `/search/trend`）は、「トレンド」の順位つきの一覧だけを返し、`keyword` に順位の数字を入れません。** これまでは「1防災セット」のように順位が付き、急上昇ワードの一覧や話題の投稿・運行情報のリンクも混ざっていました。
 - **そのほかの直し。**
   - `get_weather`（REST の `/weather`）の短期予報の降水確率と気温を、気象庁のデータのそれぞれの時刻で、日と時間帯に入れます（これまでは、どの日にも最初の降水確率を入れ、17 時の発表では明日の気温を今日に入れていました）。値の無い枠は `--%`・`null` です。
-  - 法令の本文に、号の下の細分（イ・ロ・ハ、その下の（１）など）を、見出しつきで入れ子にして入れます。
+  - `get_weather`（REST の `/weather`）の週間予報で、表に無い天気の符号（260 くもり一時雪など）を「晴れ」にしていたのを直しました。表に無い符号は、天気の文があれば文から、無ければ符号の頭の数字（1 晴れ・2 曇り・3 雨・4 雪）から決め、どちらでも決まらないときだけ `telop: "不明"` です。天気の符号の無い日は `image` を省きます。`dateLabel` は日本時間の今日からの日数にし（4 日目を `4日後` としていたのを `3日後` に）、0〜5 時に前の日の分を「今日」として返していたのをやめました。概況（`overview`）を取れないときは、つながらない・HTTP の誤り・JSON でない のどれでも予報を返し、`warnings` で知らせます（これまでは、JSON でない応答で全体が失敗し、つながらないときは黙って空でした）。v4.2.0 からある不具合です。
+  - 法令の本文（`search_laws` の `lawId`・`/gov/law-text`）に、号の下の細分（イ・ロ・ハ、その下の（１）など）を、見出しつきで入れ子にして入れます。あわせて、これまで黙って落としていた表（項・号の中の表と備考、別表。Markdown の表にします）、2 項め以降の項の番号（２・３…）、号の列記（「用語」と「意味」など）のあいだの区切り（全角の空白）も入れます。表などを落とすのは v4.2.0 からある不具合です。
   - `track_package` の `preferredCarriers` の社は、番号の形が合えば候補の先頭にします（12 桁の番号で UPS を指定しても照会されなかった）。荷物の確かさの判定（`verification`）は、社ごとに決まった `serviceType` を証拠に数えません（イベントの無い配達完了を `strong` にしていた）。
+  - `track_package` の自動判別（`carrier` を省くか `auto`）で、日本郵便の本物の履歴を `not_found` にしていたのを直しました。日本郵便のラベル（到着・持ち出し中・保管・窓口でお渡し・郵便受箱に配達・転送・通関手続中など）を状態として読めず、状態の分からない結果を荷物の証拠に数えずに捨てていました（`not_found` を 5 分キャッシュ）。西濃運輸・福山通運も同じ判定を使います。「保管期間経過のため差出人に返送」は `returned` です。v4.2.0 からある不具合です。
+  - UPS・FedEx・DHL の資格情報なしのブラウザでの追跡で、ページの文を 1 行につぶしてから行ごとに読んでいたため、ふつうの長さ（300 字を超える）のページでは、履歴（`events`）も状態の行（`statusText`）も取れていませんでした。自動判別では、配達済みの荷物を `not_found` と答えていました。いまは、段落・表の行などの区切りを改行として残して読みます。v4.2.0 からある不具合です。
+  - `track_package` の UPS・FedEx の API が 200 の中で「見つからない」と答えた番号（FedEx の `trackResults[].error`、UPS の荷物の無い `shipment` と `warnings`）を、`in_transit`「配送状況確認済」にしていたのを `not_found` にしました。DHL の API の 404（見つからない番号）も、ブラウザでの照会と案内に回さず `not_found` にします。UPS・FedEx・DHL の鍵を設定していて API に断られた（401 など）ときの案内の文は、「鍵が設定されていない」ではなく、API の失敗と理由（`token HTTP 401` など）を書きます。v4.2.0 からある不具合です。
   - `search_deep` の各ページに `media` を付けます（説明どおり）。`adaptiveScrape` の追加取得は、補充で取得に失敗した予備も使ったと数え、同じページを取り直しません。
   - X の URL の判定を 1 つにしました（`x.com`・`twitter.com` と、その `www.`・`mobile.`）。`fetch_social_post` と REST の `/realtime/post` が `www.x.com` などの投稿の URL を読めるようになり、ほかのサイトの URL の中に X の URL があっても X の近道を使いません。`scrape` の X の近道は、ページそのもの（`html`・`rawHtml`・`links`・`screenshot`）やブラウザでの描画を求められたときは使いません（YouTube と同じ）。
   - `search_road_traffic` の道路ごとのページで、区間が始点と終点の 2 列に分かれた行の `section`・`status`・`cause` がずれていたのを直しました。
+  - `search_route`（REST の `/transit/route`）の `date`・`time` は、数字の桁の数だけでなく、実在する日付と 0000〜2359 の時刻だけを受けます（`time: "2575"`・`date: "20261332"` などは入力の誤りで、REST は 400）。REST だけの `year`・`month`・`day` も、組み合わせた日付（省いた部分は `date` か日本時間の今日）が実在するかを確かめます（`month: 2, day: 31` などは 400）。これまでは、そのまま乗換案内に送っていました。
+- **`watch` の確認は、ページそのものを読めなかったとき（HTTP の状態が 400 以上、TikTok の確認の画面）を、変化でなく確認の失敗にします。** これまでは、一時的な 503 の誤りの画面を中身として比べ、`changed: true` と Webhook を送り、前回値を誤りの文に置き換えていました（戻ったときに 2 回目の偽の変化）。いまは、前回値を変えず、Webhook も送りません。画像などのファイル（種類と大きさを本文にするもの）の監視は、これまでどおり、大きさの変化を変化と言います。REST の `POST /watch/check`（`id` を指定）は 502 `WATCH_PAGE_UNAVAILABLE`（`retryable: true`）、一括の確認は結果の `errorCode`、MCP は `isError` です。v4.2.0 からある不具合です。
+- **`watch` の誤りの形を README のとおりにしました。** 重い形・長すぎる `selector` の登録は、保存の前に 400（`INVALID_INPUT`）で断ります（これまでは 200 で保存して登録の枠を使い、誤りを `initialError` に入れ、確認はいつも 500 でした）。知らない `id` の確認は 404（`WATCH_NOT_FOUND`。これまでは 500 `WATCH_ERROR`）です。
 
 ## 先に気づく変更（運用者）
 
@@ -128,6 +135,7 @@
 - **公開イメージの DB の既定の場所が、`/app/data/sora.db` から `/data/sora.db` になりました**（イメージが `SORA_DB_PATH=/data/sora.db` を設定します。住所データと HTS の索引も、その隣の `/data/address`・`/data/hts` です）。`/app/data` に volume を付けていた場合、DB（キャッシュ・サイトごとの Cookie / localStorage・監視対象・API の使用量）は空で始まります。volume を `/data` に付けるか、`SORA_DB_PATH=/app/data/sora.db` で前の場所を指してください。`SORA_DB_PATH` を設定していた場合は影響しません。
   - `/data` は、コンテナの実行ユーザー（イメージは root）が書ける必要があります。書けないと、キャッシュは保存されず（失敗のたびに警告をログに出します。DB を開けないときは `GET /health?detailed=true` が `degraded` です）、監視対象の作成は失敗します。
   - volume を付けずに起動すると、匿名の volume ができます（イメージの `VOLUME ["/data"]`）。
+- **同じ DB を 2 つのプロセスが同時に開いても、起動のときの移行で落ちないようにしました。** これまでは、両方が「まだ当てていない」と見て同じ移行を流し、片方（ときに両方）が `duplicate column name` か `database is locked` で起動に失敗しました（v4.2.0 の DB を v5 で初めて開くとき、新しい DB を開くとき。データは無事で、起動し直せば戻りました）。いまは、移行を、書き込みの鍵を先に取るトランザクションの中で確かめてから当て、`busy_timeout` を WAL への切り替えより先に設定します。既存のデータは消しません。
 - **起動時に環境変数を検査し、誤りがあれば起動しません。** 不正な値（例: `PORT=abc`・`SORA_BROWSER_IDLE_TTL_MS=5m`・`SORA_MODULES=web,weeb`）、拒否する旧名だけの設定、判例の索引の URL と SHA-256 の片方だけは、全部を標準エラーに出してから、終了コード 1 で止まります。知らない `SORA_*` の名前・効かない旧名・廃止した名前などは、警告して続けます。値の読み方も厳しくなりました（「環境変数の整理」）。
 - **名前の変わらない `SORA_ALLOW_ANONYMOUS` も、読み方が変わりました。** v4 は `true` だけを真と読みましたが、v5 は `1`・`yes`・`on`・`TRUE` も真です。キーを設定していて `SORA_ALLOW_ANONYMOUS` に `true` 以外の真の綴り（v4 では無効だったもの）を書いていた場合、v5 ではキー無しの要求も、誤ったキーの要求も、匿名として通ります（警告は出ません）。`false` にするか、消してください。
 - **空白だけの `SORA_API_KEY` は、未設定として扱います。** v4 では、空白だけの値も認証の鍵として扱われ（実質すべての要求が `401`）、v5 では認証が無効（Fail-Open）で起動し、警告だけを出します。キーを使うなら、値を確かめてください。
@@ -284,7 +292,7 @@
   - 索引は gzip で約 6MB から約 8MB になります。更新後の最初の HTS の推測で、新しい索引を取り直します（その間は、HTS の全文検索だけで答えます）。`SORA_HTS_CROSS_INDEX_URL` で自分の索引を指定している場合は、変わりません。
   - 出典の表示（`evidence.attribution`・`NOTICE`・索引の見出しの行）に、公開データの名前・著作権の表示・ライセンスを足しました。索引を作る台本（`scripts/cross-index/build_index.py`）は、前の索引と公開データから同じファイルを作り直せます。
 - **住所の座標化で、番地まである住所は国土地理院を先に引きます**（`get_place_info`・`search_poi` の中心地名、#69）。該当が無いときや国土地理院が使えないときは Nominatim に進みます。地名・駅名・施設名は今までどおり Nominatim が先で、国土地理院は Nominatim が「該当なし」のときだけです（Nominatim が HTTP エラーのときは、国土地理院に落とさずエラーです）。Nominatim の間隔（1 秒に 1 回）は Nominatim への問い合わせにだけかけます。
-- **地震は、気象庁の公式データ（`bosai/quake/data`）を主にし、取れないときだけ P2P地震情報から返します**（`get_disaster_info` の `earthquake`・`/disaster/earthquake`、#69）。同じ地震の報は 1 件にまとめ、国外の遠地地震は含めません。`minIntensity` の絞り込みは一覧の全件（直近約 1 か月・約 160 件）が対象です。各件の `source`（`jma` / `p2pquake`）で取得元が分かり、両方失敗したら両方の理由を書いたエラーです。応答の形は同じです。
+- **地震は、気象庁の公式データ（`bosai/quake/data`）を主にし、取れないときだけ P2P地震情報から返します**（`get_disaster_info` の `earthquake`・`/disaster/earthquake`、#69）。同じ地震の報は 1 件にまとめ、国外の遠地地震は含めません。`minIntensity` の絞り込みは一覧の全件（直近約 1 か月・約 160 件）が対象です。各件の `source`（`jma` / `p2pquake`）で取得元が分かり、両方失敗したら両方の理由を書いたエラーです。応答の形は同じです。P2P地震情報から返すときも、同じ地震の報（震度速報・震源・震度情報など）は、いちばん新しい報 1 件にまとめます（これまでは報ごとに 1 件で、`limit` の枠を同じ地震が使いました。まとめるため、既定では `limit` の 4 倍の報を取ります）。津波の欄の無い報（震度速報など）は、「津波の心配なし」でなく `津波の有無は不明（詳細を取得できませんでした）` です。
 - **ブラウザの TLS とヘッダを、静的取得（wreq-js の `chrome_149`）にそろえました（#73）。** 新しい版の Chromium が足す TLS の拡張（51764）・署名アルゴリズムの GREASE・Accept の `image/jxl` を `--disable-features` で止め、`sec-ch-ua` のブランドの一覧を Chromium の規則で作ります。Chrome を名乗る UA のまま 403 になっていた Cloudflare 系のサイトのうち、通るようになったものがあります（同梱の Chromium 156 で 25 サイト × 3 周を前後で取ると 66/75 → 71/75。Indeed は 0/3 → 3/3、悪化したサイトは無し。G2 は前後とも 0/3 で通らない）。件数が小さく、サイト側の揺れも含むので、数字は目安です。
 - **コンテナのイメージを 1.51GB から 750MB にしました**（圧縮して 623MB → 345MB、#74）。最終のイメージに、Chromium が読む共有ライブラリと本番の依存だけを入れます。
 - **`SORA_BROWSER_LOW_MEMORY` で、Chromium を低メモリ端末のモード（`--enable-low-end-device-mode`）で起動できます**（既定は無効、#75）。`true`・`1`・`on`・`yes` で有効です。描画中のピークが、ページを 1 つずつ開いたとき約 18%、3 ページ同時で約 14% 下がります。待機中の常駐は変わらず、`navigator.deviceMemory` が 8 から 2 になります。

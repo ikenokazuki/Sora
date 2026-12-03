@@ -497,12 +497,20 @@ export const RealtimeSearchRequestSchema = z.object({
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
+/** 年・月・日が実在する日付か（2 月 30 日・4 月 31 日・うるう年でない 2 月 29 日は false） */
+function isRealDate(year: number, month: number, day: number): boolean {
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return !Number.isNaN(d.getTime()) && d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day;
+}
+
 export const TRANSIT_ROUTE_INPUT_SHAPE = {
   from: z.string().min(1, 'from は必須です').describe('出発駅・バス停・施設名 (例: "東京", "新大阪")'),
   to: z.string().min(1, 'to は必須です').describe('到着駅・バス停・施設名 (例: "新宿", "京都")'),
   via: z.array(z.string()).max(3).optional().describe('経由駅リスト (最大3駅, 例: ["品川"])'),
-  date: z.string().regex(/^\d{8}$/).optional().describe('検索日 (YYYYMMDD形式, 例: "20260825")'),
-  time: z.string().regex(/^\d{4}$/).optional().describe('検索時刻 (HHMM形式, 例: "0930")'),
+  // 形だけでなく、ありえない日付（20261332・20260230）と時刻（2575・2400）も断る
+  date: z.string().regex(/^\d{8}$/).refine((v) => isRealDate(Number(v.slice(0, 4)), Number(v.slice(4, 6)), Number(v.slice(6, 8))),
+    'date は実在する日付 (YYYYMMDD) にしてください').optional().describe('検索日 (YYYYMMDD形式, 例: "20260825")'),
+  time: z.string().regex(/^(?:[01]\d|2[0-3])[0-5]\d$/, 'time は 0000〜2359 (HHMM) にしてください').optional().describe('検索時刻 (HHMM形式, 例: "0930")'),
   timeType: z.enum(['departure', 'arrival', 'first_train', 'last_train']).optional()
     .describe('時刻指定タイプ: "departure"(出発時刻), "arrival"(到着時刻), "first_train"(始発), "last_train"(終電)'),
   ticket: z.enum(['ic', 'cash']).optional().describe('運賃タイプ: "ic"(IC運賃), "cash"(きっぷ運賃)'),
@@ -528,7 +536,12 @@ export const TransitRouteRequestSchema = z.object({
   day: z.number().int().min(1).max(31).optional().describe('日 (date より優先)'),
   hour: z.number().int().min(0).max(23).optional().describe('時 (time より優先)'),
   minute: z.number().int().min(0).max(59).optional().describe('分 (time より優先)'),
-});
+}).refine((v) => {
+  // year・month・day は 1 つずつ date（無ければ日本時間の今日）の部分を置き換える（resolveTransitDateTime と同じ）。組み合わせた日付が実在するか
+  if (v.year === undefined && v.month === undefined && v.day === undefined) return true;
+  const base = v.date ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' }).format(new Date()).replaceAll('-', '');
+  return isRealDate(v.year ?? Number(base.slice(0, 4)), v.month ?? Number(base.slice(4, 6)), v.day ?? Number(base.slice(6, 8)));
+}, { message: 'year・month・day（省いた部分は date か今日）を合わせた日付が実在しません', path: ['day'] });
 
 export const WeatherRequestSchema = z.object({
   city: z.string().trim().min(1, 'city は必須です').describe('市区町村名・地名または都道府県名（例: "天童市", "軽井沢", "箱根", "浦安", "東京", "大阪", "福岡", "那覇"）、もしくは6桁の予報区の番号（例: "130010"）。都道府県名は県の代表の予報区。気象台が複数ある北海道・鹿児島・沖縄は予報区か市町村の名前で（"北海道" だけはエラー）。見つからない地名と、複数の市町村に当たる名前（例: "府中"）はエラー'),
@@ -1614,7 +1627,7 @@ export const WeatherDayForecastSchema = z.object({
     T12_18: z.string().describe('12-18時の降水確率'),
     T18_24: z.string().describe('18-24時の降水確率'),
   }).describe('時間帯別降水確率'),
-  image: z.string().describe('気象庁公式天気アイコン SVG URL'),
+  image: z.string().optional().describe('気象庁公式天気アイコン SVG URL（天気の符号が無い日は省く）'),
 });
 
 export const WeatherResponseSchema = z.object({
@@ -1639,6 +1652,7 @@ export const WeatherResponseSchema = z.object({
   }).optional().describe('気象概況（livedoor 天気互換）'),
   forecasts: z.array(WeatherDayForecastSchema).describe('日別天気予報配列 (1〜8日分)'),
   link: z.string().optional().describe('気象庁の予報ページ URL'),
+  warnings: z.array(z.string()).optional().describe('欠けた部分の知らせ (概況を取得できなかったなど)'),
   ...CACHE_META_SHAPE,
 });
 

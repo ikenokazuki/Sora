@@ -27,13 +27,16 @@ export function applyMigrations(db: Database, migrations: readonly DbMigration[]
     name TEXT NOT NULL,
     applied_at INTEGER NOT NULL
   )`);
+  // 同じ DB を別のプロセスが同時に開くと（再起動の重なりなど）、両方が「まだ当てていない」と見て同じ移行を流す。書き込みの鍵を先に取る
+  // トランザクション（BEGIN IMMEDIATE。取れるまで busy_timeout だけ待つ）の中で、もう一度確かめ、先に当てたほうがあれば何もしない
   const apply = db.transaction((migration: DbMigration) => {
+    if (hasMigration(db, migration.version)) return;
     migration.up(db);
     db.query('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
       .run(migration.version, migration.name, Date.now());
   });
   for (const migration of migrations) {
-    if (!hasMigration(db, migration.version)) apply(migration);
+    if (!hasMigration(db, migration.version)) apply.immediate(migration);
   }
 }
 
@@ -69,12 +72,12 @@ export function initDatabase(dbPath?: string): Database {
 
   const db = new Database(targetPath, { create: true });
 
-  // WAL モード & パフォーマンス設定
+  // WAL モード & パフォーマンス設定。busy_timeout は最初に（WAL への切り替えも、別のプロセスが書いている間は鍵を待つ）
+  db.run('PRAGMA busy_timeout = 5000;');
   db.run('PRAGMA journal_mode = WAL;');
   db.run('PRAGMA synchronous = NORMAL;');
   db.run('PRAGMA foreign_keys = ON;');
   db.run('PRAGMA temp_store = MEMORY;');
-  db.run('PRAGMA busy_timeout = 5000;');
 
   // 1. 永続キャッシュテーブル
   db.run(`

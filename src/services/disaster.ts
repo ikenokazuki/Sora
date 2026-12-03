@@ -366,8 +366,9 @@ async function fetchEarthquakesFromJma(limit: number, minScaleRaw: number, noCac
 
 /** P2P地震情報から地震を返す（気象庁の公式データが使えないときの退避先）。 */
 async function fetchEarthquakesFromP2p(limit: number, minScaleRaw: number): Promise<EarthquakeItem[]> {
-  // 震度で絞るときは、絞ってから limit 件に切れるよう上限の 100 件を取る。失敗は 0 件にせずエラーにする
-  const p2pUrl = `https://api.p2pquake.net/v2/history?codes=551&limit=${minScaleRaw > 10 ? 100 : Math.min(limit * 2, 40)}`;
+  // 震度で絞るときは、絞ってから limit 件に切れるよう上限の 100 件を取る。1 つの地震に報が 2〜3 件（震度速報・震源・震度情報など）あり、
+  // 地震ごとにまとめるので、既定でも limit の 4 倍を取る。失敗は 0 件にせずエラーにする
+  const p2pUrl = `https://api.p2pquake.net/v2/history?codes=551&limit=${minScaleRaw > 10 ? 100 : Math.min(limit * 4, 100)}`;
   const res = await fetch(p2pUrl, {
     headers: { 'User-Agent': 'Sora-Disaster-Fetcher/1.0' },
     signal: AbortSignal.timeout(6000),
@@ -379,10 +380,15 @@ async function fetchEarthquakesFromP2p(limit: number, minScaleRaw: number): Prom
 
   const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 6000 }) as any[];
   const items: EarthquakeItem[] = [];
+  /** まとめた地震（発生時刻）。一覧は新しい報が先なので、最初の報（いちばん新しく、詳しい）だけを使う */
+  const seen = new Set<string>();
 
   for (const d of data) {
     if (d.code !== 551 || !d.earthquake) continue;
     const eq = d.earthquake;
+    const eventKey = String(eq.time ?? d.id ?? d._id);
+    if (seen.has(eventKey)) continue;
+    seen.add(eventKey);
     const maxScaleNum = eq.maxScale || 0;
     if (maxScaleNum < minScaleRaw) continue;
 
@@ -416,7 +422,8 @@ async function fetchEarthquakesFromP2p(limit: number, minScaleRaw: number): Prom
       },
       maxScale: formatScale(maxScaleNum),
       maxScaleRaw: maxScaleNum,
-      tsunami: tsunamiMap[eq.domesticTsunami] || '津波の心配なし',
+      // 欄の無い報（震度速報など）・知らない値は、心配なしにせず「不明」
+      tsunami: tsunamiMap[eq.domesticTsunami] ?? QUAKE_DETAIL_UNKNOWN,
       source: 'p2pquake',
       points: points.length > 0 ? points : undefined,
     });

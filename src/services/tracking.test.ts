@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, it, expect, spyOn } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, it, expect, spyOn } from 'bun:test';
 import { cleanTrackingNumber, detectCandidates, getCarrierAdapter, trackByCarrier, trackPackage } from './tracking.js';
 import { determineStatus } from './tracking/carriers/yamato.js';
 import type { CarrierCode } from '../types.js';
@@ -99,6 +99,16 @@ describe('Tracking Service Unit Tests', () => {
       expect(determineStatus('該当なし')).toBe('not_found');
       expect(determineStatus('入力されたお問合せ番号が見当りません')).toBe('not_found');
       expect(determineStatus('お問い合わせ番号が見つかりません')).toBe('not_found');
+    });
+
+    it('日本郵便の配送履歴のラベル（到着・持ち出し中・保管・窓口でお渡し・転送など）も判定する', () => {
+      const cases: Array<[string, string]> = [
+        ['到着', 'in_transit'], ['持ち出し中', 'in_transit'], ['保管', 'in_transit'], ['転送', 'in_transit'],
+        ['国際交換局に到着', 'in_transit'], ['国際交換局から発送', 'in_transit'], ['通関手続中', 'in_transit'], ['ご不在のため持ち戻り', 'in_transit'],
+        ['窓口でお渡し', 'delivered'], ['郵便受箱に配達', 'delivered'], ['お届け先にお届け済み', 'delivered'],
+        ['引受', 'registered'], ['差出人に返送', 'returned'], ['保管期間経過のため差出人に返送', 'returned'],
+      ];
+      expect(cases.map(([label]) => [label, determineStatus(label)])).toEqual(cases);
     });
 
     it('不在は再配達待ちなので in_transit にする。不在を含んでも、返送など既存の判定は変えない', () => {
@@ -264,6 +274,33 @@ describe('Tracking Service Unit Tests', () => {
       expect(res.trackingUrl).toContain('ups.com');
       expect(res.status).toBe('not_found');
     });
+  });
+});
+
+describe('自動判別: 日本郵便の本物の形の履歴を not_found にしない', () => {
+  const page = (latest: string) => `<html><body><table summary="照会結果"><tr><td>x</td></tr></table>
+<table summary="履歴情報"><tr><th>状態発生日</th><th>配送履歴</th></tr>
+<tr><td>2026/12/01 10:00</td><td>引受</td><td></td><td>東京中央郵便局</td><td>東京都</td></tr>
+<tr><td>2026/12/02 07:00</td><td>${latest}</td><td></td><td>大阪北郵便局</td><td>大阪府</td></tr></table></body></html>`;
+  let latest = '到着';
+  let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
+  beforeEach(() => {
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request) => {
+      const url = String(input instanceof Request ? input.url : input);
+      return url.includes('trackings.post.japanpost.jp') ? new Response(page(latest)) : new Response('not found', { status: 404 });
+    }) as never);
+  });
+  afterEach(() => fetchSpy.mockRestore());
+
+  it('最新が「到着」「持ち出し中」「窓口でお渡し」でも、日本郵便の 2 件の履歴を返す', async () => {
+    const got: unknown[] = [];
+    for (latest of ['到着', '持ち出し中', '窓口でお渡し']) {
+      const r = await trackPackage({ trackingNumber: '1234567890123', carrier: 'auto', noCache: true });
+      got.push([latest, r.carrier, r.status, r.events.length]);
+    }
+    expect(got).toEqual([
+      ['到着', 'japanpost', 'in_transit', 2], ['持ち出し中', 'japanpost', 'in_transit', 2], ['窓口でお渡し', 'japanpost', 'delivered', 2],
+    ]);
   });
 });
 

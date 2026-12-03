@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as enrichment from '../enrichment.js';
 import { closeDb, dbGetWatchTarget, dbListWatchTargets } from '../db.js';
+import { ScrapeInputError } from '../errors.js';
 import { checkAllWatchTargets, checkWatchTarget, registerWatchTarget, WatchSelectorNotFoundError } from './watch.js';
 
 const TENANT = 'name:watch-test';
@@ -280,5 +281,106 @@ describe('webhookSent は送信の成否を表す', () => {
     } finally {
       deliver.mockRestore();
     }
+  });
+});
+
+describe('読めないページ（HTTP の誤り・中身の無いページ）は確認の失敗で、変化ではない', () => {
+  // HTTP 503 などのとき、scrape は contentStatus: 'unavailable' と誤りの画面の文を返す
+  const unavailableScrape = async (_opts?: unknown) => ({ content: 'HTTP 503 が返ったため、本文として扱いません。\n\n503 Service Unavailable', contentStatus: 'unavailable', extracted: { content: '503' } });
+  let deliver: ReturnType<typeof spyOn<typeof enrichment, 'deliverWebhook'>>;
+  let warn: ReturnType<typeof spyOn<Console, 'warn'>>;
+  beforeEach(() => {
+    deliver = spyOn(enrichment, 'deliverWebhook').mockImplementation(async () => true);
+    warn = spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    deliver.mockRestore();
+    warn.mockRestore();
+  });
+
+  test('1 件の確認は WATCH_PAGE_UNAVAILABLE で失敗し、基準を変えず、Webhook も送らない。戻ったあとも変化と言わない', async () => {
+    const { target } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/status', webhookUrl: 'https://hooks.example.com/x', initialFetch: false });
+    await checkWatchTarget(target.id, TENANT, matchScrape('Sales open soon') as never);
+    const before = dbGetWatchTarget(target.id, TENANT);
+    let error: unknown;
+    try {
+      await checkWatchTarget(target.id, TENANT, unavailableScrape as never);
+    } catch (e) { error = e; }
+    expect((error as { code?: string }).code).toBe('WATCH_PAGE_UNAVAILABLE');
+    expect(String((error as Error).message)).toContain('HTTP 503');
+    const after = dbGetWatchTarget(target.id, TENANT);
+    expect(after?.last_hash).toBe(before?.last_hash);
+    expect(after?.last_content).toBe(before?.last_content);
+    const recovered = await checkWatchTarget(target.id, TENANT, matchScrape('Sales open soon') as never);
+    expect(recovered.changed).toBe(false);
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  test('一括の確認は、その対象に errorCode を付けて続ける', async () => {
+    const { target } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/status', webhookUrl: 'https://hooks.example.com/x', initialFetch: false });
+    await checkWatchTarget(target.id, TENANT, matchScrape('Sales open soon') as never);
+    const [result] = await checkAllWatchTargets(TENANT, unavailableScrape as never);
+    expect(result.changed).toBe(false);
+    expect(result.errorCode).toBe('WATCH_PAGE_UNAVAILABLE');
+    expect(deliver).not.toHaveBeenCalled();
+  });
+
+  test('画像などのファイル（種類と大きさを本文にする）は、これまでどおり大きさの変化を変化と言う。HTTP の誤りのときだけ失敗', async () => {
+    // 本物の scrape で、手元の 127.0.0.1 のファイルを読む（scrape が付ける印と、ウォッチの見方がずれないように）
+    const previousLocal = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    let size = 1000;
+    let status = 200;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => new Response(new Uint8Array(size), { status, headers: { 'content-type': 'image/png', 'content-length': String(size) } }),
+    });
+    try {
+      const { target, initialResult } = await registerWatchTarget({ tenantId: TENANT, url: `http://127.0.0.1:${server.port}/flyer.png`, webhookUrl: 'https://hooks.example.com/x' });
+      expect(initialResult?.diffSummary).toContain('Initial baseline');
+      size = 2000;
+      const changed = await checkWatchTarget(target.id, TENANT);
+      expect([changed.changed, changed.webhookSent, changed.snapshotSnippet]).toEqual([true, true, expect.stringContaining('2,000 バイト')]);
+      const before = dbGetWatchTarget(target.id, TENANT);
+      status = 404;
+      let error: unknown;
+      try {
+        await checkWatchTarget(target.id, TENANT);
+      } catch (e) { error = e; }
+      expect((error as { code?: string }).code).toBe('WATCH_PAGE_UNAVAILABLE');
+      expect(dbGetWatchTarget(target.id, TENANT)?.last_hash).toBe(before?.last_hash);
+      expect(deliver).toHaveBeenCalledTimes(1);
+    } finally {
+      server.stop(true);
+      if (previousLocal === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+      else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = previousLocal;
+    }
+  });
+
+  test('登録の最初の取得が読めないページなら、基準を作らず initialError で返す', async () => {
+    const { target, initialError } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/down' }, unavailableScrape as never);
+    expect(initialError?.code).toBe('WATCH_PAGE_UNAVAILABLE');
+    expect(dbGetWatchTarget(target.id, TENANT)?.last_hash ?? undefined).toBeUndefined();
+  });
+});
+
+describe('README のとおりの誤りの形', () => {
+  test('重いセレクタの登録は ScrapeInputError で断り、保存しない', async () => {
+    let error: unknown;
+    try {
+      await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/p', selector: 'div:has(p:has(a))' }, matchScrape('x') as never);
+    } catch (e) { error = e; }
+    expect(error).toBeInstanceOf(ScrapeInputError);
+    expect(dbListWatchTargets(TENANT)).toHaveLength(0);
+  });
+
+  test('知らない id の確認は WATCH_NOT_FOUND', async () => {
+    let error: unknown;
+    try {
+      await checkWatchTarget('wt_nothing', TENANT, matchScrape('x') as never);
+    } catch (e) { error = e; }
+    expect((error as { code?: string }).code).toBe('WATCH_NOT_FOUND');
+    expect(String((error as Error).message)).toBe('Watch target not found: wt_nothing');
   });
 });

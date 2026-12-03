@@ -1006,6 +1006,23 @@ describe('get_disaster_info: 警報・注意報（city・areaCode）と地震（
     expect(textOf(down)).toBe('Earthquake search error: unavailable');
   });
 
+  test('両方を頼んで片方が失敗したら、取れた節と、失敗した節の errors を返す（全部が失敗したときだけ isError）', async () => {
+    const w = spyOn(scraper, 'fetchWeatherWarnings').mockRejectedValue(new Error('JMA warning API returned HTTP 503'));
+    const q = spyOn(scraper, 'fetchRecentEarthquakes').mockResolvedValue(QUAKES as any);
+    restore.push(() => { w.mockRestore(); q.mockRestore(); });
+    const partial = await call({ city: '新宿区', include: ['warnings', 'earthquake'] });
+    expect(partial.isError, textOf(partial)).toBeFalsy();
+    expect(body(partial)).toEqual({
+      include: ['warnings', 'earthquake'],
+      earthquake: QUAKES,
+      errors: { warnings: 'Disaster warnings error: JMA warning API returned HTTP 503' },
+    });
+    q.mockRejectedValue(new Error('unavailable'));
+    const both = await call({ city: '新宿区', include: ['warnings', 'earthquake'] });
+    expect(both.isError).toBe(true);
+    expect(textOf(both)).toBe('Disaster warnings error: JMA warning API returned HTTP 503\nEarthquake search error: unavailable');
+  });
+
   // 誤った組み合わせ・使えない include: 取得しない（外に問い合わせない）
   const WITH_WARNINGS = 'include に warnings を含むとき';
   const WITH_EARTHQUAKE = 'include に earthquake を含むとき';

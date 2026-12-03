@@ -199,17 +199,24 @@ export async function searchLaws(options: {
 function extractNodeText(node: any): string {
   if (typeof node === 'string') return node;
   if (!node || typeof node !== 'object') return '';
-  if (Array.isArray(node)) return node.map(extractNodeText).join('');
+  // 列記（号の中の Column）は、続くセルの間を全角の空白で区切る（e-Gov の表示と同じ。区切らないと「見本試験のために…」と語がつながる）
+  if (Array.isArray(node)) return node.map((child, i) => (child?.tag === 'Column' && node[i - 1]?.tag === 'Column' ? '　' : '') + extractNodeText(child)).join('');
   if (node.children) return extractNodeText(node.children);
   return '';
 }
 
 /** 号の細分の要素（Subitem1〜Subitem10） */
 const SUBITEM_TAG = /^Subitem\d+$/;
+/** 1 行の文にする要素（中の Sentence・Column をつなぐ） */
+const SENTENCE_LINE_TAG = /^(?:ParagraphSentence|ListSentence|Sublist\d+Sentence)$/;
+/** 別表など（附則の別表も）の題名。見出しにする */
+const APPENDIX_TITLE_TAG = /^(?:SupplProvision)?Appdx\w*Title$/;
+/** そのまま 1 行にする、文字だけの要素（表・図・様式の題名、備考の見出し、別表の関係条文） */
+const TEXT_LINE_TAG = /^(?:\w+StructTitle|RemarksLabel|RelatedArticleNum)$/;
 
 /** e-Gov 法令 JSON AST を Markdown 形式に構造化変換するヘルパー */
 export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; title: string; lawNum: string; articleCount: number } {
-  const lines: string[] = [];
+  let lines: string[] = [];
   let articleCount = 0;
   let lawTitle = '';
   let lawNum = '';
@@ -270,9 +277,49 @@ export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; t
         }
       }
       return;
-    } else if (tag === 'ParagraphSentence') {
+    } else if (tag === 'Paragraph') {
+      // 項。2 項め以降は、項の番号（ParagraphNum の ２・３…）を文の頭に付ける。表・号などはその後ろ
+      const num = extractNodeText(children.find((child: any) => child?.tag === 'ParagraphNum')).trim();
+      const sentence = extractNodeText(children.find((child: any) => child?.tag === 'ParagraphSentence')).trim();
+      if (num || sentence) lines.push([num, sentence].filter(Boolean).join('　'));
+      for (const child of children) {
+        if (child?.tag !== 'ParagraphNum' && child?.tag !== 'ParagraphSentence') walk(child, depth + 1);
+      }
+      return;
+    } else if (SENTENCE_LINE_TAG.test(tag)) {
       const text = extractNodeText(children).trim();
       if (text) lines.push(`${text}`);
+    } else if (APPENDIX_TITLE_TAG.test(tag)) {
+      lines.push(`\n## ${extractNodeText(children).trim()}\n`);
+    } else if (TEXT_LINE_TAG.test(tag)) {
+      const text = extractNodeText(children).trim();
+      if (text) lines.push(text);
+    } else if (tag === 'Table') {
+      // 表は Markdown の表にする。見出しの行（TableHeaderRow）が無ければ、最初の行を見出しにする。結合（rowspan・colspan）は広げない
+      const rows = children.filter((row: any) => row?.tag === 'TableHeaderRow' || row?.tag === 'TableRow');
+      const outer = lines;
+      const cells: string[][] = rows.map((row: any) => (row.children || [])
+        .filter((cell: any) => cell?.tag === 'TableHeaderColumn' || cell?.tag === 'TableColumn')
+        .map((cell: any) => {
+          // セルの中（文・号など）は、本文と同じに読んで 1 つのセルにまとめる。文字だけのセル（TableHeaderColumn）はそのまま
+          lines = [];
+          walk(cell.children || [], depth + 1);
+          const text = lines.length > 0 ? lines.join(' ') : extractNodeText(cell);
+          return text.replace(/\s*\n\s*/g, ' ').replace(/\|/g, '\\|').trim();
+        }));
+      lines = outer;
+      const width = Math.max(0, ...cells.map((row) => row.length));
+      if (width > 0) {
+        const headerRows = Math.max(1, rows.filter((row: any) => row.tag === 'TableHeaderRow').length);
+        const line = (row: string[]) => `| ${row.join(' | ')} |`;
+        lines.push('');
+        cells.forEach((row, i) => {
+          lines.push(line(i === 0 ? [...row, ...Array(width - row.length).fill('')] : row));
+          if (i === headerRows - 1) lines.push(line(Array(width).fill('---')));
+        });
+        lines.push('');
+      }
+      return;
     } else if (tag === 'Item' || SUBITEM_TAG.test(tag)) {
       // 号（Item）と、その下の細分（Subitem1〜。イ・ロ・ハ、（１）など）。細分は段ごとに字下げした入れ子の箇条にする
       const level = tag === 'Item' ? 0 : Number(tag.slice('Subitem'.length));
@@ -285,7 +332,10 @@ export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; t
       if (itemTitle || itemSentence) {
         lines.push(`${'  '.repeat(level)}- **${itemTitle}** ${itemSentence}`.trimEnd());
       }
-      for (const child of children) if (SUBITEM_TAG.test(child?.tag ?? '')) walk(child, depth + 1);
+      // 細分のほか、号の中の表・列記なども（題名と文は上で出した）
+      for (const child of children) {
+        if (child?.tag !== `${tag}Title` && child?.tag !== `${tag}Sentence`) walk(child, depth + 1);
+      }
       return;
     } else if (tag === 'SupplProvision') {
       let label = '';
@@ -298,8 +348,9 @@ export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; t
       }
       return;
     } else if (tag === 'Sentence') {
+      // 文の要素（ParagraphSentence など）の外にある文: 表のセル・備考・改め文など
       const text = extractNodeText(children).trim();
-      if (depth === 0 && text) lines.push(text);
+      if (text) lines.push(text);
     } else {
       if (children.length > 0) {
         walk(children, depth + 1);

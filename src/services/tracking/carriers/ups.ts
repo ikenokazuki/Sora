@@ -78,6 +78,8 @@ export const upsAdapter: TrackingCarrierAdapter = {
     const trackingUrl = upsAdapter.trackingUrl(num);
 
     const credentials = upsApiCredentials();
+    /** 鍵はあるが API で照会できなかった理由（断られた鍵など）。案内の文で「鍵が未設定」と言わないため */
+    let apiFailure: string | undefined;
 
     if (credentials) {
       const { clientId, clientSecret } = credentials;
@@ -110,7 +112,20 @@ export const upsAdapter: TrackingCarrierAdapter = {
 
           if (trackRes.ok) {
             const data = await readJsonWithLimit(trackRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
-            const pkg = data?.trackResponse?.shipment?.[0]?.package?.[0];
+            const shipment = data?.trackResponse?.shipment?.[0];
+            const pkg = shipment?.package?.[0];
+            // 見つからない番号は、200 で荷物の無い shipment と warnings（"Tracking Information Not Found" など）を返す
+            if (!pkg) {
+              return {
+                carrier,
+                carrierName: upsAdapter.name,
+                trackingNumber: num,
+                status: 'not_found',
+                statusText: `UPS: ${shipment?.warnings?.[0]?.message || 'tracking information not found'}`,
+                events: [],
+                trackingUrl,
+              };
+            }
             const activity = pkg?.activity || [];
             const currentStatus = pkg?.currentStatus?.description || '配送状況確認済';
 
@@ -135,9 +150,13 @@ export const upsAdapter: TrackingCarrierAdapter = {
               },
             };
           }
+          apiFailure = `track HTTP ${trackRes.status}`;
+        } else {
+          apiFailure = `token HTTP ${tokenRes.status}`;
         }
       } catch (err) {
-        console.warn('UPS API call failed, falling back to direct URL guidance:', errorMessage(err) || String(err));
+        apiFailure = errorMessage(err) || String(err);
+        console.warn('UPS API call failed, falling back to direct URL guidance:', apiFailure);
       }
     }
 
@@ -169,7 +188,9 @@ export const upsAdapter: TrackingCarrierAdapter = {
       carrierName: upsAdapter.name,
       trackingNumber: num,
       status: 'unknown',
-      statusText: 'UPS API credentials are not configured; verify the shipment on the official UPS tracking page.',
+      statusText: apiFailure
+        ? `UPS API request failed (${apiFailure}); verify the shipment on the official UPS tracking page.`
+        : 'UPS API credentials are not configured; verify the shipment on the official UPS tracking page.',
       events: [],
       trackingUrl,
       details: {

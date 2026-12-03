@@ -252,6 +252,18 @@ function markHttpError(result: ScrapeResult, status: number | undefined): Scrape
   return !status || status < 400 ? result : markUnreadable(result, `HTTP ${status} が返ったため、本文として扱いません。`);
 }
 
+const TIKTOK_UNREADABLE_NOTE = 'TikTok の確認の画面のまま、動画のデータを読めませんでした。時間をおいて再試行してください。';
+
+/**
+ * ページそのものを読めなかった（markUnreadable を当てた: HTTP の状態が 400 以上・TikTok の確認の画面）ときは、その理由（本文の頭の 1 行）。
+ * 同じ unavailable でも、画像などのファイル（種類と大きさを本文にする）と、本文の無いページは undefined（中身は、その文のまま比べられる）
+ */
+export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' | 'content'>): string | undefined {
+  if (result.contentStatus !== 'unavailable') return undefined;
+  const head = (result.content ?? '').split('\n', 1)[0];
+  return /^HTTP \d{3} が返ったため、本文として扱いません。$/.test(head) || head === TIKTOK_UNREADABLE_NOTE ? head : undefined;
+}
+
 // ==========================================
 // 3. スクレイピング完了処理 & オプション統合
 // ==========================================
@@ -1139,7 +1151,7 @@ export async function scrapeUrl(options: {
     result = markHttpError(await finalizeScrapeResult(result, { ...finalizeOpts, highlightSource: parsed.fullMarkdown }), browserRes.status);
     // TikTok の動画でページのデータが無いのは、確認の画面（"Please wait..."）のままのとき。その文を本文にしない
     if (tiktokVideo && result.contentStatus !== 'unavailable') {
-      result = markUnreadable(result, 'TikTok の確認の画面のまま、動画のデータを読めませんでした。時間をおいて再試行してください。');
+      result = markUnreadable(result, TIKTOK_UNREADABLE_NOTE);
     }
 
     cacheResult(result);

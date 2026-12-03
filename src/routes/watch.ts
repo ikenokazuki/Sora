@@ -19,7 +19,7 @@ import {
   WatchCheckRequestSchema,
 } from '../types.js';
 import { formatError, watchLimitResponse } from './utils.js';
-import { errorCode, errorMessage } from '../errors.js';
+import { errorCode, errorMessage, ScrapeInputError } from '../errors.js';
 
 export function createWatchRoutes(deps: WatchRouteDeps = {}) {
   const {
@@ -53,6 +53,7 @@ watchRoutes.post('/watch/register', async (c) => {
   } catch (err) {
     const overLimit = watchLimitResponse(c, err);
     if (overLimit) return overLimit;
+    if (err instanceof ScrapeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
     return formatError(c, errorMessage(err) || 'Watch target registration failed', 'WATCH_ERROR', 500);
   }
 });
@@ -82,6 +83,8 @@ watchRoutes.post('/watch/check', async (c) => {
     if (errorCode(err) === 'WATCH_SELECTOR_NOT_FOUND') {
       return formatError(c, errorMessage(err) || 'Watch selector not found', 'WATCH_SELECTOR_NOT_FOUND', 502, false);
     }
+    if (errorCode(err) === 'WATCH_PAGE_UNAVAILABLE') return formatError(c, errorMessage(err) || 'Watch page unavailable', 'WATCH_PAGE_UNAVAILABLE', 502, true);
+    if (errorCode(err) === 'WATCH_NOT_FOUND') return formatError(c, errorMessage(err) || 'Watch target not found', 'WATCH_NOT_FOUND', 404, false);
     return formatError(c, errorMessage(err) || 'Watch check failed', 'WATCH_ERROR', 500);
   }
 });

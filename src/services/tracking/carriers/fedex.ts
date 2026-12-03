@@ -51,10 +51,8 @@ async function getFedExAccessToken(clientId: string, clientSecret: string, signa
         signal,
       });
 
-      if (!res.ok) {
-        console.warn(`FedEx OAuth token request failed: HTTP ${res.status}`);
-        return null;
-      }
+      // 断られた鍵などは、呼び出し側が理由（HTTP の状態）を案内の文に書く
+      if (!res.ok) throw new Error(`token HTTP ${res.status}`);
 
       const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
       if (data.access_token) {
@@ -63,9 +61,6 @@ async function getFedExAccessToken(clientId: string, clientSecret: string, signa
         tokenExpiresAt = Date.now() + expiresIn * 1000;
         return cachedToken;
       }
-      return null;
-    } catch (err) {
-      console.warn('FedEx OAuth token exception:', errorMessage(err) || String(err));
       return null;
     } finally {
       tokenFlightPromise = null;
@@ -142,6 +137,8 @@ export const fedexAdapter: TrackingCarrierAdapter = {
     const trackingUrl = fedexAdapter.trackingUrl(num);
 
     const credentials = fedexApiCredentials();
+    /** 鍵はあるが API で照会できなかった理由（断られた鍵など）。案内の文で「鍵が未設定」と言わないため */
+    let apiFailure: string | undefined;
 
     if (credentials) {
       const { clientId, clientSecret } = credentials;
@@ -172,8 +169,22 @@ export const fedexAdapter: TrackingCarrierAdapter = {
           if (trackRes.ok) {
             const data = await readJsonWithLimit(trackRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
             const trackResult = data?.output?.completeTrackResults?.[0]?.trackResults?.[0];
+            // 見つからない・形の誤った番号は、200 の中の trackResults[].error で答える（状態の欄は無い）
+            const trackError = trackResult && !trackResult.latestStatusDetail ? trackResult.error : undefined;
+            if (trackError && /NOTFOUND|INVALID/i.test(String(trackError.code ?? ''))) {
+              return {
+                carrier,
+                carrierName: fedexAdapter.name,
+                trackingNumber: num,
+                status: 'not_found',
+                statusText: `FedEx: ${trackError.message || trackError.code}`,
+                events: [],
+                trackingUrl,
+              };
+            }
+            if (trackError) apiFailure = String(trackError.code ?? 'track error');
 
-            if (trackResult) {
+            if (trackResult && !trackError) {
               const scans = trackResult.scanEvents || [];
               const latestStatusDetail = trackResult.latestStatusDetail;
               const currentStatusText = latestStatusDetail?.description || '配送状況確認済';
@@ -199,10 +210,15 @@ export const fedexAdapter: TrackingCarrierAdapter = {
                 },
               };
             }
+          } else {
+            apiFailure = `track HTTP ${trackRes.status}`;
           }
+        } else {
+          apiFailure = 'token response without access_token';
         }
       } catch (err) {
-        console.warn('FedEx API call failed, falling back to direct URL guidance:', errorMessage(err) || String(err));
+        apiFailure = errorMessage(err) || String(err);
+        console.warn('FedEx API call failed, falling back to direct URL guidance:', apiFailure);
       }
     }
 
@@ -234,7 +250,9 @@ export const fedexAdapter: TrackingCarrierAdapter = {
       carrierName: fedexAdapter.name,
       trackingNumber: num,
       status: 'unknown',
-      statusText: 'FedEx API credentials are not configured; verify the shipment on the official FedEx tracking page.',
+      statusText: apiFailure
+        ? `FedEx API request failed (${apiFailure}); verify the shipment on the official FedEx tracking page.`
+        : 'FedEx API credentials are not configured; verify the shipment on the official FedEx tracking page.',
       events: [],
       trackingUrl,
       details: {

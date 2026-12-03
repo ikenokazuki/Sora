@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import { JMA_CLASS10, JMA_OFFICES } from '../jma_areas.js';
-import { getFromCache, setToCache, CACHE_TTL_WEATHER } from '../cache.js';
+import { getFromCache, setToCache, CACHE_TTL_EMPTY, CACHE_TTL_WEATHER } from '../cache.js';
 import type { TransitSearchOptions, WeatherForecastOptions } from '../types.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit, readTextWithLimit } from '../net/safe_transport.js';
 import { AreaInputError, resolveCityId } from './jma_area.js';
@@ -253,15 +253,29 @@ const WEATHER_CODE_TELOP: Record<string, string> = {
   '411': '雪のち晴', '413': '雪のち曇', '414': '雪のち雨',
 };
 
-function getTelopFromCode(code: string, weatherText?: string): string {
-  if (WEATHER_CODE_TELOP[code]) return WEATHER_CODE_TELOP[code];
+/** 気象庁の天気の符号の頭の数字（1 晴・2 曇・3 雨・4 雪）の天気 */
+const WEATHER_CODE_FAMILY: Record<string, string> = { '1': '晴れ', '2': '曇り', '3': '雨', '4': '雪' };
+
+/**
+ * 天気の符号の文。表に無い符号（週間予報の 260 など）は、天気の文の頭から、文が無ければ符号の頭の数字から決める。
+ * どちらでも決まらない（符号が無い・頭が 1〜4 でない）ときだけ「不明」（晴れにしない）
+ */
+function getTelopFromCode(code: string | undefined, weatherText?: string): string {
+  if (code && WEATHER_CODE_TELOP[code]) return WEATHER_CODE_TELOP[code];
   if (weatherText) {
     if (weatherText.startsWith('晴')) return '晴れ';
     if (weatherText.startsWith('くもり') || weatherText.startsWith('曇')) return '曇り';
     if (weatherText.startsWith('雨')) return '雨';
     if (weatherText.startsWith('雪')) return '雪';
   }
-  return '晴れ';
+  return (code && WEATHER_CODE_FAMILY[code[0]]) || '不明';
+}
+
+const DATE_LABELS = ['今日', '明日', '明後日'];
+/** YYYY-MM-DD の日の名前。today（日本時間の今日）からの日数で、3 日目からは「n日後」 */
+function dateLabelOf(date: string, today: string): string {
+  const diff = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+  return DATE_LABELS[diff] ?? `${diff}日後`;
 }
 
 /** 天気予報を取得 (気象庁公式オープンデータ API 直接通信 / 完全自律型) */
@@ -269,7 +283,10 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
   const cityId = resolveCityId(options.city);
   const officeCode = weatherOfficeOf(cityId);
   const days = Math.min(Math.max(options.days ?? 7, 1), 8);
-  const cacheKey = `weather:v3:${cityId}:${days}`;
+  // 日本時間の今日。日の名前（今日・明日…）はこの日から数え、これより前の日（0〜5 時に最新の、前の日の 17 時の発表の「今日」）は返さない
+  const { year, month, day } = tokyoNow(new Date());
+  const today = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const cacheKey = `weather:v3:${cityId}:${days}:${today}`;
   // キャッシュには入力に依らない中身だけを入れ、返すときに今の入力の地名を付ける
   const withCity = (result: any) => ({ ...result, location: { ...result.location, city: options.city } });
 
@@ -295,7 +312,10 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
   }
 
   const forecastData: any = await readJsonWithLimit(forecastRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS });
-  const overviewData: any = overviewRes?.ok ? await readJsonWithLimit(overviewRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS }) : null;
+  // 概況は添え物。取れない（つながらない・HTTP の誤り・JSON でない）ときは、どれも予報だけを返して warnings で知らせる
+  const overviewData: any = overviewRes?.ok
+    ? await readJsonWithLimit(overviewRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS }).catch(() => null)
+    : null;
 
   const shortForecast = forecastData[0];
   const weeklyForecast = forecastData[1];
@@ -326,7 +346,6 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
     return v === undefined ? null : `${v}℃`;
   };
 
-  const dateLabels = ['今日', '明日', '明後日'];
   const forecasts = [];
   const seenDates = new Set<string>();
 
@@ -334,17 +353,17 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
   for (let i = 0; i < timeDefines.length; i++) {
     const rawDate = timeDefines[i];
     const dateStr = rawDate ? rawDate.split('T')[0] : '';
-    if (!dateStr || seenDates.has(dateStr)) continue;
+    if (!dateStr || dateStr < today || seenDates.has(dateStr)) continue;
     seenDates.add(dateStr);
 
-    const wCode = targetArea?.weatherCodes?.[i] || '100';
+    const wCode: string | undefined = targetArea?.weatherCodes?.[i] || undefined;
     const wDetail = targetArea?.weathers?.[i] || '';
     const wind = targetArea?.winds?.[i] || null;
     const wave = targetArea?.waves?.[i] || null;
 
     forecasts.push({
       date: dateStr,
-      dateLabel: dateLabels[i] || `${i + 1}日後`,
+      dateLabel: dateLabelOf(dateStr, today),
       telop: getTelopFromCode(wCode, wDetail),
       detail: {
         weather: wDetail,
@@ -359,7 +378,7 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
         T12_18: pop(dateStr, '12'),
         T18_24: pop(dateStr, '18'),
       },
-      image: `https://www.jma.go.jp/bosai/forecast/img/${wCode}.svg`,
+      ...(wCode ? { image: `https://www.jma.go.jp/bosai/forecast/img/${wCode}.svg` } : {}),
     });
   }
 
@@ -387,20 +406,19 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
     for (let j = 0; j < weeklyTimeDefines.length; j++) {
       const rawDate = weeklyTimeDefines[j];
       const dateStr = rawDate ? rawDate.split('T')[0] : '';
-      if (!dateStr || seenDates.has(dateStr)) continue;
+      if (!dateStr || dateStr < today || seenDates.has(dateStr)) continue;
       seenDates.add(dateStr);
 
-      const wCode = targetWeeklyWeather?.weatherCodes?.[j] || '100';
+      const wCode: string | undefined = targetWeeklyWeather?.weatherCodes?.[j] || undefined;
       const popVal = targetWeeklyWeather?.pops?.[j];
       const popStr = popVal !== undefined && popVal !== '' ? `${popVal}%` : '--%';
       const reliability = targetWeeklyWeather?.reliabilities?.[j] || undefined;
       const minTemp = targetWeeklyTemp?.tempsMin?.[j];
       const maxTemp = targetWeeklyTemp?.tempsMax?.[j];
 
-      const diffDays: number = forecasts.length;
       forecasts.push({
         date: dateStr,
-        dateLabel: dateLabels[diffDays] || `${diffDays + 1}日後`,
+        dateLabel: dateLabelOf(dateStr, today),
         telop: getTelopFromCode(wCode),
         reliability,
         temperature: {
@@ -414,7 +432,7 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
           T12_18: popStr,
           T18_24: popStr,
         },
-        image: `https://www.jma.go.jp/bosai/forecast/img/${wCode}.svg`,
+        ...(wCode ? { image: `https://www.jma.go.jp/bosai/forecast/img/${wCode}.svg` } : {}),
       });
     }
   }
@@ -442,9 +460,11 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
     },
     forecasts: resultForecasts,
     link: `https://www.jma.go.jp/bosai/forecast/#area_type=class20&area_code=${cityId}`,
+    ...(overviewData ? {} : { warnings: ['気象庁の概況（overview_forecast）を取得できなかったため、overview と description は空です'] }),
     cached: false,
   };
 
-  if (!options.noCache) setToCache(cacheKey, formatted, CACHE_TTL_WEATHER);
+  // 概況の欠けた結果は、一時的な不調を長く残さないよう短くだけキャッシュする
+  if (!options.noCache) setToCache(cacheKey, formatted, overviewData ? CACHE_TTL_WEATHER : CACHE_TTL_EMPTY);
   return withCity(formatted);
 }

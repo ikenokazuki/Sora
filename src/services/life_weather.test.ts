@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { AreaInputError, prefectureOf, resolveCityId, resolveMunicipality } from './jma_area.js';
@@ -237,6 +237,8 @@ describe('get_weather: 気象台・地名・気温の地点・キャッシュ', 
 describe('get_weather の週間予報は、その予報区を含む地域の天気と地点の気温を使う', () => {
   let original: typeof fetch;
   beforeAll(() => {
+    // 写しの発表（2026-11-05 17 時）の直後。今日より前の日は返さないので、時刻を写しに合わせる
+    setSystemTime(new Date('2026-11-05T18:00:00+09:00'));
     original = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
@@ -247,6 +249,7 @@ describe('get_weather の週間予報は、その予報区を含む地域の天�
   });
   afterAll(() => {
     globalThis.fetch = original;
+    setSystemTime();
   });
   /** 3 日目以降（週間予報から足した日）の [日付, 天気の番号, 降水確率, 最低, 最高] */
   const week = async (city: string) =>
@@ -293,6 +296,89 @@ describe('get_weather の週間予報は、その予報区を含む地域の天�
       ['2026-11-08', '201', '20%', '19℃', '25℃'], ['2026-11-09', '200', '40%', '19℃', '25℃'], ['2026-11-10', '200', '40%', '19℃', '23℃'],
       ['2026-11-11', '201', '30%', '18℃', '23℃'], ['2026-11-12', '201', '30%', '18℃', '24℃'],
     ]);
+  });
+});
+
+describe('get_weather の天気の文と日付の名前（気象庁の写し）', () => {
+  let original: typeof fetch;
+  let overview: 'ok' | 'down' | 'html' = 'ok';
+  beforeEach(() => {
+    original = globalThis.fetch;
+    overview = 'ok';
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+      const [, kind, office] = url.pathname.match(/^\/bosai\/forecast\/data\/(forecast|overview_forecast)\/(\d+)\.json$/) ?? [];
+      if (kind === 'overview_forecast') {
+        if (overview === 'down') throw new Error('ECONNRESET');
+        if (overview === 'html') return new Response('<html>maintenance</html>', { status: 200 });
+        return Response.json({ headlineText: '', text: '概況の文', reportDatetime: '2026-11-05T16:37:00+09:00' });
+      }
+      const body = office ? (JMA_FORECASTS as Record<string, unknown>)[office] : undefined;
+      return body ? Response.json(body) : new Response('Not Found', { status: 404 });
+    }) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = original;
+    setSystemTime();
+  });
+
+  it('表に無い天気の符号を「晴れ」にしない（文があれば文から、無ければ符号の頭の数字から）', async () => {
+    setSystemTime(new Date('2026-11-05T19:30:00+09:00'));
+    const { forecasts } = await fetchWeatherForecast({ city: '青森', days: 8, noCache: true });
+    // 短期予報の 270 は文（くもり　時々　雪か雨）から。週間予報の 260 は文が無いので、頭の 2（曇）から
+    expect(forecasts.map((f: any) => [f.date, f.image.match(/(\d+)\.svg$/)?.[1], f.telop])).toEqual([
+      ['2026-11-05', '300', '雨'], ['2026-11-06', '203', '曇時々雨'], ['2026-11-07', '270', '曇り'],
+      ['2026-11-08', '260', '曇り'], ['2026-11-09', '260', '曇り'], ['2026-11-10', '260', '曇り'],
+      ['2026-11-11', '202', '曇一時雨'], ['2026-11-12', '200', '曇り'],
+    ]);
+  });
+
+  it('文も無く、符号の頭が 1〜4 でない（符号の無い）日だけ「不明」（絵も付けない）', async () => {
+    setSystemTime(new Date('2026-11-05T19:30:00+09:00'));
+    const body = structuredClone((JMA_FORECASTS as Record<string, any>)['020000']);
+    const codes: string[] = body[1].timeSeries[0].areas[0].weatherCodes; // 津軽の週間予報（11-06〜11-12）
+    codes[2] = '450';
+    codes[5] = '999';
+    codes[6] = '';
+    const fixture = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) =>
+      String(input instanceof Request ? input.url : input).includes('/forecast/020000.json') ? Response.json(body) : fixture(input)) as typeof fetch;
+    const { forecasts } = await fetchWeatherForecast({ city: '青森', days: 8, noCache: true });
+    expect(forecasts.slice(3).map((f: any) => [f.date, f.image?.match(/(\d+)\.svg$/)?.[1], f.telop])).toEqual([
+      ['2026-11-08', '450', '雪'], ['2026-11-09', '260', '曇り'], ['2026-11-10', '260', '曇り'],
+      ['2026-11-11', '999', '不明'], ['2026-11-12', undefined, '不明'],
+    ]);
+  });
+
+  it('日付の名前は今日（日本時間）からの日数（4 日目は 3日後）', async () => {
+    setSystemTime(new Date('2026-11-05T18:00:00+09:00'));
+    const { forecasts } = await fetchWeatherForecast({ city: '東京', days: 8, noCache: true });
+    expect(forecasts.map((f: any) => `${f.date}=${f.dateLabel}`)).toEqual([
+      '2026-11-05=今日', '2026-11-06=明日', '2026-11-07=明後日', '2026-11-08=3日後',
+      '2026-11-09=4日後', '2026-11-10=5日後', '2026-11-11=6日後', '2026-11-12=7日後',
+    ]);
+  });
+
+  it('0〜5 時（日本時間）は、前の日の 17 時の発表の「昨日」を返さず、今日から数える', async () => {
+    setSystemTime(new Date('2026-11-06T01:00:00+09:00'));
+    const one = await fetchWeatherForecast({ city: '東京', days: 1, noCache: true });
+    expect(one.forecasts.map((f: any) => `${f.date}=${f.dateLabel}`)).toEqual(['2026-11-06=今日']);
+    const all = await fetchWeatherForecast({ city: '東京', days: 8, noCache: true });
+    expect(all.forecasts.map((f: any) => `${f.date}=${f.dateLabel}`)).toEqual([
+      '2026-11-06=今日', '2026-11-07=明日', '2026-11-08=明後日', '2026-11-09=3日後',
+      '2026-11-10=4日後', '2026-11-11=5日後', '2026-11-12=6日後',
+    ]);
+  });
+
+  it('概況を取れないときは、つながらない・JSON でない のどちらでも、予報を返し warnings で知らせる', async () => {
+    setSystemTime(new Date('2026-11-05T18:00:00+09:00'));
+    const ok = await fetchWeatherForecast({ city: '東京', days: 1, noCache: true });
+    expect([ok.overview, ok.warnings]).toEqual(['概況の文', undefined]);
+    for (const mode of ['down', 'html'] as const) {
+      overview = mode;
+      const r = await fetchWeatherForecast({ city: '東京', days: 1, noCache: true });
+      expect([mode, r.forecasts.length, r.overview, r.warnings]).toEqual([mode, 1, '', [expect.stringContaining('概況')]]);
+    }
   });
 });
 
