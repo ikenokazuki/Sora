@@ -198,7 +198,7 @@ export const SETTINGS = {
   },
   SORA_MCP_MAX_SESSIONS: {
     area: 'mcp', kind: 'int', min: 1, default: 100,
-    doc: '同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていないセッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません）。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total` で確認できます',
+    doc: '同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていないセッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません）。セッションなしの単発の要求（1 回ごとに同じ大きさのサーバーを作ります）も、`strict` では、1 人が同時に動かせるのは同じ数までで、超えた要求は `429`（`Retry-After: 5`）で断ります。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total`・`sora_mcp_stateless_tenant_limit_total` で確認できます',
   },
 
   // --- ブラウザ ---
@@ -289,7 +289,7 @@ export const SETTINGS = {
   SORA_PROXY_LIST: {
     area: 'proxy', kind: 'list', item: (value: string) => url(value, PROXY_SCHEMES), secret: true,
     form: 'カンマ区切りのプロキシ URL（http・https・socks5）',
-    doc: '静的取得だけに使うプロキシ URL のカンマ区切りリスト。静的取得のセッション（利用者とドメインごと。5 分使われなければ閉じます）を作るときに、無作為に 1 つ選び、そのセッションの間は同じプロキシを使います（要求ごとには替えません。`strict` の Sora 自身の上流への取得は、取得ごとに新しいセッションなので、取得ごとに選びます）。`SORA_PROXY_URL` より優先し、ブラウザには効きません。SSRF 対策のため、MCP・REST のリクエストの引数からは指定できません',
+    doc: '静的取得だけに使うプロキシ URL のカンマ区切りリスト。静的取得のセッション（利用者とドメインごと。5 分使われなければ閉じます）を作るときに、無作為に 1 つ選び、そのセッションの間は同じプロキシを使います（要求ごとには替えません。`strict` の Sora 自身の上流への取得と、Sora が自分の都合で読むページ（`public` の取得）は、取得ごとに新しいセッションなので、取得ごとに選びます）。`SORA_PROXY_URL` より優先し、ブラウザには効きません。SSRF 対策のため、MCP・REST のリクエストの引数からは指定できません',
   },
 
   // --- 出口のゲートウェイ ---
@@ -406,7 +406,7 @@ export const SETTINGS = {
   // --- 追跡 ---
   SORA_TRACKING_PAGE_SECRET: {
     area: 'tracking', kind: 'str', secret: true,
-    doc: '荷物ごとの表示ページ（照会結果の `pageUrl`、`GET /t/:carrier/:number`）の署名に使う秘密鍵。`SORA_PUBLIC_URL` と両方を設定したときだけ表示ページが有効になり、照会結果に `pageUrl` が付きます。未設定なら表示ページは `404` で、起動時の処理もありません。値を変えると、発行済みの URL はすべて無効になります',
+    doc: '荷物ごとの表示ページ（照会結果の `pageUrl`、`GET /t/:carrier/:number`）の署名に使う秘密鍵。`SORA_PUBLIC_URL` と両方を設定したときだけ表示ページが有効になり、照会結果に `pageUrl` が付きます。未設定なら表示ページは `404` で、起動時の処理もありません。値を変えると、発行済みの URL はすべて無効になります。32 文字以上にします（例: `openssl rand -hex 32`。署名に期限が無いので、短い秘密は、発行した URL 1 つから総当たりで見つけられます）。短いと、`SORA_ISOLATION=strict` では起動せず、`standard` では起動のときに警告します',
   },
   SORA_TRACKING_UPS_CLIENT_ID: {
     area: 'tracking', kind: 'str', secret: true, legacy: ['UPS_CLIENT_ID'], legacyOnly: 'warn',

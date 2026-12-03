@@ -6,6 +6,7 @@ import { errorMessage } from '../errors.js';
 import { parseTimestampChapters, parseYouTubeChannelRef, parseYouTubeUrl } from '../html_parser.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { readBodyWithLimit } from '../net/safe_transport.js';
+import { currentCaller } from '../security/caller.js';
 import { extractTermsWithBigrams, scorePassage } from '../extractor/hierarchical_bm25.js';
 import { DEFAULT_MAX_CHARS, type MediaInfo, type YoutubeChannelResultSchema, type YoutubeExcerptSchema, type YoutubeTranscriptResultSchema } from '../types.js';
 
@@ -360,7 +361,8 @@ async function loadRecord(options: Pick<YoutubeTranscriptOptions, 'url' | 'lang'
   const key = `youtube:${cacheKeyDigest<YoutubeTranscriptOptions, 'fromSec' | 'maxChars' | 'noCache'>({ url: parsed.videoId, lang })}`;
   let record: VideoRecord | null = options.noCache ? null : getFromCache<VideoRecord>(key);
   if (!record) {
-    const looked = await runWithSingleFlight(key, () => lookup(parsed.videoId, lang, deps));
+    // 合流は利用者ごと（照会は呼んだ利用者の予算・枠で動き、その断りをほかの利用者に返さない）。結果のキャッシュは共有
+    const looked = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookup(parsed.videoId, lang, deps));
     if (!options.noCache && looked.ttlMs > 0) setToCache(key, looked.record, looked.ttlMs);
     record = looked.record;
   }
@@ -743,7 +745,7 @@ export async function getYoutubeChannel(options: YoutubeChannelOptions, deps: Yo
   const key = `youtube:channel:${cacheKeyDigest<YoutubeChannelOptions, 'limit' | 'noCache'>({ url: 'channelId' in ref ? ref.channelId : ref.pagePath.toLowerCase() })}`;
   let record: YoutubeChannelResult | null = options.noCache ? null : getFromCache<YoutubeChannelResult>(key);
   if (!record) {
-    const looked = await runWithSingleFlight(key, () => lookupChannel(ref, options.noCache === true, deps));
+    const looked = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookupChannel(ref, options.noCache === true, deps)); // 合流は利用者ごと
     if (!options.noCache && looked.ttlMs > 0) setToCache(key, looked.record, looked.ttlMs);
     record = looked.record;
   }

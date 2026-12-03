@@ -24,6 +24,7 @@ import { childEnv } from './security/child_env.js';
 import { isSensitiveHeaderName } from './security/credential_scope.js';
 import { limits, strictBrowserProcessMax } from './security/limits.js';
 import { countPrecheckDenied, deniesHost, dnsValidated, rememberDnsValidation } from './net/precheck.js';
+import { blockedNonLoopbackCidrs } from './net/ip_policy.js';
 import { browserResolvesLocally, egressEndpointForSlot, getEgressGateway, isEgressGatewayEnabled } from './net/egress.js';
 import { getProxyConfig } from './net/proxy_config.js';
 import { HEADER_NAME, hasControlCharacter } from './net/egress_gateway.js';
@@ -425,6 +426,7 @@ async function launchStealthChromium(proxy: string | undefined, bypass: string |
       ? await egressEndpointForSlot(slot, owner)
       : await getEgressGateway();
   args.push(...browserProxyArgs({ gateway, proxy, bypass }));
+  if (!gateway) args.push(...browserLocalNetworkArgs());
   if (isBrowserLowMemory()) args.push('--enable-low-end-device-mode');
 
   // root の Sora 本体から、別の uid に落として起動するか・Chromium のサンドボックスを使うか（browser_launch_plan.ts）。
@@ -466,6 +468,7 @@ async function launchStealthChromium(proxy: string | undefined, bypass: string |
               }
             : chromiumEnv(),
       });
+      if (!gateway) await guardBrowserDocuments(browser);
       // プロファイルは、Chromium が終わってから消す（終わる途中で書き込まれると、消し損なう）
       if (profile) {
         const child = browser.process();
@@ -603,6 +606,78 @@ export function toBrowserUrl(url: string): string {
   return parsed.href;
 }
 
+/**
+ * ブラウザの要求の宛先の検査（ページの要求の割り込みと、ブラウザ全体の文書の要求の割り込みが使う）。通すなら undefined、断るなら理由。
+ * data:・blob:・about: は通す。http・https のほかは断る。内部の宛先を許す設定で外すのは、宛先の検査だけ。
+ * 内部・遮断する名前と IP、内部の IP に解決される名前は断る。名前を解決できないときは、ブラウザが手元で名前を引いて直接つなぐなら断る
+ */
+async function browserRequestDenial(url: string): Promise<'blockedbyclient' | 'accessdenied' | 'namenotresolved' | undefined> {
+  if (url.startsWith('data:') || url.startsWith('blob:') || url.startsWith('about:')) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'blockedbyclient';
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return 'blockedbyclient';
+  if (envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK')) return undefined;
+  const host = parsed.hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
+  if (deniesHost(host)) return 'accessdenied';
+
+  // キャッシュ付きホスト検証
+  const now = Date.now();
+  if (dnsValidated(host, now)) return undefined;
+  const addresses = await dnsPromises.lookup(host, { all: true }).catch(() => []);
+  if (addresses.length === 0) {
+    // 名前を解決できない（失敗か、答えが空）。ブラウザが、手元で名前を引いて直接つなぐときは、検査を抜けさせない
+    if (!browserResolvesLocally(host)) return undefined;
+    countPrecheckDenied('dns');
+    return 'namenotresolved';
+  }
+  if (addresses.some((addr) => deniesHost(addr.address))) return 'accessdenied';
+  rememberDnsValidation(host, addresses.map((a) => a.address), now);
+  return undefined;
+}
+
+/** browserRequestDenial の理由を、CDP（Fetch.failRequest）の errorReason にする */
+const CDP_ERROR_REASONS = { blockedbyclient: 'BlockedByClient', accessdenied: 'AccessDenied', namenotresolved: 'NameNotResolved' } as const;
+
+/**
+ * 出口のゲートウェイを使わないブラウザ（standard）の、ページの要求の割り込み（setupPageSecurity）が届かない通信を、Sora の IP の方針で止める。
+ * ページの割り込みは、Sora が開いたページの要求しか見えない。ページが開いた新しいページ（ポップアップ・target=_blank・window.open。Sora の evaluate も、
+ * ページに利用者の操作の扱いを与える）の最初の文書の要求と、Service Worker の clients.openWindow・prerender の文書は、別のページの要求なので、通る。
+ * そこで、ブラウザ全体の要求の割り込み（ブラウザの target の Fetch）で、文書の要求だけを、ページと同じ検査に通す（文書だけなので、副要求の往復は増えない）。
+ * Service Worker・Worker の fetch と WebSocket は、Chromium のローカルネットワークの守り（browserLocalNetworkArgs）が、接続した IP で止める。
+ * 割り込みを始められなければ、警告して続ける（setupPageSecurity と同じ）。ゲートウェイを使うとき（strict）は、ゲートウェイがすべての通信を検査するので、使わない
+ */
+export async function guardBrowserDocuments(browser: Browser): Promise<void> {
+  try {
+    const session = await browser.target().createCDPSession();
+    session.on('Fetch.requestPaused', (event) => {
+      void browserRequestDenial(event.request.url)
+        .then((denied) => (denied ? session.send('Fetch.failRequest', { requestId: event.requestId, errorReason: CDP_ERROR_REASONS[denied] }) : session.send('Fetch.continueRequest', { requestId: event.requestId })))
+        .catch(() => session.send('Fetch.failRequest', { requestId: event.requestId, errorReason: 'Failed' }).catch(() => {}));
+    });
+    await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] });
+  } catch (err) {
+    console.warn('[Sora] Warning: Failed to set request interception for new pages:', err);
+  }
+}
+
+/**
+ * Chromium のローカルネットワークの守り（公開の IP のページから、ローカル・ループバックの宛先への要求を止める。WebSocket・Service Worker・Worker の通信も、
+ * 接続した IP で止まる）に、Sora が断る範囲（ループバックのほか。Chromium が公開とみなす 168.63.129.16・100.64/10・198.18/15・NAT64 なども）を、ローカルとして教える。
+ * 書き方は `<CIDR>=local`（IPv6 は `[<アドレス>]/<長さ>`）で、先に一致したものが使われ、読めない項目は飛ばされる（Chromium 148・156 で実測。古い版では効かないことがある）。
+ * ゲートウェイを使うとき（strict）は、付けない（ゲートウェイが検査する）
+ */
+export function browserLocalNetworkArgs(cidrs: readonly string[] = blockedNonLoopbackCidrs()): string[] {
+  const entry = (cidr: string) => {
+    const [address, bits] = cidr.split('/');
+    return `${address.includes(':') ? `[${address}]` : address}/${bits}=local`;
+  };
+  return [`--ip-address-space-overrides=${cidrs.map(entry).join(',')}`];
+}
+
 /** Headless Chromium のページ内サブリクエストに対する SSRF 防御 & 不要リソース高速遮断 */
 export async function setupPageSecurity(
   page: Page,
@@ -645,49 +720,8 @@ export async function setupPageSecurity(
           return await req.abort('blockedbyclient');
         }
 
-        if (reqUrlStr.startsWith('data:') || reqUrlStr.startsWith('blob:') || reqUrlStr.startsWith('about:')) {
-          return await proceed();
-        }
-        let reqUrl: URL;
-        try {
-          reqUrl = new URL(reqUrlStr);
-        } catch {
-          return await req.abort('blockedbyclient');
-        }
-        if (!['http:', 'https:'].includes(reqUrl.protocol)) {
-          return await req.abort('blockedbyclient');
-        }
-        // 内部の宛先を許す設定で外すのは、宛先の検査だけ（http・https のほかは通さない）
-        if (envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK')) {
-          return await proceed();
-        }
-        const host = reqUrl.hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
-        if (deniesHost(host)) {
-          return await req.abort('accessdenied');
-        }
-
-        // キャッシュ付きホスト検証
-        const now = Date.now();
-        if (dnsValidated(host, now)) {
-          return await proceed();
-        }
-
-        const addresses = await dnsPromises.lookup(host, { all: true }).catch(() => []);
-        if (addresses.length === 0) {
-          // 名前を解決できない（失敗か、答えが空）。ブラウザが、手元で名前を引いて直接つなぐときは、検査を抜けさせない
-          if (browserResolvesLocally(host)) {
-            countPrecheckDenied('dns');
-            return await req.abort('namenotresolved');
-          }
-          return await proceed();
-        }
-        for (const addr of addresses) {
-          if (deniesHost(addr.address)) {
-            return await req.abort('accessdenied');
-          }
-        }
-        rememberDnsValidation(host, addresses.map((a) => a.address), now);
-        await proceed();
+        const denied = await browserRequestDenial(reqUrlStr);
+        return await (denied ? req.abort(denied) : proceed());
       } catch {
         // 扱えていない要求は中止する。中止の失敗（ページが閉じた後など）も、ここで受ける
         try {

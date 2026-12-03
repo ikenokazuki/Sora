@@ -4,6 +4,8 @@ import { ResourceBusyError } from '../errors.js';
 import * as tracking from '../services/tracking/index.js';
 import { trackingPageUrl } from '../services/tracking/page.js';
 import { trackingRoutes } from './tracking.js';
+import { dbGetApiUsage } from '../db.js';
+import { withEnv } from '../test_fixtures/env.js';
 
 /**
  * 荷物追跡の REST: 認証が決めた利用者（tenant）を trackPackage に渡し（ブラウザの枠を数える）、枠が混み合って断られたら 429 と Retry-After（設計 6。穴 25）。
@@ -99,6 +101,30 @@ describe('GET /t/:carrier/:number（署名つきの表示ページ）', () => {
       const res = await appFor('name:alice').request(signedPath());
       expect(res.status).toBe(200);
       expect(spy.mock.calls[0][1]).toEqual({ tenantId: 'name:alice' });
+    });
+  });
+
+  test('strict では、認証のない利用（匿名）の日次の上限の中で照会する。超えたら 429 と Retry-After。署名の合わない URL は数えない。standard は数えない', async () => {
+    await withPageSecret(async () => {
+      const spy = spyOn(tracking, 'trackPackage').mockResolvedValue(result as never);
+      spies.push(spy);
+      const day = new Date().toISOString().slice(0, 10);
+      const used = () => dbGetApiUsage('anonymous', day);
+      await withEnv({ SORA_ISOLATION: 'standard', SORA_AUTH_DAILY_LIMIT: String(used() + 1) }, async () => {
+        for (let i = 0; i < 2; i++) expect((await appFor(undefined).request(signedPath())).status).toBe(200);
+      });
+      const before = used();
+      await withEnv({ SORA_ISOLATION: 'strict', SORA_AUTH_DAILY_LIMIT: String(before + 2) }, async () => {
+        expect((await appFor(undefined).request('/t/ups/1Z999AA10123456784?sig=AAAAAAAAAAAAAAAAAAAAAA')).status).toBe(404);
+        expect((await appFor(undefined).request(signedPath())).status).toBe(200);
+        expect((await appFor(undefined).request(signedPath())).status).toBe(200);
+        const refused = await appFor(undefined).request(signedPath());
+        expect(refused.status).toBe(429);
+        expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0);
+        expect(await refused.json()).toMatchObject({ code: 'RATE_LIMIT_EXCEEDED' });
+      });
+      expect(used()).toBe(before + 2);
+      expect(spy).toHaveBeenCalledTimes(4);
     });
   });
 

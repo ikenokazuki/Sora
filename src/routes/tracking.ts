@@ -3,7 +3,10 @@ import { trackPackage, cleanTrackingNumber } from '../services/tracking.js';
 import { isValidTrackingPage, renderTrackingPage } from '../services/tracking/page.js';
 import { TrackingRequestSchema, CARRIER_CODES } from '../types.js';
 import { errorMessage } from '../errors.js';
-import { busyResponse, formatError } from './utils.js';
+import { busyResponse, formatError, quotaResponse } from './utils.js';
+import { isolationLevel } from '../security/limits.js';
+import { chargeQuota } from '../security/quota.js';
+import { LEGACY_TENANT_ID } from '../security/tenant_context.js';
 
 export const trackingRoutes = new Hono();
 
@@ -66,10 +69,13 @@ trackingRoutes.get('/t/:carrier/:number', async (c) => {
   }
   let result: Awaited<ReturnType<typeof trackPackage>>;
   try {
+    // strict: このページは認証を通らない（public の経路）ので、認証のない利用（匿名。legacy）の日次の上限の中で照会する。
+    // 署名の合う URL を持つ人が、上限なしに運送会社へ問い合わせさせられないように。署名の合わない URL は、上で 404（数えない）
+    if (isolationLevel() === 'strict') chargeQuota(LEGACY_TENANT_ID, 1);
     result = await trackPackage({ trackingNumber: num, carrier: carrier.data }, { tenantId: c.get('tenant')?.tenantId ?? 'legacy' });
   } catch (err) {
-    const busy = busyResponse(c, err);
-    if (busy) return busy;
+    const refused = busyResponse(c, err) ?? quotaResponse(c, err);
+    if (refused) return refused;
     throw err;
   }
   // 全体の CSP（default-src 'none'）に、ページ内のスタイルだけを足す。スクリプトは使わない

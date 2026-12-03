@@ -1770,6 +1770,8 @@ describe('Sora REST & MCP Endpoints', () => {
 
     const { browser } = await getBrowser();
     const page = await browser.newPage();
+    // Sora のブラウザは、内部の宛先への文書の要求をブラウザ全体で止める。手元の試験のページを開くあいだだけ許す
+    const restoreLocalFetch = setLocalFetch('true');
     try {
       await applyStealthEvasions(page);
       await page.goto(`http://127.0.0.1:${server.port}/worker`);
@@ -1787,6 +1789,7 @@ describe('Sora REST & MCP Endpoints', () => {
     } finally {
       await page.close();
       server.stop();
+      restoreLocalFetch();
     }
   });
 
@@ -1807,6 +1810,8 @@ describe('Sora REST & MCP Endpoints', () => {
         });
       },
     });
+    // Sora のブラウザは、内部の宛先への文書の要求をブラウザ全体で止める。手元の試験のページを開くあいだだけ許す
+    const restoreLocalFetch = setLocalFetch('true');
     try {
       await applyStealthEvasions(page);
       // evaluateOnNewDocument は次のナビゲーションで初めて適用される。navigator.userAgentData は
@@ -1829,6 +1834,7 @@ describe('Sora REST & MCP Endpoints', () => {
     } finally {
       await page.close();
       server.stop();
+      restoreLocalFetch();
     }
   });
 
@@ -1852,6 +1858,8 @@ describe('Sora REST & MCP Endpoints', () => {
 
     const { browser } = await getBrowser();
     const page = await browser.newPage();
+    // Sora のブラウザは、内部の宛先への文書の要求をブラウザ全体で止める。手元の試験のページを開くあいだだけ許す
+    const restoreLocalFetch = setLocalFetch('true');
     try {
       await applyStealthEvasions(page);
       await page.goto(`http://127.0.0.1:${server.port}/`);
@@ -1864,6 +1872,7 @@ describe('Sora REST & MCP Endpoints', () => {
     } finally {
       await page.close();
       server.stop();
+      restoreLocalFetch();
     }
   });
 

@@ -58,6 +58,22 @@ describe('validateHostIpDns: 名前を解決できないとき', () => {
     await expect(validateHostIpDns('rebind-closed.example', { failClosed: true })).rejects.toThrow('DNS Rebinding');
   });
 
+  describe('内部の IP に解決されたときの誤りの文', () => {
+    let warn: ReturnType<typeof spyOn>;
+    beforeEach(() => {
+      warn = spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => warn.mockRestore());
+
+    test('解決した IP を、呼び出し側への文に入れない（Sora で内部の名前を引けないように）。IP はサーバーのログにだけ書く', async () => {
+      lookup.mockResolvedValue([{ address: '10.0.0.5', family: 4 }]);
+      const error = (await validateHostIpDns('rebind-message.example').catch((e: unknown) => e)) as Error;
+      expect(error.message).toContain('rebind-message.example');
+      expect(error.message).not.toContain('10.0.0.5');
+      expect(warn.mock.calls.flat().join(' ')).toContain('rebind-message.example -> 10.0.0.5');
+    });
+  });
+
   test('内部への取得を許す設定（SORA_FETCH_ALLOW_PRIVATE_NETWORK=true）のときは、検査しない', async () => {
     process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     lookup.mockRejectedValue(notFound('local-ok.example'));

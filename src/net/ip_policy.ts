@@ -86,6 +86,37 @@ export function isPrivateIpUint32(num: number): boolean {
   return false;
 }
 
+/** isPrivateIpUint32 が断る IPv4 の範囲（CIDR）。並びは isPrivateIpUint32 と同じ（ip_policy.test.ts が突き合わせる） */
+const BLOCKED_IPV4_CIDRS: readonly string[] = [
+  '0.0.0.0/8', '10.0.0.0/8', '127.0.0.0/8', '100.64.0.0/10', '169.254.0.0/16', '168.63.129.16/32', '172.16.0.0/12',
+  '192.0.0.0/24', '192.0.2.0/24', '192.168.0.0/16', '198.18.0.0/15', '198.51.100.0/24', '203.0.113.0/24', '224.0.0.0/3',
+];
+
+/** isPrivateIpv6 が、埋め込みの IPv4 を見ずに断る範囲（CIDR。::/96 のうちループバックの ::1 を除く分は、ここに入れない） */
+const BLOCKED_IPV6_CIDRS: readonly string[] = ['64:ff9b:1::/48', '2001::/32', '2001:db8::/32', '100::/64', 'fc00::/7', 'fe80::/10', 'fec0::/10', 'ff00::/8'];
+
+/**
+ * Sora が断る IP の範囲（CIDR）のうち、ループバック（127/8・::1）を除くもの。IPv4 を埋め込む IPv6（射影・NAT64・6to4）は、断る IPv4 の範囲ごとに足す
+ * （NAT64 と 6to4 の埋め込みは、ループバックの IPv4 も足す。IPv6 のループバックではないので）。
+ * ブラウザに、Chromium のローカルネットワークの守りの、ローカルの範囲として渡す（browser_engine.ts の browserLocalNetworkArgs）
+ */
+export function blockedNonLoopbackCidrs(): string[] {
+  const hex = (n: number) => n.toString(16);
+  const embedded = BLOCKED_IPV4_CIDRS.flatMap((cidr) => {
+    const [address, bits] = cidr.split('/');
+    const num = parseIpv4ToUint32(address) as number;
+    const prefix = Number(bits);
+    const high = hex(num >>> 16);
+    const low = hex(num & 0xffff);
+    return [
+      ...(address.startsWith('127.') ? [] : [`::ffff:${high}:${low}/${96 + prefix}`]),
+      `64:ff9b::${high}:${low}/${96 + prefix}`,
+      `2002:${high}:${low}::/${16 + prefix}`,
+    ];
+  });
+  return [...BLOCKED_IPV4_CIDRS.filter((cidr) => !cidr.startsWith('127.')), ...BLOCKED_IPV6_CIDRS, ...embedded];
+}
+
 /**
  * IPv6 アドレス文字列を 8 個の 16bit 値へ展開する。`::` の省略、末尾の IPv4 表記（::ffff:1.2.3.4）、
  * ゾーン ID（fe80::1%eth0）に対応。解釈できなければ null。

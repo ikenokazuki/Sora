@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import net from 'node:net';
 import { resetSecurityMetrics } from '../security/metrics.js';
 import {
@@ -263,6 +264,16 @@ describe('利用者ごとの接続の数え方（印つきの URL・ブラウザ
     expect(egressOwnerToken('name:alice')).toBe(alice);
     expect(egressOwnerToken('name:bob')).not.toBe(alice);
     expect(alice).not.toContain('alice');
+  });
+
+  test('egressOwnerToken: 利用者の名前だけからは作れない（プロセスごとの秘密の鍵つき）。別のプロセスでは、同じ利用者でも違う', async () => {
+    const alice = egressOwnerToken('name:alice');
+    const unkeyed = createHash('sha256').update('sora-egress-owner:name:alice').digest('hex').slice(0, 24);
+    expect(alice).not.toBe(unkeyed);
+    const child = Bun.spawn([process.execPath, '-e', `const { egressOwnerToken } = await import(${JSON.stringify(new URL('./egress.ts', import.meta.url).pathname)}); console.log(egressOwnerToken('name:alice'));`], { stdout: 'pipe', stderr: 'ignore', env: { ...process.env } });
+    const other = (await new Response(child.stdout).text()).trim();
+    expect(other).toMatch(/^[0-9a-f]{24}$/);
+    expect(other).not.toBe(alice);
   });
 
   test('egressOwnerToken: public（利用者を持たない取得）の接続は、呼んでいる利用者の印で数える。呼んでいる利用者がいなければ、public の印', () => {

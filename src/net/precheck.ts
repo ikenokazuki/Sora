@@ -90,7 +90,9 @@ export async function validateHostIpDns(hostname: string, options: { failClosed?
   }
   for (const addr of addresses) {
     if (deniesHost(addr.address)) {
-      throw new Error(`DNS Rebinding 攻撃（プライベート IP への解決）が検知されたため遮断されました: ${hostname} -> ${addr.address}`);
+      // 解決した IP は、呼び出し側に返さない（Sora を使って、内部の名前を引けないように）。運用者が見られるよう、サーバーのログにだけ書く
+      console.warn(`[Sora] 内部の IP に解決された宛先を遮断しました: ${hostname} -> ${addr.address}`);
+      throw new Error(`DNS Rebinding 攻撃（プライベート IP への解決）が検知されたため遮断されました: ${hostname}`);
     }
   }
   const result = addresses.map((a) => a.address);

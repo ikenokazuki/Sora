@@ -877,7 +877,7 @@ export async function scrapeUrl(options: {
     const wantsScreenshot = formats.includes('screenshot');
     const isForcedBrowser = options.mode === 'browser' || options.renderJs === true || (tiktokVideo && !isFastMode && Boolean(resolveChromiumPath()));
     const fullPage = options.fullPage ?? true;
-    // ブラウザを使った結果（本文・画像）に足す警告。静的な取得は headers をそのまま送るので、付けない
+    // ブラウザを使った結果（本文・画像）に足す警告。静的な取得は、Proxy- で始まるものと hop-by-hop のもののほかは headers をそのまま送るので、付けない
     const unsendableHeaders = unsendableBrowserHeaderNames(options.headers);
     const withBrowserWarnings = (own: string[] = []): { warnings?: string[] } => {
       const warnings = unsendableHeaders.length > 0 ? [...own, unsendableHeaderWarning(unsendableHeaders)] : own;
@@ -1312,6 +1312,7 @@ export async function fetchSitemapEntries(
     try {
       body = await readBodyWithLimit(response, ctx.limits.sitemapBytes, { timeoutMs: SITEMAP_TIMEOUT_MS, signal: ctx.signal });
     } catch (error) {
+      if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りは、読めなかったことにしない（mapSiteUrl が投げ直す）
       if (error instanceof BodyTooLargeError) noteMapCut(ctx, 'size');
       else if (error instanceof BodyTimeoutError) noteMapCut(ctx, 'time');
       else noteAmplificationLimit();
@@ -1362,7 +1363,8 @@ export async function fetchSitemapEntries(
     }
 
     return entries;
-  } catch {
+  } catch (error) {
+    if (error instanceof ResourceBusyError) throw error;
     return [];
   }
 }
@@ -1493,7 +1495,11 @@ async function mapSiteTracked(options: MapSiteOptions): Promise<MapSiteResult> {
         }
       }
     }
-  } catch {}
+  } catch (error) {
+    // 順番・予算の断り（本文の予算・出口のゲートウェイの上限）は、投げ直す（REST では 429）。握ると、断られた利用者の欠けた結果が、
+    // 共有のキャッシュのキーに入り、余裕のある別の利用者にも返る（scrapeUrl と同じ扱い）。サイトマップの取得も同じ
+    if (error instanceof ResourceBusyError) throw error;
+  }
 
   // 日付で絞る前に limit 件で切ると、先頭の古い URL だけが残って新しい URL が落ちる。日付の指定があるときは多めに読み、絞ってから limit 件で切る
   // 読むのは先頭 MAP_DATE_SCAN_LIMIT 件まで。それより後ろの URL は、日付を指定しても拾えない

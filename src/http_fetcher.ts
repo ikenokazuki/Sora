@@ -18,6 +18,7 @@ import { isProxyBypassed } from './net/no_proxy.js';
 import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
 import { errorMessage, ResourceBusyError } from './errors.js';
 import { currentCaller } from './security/caller.js';
+import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
 
 // ==========================================
 // 0. wreq-js の動的遅延読み込み & ネイティブ fetch フォールバック
@@ -493,6 +494,17 @@ function egressBusyError(): ResourceBusyError {
   return new ResourceBusyError('外への接続が、この利用者の上限か、全体の上限に達しています。実行中の取得が終わってから、もう一度試してください', 'connection_limit', 5, 'egress');
 }
 
+/** 1 つ先までの接続の向きだけのヘッダー（hop-by-hop。RFC 9110 の 7.6.1） */
+const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set(['connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+
+/**
+ * 呼び出し側のヘッダーのうち、どの宛先にも送らないもの（名前は小文字）。Proxy- で始まるものと hop-by-hop のもの（ブラウザの経路も送らない）。
+ * 平文の http の要求では、wreq-js は、呼び出し側の Proxy-Authorization を、ゲートウェイ・運用者のプロキシへの資格情報の代わりに送る（wreq-js 3.2.0）
+ */
+function isUnforwardedHeader(lowerName: string): boolean {
+  return lowerName.startsWith('proxy-') || HOP_BY_HOP_HEADERS.has(lowerName);
+}
+
 /** 取得に使うセッションを開く（1 回の取得の中で、1 回だけ呼ばれる） */
 type SessionOpener = (domain: string, browser: BrowserProfile, proxyUrl: string | undefined, credentialScope: string | undefined) => Promise<UniversalHttpSession>;
 
@@ -503,7 +515,9 @@ type SessionOpener = (domain: string, browser: BrowserProfile, proxyUrl: string 
  * standard では、共有の（legacy の）セッションと保存済みの Cookie を使う（bot 対策の通過状態を使い回せる）。
  * strict では、サイトが出した Cookie（訪問者の ID など）が、利用者をまたいで共有されないよう、取得ごとの新しいセッション（空のジャー）で動かし、
  * 終われば閉じる（受けた Cookie を保存せず、保存済みの Cookie も戻さない。設計 未決 14）。1 回の取得の中のリダイレクトでは、受けた Cookie が付く。
- * tenantId を渡した取得（明示の 'legacy' も）は、どの水準でも、tenant の池のセッションを使う
+ * tenantId を渡した取得（明示の 'legacy' も）は、どの水準でも、tenant の池のセッションを使う。
+ * ただし、strict の public の取得（利用者を持たない取得。GCC・trade の商品ページ・国の情報の記事）は、利用者が URL を選べ、
+ * 池のセッションを使うと、作った利用者の Cookie とゲートウェイの印を、あとの利用者が使うので、取得ごとの新しいセッションにする
  */
 export async function fetchWithSafeRedirects(
   initialUrl: string,
@@ -516,7 +530,7 @@ export async function fetchWithSafeRedirects(
 ): Promise<{ finalUrl: string; response: Response }> {
   // 出口のゲートウェイで、接続を数える利用者。Sora 自身の上流への取得（tenantId なし）は、いま呼んでいる利用者の分に数える
   const owner = tenantId ?? currentCaller();
-  if (tenantId !== undefined || isolationLevel() !== 'strict') {
+  if ((tenantId !== undefined && tenantId !== PUBLIC_TENANT_ID) || isolationLevel() !== 'strict') {
     const tenant = tenantId ?? 'legacy';
     return followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
       (domain, browser, proxy, scope) => getOrCreateHttpSession(domain, browser, proxy, tenant, scope));
@@ -611,6 +625,7 @@ async function followSafeRedirects(
     if (customHeaders) {
       for (const [k, v] of Object.entries(customHeaders)) {
         const lk = k.toLowerCase();
+        if (isUnforwardedHeader(lk)) continue;
         if (originChanged && (lk === 'authorization' || lk === 'proxy-authorization' || lk === 'x-api-key' || lk === 'x-auth-token' || lk === 'x-access-token')) { strippedAuth = true; continue; }
         if (hostChanged && lk === 'cookie') { strippedAuth = true; continue; }
         sanitizedCustomHeaders[k] = v;

@@ -22,6 +22,7 @@
 | `SORA_PDF_UID` | `off` 以外（未設定でよい） | PDF の解析の別プロセスを、別の uid に落として、運用者の秘密とほかの利用者のプロセスから離すため |
 | `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです（公開イメージの Bun は 1.4.4）。自分でイメージを作って Bun が古いときは、`true` にします |
 | `SORA_FETCH_ALLOW_PRIVATE_NETWORK` | `true` にしない | `true` のとき、出口のゲートウェイは使われません |
+| `SORA_TRACKING_PAGE_SECRET` | 設定するなら 32 文字以上 | 荷物ごとの表示ページの署名には期限が無いので、短い秘密は、発行した URL 1 つから総当たりで見つけられます |
 
 実行環境:
 
@@ -198,7 +199,7 @@ groups:
 | 日次の上限（`SORA_AUTH_DAILY_LIMIT`）を超えて断った（429。一括・crawl の件数で断った分も） | `sora_quota_exceeded_total` |
 | ブラウザの枠・共有の外部資源の順番が混んでいて断った（429） | `sora_<資源>_busy_<理由>_total`（資源は `browser`・`geocoding`・`yahoo`・`country_intel`・`address`・`pdf`・`convert`・`egress`・`body`。理由は `tenant_queue_full`・`queue_full`・`queue_timeout`・`tenant_budget`。ブラウザは、ほかに `process_limit`・`session_limit`。`egress` は `connection_limit`〈出口のゲートウェイの接続が、その利用者の上限か全体の上限に達していて、静的な取得をしなかった〉。`body` は `memory_limit`〈読み込み中の本文の量が、その利用者の上限〔64MB〕か全体の上限〔機械のメモリの 25%〕に達していて、読み込みを止めた〉） |
 | ウォッチの登録数・確認の間隔の上限 | `sora_watch_limit_exceeded_total`・`sora_watch_too_frequent_total` |
-| MCP セッションの上限 | `sora_mcp_session_rejected_total`（新しい接続を断った）・`sora_mcp_session_evicted_total`（全体の上限で、古い接続を閉じて空けた）・`sora_mcp_session_tenant_limit_total`（1 人の利用者の上限で、その利用者の古い接続を閉じた） |
+| MCP セッションの上限 | `sora_mcp_session_rejected_total`（新しい接続を断った）・`sora_mcp_session_evicted_total`（全体の上限で、古い接続を閉じて空けた）・`sora_mcp_session_tenant_limit_total`（1 人の利用者の上限で、その利用者の古い接続を閉じた）・`sora_mcp_stateless_tenant_limit_total`（セッションなしの単発の要求を、1 人の利用者の同時数の上限〈セッションと同じ数〉で断った。429） |
 | ブラウザのページから来た REST 要求を、Host・Origin で断った | `sora_rest_origin_rejected_total` |
 | 出口のゲートウェイが断った（理由別） | `sora_egress_denied_<理由>_total`（理由は `port`・`private_ip`・`blocked_host`・`dns`・`bad_request`・`limit`・`tenant_limit`） |
 | URL の事前検査（取得の前に、内部の宛先を断る検査）が断った（理由別） | `sora_precheck_denied_<理由>_total`（理由は `private_ip`・`blocked_host`・`dns`。静的な取得〈リダイレクト先も〉・ブラウザのページの要求と遷移・`browser_action` の URL・webhook の宛先。静的な取得の分は、理由なしの合計 `sora_redirect_block_total` にも数えます） |
@@ -210,7 +211,7 @@ groups:
 - ゲートウェイの `private_ip`・`blocked_host` が増えるのは、事前検査を通った要求が、接続のときに内部の IP と分かった場合です（名前の答えが、検査と接続のあいだで変わった場合など）。
 - ブラウザは、断った**要求**ごとに数えます。ページが内部の宛先へ何本も要求を出せば、その本数だけ増えるので、1 回の取得で 1 つとは限りません（実機では、内部の IP を `mode=browser` で開くと 2 増えました）。静的な取得・`browser_action` の URL・webhook は、1 回につき 1 つです。
 - 数えないもの: `http`・`https` 以外の URL を断った分、広告・トラッカー・メディアの中止、`SORA_FETCH_ALLOW_PRIVATE_NETWORK=true` で検査を外している間（断らないので）。
-- ゲートウェイの `limit` と `tenant_limit` は、同時の接続数の上限です。全体は 2,048 本で、`strict` では 1 人の利用者が 512 本まで（`tenant_limit`）です。利用者は、Sora の本体の取得では、ゲートウェイへの要求に付ける印で、ブラウザでは、利用者ごとのプロセスがつなぐ受け口で見分けます。`tenant_limit` が増え続けるのは、1 人の利用者が、終わらないページなどで接続を握り続けている場合です。ほかの利用者の取得には響きません。
+- ゲートウェイの `limit` と `tenant_limit` は、同時の接続数の上限です。全体は 2,048 本で、`strict` では 1 人の利用者が 512 本まで（`tenant_limit`）です。利用者は、Sora の本体の取得では、ゲートウェイへの要求に付ける印で、ブラウザでは、利用者ごとのプロセスがつなぐ受け口で見分けます。印は、プロセスごとの秘密の鍵で作るので、利用者の名前を知っていても作れません。静的な取得は、呼び出し側が `headers` に入れた `Proxy-` で始まるヘッダーと hop-by-hop のヘッダー（`Connection`・`Keep-Alive`・`TE`・`Trailer`・`Transfer-Encoding`・`Upgrade`）を、どの宛先にも送らないので、呼び出し側が印を替えて、自分の上限を逃れたり、ほかの利用者の分に数えさせたりすることもできません。`tenant_limit` が増え続けるのは、1 人の利用者が、終わらないページなどで接続を握り続けている場合です。ほかの利用者の取得には響きません。
 
 コンテナの死活確認に使う `GET /health`（`detailed` なし）は、`strict` でも鍵なしで開きます（`cachedEntries`・`activeMcpSessions` の、全利用者の合計の数字は見えます）。
 
@@ -225,6 +226,7 @@ Sora の中の出口のゲートウェイは、Sora が通信の道筋を決め�
 
 - `detailed` なしの `/health`（`cachedEntries`・`activeMcpSessions`）は、コンテナの死活確認のために鍵なしで開き、全利用者の合計の数字が見えます。
 - 音声のデコーダーが破られたときは、同じ利用者のブラウザセッションの Cookie には届きえます（ほかの利用者のプロセスには、uid が違うので届きません）。
+- 取得の結果の共有のキャッシュ（保存した状態を使わずに得た結果。README 4.2）に入る中身は、その取得を頼んだ利用者のプロセスの Chromium が描画したものです。Chromium を完全に乗っ取った利用者（renderer のサンドボックスを破り、自分のプロセスの Chromium を思いどおりに動かせる利用者）は、ページの中身として偽の内容を返させ、それを共有のキャッシュに入れられます。同じ URL を読むほかの利用者には、キャッシュの期限まで、その偽の内容が返ります。先にサンドボックスの脱出が要るので、起きにくい手順ですが、uid の分離では防げません（共有のキャッシュは、Sora 本体が持つためです）。
 - 本文の抽出（rs-trafilatura）は、信頼できない HTML を読むので、1 件ずつ、Sora 本体（root）とは別の uid で動きます。破られても、運用者の秘密・ほかの利用者の抽出・PDF・Chromium には届きません。使えないとき（落とせない・uid が空かない・起動用バイナリが起動を断った）は、root のままは動かさず、Readability にします。取得の結果の `warnings` に書くので、利用者にも分かります（運用者は、ログと `/metrics` の `sora_main_content_rs_uid_unavailable_total` で分かります）。**外向きの通信は、PDF の解析の別プロセスと同じく、止めていません**（5 章のコンテナの外側の制限が要ります）。Yahoo の検索バイナリと住所データの構築の子プロセスは、まだ本体と同じ uid（root）で動きます（どちらも、利用者が選んだページの内容は読みません）。
 - PDF の解析は、1 件ごとの別プロセスで動き、メモリ・時間・出力量の上限を超えたものだけが止まります（README 4.6）。この別プロセスは、Sora 本体（root）とは別の uid に落ちて動きます（同時に動く 2 件は別々の uid）。pdf.js 自体の脆弱性を突かれても、Sora の環境変数・DB・鍵ファイル・ほかの利用者のブラウザのプロファイル（別の uid の 0700）と Cookie・同時に動くもう 1 件の PDF には届きません。**ただし、この別プロセスの外向きの通信は、出口のゲートウェイを通らず、カーネルのレベルでは止めていません。** 破られた別プロセスが、コンテナから出られる先（内部のネットワーク・クラウドのメタデータ）へ、自分でつなげます（5 章のコンテナの外側の制限が要ります）。別プロセスの通信を断つこと（ネットワークの名前空間を分ける）は、まだ入れていません。
 
@@ -275,4 +277,5 @@ Yahoo・YouTube・歌詞・TikTok の字幕・X・楽曲認識・画像の検査
 - 接続を使い回さないので、取得ごとに TCP と TLS の握手が入ります。ローカルの実測で、1 取得あたり約 1.7 ミリ秒の上乗せです（実際の上流では、握手の往復の分が加わります。測っていません）。
 - 通過した bot 対策の状態（Cookie）を使い回せません。`standard` で通っていたサイトが、`strict` では確認の画面を返すことがあります。
 - 利用者を指定した取得（`scrape`・`crawl` など）は、どちらの水準でも、利用者ごとのセッションで、この変更の対象ではありません。
+- Sora が自分の都合で読むページ（GCC・trade の商品ページ・国の情報の記事。`public` の取得）も、`strict` では、取得ごとの新しいセッションで読みます。URL を利用者が選べるので、共有のセッションを使うと、前に同じホストを読んだ利用者の Cookie が付き、その接続が前の利用者の分として数えられるためです。`standard` は、これまでどおり、`public` の共有のセッションです。
 - 閉じ忘れの見張りには、`/metrics`（4 章の管理者の鍵で読みます）の `sora_fetch_throwaway_session_opened_total` と `sora_fetch_throwaway_session_closed_total` の差を見ます（最初の取得までは、どちらも出ません。無いものは 0 として見ます）。差は、いま取得の途中にあるセッションの数で、取得がなければ 0 に戻ります。

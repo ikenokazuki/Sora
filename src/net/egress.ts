@@ -7,7 +7,7 @@
  * - 運用者のプロキシ（SORA_PROXY_URL・HTTPS_PROXY など。net/proxy_config.ts）は、ゲートウェイの上流にする。NO_PROXY の宛先は、上流を使わず、
  *   ゲートウェイが直接つなぐ（検査は、同じに受ける）
  */
-import { createHash } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { envBool, envError, envList, type Env } from '../config.js';
 import { resourceTenant } from '../security/caller.js';
 import { limits } from '../security/limits.js';
@@ -133,13 +133,16 @@ export function isEgressGatewayStarted(): boolean {
   return starting !== undefined;
 }
 
+/** 印の鍵。プロセスごとに作り、どこにも出さない（利用者の名前を知っていても、その利用者の印は作れない） */
+const OWNER_TOKEN_KEY = randomBytes(32);
+
 /**
- * ゲートウェイが、利用者を見分ける印（利用者の ID のハッシュの先頭 16 進 24 字）。利用者の名前は、プロキシの URL（エラーの文に出ることがある）に出さない。
+ * ゲートウェイが、利用者を見分ける印（利用者の ID の、プロセスごとの秘密の鍵つきの HMAC の先頭 16 進 24 字）。利用者の名前は、プロキシの URL（エラーの文に出ることがある）に出さない。
  * ゲートウェイは、印ごとに同時の接続を数える（egressTenantSharePercent）
  */
 export function egressOwnerToken(tenantId: string): string {
   // public の取得の接続は、呼んでいる利用者の分（resourceTenant）
-  return createHash('sha256').update(`sora-egress-owner:${resourceTenant(tenantId)}`).digest('hex').slice(0, 24);
+  return createHmac('sha256', OWNER_TOKEN_KEY).update(`sora-egress-owner:${resourceTenant(tenantId)}`).digest('hex').slice(0, 24);
 }
 
 /**

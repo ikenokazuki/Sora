@@ -4,6 +4,7 @@ import { closeHttpSession, fetchWithSafeRedirects, NativeFetchSession } from './
 import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, stopEgressGateway } from './net/egress.js';
 import { createEgressTestKit, fakeResolver } from './net/egress_test_kit.js';
 import { runAsCaller } from './security/caller.js';
+import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './security/metrics.js';
 import { withEnv } from './test_fixtures/env.js';
 
@@ -91,6 +92,19 @@ describe('fetchWithSafeRedirects と出口のゲートウェイ', () => {
     expect(viaGateway[1]).toMatch(/^Host: web\.test:\d+$/); // Host は先頭
     expect(viaGateway.at(-1)).toBe('Connection: close');
   });
+
+  test('呼び出し側の Proxy- で始まるヘッダーと hop-by-hop のヘッダーは、どの宛先にも送らない（ほかのヘッダーは送る）', async () => {
+    const origin = await kit.startOrigin('x');
+    process.env.SORA_EGRESS_GATEWAY = 'off';
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    const headers = { 'Proxy-Authorization': 'Basic Zm9yZ2VkOg==', 'Proxy-X-Custom': '1', Connection: 'x-thing', 'Keep-Alive': 'timeout=5', TE: 'trailers', Trailer: 'x', Upgrade: 'h2c', 'X-Custom': 'v' };
+    await fetchWithSafeRedirects(`http://127.0.0.1:${origin.port}/`, 5000, 0, headers);
+
+    const head = origin.requests[0].head;
+    expect(head).toMatch(/^x-custom: v$/im);
+    for (const name of ['proxy-authorization', 'proxy-x-custom', 'keep-alive', 'te', 'trailer', 'upgrade']) expect(head).not.toMatch(new RegExp(`^${name}:`, 'im'));
+    expect(head).not.toMatch(/x-thing/i);
+  });
 });
 
 describe('利用者ごとの接続の数（ゲートウェイが印で数える）', () => {
@@ -147,6 +161,34 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
       expect(egressOwnerAtLimit('name:alice')).toBe(true);
       expect(egressOwnerAtLimit('legacy')).toBe(false);
     });
+  });
+
+  test('strict の public の取得の接続は、呼んでいる利用者の分に数える（同じホストを先に読んだ利用者の分にしない）', async () => {
+    const stalled = await startStalledOrigin();
+    const { resolve } = fakeResolver({ 'owner-c.test': ['127.0.0.1'] });
+    await withEnv({ SORA_ISOLATION: 'strict' }, async () => {
+      await getEgressGateway({ allowedPorts: [stalled.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
+      await runAsCaller('name:alice', () => fetchWithSafeRedirects(`http://owner-c.test:${stalled.port}/a`, 5000, 0, undefined, undefined, PUBLIC_TENANT_ID));
+      await runAsCaller('name:bob', () => fetchWithSafeRedirects(`http://owner-c.test:${stalled.port}/b`, 5000, 0, undefined, undefined, PUBLIC_TENANT_ID));
+      expect(stalled.connections).toHaveLength(2);
+      expect(egressOwnerAtLimit('name:alice')).toBe(true);
+      expect(egressOwnerAtLimit('name:bob')).toBe(true);
+    });
+    await closeHttpSession('owner-c.test', PUBLIC_TENANT_ID);
+  });
+
+  test('呼び出し側の Proxy-Authorization では、ゲートウェイが数える利用者を替えられない（上限を逃れられず、ほかの利用者の分にも数えられない）', async () => {
+    const stalled = await startStalledOrigin();
+    const { resolve } = fakeResolver({ 'owner-a.test': ['127.0.0.1'], 'owner-b.test': ['127.0.0.1'] });
+    await getEgressGateway({ allowedPorts: [stalled.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
+    const basic = (user: string) => `Basic ${Buffer.from(`${user}:`).toString('base64')}`;
+
+    await fetchWithSafeRedirects(`http://owner-a.test:${stalled.port}/`, 5000, 0, { 'Proxy-Authorization': basic('forged1') }, undefined, 'name:alice');
+    expect(egressOwnerAtLimit('name:alice')).toBe(true); // 自分の分に数えた
+    const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, { 'proxy-authorization': basic('forged2') }, undefined, 'name:alice').catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(ResourceBusyError);
+    expect(stalled.connections).toHaveLength(1);
+    expect(egressOwnerAtLimit('name:bob')).toBe(false);
   });
 
   test('NativeFetchSession は、作るときに渡した印つきの URL で通る', async () => {
