@@ -157,3 +157,23 @@ describe('ビルドの文脈（Containerfile が読むリポジトリのファ�
     }
   });
 });
+
+describe('公開のワークフロー（docker-publish.yml）', () => {
+  const workflow = readFileSync(root('.github/workflows/docker-publish.yml'), 'utf8');
+  const buildJob = workflow.slice(workflow.indexOf('\n  build-candidate:'), workflow.indexOf('\n  live:'));
+
+  test('ビルドするジョブが、metadata-action の OCI のラベル（版・コミット・ソース）をイメージに付ける', () => {
+    const meta = buildJob.indexOf('uses: docker/metadata-action@');
+    const build = buildJob.indexOf('docker build ');
+    expect(meta).toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(meta);
+    expect(buildJob).toContain('${{ steps.meta.outputs.labels }}');
+    expect(buildJob.slice(build, buildJob.indexOf('\n', build))).toContain('"${label_args[@]}"');
+  });
+
+  test('タグのビルドは、タグの版と package.json の版が違えば止まる', () => {
+    expect(buildJob).toContain("if: startsWith(github.ref, 'refs/tags/v')");
+    expect(buildJob).toContain('"${GITHUB_REF_NAME#v}" != "$version"');
+    expect(buildJob).toContain('version="$(jq -r .version package.json)"');
+  });
+});
