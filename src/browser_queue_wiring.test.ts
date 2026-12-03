@@ -146,7 +146,7 @@ describe.skipIf(!browserAvailable)('共有ブラウザの入れ替え', () => {
   });
 
   test('200 回使われたあと、最後の枠が戻ると、共有ブラウザを閉じる（次の取得で起動し直す）', async () => {
-    await getBrowser();
+    const { browser } = await getBrowser();
     expect(isSharedBrowserConnected()).toBe(true);
     for (let i = 0; i < 200; i++) recordBrowserUsage();
     const lease = await browserSemaphore.acquire('rotate');
@@ -154,7 +154,11 @@ describe.skipIf(!browserAvailable)('共有ブラウザの入れ替え', () => {
     lease();
     const deadline = Date.now() + 10_000;
     while (isSharedBrowserConnected() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(isSharedBrowserConnected()).toBe(false);
+    // 閉じなかったときは、使用中の判定に使うもの（ページ・コンテキスト・枠）を、失敗の文に出す
+    const state = isSharedBrowserConnected()
+      ? JSON.stringify({ pages: (await browser.pages()).length, contexts: browser.browserContexts().length, active: browserSemaphore.activeCount, pending: browserSemaphore.pendingCount })
+      : '';
+    expect(isSharedBrowserConnected(), state).toBe(false);
   }, 30_000);
 
   test('ワンショットの browser_action は、ブラウザが起動したあと、ページを開く前に失敗しても、枠は戻る', async () => {
