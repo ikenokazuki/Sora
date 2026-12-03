@@ -1,12 +1,15 @@
-import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ResourceBusyError } from '../../errors.js';
+import * as httpFetcher from '../../http_fetcher.js';
+import { clearYahooSearchCache } from '../../retrieval/yahoo_cache.js';
 import * as yahoo from '../yahoo.js';
-import { createYahooWebSearchAdapter } from './runtime.js';
+import { ProviderHttpError, ProviderNetworkError, type ProviderCache } from './provider_registry.js';
+import { createYahooWebSearchAdapter, defaultCountryIntelProviderIds, researchCountryWithDefaults } from './runtime.js';
 
 /**
  * 国の情報の Web 検索（Yahoo）の順番・予算の断り（ResourceBusyError。設計 6。穴 25）は、握って空の結果にしない。
  * 空の「成功」の結果が、tenant を含まないキーで 1 時間キャッシュされ、予算に余裕のある別の利用者にも、0 件が返るため。
- * 断りは、提供元の失敗として投げる（キャッシュに入らない）。混み合い以外の失敗は、これまでどおり、空の結果。
+ * 断りは、提供元の失敗として投げる（キャッシュに入らない）。Web 検索が制限中（throttled）・どの経路も答えなかった（failed）ときも、失敗にする。
  */
 
 const spies: Array<{ mockRestore: () => void }> = [];
@@ -23,21 +26,84 @@ describe('createYahooWebSearchAdapter', () => {
     await expect(run()).rejects.toBe(error);
   });
 
-  test('代替の直取得の断りも、握らず、そのまま投げる', async () => {
-    const error = busy();
+  // 以前は、0 件のとき、Web 検索の回路（canRequest）も混み具合の記録も通らない直取得を、もう 1 回出していた（報告 1 回で最大 12 回）
+  test('Web 検索が 0 件なら、Yahoo へもう 1 回は出さず、空の結果', async () => {
     spies.push(spyOn(yahoo, 'searchYahooWeb').mockResolvedValue({ items: [] }));
-    spies.push(spyOn(yahoo, 'fetchYahooWebDirect').mockRejectedValue(error));
+    const direct = spyOn(yahoo, 'fetchYahooWebDirect').mockResolvedValue([]);
+    spies.push(direct);
+    expect(await run()).toEqual([]);
+    expect(direct).not.toHaveBeenCalled();
+  });
+
+  test('混み合い以外の Web 検索の失敗も、空の結果にせず、投げる', async () => {
+    const error = new Error('boom');
+    spies.push(spyOn(yahoo, 'searchYahooWeb').mockRejectedValue(error));
     await expect(run()).rejects.toBe(error);
   });
 
-  test('混み合い以外の失敗は、これまでどおり、空の結果', async () => {
-    spies.push(spyOn(yahoo, 'searchYahooWeb').mockRejectedValue(new Error('boom')));
-    spies.push(spyOn(yahoo, 'fetchYahooWebDirect').mockRejectedValue(new Error('boom2')));
-    expect(await run()).toEqual([]);
+  test('制限中（throttled）の空の結果は 429、どの経路も答えなかった（failed）空の結果は通信の失敗にする', async () => {
+    spies.push(spyOn(yahoo, 'searchYahooWeb').mockResolvedValueOnce({ items: [], throttled: true }).mockResolvedValueOnce({ items: [], failed: true }));
+    const throttled = await run().then(() => undefined, (e: unknown) => e);
+    expect(throttled).toBeInstanceOf(ProviderHttpError);
+    expect((throttled as ProviderHttpError).status).toBe(429);
+    expect(await run().then(() => undefined, (e: unknown) => e)).toBeInstanceOf(ProviderNetworkError);
   });
 
   test('結果があれば、そのまま返す', async () => {
     spies.push(spyOn(yahoo, 'searchYahooWeb').mockResolvedValue({ items: [{ url: 'https://example.org/a', title: 'a', snippet: 's' }] }));
     expect(await run()).toEqual([{ url: 'https://example.org/a', title: 'a', snippet: 's' }]);
+  });
+});
+
+// 以前は、制限中・失敗の Web 検索の空の結果を、0 件の成功として共有のキャッシュに 1 時間入れ、回路が開いていても直取得をもう 1 回出していた
+describe('official_web（既定の実行口）: 制限中・失敗の Web 検索', () => {
+  const realFetch = globalThis.fetch;
+  const savedWebSearch = process.env.SORA_INTEL_WEB_SEARCH;
+  let fetched = 0;
+  let sets: string[] = [];
+  const cache: ProviderCache = { get: () => undefined, set: (key) => { sets.push(key); } };
+  const fakeYahoo = (status: number) => {
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: new Response('x', { status }) }; }) as never));
+  };
+  beforeEach(() => {
+    process.env.SORA_INTEL_WEB_SEARCH = 'on';
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooCallGate();
+    yahoo.resetYahooWebPressure();
+    clearYahooSearchCache();
+    yahoo.tripYahooBreaker(); // 同梱バイナリは起動しない
+    fetched = 0;
+    sets = [];
+    globalThis.fetch = (async () => { throw new Error('no network in tests'); }) as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    if (savedWebSearch === undefined) delete process.env.SORA_INTEL_WEB_SEARCH;
+    else process.env.SORA_INTEL_WEB_SEARCH = savedWebSearch;
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooWebPressure();
+  });
+  const report = () => researchCountryWithDefaults(
+    { region: 'Japan' },
+    { cache },
+    { disabledProviders: defaultCountryIntelProviderIds.filter((id) => id !== 'official_web'), scrapeArticle: async () => ({}) },
+  );
+  const officialRun = (r: Awaited<ReturnType<typeof report>>) => r.providerCoverage.find((p) => p.provider === 'official_web');
+
+  test('Web 検索が全部失敗したら、official_web は失敗で、キャッシュに入らない', async () => {
+    fakeYahoo(503);
+    const r = await report();
+    expect(officialRun(r)?.status).toBe('unavailable');
+    expect(sets.filter((key) => key.includes('official_web'))).toEqual([]);
+    expect(fetched).toBe(4); // 2 つの段（2 段目は、公式のサイトの site: 検索）で、最初の語の 1 回と、通信の失敗の再試行の 1 回ずつ。追加の直取得は無い
+  });
+
+  test('回路が開いているときは、Yahoo へ出さず、official_web は rate_limited で、キャッシュに入らない', async () => {
+    fakeYahoo(429);
+    for (let i = 0; i < 3; i++) yahoo.yahooWebPressure.onRateLimit();
+    const r = await report();
+    expect(officialRun(r)?.status).toBe('rate_limited');
+    expect(sets.filter((key) => key.includes('official_web'))).toEqual([]);
+    expect(fetched).toBe(0);
   });
 });

@@ -22,7 +22,7 @@ import { createBlueskyProvider } from './providers/bluesky.js';
 import { createFediverseProvider } from './providers/fediverse.js';
 import { createSocialPostsProvider } from './providers/social_posts.js';
 import { createYahooRealtimeProvider } from './providers/yahoo_realtime_jp.js';
-import { ProviderHttpError, defaultProviderCache } from './provider_registry.js';
+import { ProviderHttpError, ProviderNetworkError, defaultProviderCache } from './provider_registry.js';
 import { searchYahooRealtimePage } from '../yahoo_realtime_api.js';
 import type { ProviderFetch } from './provider_http.js';
 import { createNagerProvider } from './providers/nager.js';
@@ -74,20 +74,21 @@ export function createScrapeArticleAdapter(): (url: string, signal: AbortSignal)
   };
 }
 
-/** Yahoo Web 検索アダプタ。地域条件を落とすフォールバック再検索は行わない。 */
+/**
+ * Yahoo Web 検索アダプタ。地域条件を落とすフォールバック再検索は行わない。
+ * Yahoo へ出すのは searchYahooWeb だけ（回路・混み具合の記録・利用者ごとの予算を通る。直取得をもう 1 回は出さない）。
+ * 失敗は、握って空の結果にしない（空の「成功」が、tenant を含まないキーで 1 時間キャッシュされ、別の利用者にも 0 件が返る）。
+ * 順番・予算の断り（ResourceBusyError）はそのまま、制限中（throttled）は 429、どの経路も答えなかった（failed）は通信の失敗として投げる
+ */
 export function createYahooWebSearchAdapter(): (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[]> {
   return async (query: string, maxItems: number, signal: AbortSignal) => {
-    const { searchYahooWeb, fetchYahooWebDirect } = await import('../yahoo.js');
+    const { searchYahooWeb } = await import('../yahoo.js');
     if (signal.aborted) return [];
-    let result: { items?: Array<Record<string, unknown>> } | undefined;
-    try {
-      result = await searchYahooWeb({ query, disableFallback: true });
-    } catch (error) {
-      // 順番・予算の断りは、握って空の結果にしない（空の「成功」が、tenant を含まないキーで 1 時間キャッシュされ、別の利用者にも 0 件が返る）。提供元の失敗として、投げる
-      if (error instanceof ResourceBusyError) throw error;
-    }
+    const result: { items?: Array<Record<string, unknown>>; throttled?: boolean; failed?: boolean } | undefined = await searchYahooWeb({ query, disableFallback: true });
     if (signal.aborted) return [];
     const items = Array.isArray(result?.items) ? result.items : [];
+    if (items.length === 0 && result?.throttled) throw new ProviderHttpError(429);
+    if (items.length === 0 && result?.failed) throw new ProviderNetworkError('Yahoo web search failed');
     const mapped = items.slice(0, Math.max(0, maxItems)).flatMap((item: Record<string, unknown>) => {
       const url = typeof item.url === 'string' ? item.url : typeof item.link === 'string' ? item.link : undefined;
       if (!url) return [];
@@ -97,15 +98,7 @@ export function createYahooWebSearchAdapter(): (query: string, maxItems: number,
       const publishedAt = typeof item.publishedAt === 'string' ? item.publishedAt : undefined;
       return [{ url, ...(title ? { title } : {}), ...(snippet ? { snippet } : {}), ...(domain ? { domain } : {}), ...(publishedAt ? { publishedAt } : {}) }];
     });
-    // MCPバイナリ429時の直取得フォールバック。地域条件は維持する。
-    if (mapped.length > 0 || signal.aborted) return mapped;
-    try {
-      const direct = await fetchYahooWebDirect(query, maxItems, signal);
-      return direct.map((item) => ({ url: item.url, ...(item.title ? { title: item.title } : {}), ...(item.snippet ? { snippet: item.snippet } : {}), ...(item.domain ? { domain: item.domain } : {}) }));
-    } catch (error) {
-      if (error instanceof ResourceBusyError) throw error;
-      return [];
-    }
+    return mapped;
   };
 }
 
