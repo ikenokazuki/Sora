@@ -228,8 +228,8 @@ describe('HTS コードの正規化: 全角の数字と、数字の無いコー�
     expect(fullWidth).toBe(await cpsc('6506.10.30.45'));
   });
 
-  test('数字の無いコード（"abc"・"---"）は、判定せず 400 INVALID_INPUT（CPSC・FDA・照合・総合判定）', async () => {
-    for (const htsCode of ['abc', '---']) {
+  test('数字の無いコード（"abc"・"---"）と、10 桁を超えるコード（2 つのコード）は、判定せず 400 INVALID_INPUT（CPSC・FDA・照合・総合判定）', async () => {
+    for (const htsCode of ['abc', '---', '2106.90 or 6506.10']) {
       for (const [path, body] of [
         ['/trade/cpsc-check', { htsCode, targetAge: 'child' }],
         ['/trade/fda-check', { htsCode }],

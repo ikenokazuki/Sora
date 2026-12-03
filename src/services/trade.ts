@@ -259,10 +259,12 @@ function htsDigits(htsCode: string): string {
   return htsCode.normalize('NFKC').replace(/\D/g, '');
 }
 
-/** 判定に使う数字。章（2 桁）も残らないコード（"abc"・"---"）は、判定せず入力の誤り */
+/** 判定に使う数字。章（2 桁）も残らないコード（"abc"・"---"）と、10 桁を超えるコード（2 つのコードなど）は、判定せず入力の誤り */
 function normalizeHtsCode(htsCode: string): string {
   const digits = htsDigits(htsCode);
-  if (digits.length < 2) throw new TradeInputError(`htsCode "${htsCode.slice(0, 40)}" に、HTS コードの数字がありません（例: "6506.10.30.45"）`);
+  if (digits.length < 2 || digits.length > 10) {
+    throw new TradeInputError(`htsCode "${htsCode.slice(0, 40)}" は、2〜10 桁の HTS コード 1 つにしてください（例: "6506.10.30.45"）`);
+  }
   return digits;
 }
 
