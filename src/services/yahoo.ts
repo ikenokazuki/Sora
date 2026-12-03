@@ -1561,9 +1561,9 @@ function readRealtimeProviderList(res: any): any[] {
 }
 
 /** X のリアルタイム検索の 1 ページ（Yahoo の JSON の直取得）。Web 検索の直取得と同じく、順番は通らず、利用者ごとの予算を 1 回使う（使い切っていれば、提供元へ出さずに断る） */
-function searchYahooRealtimePageBudgeted(options: YahooRealtimePageOptions): ReturnType<typeof searchYahooRealtimePage> {
+export function searchYahooRealtimePageBudgeted(options: YahooRealtimePageOptions, deps?: Parameters<typeof searchYahooRealtimePage>[1]): ReturnType<typeof searchYahooRealtimePage> {
   yahooGate.spend();
-  return searchYahooRealtimePage(options);
+  return searchYahooRealtimePage(options, deps);
 }
 
 /** 既定の realtime 取得。Yahoo JSON を直接呼び、MCP互換形状で返す。バイナリ不使用。 */

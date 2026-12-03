@@ -23,7 +23,6 @@ import { createFediverseProvider } from './providers/fediverse.js';
 import { createSocialPostsProvider } from './providers/social_posts.js';
 import { createYahooRealtimeProvider } from './providers/yahoo_realtime_jp.js';
 import { ProviderHttpError, ProviderNetworkError, defaultProviderCache } from './provider_registry.js';
-import { searchYahooRealtimePage } from '../yahoo_realtime_api.js';
 import type { ProviderFetch } from './provider_http.js';
 import { createNagerProvider } from './providers/nager.js';
 import { createWorldBankProvider } from './providers/worldbank.js';
@@ -139,7 +138,9 @@ export function createDefaultCountryIntelDependencies(
       createBlueskyProvider(),
       createYahooRealtimeProvider({ searchYahooRealtime: async (query, signal) => {
         if (signal.aborted) throw signal.reason;
-        const page = await searchYahooRealtimePage({ query, sort: 'recent', limit: 30 }, { timeoutMs: 8000 }).catch((error: unknown) => {
+        // X のリアルタイム検索と同じく、利用者ごとの Yahoo の予算を 1 回使う（使い切っていれば、Yahoo へ出さずに断る）
+        const { searchYahooRealtimePageBudgeted } = await import('../yahoo.js');
+        const page = await searchYahooRealtimePageBudgeted({ query, sort: 'recent', limit: 30 }, { timeoutMs: 8000 }).catch((error: unknown) => {
           const match = /^Yahoo realtime HTTP (\d{3})$/.exec(error instanceof Error ? error.message : '');
           if (match) throw new ProviderHttpError(Number(match[1]));
           throw error;

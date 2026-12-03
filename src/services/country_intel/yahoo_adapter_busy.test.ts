@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { ResourceBusyError } from '../../errors.js';
 import * as httpFetcher from '../../http_fetcher.js';
 import { clearYahooSearchCache } from '../../retrieval/yahoo_cache.js';
+import { runAsCaller } from '../../security/caller.js';
 import * as yahoo from '../yahoo.js';
 import { ProviderHttpError, ProviderNetworkError, type ProviderCache } from './provider_registry.js';
 import { createYahooWebSearchAdapter, defaultCountryIntelProviderIds, researchCountryWithDefaults } from './runtime.js';
@@ -104,6 +105,34 @@ describe('official_web（既定の実行口）: 制限中・失敗の Web 検索
     const r = await report();
     expect(officialRun(r)?.status).toBe('rate_limited');
     expect(sets.filter((key) => key.includes('official_web'))).toEqual([]);
+    expect(fetched).toBe(0);
+  });
+});
+
+// 以前は、国の情報の X のリアルタイム検索（yahoo_realtime）が、利用者ごとの Yahoo の予算を通らなかった（README 4.6 は、X のリアルタイム検索も予算を使うと書いていた）
+describe('yahoo_realtime（既定の実行口）: 利用者ごとの Yahoo の予算', () => {
+  const savedIsolation = process.env.SORA_ISOLATION;
+  beforeEach(() => {
+    process.env.SORA_ISOLATION = 'strict';
+    yahoo.resetYahooCallGate();
+  });
+  afterEach(() => {
+    if (savedIsolation === undefined) delete process.env.SORA_ISOLATION;
+    else process.env.SORA_ISOLATION = savedIsolation;
+    yahoo.resetYahooCallGate();
+  });
+
+  test('予算を使い切った利用者は、Yahoo へ出さず、その提供元だけ rate_limited（PROVIDER_BUSY）。再試行もしない', async () => {
+    let fetched = 0;
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: Response.json({ timeline: { entry: [] } }) }; }) as never));
+    for (let i = 0; i < 60; i++) runAsCaller('name:A', () => yahoo.yahooGate.spend()); // strict は 1 分に 60 回
+    const r = await runAsCaller('name:A', () => researchCountryWithDefaults(
+      { region: 'Japan', includeSocial: true },
+      { cache: null },
+      { disabledProviders: defaultCountryIntelProviderIds.filter((id) => id !== 'yahoo_realtime') },
+    ));
+    const run = r.providerCoverage.find((p) => p.provider === 'yahoo_realtime');
+    expect(run).toMatchObject({ status: 'rate_limited', errorCode: 'PROVIDER_BUSY' });
     expect(fetched).toBe(0);
   });
 });
