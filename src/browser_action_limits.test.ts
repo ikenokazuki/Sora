@@ -3,6 +3,7 @@ import type { Page } from 'puppeteer-core';
 import { closeSharedBrowser, resolveChromiumPath } from './browser_engine.js';
 import { assertBrowserActionInputs, handleBrowserSessionAction, runActionsOnPage } from './browser_session.js';
 import { ScrapeInputError } from './errors.js';
+import { browserRoutes } from './routes/browser.js';
 import { STANDARD_LIMITS, STRICT_LIMITS } from './security/limits.js';
 import type { BrowserActionStep } from './types.js';
 
@@ -86,6 +87,14 @@ describe('assertBrowserActionInputs', () => {
     rejects(() => assertBrowserActionInputs({ timeout: 180_001 }, STANDARD_LIMITS));
   });
 
+  test('timeout: 0 は入力の誤り（以前は受けて、最初の遷移が 1ms で時間切れになった）。REST は 400', async () => {
+    for (const lim of [STRICT_LIMITS, STANDARD_LIMITS]) expect(rejects(() => assertBrowserActionInputs({ timeout: 0 }, lim)).message).toContain('timeout は 1〜');
+    expect(() => assertBrowserActionInputs({ timeout: 1 }, STRICT_LIMITS)).not.toThrow();
+    const res = await browserRoutes.request('/browser/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'http://127.0.0.1:9/', timeout: 0 }) });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ code: 'INVALID_INPUT' });
+  });
+
   test('extract.maxChars: strict は 10 万文字、standard は 100 万文字まで', () => {
     expect(() => assertBrowserActionInputs({ extract: { maxChars: 100_000 } }, STRICT_LIMITS)).not.toThrow();
     rejects(() => assertBrowserActionInputs({ extract: { maxChars: 100_001 } }, STRICT_LIMITS));
@@ -151,8 +160,8 @@ describe('assertBrowserActionInputs', () => {
     rejects(() => assertBrowserActionInputs({ actions: [{ type: 'click', selector: '#a', delay: Number.NaN }] }, STRICT_LIMITS));
     rejects(() => assertBrowserActionInputs({ timeout: Number.NaN }, STRICT_LIMITS));
     rejects(() => assertBrowserActionInputs({ extract: { maxChars: Number.NaN } }, STRICT_LIMITS));
-    // 0 は通る
-    expect(() => assertBrowserActionInputs({ actions: [{ type: 'click', selector: '#a', delay: 0 }, wait(0)], timeout: 0, extract: { maxChars: 0 } }, STRICT_LIMITS)).not.toThrow();
+    // 0 は通る（timeout は 1 から。上の試験）
+    expect(() => assertBrowserActionInputs({ actions: [{ type: 'click', selector: '#a', delay: 0 }, wait(0)], extract: { maxChars: 0 } }, STRICT_LIMITS)).not.toThrow();
   });
 });
 

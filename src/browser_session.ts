@@ -336,8 +336,9 @@ export function assertBrowserActionInputs(
 ): void {
   const actions = options.actions ?? [];
   if (actions.length > lim.browserActionCount) throw new ScrapeInputError(`actions は ${lim.browserActionCount} 個までです（${actions.length} 個）`);
-  if (options.timeout !== undefined && outOfRange(options.timeout, lim.browserActionTimeoutMs)) {
-    throw new ScrapeInputError(`timeout は 0〜${lim.browserActionTimeoutMs} ミリ秒です（${options.timeout}）`);
+  // timeout は 1 から（0 を受けると、遷移の待ちが 1ms になり、最初の遷移がいつも時間切れになる）
+  if (options.timeout !== undefined && (outOfRange(options.timeout, lim.browserActionTimeoutMs) || options.timeout < 1)) {
+    throw new ScrapeInputError(`timeout は 1〜${lim.browserActionTimeoutMs} ミリ秒です（${options.timeout}）`);
   }
   const { maxChars, clipSelector } = options.extract ?? {};
   if (maxChars !== undefined && outOfRange(maxChars, lim.browserExtractChars)) throw new ScrapeInputError(`extract.maxChars は 0〜${lim.browserExtractChars} 文字です（${maxChars}）`);
