@@ -210,9 +210,12 @@ describe('auditInspect（コンテナの起動の設定。docker inspect・podma
       const text = readFileSync(new URL(`../${doc}`, import.meta.url), 'utf8');
       const commands = [...text.matchAll(/```bash\n(docker run [\s\S]*?)```/g)].map((m) => m[1] ?? '');
       expect(commands.length).toBe(1);
-      const findings = auditInspect(inspectOf(commands[0] ?? ''));
+      const inspect = inspectOf(commands[0] ?? '');
+      const findings = auditInspect(inspect);
       expect({ doc, fail: of(findings, 'FAIL') }).toEqual({ doc, fail: [] });
       expect({ doc, restart: of(findings, 'WARN').includes('container.restart') }).toEqual({ doc, restart: false });
+      // DB（/data/sora.db）は名前つきのボリュームに置く。名前なしのボリュームは、作り直す（毎週の更新）たびに新しくなり、ウォッチ・Cookie などが消える
+      expect({ doc, data: inspect[0].Mounts.some((m: any) => m.Destination === '/data' && m.RW && /^[\w.-]+$/.test(m.Source)) }).toEqual({ doc, data: true });
     }
   });
 });

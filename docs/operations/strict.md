@@ -42,6 +42,7 @@ docker run -d --name sora -p 3016:8000 \
   --restart unless-stopped --memory=2g --pids-limit=512 \
   --security-opt seccomp=$PWD/seccomp-sora.json \
   -v "$PWD/sora-keys:/run/secrets/sora-keys:ro" \
+  -v sora-data:/data \
   -e SORA_ISOLATION=strict \
   -e SORA_AUTH_KEYS_FILE=/run/secrets/sora-keys/keys.json \
   -e SORA_BROWSER_SANDBOX=on \
@@ -49,7 +50,7 @@ docker run -d --name sora -p 3016:8000 \
   ghcr.io/ikenokazuki/sora:latest
 ```
 
-`--restart unless-stopped` は、Sora のプロセスが終了したときに、立ち上がり直すためです。`--memory` と `--pids-limit` は、下のとおり必須です（`--memory` は、機械のメモリと、同時に持つブラウザのプロセスの数に合わせて決めます。`2g`・`512` は、CI の推奨の運用〔`scripts/verify-image.sh` の 15〕で確かめた値です）。`scripts/vps-check.sh` は、メモリと PID の上限が無いと `[FAIL]`、再起動の設定が無いと `[WARN]` にします（[`vps.md` の 6 章](vps.md#6-起動のあとに確かめる)）。
+`-v sora-data:/data` は、DB（`/data/sora.db`。ウォッチ・保存した Cookie と localStorage・日次の上限の数・キャッシュなど）と、隣の住所データ・HTS を、名前つきのボリュームに置くためです。付けないと、コンテナを作り直す（更新する）たびに新しい名前なしのボリュームになり、これらが消えます。`--restart unless-stopped` は、Sora のプロセスが終了したときに、立ち上がり直すためです。`--memory` と `--pids-limit` は、下のとおり必須です（`--memory` は、機械のメモリと、同時に持つブラウザのプロセスの数に合わせて決めます。`2g`・`512` は、CI の推奨の運用〔`scripts/verify-image.sh` の 15〕で確かめた値です）。`scripts/vps-check.sh` は、メモリと PID の上限が無いと `[FAIL]`、再起動の設定が無いと `[WARN]` にします（[`vps.md` の 6 章](vps.md#6-起動のあとに確かめる)）。
 
 **鍵の追加・削除に、再起動は要りません。** 鍵ファイルを書き換える(同じディレクトリに一時ファイルを書いてから置き換える)と、次の要求から最大約 1 秒で効きます。登録のたびに鍵を足す運用ができます。**注意**: 読み直しに失敗(書き換えが壊れていた)したあいだは、前の鍵を使い続けるので、**消した鍵も、管理者から外した鍵も、有効のままです。** 失敗の理由と、「N 分前から使えていません」を、ログに出します(1 分ごと。認証が要る要求が来たときに出ます。タイマーは持たないので、要求が来ない間は出ません)。ログ(`[Sora/Auth]`)と、`/metrics`(管理者の鍵で読みます)の `sora_auth_keys_reload_failed_total`(読み直しの失敗)・`sora_auth_keys_missing_total`(ファイルが消えた回数)を、監視してください。鍵ファイルへの書き込み権は、全利用者と管理者の権限そのものです。詳しくは README 4.6。
 
