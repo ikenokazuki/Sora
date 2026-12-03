@@ -2024,7 +2024,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
 export async function fetchTweetsForUrlOrUser(
   urlOrHandle: string,
   options: { limit?: number; contextTitle?: string; snippet?: string; _searchPage?: typeof searchYahooRealtimePage } = {},
-): Promise<{ title: string; content: string; author?: string; publishedTime?: string; siteName: string } | null> {
+): Promise<{ title: string; content: string; author?: string; publishedTime?: string; siteName: string; warnings?: string[] } | null> {
   let handle = '';
   let statusId = '';
 
@@ -2050,6 +2050,8 @@ export async function fetchTweetsForUrlOrUser(
 
   if (!handle && !statusId && !options.contextTitle && !options.snippet) return null;
 
+  // FxTwitter・リアルタイム検索のどちらかが失敗したか。失敗して概要だけの本文になったら、警告を付ける（scrape は、警告つきの結果を短くだけキャッシュする）
+  let upstreamFailed = false;
   // statusId が判明している場合、まず FxTwitter detail を 1回直接試行 (Note Tweet 全文取得)
   if (statusId) {
     try {
@@ -2068,8 +2070,9 @@ export async function fetchTweetsForUrlOrUser(
           siteName: 'X (Twitter)',
         };
       }
-    } catch {
-      // fail-soft: 失敗時は既存の Yahoo リアルタイム検索・スニペットフォールバックへ
+    } catch (error) {
+      if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りで、欠けた結果を作らない（scrape の共有のキャッシュに入る）
+      upstreamFailed = true; // fail-soft: 既存の Yahoo リアルタイム検索・スニペットフォールバックへ
     }
   }
 
@@ -2105,6 +2108,7 @@ export async function fetchTweetsForUrlOrUser(
       }
     } catch (error) {
       if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りで、欠けた結果を作らない（scrape の共有のキャッシュに入る）
+      upstreamFailed = true;
     }
   }
 
@@ -2119,6 +2123,7 @@ export async function fetchTweetsForUrlOrUser(
         content: markdown.trim(),
         author: displayAuthor,
         siteName: 'X (Twitter)',
+        ...(upstreamFailed ? { warnings: ['X の投稿を取得できませんでした（FxTwitter・Yahoo のリアルタイム検索の失敗）。検索結果の題名と概要だけを返します。時間をおいて再試行してください'] } : {}),
       };
     }
     return null;

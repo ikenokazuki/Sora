@@ -887,9 +887,10 @@ export async function scrapeUrl(options: {
           author: tweetRes.author,
           publishedTime: tweetRes.publishedTime,
           siteName: tweetRes.siteName,
+          ...(tweetRes.warnings ? { warnings: tweetRes.warnings } : {}),
         };
         result = await finalizeScrapeResult(baseResult, finalizeOpts);
-        cacheResult(result);
+        cacheResult(result); // 上流の失敗で概要だけになった結果（警告つき）は、短くだけ残す（scrapeCacheTtl）
         return result;
       }
     }
