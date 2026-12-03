@@ -646,6 +646,16 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       return countYahooBinaryResult(err) || directLimited ? 'limited' : null;
     }
   };
+  // 半開きの試しの 1 件が、Yahoo へ出す前に Sora の側で断られたら（予算・外への接続の上限・本文の予算）、試しの権利を返す
+  // （結果が来ないので、返さないと、冷却期間ずつ、ほかの全員の Web 検索が throttled になる）。admittedAt は canRequest に渡した時刻
+  const runAdmitted = async (q: string, admittedAt: number): Promise<any> => {
+    try {
+      return await runCandidate(q);
+    } catch (err) {
+      if (err instanceof ResourceBusyError) yahooWebPressure.releaseProbe(admittedAt);
+      throw err;
+    }
+  };
   // Pressure-aware query budget (spec sections 15-17): the more loaded the provider, the fewer queries.
   const queryBudget = () => getYahooQueryBudget(yahooWebPressure.getLevel());
 
@@ -655,13 +665,14 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
   for (let i = 0; i < candidateQueries.length; i++) {
     // 候補の数も、混み具合の問い合わせの数で絞る（失敗が続く語で、候補ごとに上流を呼び続けない）
     if (i >= queryBudget()) break;
-    if (!yahooWebPressure.canRequest()) {
+    const admittedAt = Date.now();
+    if (!yahooWebPressure.canRequest(admittedAt)) {
       webSequentialThrottled = true;
       break;
     }
     if (i > 0) await paceForYahooPressure();
     const q = candidateQueries[i];
-    const json = await runCandidate(q);
+    const json = await runAdmitted(q, admittedAt);
     if (json === 'limited') {
       webSequentialThrottled = true;
       break;
@@ -692,13 +703,14 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       }
       // P1-2: 初回ヒットが弱い場合のみ1回だけ追加検索 (adaptive)
       // 0件時フォールバックとは別に、件数・カバレッジ・ドメイン偏りで判定する
-      if (i === 0 && candidateQueries.length > 1 && queryBudget() >= 2 && yahooWebPressure.canRequest()) {
+      const rescueAt = Date.now();
+      if (i === 0 && candidateQueries.length > 1 && queryBudget() >= 2 && yahooWebPressure.canRequest(rescueAt)) {
         const conf = assessRetrievalConfidence(filtered, options.query);
         if (!conf.good) {
           const rescueQ = candidateQueries[1];
           // 順番・予算で断られたときは、初回の弱い結果を返さず、断る（弱い結果が共有キャッシュに入って、予算に余裕のある別の利用者に返らないように）。
           // ほかの失敗は、初回の結果をそのまま返す
-          const rescueJson = await runCandidate(rescueQ);
+          const rescueJson = await runAdmitted(rescueQ, rescueAt);
           if (rescueJson && rescueJson !== 'limited' && Array.isArray(rescueJson.items) && rescueJson.items.length > 0) {
             const merged = mergeYahooWebQueryBatches(
               [

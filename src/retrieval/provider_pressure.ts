@@ -129,6 +129,14 @@ export class ProviderPressureController {
     return now >= this.cooldownUntil;
   }
 
+  /**
+   * canRequest(takenAt) で取った半開きの試しの 1 件が、提供元へ出す前に終わった（Sora の側の断り）ときに呼ぶ。結果は来ないので、権利を返し、次の要求がすぐ試せるようにする。
+   * takenAt が試しの時刻と違う（閉じていたときに通った要求・別の要求の試し）なら、何もしない
+   */
+  releaseProbe(takenAt: number): void {
+    if (this.circuit === 'half-open' && this.probeAt === takenAt) this.probeAt = Number.NEGATIVE_INFINITY;
+  }
+
   getLevel(now: number = Date.now()): ProviderPressureLevel {
     this.prune(now);
     if (this.circuit === 'open') return 'high';

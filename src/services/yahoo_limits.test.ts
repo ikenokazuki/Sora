@@ -714,3 +714,26 @@ describe('ブレーカー・時計: 順番に並んだ要求', () => {
     expect(slept[0]).toBeLessThanOrEqual(500);
   });
 });
+
+// 以前は、半開きの試しの 1 件を取った要求が、Yahoo へ出す前に Sora の側で断られると（予算・外への接続の上限・本文の予算）、試しの結果が来ないまま、
+// 冷却期間（15 秒）ずつ、ほかの全員の Web 検索が throttled になった。予算を使い切った利用者が出し続けると、回路は閉じなかった
+describe('半開きの試しの 1 件', () => {
+  const serp = '<a href="https://example.com/a" class="sw-Card__titleInner"><h3><span>A</span></h3></a><p class="sw-Card__summary">s</p>';
+  const binary = async () => ({ content: [{ type: 'text', text: '{"items":[]}' }] });
+
+  test('Yahoo へ出す前に断られた試しは、権利を返す（ほかの利用者が、すぐ試して、回路を閉じられる）', async () => {
+    process.env.SORA_ISOLATION = 'strict';
+    let fetched = 0;
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: new Response(serp) }; }) as never));
+    const t = Date.now();
+    for (let i = 0; i < 3; i++) yahooWebPressure.onRateLimit(undefined, t - 20_000); // 開いて、冷却期間は過ぎた
+    for (let i = 0; i < 60; i++) runAsCaller('name:A', () => yahooGate.spend()); // A は予算（strict は 1 分に 60 回）を使い切った
+    const a = await busyOf(runAsCaller('name:A', () => searchYahooWeb({ query: 'probe a', disableFallback: true, _callMcp: binary } as never)));
+    expect(a.reason).toBe('tenant_budget');
+    const b = await runAsCaller('name:B', () => searchYahooWeb({ query: 'probe b', disableFallback: true, _callMcp: binary } as never));
+    expect(b.throttled).toBeUndefined();
+    expect(b.count).toBe(1);
+    expect(fetched).toBe(1);
+    expect(yahooWebPressure.snapshot().circuit).toBe('closed');
+  });
+});
