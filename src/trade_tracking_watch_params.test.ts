@@ -215,3 +215,48 @@ describe('search_diet_minutes は keyword・speaker・nameOfMeeting のどれか
     expect(state.calls).toBe(0);
   });
 });
+
+describe('HTS コードの正規化: 全角の数字と、数字の無いコード（再監査 N4）', () => {
+  test('全角の数字（"２１０６.９０.９９９８"）は、半角と同じ判定（REST の /trade/fda-check・/trade/cpsc-check）', async () => {
+    const fda = async (htsCode: string) => (await post('/trade/fda-check', { htsCode })).json();
+    expect(await fda('２１０６．９０．９９９８')).toEqual(await fda('2106.90.9998'));
+    expect(await fda('２１０６．９０．９９９８')).toMatchObject({ fdaRegulatedLikely: true, fdFlag: 'FD4', matchedChapter: '21' });
+    // 応答は、受け取ったコードをそのまま書く（文の中も）。そこを除いて同じ
+    const cpsc = async (htsCode: string) => (await (await post('/trade/cpsc-check', { htsCode, targetAge: 'adult' })).text()).replaceAll(htsCode, '<code>');
+    const fullWidth = await cpsc('６５０６ １０ ３０ ４５');
+    expect(JSON.parse(fullWidth).eFilingRequired).toBe(true);
+    expect(fullWidth).toBe(await cpsc('6506.10.30.45'));
+  });
+
+  test('数字の無いコード（"abc"・"---"）は、判定せず 400 INVALID_INPUT（CPSC・FDA・照合・総合判定）', async () => {
+    for (const htsCode of ['abc', '---']) {
+      for (const [path, body] of [
+        ['/trade/cpsc-check', { htsCode, targetAge: 'child' }],
+        ['/trade/fda-check', { htsCode }],
+        ['/trade/hts-verify', { htsCode, productDescription: 'wooden toy' }],
+        ['/trade/compliance', { htsCode, productName: 'wooden toy', targetAge: 'child' }],
+      ] as const) {
+        const res = await post(path, body);
+        expect(res.status, `${path} ${htsCode}`).toBe(400);
+        const json = await res.json() as { code: string; error: string };
+        expect(json.code).toBe('INVALID_INPUT');
+        expect(json.error).toContain('htsCode');
+      }
+    }
+  });
+
+  test('MCP の check_regulations・lookup_hts・check_product_compliance も、数字の無いコードは判定せずエラー', async () => {
+    await withClient(async (client) => {
+      for (const [name, args] of [
+        ['check_regulations', { htsCode: 'abc', targetAge: 'child' }],
+        ['check_regulations', { htsCode: 'abc', agencies: ['fda'] }],
+        ['lookup_hts', { htsCode: '---', description: 'wooden toy' }],
+        ['check_product_compliance', { htsCode: 'abc', productName: 'wooden toy', targetAge: 'child' }],
+      ] as const) {
+        const res = await client.callTool({ name, arguments: args });
+        expect(res.isError, name).toBe(true);
+        expect(JSON.stringify(res.content), name).toContain('htsCode');
+      }
+    });
+  });
+});

@@ -161,7 +161,7 @@ export function parseFiberContent(material?: string): Array<{ percent: number; f
 
 /** HTS の見出し（先頭 4 桁）が 16 CFR 1610.1(c) の帽子（6504〜6506）・手袋（6116・6216）・履物（6401〜6405。6406 は部分品・ゲートル）なら、その条文 */
 export function section1610cExclusionFor(htsCode: string): { citation: keyof typeof SECTION_1610_1_C; text: string } | undefined {
-  const heading = Number(htsCode.replace(/\D/g, '').slice(0, 4));
+  const heading = Number(htsDigits(htsCode).slice(0, 4));
   const citation =
     heading >= 6504 && heading <= 6506
       ? '16 CFR 1610.1(c)(1)'
@@ -254,9 +254,16 @@ function evaluate1610d(options: CpscCertificateCheckOptions): {
   return { missingInputs, clarifyingQuestions, missingFacts };
 }
 
-/** 数字だけにする（"6506.10.30.45"・"6506 10 30 45"・"6506-10-30-45" は同じ。GCC・hts_data の getHtsLine と同じ） */
+/** 数字だけにする（"6506.10.30.45"・"6506 10 30 45"・"6506-10-30-45"・全角の "６５０６．１０．３０．４５" は同じ） */
+function htsDigits(htsCode: string): string {
+  return htsCode.normalize('NFKC').replace(/\D/g, '');
+}
+
+/** 判定に使う数字。章（2 桁）も残らないコード（"abc"・"---"）は、判定せず入力の誤り */
 function normalizeHtsCode(htsCode: string): string {
-  return htsCode.replace(/\D/g, '');
+  const digits = htsDigits(htsCode);
+  if (digits.length < 2) throw new TradeInputError(`htsCode "${htsCode.slice(0, 40)}" に、HTS コードの数字がありません（例: "6506.10.30.45"）`);
+  return digits;
 }
 
 /** 完全一致(10桁)で該当カテゴリを検索 */
@@ -269,7 +276,7 @@ function findExactMatch(normalized: string): string | undefined {
 
 /** CPSC の一覧の区分（数字だけにして 10 桁の完全一致で引く） */
 export function findCpscListCategory(htsCode: string): string | undefined {
-  return findExactMatch(htsCode.replace(/\D/g, ''));
+  return findExactMatch(htsDigits(htsCode));
 }
 
 /** 先頭6桁(HS Subheadingレベル)一致で近似カテゴリ・類似コードを検索 */
@@ -1683,6 +1690,7 @@ export async function checkProductCompliance(
   /** 呼び出し側が渡したコード（空白だけは渡さなかったのと同じ） */
   const givenHtsCode = options.htsCode?.trim() || undefined;
   let htsCode = givenHtsCode;
+  if (givenHtsCode) normalizeHtsCode(givenHtsCode); // 数字の無いコードは、ページの取得・推測の前に断る
   if (options.hasBattery === false && options.batteryType === 'button_coin') {
     throw new TradeInputError(BATTERY_CONTRADICTION, 'INVALID_INPUT');
   }
@@ -1826,7 +1834,7 @@ export async function checkProductCompliance(
   let hasChapterMismatch = false;
   let mismatchWarning: string | undefined = undefined;
   if (givenHtsCode && htsPrediction && htsPrediction.bestMatch.confidence !== 'low') {
-    const passedChapter = givenHtsCode.replace(/\D/g, '').slice(0, 2);
+    const passedChapter = htsDigits(givenHtsCode).slice(0, 2);
     const predictedHts = htsPrediction.bestMatch.htsCode;
     const predictedChapter = predictedHts.replace(/\D/g, '').slice(0, 2);
 

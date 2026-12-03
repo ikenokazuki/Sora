@@ -63,6 +63,7 @@ tradeRoutes.post('/trade/fda-check', async (c) => {
     const result = checkFdaRegulated(parsed.data);
     return c.json(result);
   } catch (err) {
+    if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
     return formatError(c, errorMessage(err) || 'FDA regulation check failed', 'TRADE_ERROR', 500);
   }
 });
@@ -85,6 +86,7 @@ tradeRoutes.post('/trade/hts-verify', async (c) => {
     const result = await verifyHtsCode(parsed.data);
     return c.json(result);
   } catch (err) {
+    if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
     return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'HTS code verification failed', 'TRADE_ERROR', 500);
   }
 });
