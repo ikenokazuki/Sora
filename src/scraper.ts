@@ -2137,7 +2137,7 @@ async function integratedSearchTracked(options: {
   });
   const cacheKey = `search:integrated:v14:${query}:${digest}`;
   /** 応答を置く。読んだページが tenant の状態を使ったなら tenant のキー、使わなければ共有のキー */
-  const cacheResponse = (response: unknown) => setToTenantCache(requestTenantId, cacheKey, response, integratedSearchCacheTtl(finalResponse));
+  const cacheResponse = (response: unknown) => setToTenantCache(requestTenantId, cacheKey, response, videoWithoutCaptions ? CACHE_TTL_EMPTY : integratedSearchCacheTtl(finalResponse));
   if (!noCache) {
     const cached = getFromTenantCache<any>(requestTenantId, cacheKey);
     if (cached) return cached;
@@ -2148,6 +2148,8 @@ async function integratedSearchTracked(options: {
   let busyHit = false;
   // 欠けた部分（X の検索の失敗・一部の失敗、古い・制限中・失敗した Web 検索、検索・読み取りに失敗した動画）。応答の degraded で知らせ、短くだけキャッシュする
   const degraded = new Set<'web' | 'realtime' | 'videos'>();
+  // 字幕の無い・配信中の動画（説明文だけ）を入れた応答は、scrape と同じく短くだけキャッシュする（あとで自動字幕が付く・配信が終わる）
+  let videoWithoutCaptions = false;
   const scrapeTracked: typeof scrapeUrl = async (...scrapeArgs) => {
     try {
       return await scrapeUrl(...scrapeArgs);
@@ -2182,6 +2184,7 @@ async function integratedSearchTracked(options: {
               degraded.add('videos');
               return null;
             }
+            if (scrape.contentStatus === 'metadata_only') videoWithoutCaptions = true;
             return {
               title: scrape.title, url: item.url, snippet: item.summary, source: 'youtube', media: scrape.media,
               description: scrape.description, publishedTime: scrape.publishedTime, author: scrape.author, siteName: scrape.siteName,
