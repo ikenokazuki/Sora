@@ -630,6 +630,29 @@ describe('地震（get_disaster_info の earthquake、REST は /disaster/earthqu
         ['a1', '震源地不明', '津波の有無は不明（詳細を取得できませんでした）'],
       ]);
     });
+
+    it('同じ分の別の地震（震源か規模が違う）は、まとめない。震源の未定の震度速報だけを、同じ時刻の報にまとめる（再監査 N7）', async () => {
+      const report = (id: string, type: string, time: string, hypocenter: Record<string, unknown>) => ({
+        id, code: 551, issue: { type }, time: `${time}.000`,
+        earthquake: { time, maxScale: 30, domesticTsunami: 'None', hypocenter: { depth: 10, ...hypocenter } },
+        points: [],
+      });
+      const unknown = { name: '', magnitude: -1, depth: -1 };
+      stubFetch((url) => (url.hostname === 'www.jma.go.jp' ? new Response('unavailable', { status: 503 }) : url.hostname === 'api.p2pquake.net' ? [
+        report('c3', 'DetailScale', '2026/11/03 05:12:00', { name: '石川県能登地方', magnitude: 4.8 }),
+        report('d2', 'DetailScale', '2026/11/03 05:12:00', { name: '千葉県東方沖', magnitude: 4.0 }),
+        report('c2', 'Destination', '2026/11/03 05:12:00', { name: '石川県能登地方', magnitude: 4.8 }),
+        report('e1', 'DetailScale', '2026/11/03 05:12:00', { name: '石川県能登地方', magnitude: 3.1 }),
+        report('d1', 'ScalePrompt', '2026/11/03 05:12:00', unknown),
+        report('c1', 'ScalePrompt', '2026/11/03 05:12:00', unknown),
+      ] : undefined));
+      const r = await fetchRecentEarthquakes({ limit: 10, noCache: true });
+      expect(r.earthquakes.map((e) => [e.id, e.hypocenter.name, e.hypocenter.magnitude])).toEqual([
+        ['c3', '石川県能登地方', 4.8],
+        ['d2', '千葉県東方沖', 4],
+        ['e1', '石川県能登地方', 3.1],
+      ]);
+    });
   });
 
   it('どちらも取得に失敗したら 0 件ではなくエラーにし（両方の理由を書く）、失敗はキャッシュしない', async () => {
