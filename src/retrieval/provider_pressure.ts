@@ -3,7 +3,7 @@
  *
  * Replaces a fixed retry wait plus a request-local `waitedOnce` flag
  * with a provider-wide AIMD controller:
- * successes shrink the spacing, 429s grow it, and a sliding-window
+ * successes and quiet time shrink the spacing, 429s grow it, and a sliding-window
  * circuit stops all Yahoo Web traffic while the provider is hot.
  * X Realtime has its own discipline and never shares this instance.
  */
@@ -58,6 +58,8 @@ export class ProviderPressureController {
   private events: ProviderEvent[] = [];
   /** 半開きで試しの 1 件を通した時刻 */
   private probeAt = 0;
+  /** 429 の無い窓を数え始めた時刻（最後の 429 か、最後に間隔を戻した時刻） */
+  private quietSince = 0;
 
   constructor(private readonly options: ProviderPressureOptions) {
     this.spacingMs = options.initialSpacingMs;
@@ -67,6 +69,15 @@ export class ProviderPressureController {
     const windowMs = this.options.windowMs ?? 30_000;
     while (this.events.length > 0 && now - this.events[0].at > windowMs) {
       this.events.shift();
+    }
+    // 間隔は時間でも戻す: 429 の無い窓（windowMs）が 1 つ過ぎるごとに半分にする（429 の 2 倍の逆。初めの間隔より下げない）。
+    // 成功が来なくても、静かになれば、ふつうの候補の数（low）に戻る（3200ms からなら 90 秒）。429 が来たら、数え直す
+    const quietWindows = Math.floor((now - this.quietSince) / windowMs);
+    if (quietWindows > 0) {
+      if (this.spacingMs > this.options.initialSpacingMs) {
+        this.spacingMs = Math.max(this.options.initialSpacingMs, Math.ceil(this.spacingMs / 2 ** quietWindows));
+      }
+      this.quietSince += quietWindows * windowMs;
     }
   }
 
@@ -97,6 +108,7 @@ export class ProviderPressureController {
 
   onRateLimit(retryAfterMs?: number, now: number = Date.now()): void {
     this.prune(now);
+    this.quietSince = now;
     this.events.push({ at: now, type: 'rate_limit' });
     this.spacingMs = Math.min(
       this.options.maxSpacingMs,
@@ -165,6 +177,7 @@ export class ProviderPressureController {
     this.circuit = 'closed';
     this.events = [];
     this.probeAt = 0;
+    this.quietSince = 0;
   }
 }
 

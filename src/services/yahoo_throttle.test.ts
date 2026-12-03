@@ -234,6 +234,16 @@ describe('Web 検索: 候補の数を、混み具合の問い合わせの数で�
     expect(counts).toEqual({ direct: 1, mcp: 1 });
   });
 
+  // 以前は、混み具合が成功でしか下がらず、静かになっても high（候補 1 つ）のままだった
+  test('high のあと 429 の無い時間が続けば、成功が無くても、候補は 3 つまでに戻る', async () => {
+    const tenMinutesAgo = Date.now() - 10 * 60_000;
+    yahooWebPressure.onRateLimit(undefined, tenMinutesAgo);
+    yahooWebPressure.onRateLimit(undefined, tenMinutesAgo);
+    const { counts, deps } = failing();
+    await searchYahooWeb({ query, noCache: true }, deps);
+    expect(counts).toEqual({ direct: 3, mcp: 3 });
+  });
+
   test('混み具合が low なら、候補は 3 つまで', async () => {
     const { counts, deps } = failing();
     await searchYahooWeb({ query, noCache: true }, deps);
