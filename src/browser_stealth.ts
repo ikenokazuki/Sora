@@ -360,7 +360,7 @@ export async function fetchWithStealthBrowser(
   readiness?: StealthReadiness,
   /** 呼び出し側が指定した HTTP ヘッダー。取得先と同じオリジンへの要求にだけ付ける */
   headers?: Record<string, string>,
-): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number }> {
+): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number; contentType?: string }> {
   // ブラウザで開くのは http・https だけ。枠もブラウザも使う前に断る
   const target = toBrowserUrl(url);
   const render = (useStoredSession: boolean) =>
@@ -386,7 +386,7 @@ async function renderWithStealthBrowser(
   readiness: StealthReadiness | undefined,
   headers: Record<string, string> | undefined,
   useStoredSession: boolean,
-): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number; restoredSession: boolean; blocked: boolean }> {
+): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number; contentType?: string; restoredSession: boolean; blocked: boolean }> {
   const chromePath = resolveChromiumPath();
   if (!chromePath) {
     throw new Error('Chromium/Chrome が見つからないためブラウザレンダリングを実行できません');
@@ -474,10 +474,14 @@ async function renderWithStealthBrowser(
         });
       }
 
-      // 本文のドキュメントの HTTP の状態（リダイレクトの後の最後のもの）。エラーの画面を本文と見分けるのに使う
+      // 本文のドキュメントの HTTP の状態と種類（リダイレクトの後の最後のもの）。エラーの画面を本文と見分ける・PDF を見分けるのに使う
       let status: number | undefined;
+      let contentType: string | undefined;
       page.on('response', (response) => {
-        if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) status = response.status();
+        if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
+          status = response.status();
+          contentType = response.headers()['content-type'];
+        }
       });
 
       // ページを開いてからの全体の時間は、timeoutMs に猶予を足すまで。超えたら、文脈ごと閉じて失敗にする（回り続けるページで、枠を握り続けない）
@@ -610,7 +614,7 @@ async function renderWithStealthBrowser(
           }
         }
 
-        return { html, title, screenshot, finalUrl, status, restoredSession, blocked };
+        return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });
     } finally {
       // 時間の上限で閉じた文脈を閉じ直すと失敗する。その失敗で、元の失敗を置き換えない

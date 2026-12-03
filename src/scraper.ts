@@ -348,6 +348,8 @@ const unsendableHeaderWarning = (names: string[]) => `ブラウザが送れな�
 
 /** mode: "browser"・renderJs で PDF を読んだときの文（ブラウザでは本文が空になるので、ブラウザを使わずに読んだ） */
 const PDF_NOT_RENDERED_WARNING = 'PDF はブラウザで描画できない（本文が空になる）ので、ブラウザを使わずに PDF として読みました';
+/** パスが .pdf でない URL（.pdf へ転送する URL を含む）をブラウザで開いたら、PDF だったとき。PDF として読むのは、ブラウザを使わない取得 */
+const PDF_IN_BROWSER_WARNING = 'このページは PDF でした。ブラウザでは PDF の本文を読めない（空になる）ので、mode: "browser"・renderJs を外して取得してください（PDF として読みます）';
 /** 結果は欠けていない（キャッシュを短くしない）警告 */
 const COMPLETE_RESULT_WARNINGS: ReadonlySet<string> = new Set([PDF_NOT_RENDERED_WARNING, CONVERTED_IN_PROCESS_WARNING]);
 
@@ -1174,7 +1176,7 @@ export async function scrapeUrl(options: {
       qualityReasons: parsed.qualityReasons,
       missingFields: parsed.missingFields,
       evidence: parsed.evidence,
-      ...withBrowserWarnings(extractionWarnings),
+      ...withBrowserWarnings(/application\/pdf/i.test(browserRes.contentType ?? '') ? [...extractionWarnings, PDF_IN_BROWSER_WARNING] : extractionWarnings),
     };
 
     onProgress?.({ stage: 'enrich', message: 'Enriching rendered content with metadata and summaries' });

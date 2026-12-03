@@ -104,6 +104,9 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
             { headers: { 'content-type': path === '/held.pdf' ? 'application/octet-stream' : 'text/html; charset=utf-8' } },
           );
         }
+        // パスが .pdf でない PDF と、.pdf へ転送する URL
+        if (path === '/pdf-doc') return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
+        if (path === '/to-pdf') return new Response(null, { status: 302, headers: { location: '/moved.pdf' } });
         if (path.endsWith('.pdf')) return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
         if (path.endsWith('.png')) return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/clip') {
@@ -242,6 +245,17 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
     });
 
     const browserTest = resolveChromiumPath() ? test : test.skip;
+    browserTest('mode: "browser" で、パスが .pdf でない URL・.pdf へ転送する URL が PDF だったら、本文が空なことを warnings で知らせる', async () => {
+      for (const path of ['/pdf-doc', '/to-pdf']) {
+        const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, mode: 'browser', noCache: true });
+        expect(result.renderedWithBrowser, path).toBe(true);
+        expect(result.warnings?.join('\n'), path).toContain('PDF でした');
+      }
+      // HTML のページには付けない
+      const page = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/plain-page`, mode: 'browser', noCache: true });
+      expect(page.warnings).toBeUndefined();
+    }, 60_000);
+
     browserTest('mode: "browser" で、.pdf の URL が HTML を返したら、ブラウザで描画する', async () => {
       const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/viewer.pdf`, mode: 'browser', noCache: true });
       expect(result.renderedWithBrowser).toBe(true);
