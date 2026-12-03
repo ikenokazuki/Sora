@@ -296,6 +296,30 @@ export function wreqAlignDisabledFeatures(profileMajor: number): string[] {
 }
 
 /**
+ * Chromium が、ページと関係なく自分から Google へ出す通信を止める起動引数（使わない利用者に負担をかけない。strict では、どの利用者も頼んでいない通信になる）。
+ * puppeteer の既定（--disable-background-networking・--disable-sync・--no-first-run・--metrics-recording-only など）だけでは止まらなかったもの
+ * （Chromium 148 で、手元のページだけを開いて実測。browser_background_traffic.test.ts が確かめる）。どれも、ページから見える値（UA・Client Hints・TLS・
+ * JS の機能・画面・言語・時刻）は変えない。--no-pings（ページの ping 属性の送信を止める）と --disable-default-apps（ignoreDefaultArgs の理由）は、
+ * サイトから見える違いになりうるので、使わない。
+ * - --disable-component-update: コンポーネントの更新（update.googleapis.com・redirector.gvt1.com）
+ * - --disable-domain-reliability: Google のサイトの失敗の報告
+ * - --gcm-checkin-url=invalid:: GCM の端末の登録（android.clients.google.com/checkin）。止める機能名が無いので、送り先を使えない URL にする（外へは出ない）
+ * 止めていないもの（Chromium 148 に、止める起動引数・機能名が無い）: Google のアカウントの Cookie の一覧（accounts.google.com/ListAccounts。起動のたびに 1 回）と、
+ * 入力欄に文字を打ったときの、スペルチェックの辞書の取得（redirector.gvt1.com。起動のたびに 1 回）。前者は --gaia-url を使えない URL にすれば止まるが、
+ * Google のログインのページの扱い（ページの側から見える違い）が変わりうるので、使わない。後者は、プロファイルの設定（Preferences）でしか止められない
+ */
+const QUIET_SWITCHES = ['--disable-component-update', '--disable-domain-reliability', '--gcm-checkin-url=invalid:'];
+/**
+ * 同じ目的で止める機能名（--disable-features は、最後の 1 つだけが効くので、WREQ_ALIGN_FEATURES と 1 つにまとめる。puppeteer も、自分の既定とまとめる）。
+ * - NetworkTimeServiceQuerying: 時刻の問い合わせ（clients2.google.com/time）
+ * - AutofillServerCommunication: フォームの自動入力の予測（content-autofill.googleapis.com。フォームのあるページを開くたび）
+ * - PreconnectToSearch: 既定の検索エンジンへの事前接続（www.google.com）
+ * - AimServerRequestOnStartupEnabled: アドレスバーの AI モードの判定（www.google.com/async/folae）
+ * - OptimizationHints・MediaRouter: puppeteer の既定にもあるが、puppeteer の版で外れても止まるように、ここでも指定する
+ */
+const QUIET_FEATURES = ['NetworkTimeServiceQuerying', 'AutofillServerCommunication', 'PreconnectToSearch', 'AimServerRequestOnStartupEnabled', 'OptimizationHints', 'MediaRouter'];
+
+/**
  * SORA_BROWSER_LOW_MEMORY（既定は無効。呼び出しのたびに読む）。true・1・on・yes（大文字小文字・前後の空白は問わない）で、Chromium を
  * 低メモリ端末のモード（--enable-low-end-device-mode）で起動する。描画中のピークの PSS 合計が、ページを 1 つずつ開いて
  * 約 18%・3 ページ同時で約 14% 下がる（同梱の Chromium 156 で実測）。待機中の常駐量は変わらない。
@@ -414,8 +438,10 @@ async function launchStealthChromium(proxy: string | undefined, bypass: string |
     '--accept-lang=ja-JP,ja,en-US,en',
     // ヘッドレスは hover / pointer が none になる。デスクトップのマウスに揃える。
     '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4',
-    // TLS の ClientHello と Accept を、静的取得（wreq-js の、名乗る版のプロファイル）に揃える。理由は WREQ_ALIGN_FEATURES。
-    `--disable-features=${wreqAlignDisabledFeatures(profileMajor).join(',')}`,
+    // ページと関係なく、自分から Google へ出す通信を止める（QUIET_SWITCHES・QUIET_FEATURES）
+    ...QUIET_SWITCHES,
+    // TLS の ClientHello と Accept を、静的取得（wreq-js の、名乗る版のプロファイル）に揃える（理由は WREQ_ALIGN_FEATURES）。自分から出す通信の機能名も、同じ 1 つにまとめる
+    `--disable-features=${[...wreqAlignDisabledFeatures(profileMajor), ...QUIET_FEATURES].join(',')}`,
   ];
   if (userAgent) args.push(`--user-agent=${userAgent}`);
   // 出口のゲートウェイを使うときは、すべての通信を、ゲートウェイに通す（使うときに、初めて起動する）。使わないときは、運用者のプロキシを、そのまま渡す。
