@@ -2204,7 +2204,10 @@ async function integratedSearchTracked(options: {
     let posts = officialPostsByHandle.get(handle);
     if (!posts) {
       posts = searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false })
-        .then((r) => r.items)
+        .then((r) => {
+          if (r.partial || r.throttled) degraded.add('realtime'); // 429 で止めた・一部が失敗した（投げずに返る）。主の X の検索と同じく、欠けた印を付ける
+          return r.items;
+        })
         .catch((e: unknown) => {
           if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、共有のキャッシュには入れない
           else degraded.add('realtime');

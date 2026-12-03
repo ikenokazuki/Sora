@@ -6,6 +6,8 @@ import { integratedSearch } from './scraper.js';
 import { ResourceBusyError } from './errors.js';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
 import * as tenantCache from './security/tenant_cache.js';
+import * as httpFetcher from './http_fetcher.js';
+import { clearYahooSearchCache } from './retrieval/yahoo_cache.js';
 
 // search_deep（integratedSearch）のキャッシュ。以前はキーに maxChars が無く、maxChars: 300 で呼んだ直後に
 // maxChars: 30000 で呼んでも、300 文字の結果が `cached: true` で返っていた（逆なら、節約のために小さくした値が無視される）。
@@ -305,6 +307,38 @@ describe('欠けた結果（X の失敗・古い Web・読めなかった動画�
       }
     } finally {
       video.mockRestore();
+      set.mockRestore();
+    }
+  });
+
+  // 以前は、公式アカウントの X の検索が 429 で止まっても（throttled の結果を返し、投げない）、印が付かず 30 分キャッシュしていた
+  test('公式アカウントの X の検索が Yahoo に制限された（429）', async () => {
+    clearYahooSearchCache();
+    const query = 'integrated degraded official throttled';
+    const page = `http://127.0.0.1:${server.port}/degraded-official`;
+    const serp = `<a href="${page}" class="sw-Card__titleInner"><h3><span>Blue Widget</span></h3></a><p class="sw-Card__summary">Blue widget page</p>`;
+    const realFetch = httpFetcher.fetchWithSafeRedirects;
+    const officialQueries: string[] = [];
+    // 上流（Yahoo の Web 検索・リアルタイム検索）だけを作り物にする。結果のページは 127.0.0.1 の本物を読む
+    const upstream = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, ...rest: unknown[]) => {
+      const u = new URL(url);
+      if (u.hostname === '127.0.0.1') return (realFetch as (...a: unknown[]) => unknown)(url, ...rest);
+      if (u.hostname !== 'search.yahoo.co.jp') throw new Error(`unexpected host in test: ${u.hostname}`);
+      if (!u.pathname.startsWith('/realtime/api/')) return { response: new Response(serp) };
+      if (u.searchParams.get('p')?.includes('id:bluewidget')) {
+        officialQueries.push(u.searchParams.get('p') ?? '');
+        return { response: new Response('{}', { status: 429, headers: { 'retry-after': '30' } }) };
+      }
+      return { response: Response.json({ timeline: { entry: [] } }) };
+    }) as never);
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const first = await search(query, { includeRealtime: true, officialAccountId: 'bluewidget' });
+      expect(officialQueries.length).toBeGreaterThan(0);
+      expect(first.degraded).toEqual(['realtime']);
+      expect(ttlOf(set, query)).toBe(CACHE_TTL_EMPTY);
+    } finally {
+      upstream.mockRestore();
       set.mockRestore();
     }
   });
