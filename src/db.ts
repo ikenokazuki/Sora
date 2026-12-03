@@ -59,6 +59,24 @@ export function getDatabasePath(): string {
   return path ?? './data/sora.db';
 }
 
+/**
+ * WAL に切り替える。ほかの接続（同時に起動した別のプロセスなど）が書き込みの鍵を持っていると、SQLite は、この切り替えだけは
+ * busy_timeout を待たずに SQLITE_BUSY を返す（行き詰まりを避けるため）。鍵が放されるのを短く待って、waitMs まで試し直す
+ */
+function switchToWal(db: Database, waitMs: number): void {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
+    try {
+      db.run('PRAGMA journal_mode = WAL;');
+      return;
+    } catch (err) {
+      const busy = (err as { code?: string })?.code === 'SQLITE_BUSY' || /database is locked/i.test(String((err as Error)?.message ?? err));
+      if (!busy || Date.now() >= deadline) throw err;
+      Bun.sleepSync(20 + Math.floor(Math.random() * 30));
+    }
+  }
+}
+
 export function initDatabase(dbPath?: string): Database {
   if (dbInstance) return dbInstance;
 
@@ -74,7 +92,7 @@ export function initDatabase(dbPath?: string): Database {
 
   // WAL モード & パフォーマンス設定。busy_timeout は最初に（WAL への切り替えも、別のプロセスが書いている間は鍵を待つ）
   db.run('PRAGMA busy_timeout = 5000;');
-  db.run('PRAGMA journal_mode = WAL;');
+  switchToWal(db, 5000);
   db.run('PRAGMA synchronous = NORMAL;');
   db.run('PRAGMA foreign_keys = ON;');
   db.run('PRAGMA temp_store = MEMORY;');
