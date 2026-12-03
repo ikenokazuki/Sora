@@ -3,9 +3,11 @@ import * as browserEngine from './browser_engine.js';
 import * as browserStealth from './browser_stealth.js';
 import * as httpFetcher from './http_fetcher.js';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
+import { bodyBudget } from './net/body_budget.js';
 import * as tenantCache from './security/tenant_cache.js';
 import { scrapeUrl } from './scraper.js';
 import { getTiktokPage, parseTikTokVideoUrl, parseWebVtt } from './services/tiktok.js';
+import { busyOf, within } from './test_fixtures/browser_slots.js';
 
 // TikTok の動画を、ブラウザで開いたページの埋め込みデータと自動字幕（WebVTT）から本文にする。データと字幕はテスト用の作り物。
 const cleanups: Array<() => void> = [];
@@ -145,6 +147,19 @@ describe('scrapeUrl with a TikTok video URL', () => {
     stubBrowser(withoutCaptions);
     await scrapeUrl({ tenantId: 'legacy', url: 'https://www.tiktok.com/@test_user/video/7000000000000000006' });
     expect(ttl()).toBe(CACHE_TTL_DEFAULT);
+  });
+
+  // 以前は、本文の予算の断り（Sora の側の混み合い）を「字幕を取得できませんでした」のページにして、共有のキャッシュに 1 分入れていた
+  test('a caption read refused by the body budget is thrown as busy (429), not cached as a page without captions', async () => {
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    cleanups.push(() => set.mockRestore());
+    stubCaptionFetch();
+    stubBrowser(withCaptions);
+    const hold = bodyBudget['totalBytes']() - bodyBudget.used();
+    bodyBudget.reserve('name:filler', hold);
+    cleanups.push(() => bodyBudget.release('name:filler', hold));
+    await busyOf(within(scrapeUrl({ tenantId: 'legacy', url: 'https://www.tiktok.com/@test_user/video/7000000000000000007' })));
+    expect(set).not.toHaveBeenCalled();
   });
 
   test('a TikTok page still on the challenge ("Please wait...") comes back unavailable', async () => {

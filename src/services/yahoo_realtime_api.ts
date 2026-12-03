@@ -4,7 +4,7 @@
  */
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 
 export interface YahooRealtimePageOptions {
   query: string;
@@ -196,6 +196,7 @@ export async function searchYahooRealtimePage(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
+    if (err instanceof ResourceBusyError) throw err; // 外への接続の上限（Sora の側の混み合い）は、提供元の失敗にしない
     throw new Error(`Yahoo realtime fetch failed: ${errorMessage(err) || err}`);
   }
   if (!response.ok) {

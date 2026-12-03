@@ -1,5 +1,5 @@
 import { cleanMarkdownTokens } from '../enrichment.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { readBodyWithLimit } from '../net/safe_transport.js';
 import { json3ToParagraphs, tLabel } from './youtube.js';
@@ -138,6 +138,7 @@ export async function getTiktokPage(html: string, url: string, options: { title?
         contentStatus = 'body';
       }
     } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // Sora の側の混み合いは、字幕の失敗にしない（scrape は 429。キャッシュに入れない）
       transcript = `## 字幕\n\n${FETCH_FAILED}（${errorMessage(err) || err}）`;
       captionFailed = true;
     }

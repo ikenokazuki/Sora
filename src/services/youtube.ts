@@ -2,7 +2,7 @@ import { XMLParser } from 'fast-xml-parser';
 import type { z } from 'zod';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY, cacheKeyDigest, getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
 import { cleanMarkdownTokens } from '../enrichment.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { parseTimestampChapters, parseYouTubeChannelRef, parseYouTubeUrl } from '../html_parser.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { readBodyWithLimit } from '../net/safe_transport.js';
@@ -208,7 +208,8 @@ async function fetchCaptions(url: URL, fetchFn: typeof fetch): Promise<CaptionOu
     if (res.status === 403 || res.status === 429) return { failed: 'blocked' };
     if (!res.ok) return { failed: 'request-failed' };
     body = new TextDecoder().decode(await readBodyWithLimit(res, CAPTION_MAX_BYTES, { timeoutMs: CAPTION_TIMEOUT_MS }));
-  } catch {
+  } catch (err) {
+    if (err instanceof ResourceBusyError) throw err;
     return { failed: 'request-failed' };
   }
   try {
@@ -222,6 +223,8 @@ async function lookup(videoId: string, lang: string, deps: YoutubeDeps): Promise
   const fetchFn = deps.fetchFn ?? fetch;
   const now = deps.now ?? Date.now;
   const [playerOut, pageOut] = await Promise.allSettled([fetchPlayer(videoId, fetchFn), (deps.fetchWatchPage ?? defaultFetchWatchPage)(watchUrl(videoId))]);
+  // Sora の側の混み合い（本文の予算・外への接続の上限）で片方でも断られたら、欠けた記録を作らずに投げる（REST は 429。共有のキャッシュに入れない）
+  for (const out of [playerOut, pageOut]) if (out.status === 'rejected' && out.reason instanceof ResourceBusyError) throw out.reason;
   const fromPlayer = playerOut.status === 'fulfilled' ? playerOut.value : undefined;
   const page = pageOut.status === 'fulfilled' ? extractInitialPlayerResponse(pageOut.value) : undefined;
   const url = watchUrl(videoId);
@@ -495,7 +498,7 @@ export async function getYoutubeExcerpt(options: YoutubeExcerptOptions, deps: Yo
 
 /**
  * 動画検索の結果のうち、先頭から count 本の YouTube 動画に、検索語に関係する字幕の部分を付ける。YouTube 以外の結果はそのまま。
- * 1 本が失敗しても、ほかの動画と検索結果は返す。
+ * 1 本が失敗しても、ほかの動画と検索結果は返す。Sora の側の混み合い（ResourceBusyError）は投げる。
  */
 export async function attachVideoTranscripts<T extends { items?: Array<{ url?: string }> }>(
   result: T,
@@ -511,6 +514,7 @@ export async function attachVideoTranscripts<T extends { items?: Array<{ url?: s
     try {
       return [item, (await excerpt({ url: item.url as string, query, maxChars: options.maxChars, noCache: options.noCache })).transcript] as const;
     } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // Sora の側の混み合いは、動画の失敗にしない（429）
       const message = errorMessage(err) || String(err);
       return [item, { status: 'unavailable', reason: /bot check|login required/i.test(message) ? 'blocked' : 'request-failed', message } as YoutubeExcerpt] as const;
     }
@@ -540,13 +544,14 @@ export interface YoutubePage {
  * scrape 用に、動画を Markdown の本文にする（動画のページは、おすすめ動画の一覧しか読めない）。
  * 字幕の段落は `### 1m23s` の見出しで分け、ハイライトの選び方（extractQueryHighlightDetails）がそれぞれを候補にできるようにする。
  * `[1:23]` のような時刻の書き方は、「何時」の答えを探す採点（answerability）に時刻と誤認されるので使わない。
- * YouTube に拒否されても投げずに unavailable のページを返す（scrape の再試行で問い合わせを重ねない）。
+ * YouTube に拒否されても投げずに unavailable のページを返す（scrape の再試行で問い合わせを重ねない）。Sora の側の混み合い（ResourceBusyError）だけは投げる。
  */
 export async function getYoutubePage(url: string, options: { noCache?: boolean; query?: string; maxChars?: number } = {}, deps: YoutubeDeps = {}): Promise<YoutubePage> {
   let record: VideoRecord;
   try {
     ({ record } = await loadRecord({ url, noCache: options.noCache }, deps));
   } catch (err) {
+    if (err instanceof ResourceBusyError) throw err; // Sora の側の混み合いは、unavailable のページにしない（scrape が共有のキャッシュに入れてしまう）
     return { title: 'YouTube', content: `# YouTube の動画\n\n${url}\n\nYouTube から動画の情報を取得できませんでした（${errorMessage(err) || err}）。時間をおいて再試行してください。`, contentStatus: 'unavailable' };
   }
   if (!record.found) {
@@ -734,6 +739,7 @@ async function lookupChannel(ref: NonNullable<ReturnType<typeof parseYouTubeChan
     const record: YoutubeChannelResult = { found: true, channelId, ...(title ? { title } : {}), url: `https://www.youtube.com/channel/${channelId}`, videos };
     return { record, ttlMs: videos.length > 0 ? CACHE_TTL_DEFAULT : CACHE_TTL_EMPTY };
   } catch (err) {
+    if (err instanceof ResourceBusyError) throw err;
     throw new Error(`YouTube request failed: ${errorMessage(err) || err}`); // 同意の画面・ブロック・429/5xx・読めない応答。found: false にせず、キャッシュもしない
   }
 }

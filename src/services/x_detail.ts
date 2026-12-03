@@ -16,7 +16,7 @@ import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport
 import { currentCaller } from '../security/caller.js';
 import { tokenizeAndSelectTerms, type ParsedSection } from '../extractor/markdown_sections.js';
 import { parseXDiscoverySeed } from '../x_source_isolation.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 
 export interface XPostDetail {
   statusId: string;
@@ -162,8 +162,9 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
         setToCache(cacheKey, result, DETAIL_CACHE_TTL);
         return result;
       } catch (err) {
-        // 時間切れ・通信の失敗・読めない応答は、提供元の失敗（見つからないにしない）。強調の取得（enrichRealtimeItemsWithXDetail）は握って続ける
-        if (err instanceof XDetailUpstreamError) throw err;
+        // 時間切れ・通信の失敗・読めない応答は、提供元の失敗（見つからないにしない）。強調の取得（enrichRealtimeItemsWithXDetail）は握って続ける。
+        // Sora の側の混み合い（本文の予算・外への接続の上限）は、提供元の失敗にせず、そのまま投げる（REST は 429）
+        if (err instanceof XDetailUpstreamError || err instanceof ResourceBusyError) throw err;
         throw new XDetailUpstreamError(errorMessage(err) || String(err));
       }
     });

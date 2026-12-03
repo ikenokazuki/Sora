@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import { getFromCache, setToCache } from '../cache.js';
+import { ResourceBusyError } from '../errors.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 import { searchYahooWeb } from './yahoo.js';
@@ -106,7 +107,8 @@ async function findSeeds(artist: string, title: string, search: NonNullable<Link
     let res: Awaited<ReturnType<typeof search>>;
     try {
       res = await search(query);
-    } catch {
+    } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // Web 検索の順番・予算の断り（Sora の側）は、検索が使えないことにしない（REST は 429）
       return { seeds: [], unavailable: true };
     }
     if (res.throttled || res.failed) return { seeds: [], unavailable: true };
@@ -149,7 +151,8 @@ export async function findLinkcoreLyrics(artist: string, title: string, deps: Li
     let page: ReleasePage;
     try {
       page = await loadRelease(id, fetchPage);
-    } catch {
+    } catch (err) {
+      if (err instanceof ResourceBusyError) throw err;
       continue; // 読めないリリースは飛ばして続ける
     }
     for (const track of page.tracks) {
