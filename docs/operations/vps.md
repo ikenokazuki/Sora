@@ -25,6 +25,7 @@
 
 ```bash
 docker run -d --name sora -p 127.0.0.1:3016:8000 \
+  --restart unless-stopped --memory=2g --pids-limit=512 \
   --security-opt seccomp=$PWD/seccomp-sora.json \
   -v "/srv/sora/keys:/run/secrets/sora-keys:ro" \
   -e SORA_ISOLATION=strict \
@@ -36,6 +37,7 @@ docker run -d --name sora -p 127.0.0.1:3016:8000 \
 ```
 
 - `-p 127.0.0.1:3016:8000`: 上のとおり、手元のポートにだけ開けます。
+- `--restart`・`--memory`・`--pids-limit`: [`strict.md` の 1 章](strict.md#1-起動に必要なもの)のとおりです（メモリと PID の上限は必須。値は VPS のメモリに合わせます）。
 - `SORA_ALLOWED_HOSTS`: 公開ホスト名です（**Host ヘッダーと同じ書き方**。標準のポート 443 なら、ポートは書きません）。MCP（`/mcp`・`/sse`・`/message`）と、ブラウザ上のページからの REST が、許可していない Host を 403 で断ります（確認: 許可していない Host の MCP は 403）。curl やサーバー間通信の REST は、Host を見ません。プロキシは、Host をそのまま渡します（下の例のとおり）。
 
 ## 3. Caddy
@@ -168,11 +170,11 @@ bash scripts/vps-check.sh sora --url https://sora.example.com    # sora は、�
 - **`[FAIL]`** は、手引が必須とすること、または strict が約束することが、そうなっていないものです（1 つでもあれば、終了コード 1）。直します。
 - **`[WARN]`** は、手引の推奨との差です（読み取り専用のルート・`--cap-drop=ALL`・再起動の設定など）。直さなくても動きますが、見直してください。
 - **`[SKIP]`** は、確かめられなかったものです（鍵が無い・`--offline`・Chromium が動いていない、など）。
-- 確かめた環境: rootless Podman 5.7.0（推奨の運用で `[FAIL]` なし。わざと弱くした運用〔メモリの上限なし・seccomp を外す・特権に近い capability・standard〕で `[FAIL]` 15 件・終了コード 1）と、GitHub Actions の Docker（CI の `scripts/verify-image.sh` の 15。推奨の運用の strict のコンテナで `[FAIL]` なし）。インターネットに出ている実際の VPS での通しは、運用者の側で確かめてください（下の 8 章）。
+- 確かめた環境: rootless Podman 5.7.0（推奨の運用で `[FAIL]` なし。わざと弱くした運用〔メモリの上限なし・seccomp を外す・特権に近い capability・standard〕で `[FAIL]` 15 件・終了コード 1）と、GitHub Actions の Docker（root。CI の `scripts/verify-image.sh` の 15。推奨の運用の strict のコンテナで `[FAIL]` なし。外の通信を使わない `--offline --skip-network` で流します）。インターネットに出ている実際の VPS での通しは、運用者の側で確かめてください（下の 8 章）。
 
 ## 7. 日々の運用
 
-- **更新:** `docker pull ghcr.io/ikenokazuki/sora:latest` で取り直して、作り直します。Chromium が入っているので、その修正を取り込むため、定期的に（目安: 週に 1 回）。戻せるよう、動かしていたイメージのタグ（`sha-` と 7 桁）を控えておきます。
+- **更新:** `docker pull ghcr.io/ikenokazuki/sora:latest` で取り直して、作り直します。版をまたぐ更新（v4 から v5 など）は、先に [RELEASE_NOTES.md の「更新の手順」](../../RELEASE_NOTES.md#更新の手順)を読みます。Chromium が入っているので、その修正を取り込むため、定期的に（目安: 週に 1 回）。戻せるよう、動かしていたイメージのタグ（`sha-` と 7 桁）を控えておきます。土台のイメージ（`oven/bun:1`・Debian bookworm の Chromium・distroless）は版を固定していないので、Bun と Chromium の版は、ビルドごとに違いえます（同じコミットでも、`:5.0.0` などのリリースのタグと、main のビルドの `:latest` は、別のビルドです）。動かしているイメージの版は、`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` と `docker run --rm --entrypoint /usr/lib/chromium/chromium <イメージ> --version` で確かめます。
 - **見るもの:** `/metrics`（JSON。管理者の鍵を付けて、Sora に直接）の `counters` に、`sora_auth_rejected_missing_total`（鍵なし）・`sora_auth_rejected_invalid_total`（誤った鍵）・`sora_auth_rejected_not_admin_total`・`sora_auth_keys_reload_total`・`sora_auth_keys_reload_failed_total`・`sora_quota_exceeded_total`（日次の上限で断った）・`sora_precheck_denied_<理由>_total`（内部の宛先への取得を断った）などがあります（起きるまで出ないものもあります。一覧は [`strict.md` の 4 章](strict.md#拒否制限を数えるカウンタ)）。**鍵ファイルを読み直せず、前の鍵で動いている間は、消した鍵がまだ有効です。** `sora_auth_keys_stale` が 1 になるので、アラートを置いてください（`/health?detailed=true` の `isolation.authKeys` にも出ます。[`strict.md` の 4 章](strict.md#見えるもの隔離の状態)）。拒否が急に増えたら、プロキシのログで接続元を探して、プロキシかホストのファイアウォールで止めます。利用者ごとの詳しい状態は、管理者の鍵で `/health?detailed=true` です。
 - **悪用への対応:** その利用者の鍵を失効します（約 1 秒で効きます）。量は、日次の上限（`SORA_AUTH_DAILY_LIMIT`。`strict` の既定は 1 日 5,000 回）で利用者ごとに絞れます。接続元の遮断は、プロキシかファイアウォールです。
 - **メモリ:** [`strict.md` の 1 章](strict.md#1-起動に必要なもの)のとおりです。同時に持つブラウザのプロセス（既定 4。`SORA_BROWSER_MAX_PROCESSES`）と、同時に開くページ（`SORA_BROWSER_MAX_CONCURRENCY`）が、メモリを決めます。VPS のメモリに合わせて決めてください。
@@ -181,8 +183,8 @@ bash scripts/vps-check.sh sora --url https://sora.example.com    # sora は、�
 ## 8. この手引で確かめていないこと
 
 - 公開ホスト名での証明書の取得（Let's Encrypt）、HTTP/3。
-- root の Docker での通しの確認（rootless Podman だけです）。
+- root の Docker での、外の通信を含む通しの確認（root の Docker は、CI の `--offline --skip-network` の確認だけです。外の通信を含む通しは、rootless Podman だけです）。
 - nginx の `proxy_read_timeout 300s` で、長い取得が切れないか。
 - プロキシの手前に CDN を置く構成。
 - 鍵の渡し方（登録の画面・メール）は、この手引の外です。
-- `scripts/vps-check.sh` の、インターネットに出ている実際の VPS（root の Docker）での通し。手元の rootless Podman と、CI の Docker で確かめました（6 章）。ホストのファイアウォール・TLS の証明書・CDN の設定そのものは、このスクリプトでは確かめません（コンテナから出られる先と、`--url` の外から見える応答だけを見ます）。
+- `scripts/vps-check.sh` の、インターネットに出ている実際の VPS（root の Docker）での通し。手元の rootless Podman と、CI の Docker（外の通信なし）で確かめました（6 章）。ホストのファイアウォール・TLS の証明書・CDN の設定そのものは、このスクリプトでは確かめません（コンテナから出られる先と、`--url` の外から見える応答だけを見ます）。

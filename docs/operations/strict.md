@@ -20,7 +20,7 @@
 | `SORA_EGRESS_GATEWAY` | `on` | 外向きの通信を、出口のゲートウェイに通して、内部のネットワークへの接続を断ちます |
 | `SORA_BROWSER_UID` | `off` 以外（未設定でよい） | tenant ごとの Chromium を、別の uid に落として分けるため |
 | `SORA_PDF_UID` | `off` 以外（未設定でよい） | PDF の解析の別プロセスを、別の uid に落として、運用者の秘密とほかの利用者のプロセスから離すため |
-| `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです（公開イメージの Bun は 1.4.4）。自分でイメージを作って Bun が古いときは、`true` にします |
+| `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです。公開イメージの Bun は、ビルドした時点の `oven/bun:1` の版で、版を固定していません（`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` で確かめます）。Bun が 1.4.4 より古いときは、`true` にします |
 | `SORA_FETCH_ALLOW_PRIVATE_NETWORK` | `true` にしない | `true` のとき、出口のゲートウェイは使われません |
 | `SORA_TRACKING_PAGE_SECRET` | 設定するなら 32 文字以上 | 荷物ごとの表示ページの署名には期限が無いので、短い秘密は、発行した URL 1 つから総当たりで見つけられます |
 
@@ -39,6 +39,7 @@
 
 ```bash
 docker run -d --name sora -p 3016:8000 \
+  --restart unless-stopped --memory=2g --pids-limit=512 \
   --security-opt seccomp=$PWD/seccomp-sora.json \
   -v "$PWD/sora-keys:/run/secrets/sora-keys:ro" \
   -e SORA_ISOLATION=strict \
@@ -47,6 +48,8 @@ docker run -d --name sora -p 3016:8000 \
   -e SORA_EGRESS_GATEWAY=on \
   ghcr.io/ikenokazuki/sora:latest
 ```
+
+`--restart unless-stopped` は、Sora のプロセスが終了したときに、立ち上がり直すためです。`--memory` と `--pids-limit` は、下のとおり必須です（`--memory` は、機械のメモリと、同時に持つブラウザのプロセスの数に合わせて決めます。`2g`・`512` は、CI の推奨の運用〔`scripts/verify-image.sh` の 15〕で確かめた値です）。`scripts/vps-check.sh` は、メモリと PID の上限が無いと `[FAIL]`、再起動の設定が無いと `[WARN]` にします（[`vps.md` の 6 章](vps.md#6-起動のあとに確かめる)）。
 
 **鍵の追加・削除に、再起動は要りません。** 鍵ファイルを書き換える(同じディレクトリに一時ファイルを書いてから置き換える)と、次の要求から最大約 1 秒で効きます。登録のたびに鍵を足す運用ができます。**注意**: 読み直しに失敗(書き換えが壊れていた)したあいだは、前の鍵を使い続けるので、**消した鍵も、管理者から外した鍵も、有効のままです。** 失敗の理由と、「N 分前から使えていません」を、ログに出します(1 分ごと。認証が要る要求が来たときに出ます。タイマーは持たないので、要求が来ない間は出ません)。ログ(`[Sora/Auth]`)と、`/metrics`(管理者の鍵で読みます)の `sora_auth_keys_reload_failed_total`(読み直しの失敗)・`sora_auth_keys_missing_total`(ファイルが消えた回数)を、監視してください。鍵ファイルへの書き込み権は、全利用者と管理者の権限そのものです。詳しくは README 4.6。
 
@@ -240,7 +243,7 @@ Sora の中の出口のゲートウェイは、Sora が通信の道筋を決め�
 
 **確かめてあるもの**
 - rootless Podman: 公開イメージを、README 4.5 の強化した設定（`deploy/seccomp-sora.json`・`no-new-privileges`・`--cap-drop=ALL` に 5 つの capability を足す）で動かして、`strict` の起動、2 人の利用者のページの描画、利用者ごとに別の uid（65532・65533。Sora 本体は 0）、内部のアドレス 9 種（メタデータ・ループバック・プライベート・16 進と 10 進のループバック）への取得の拒否、`--read-only`（`/tmp` と `/data` は tmpfs）を、確かめました（2026-11-19。1 回ずつの実測です）。
-- Docker: Chromium のサンドボックスと、seccomp のプロファイル（段階 1d の CI）。root の Docker で、`strict` の全体を通した確認は、まだありません。足りないものは、起動の検査が教えます。
+- Docker（root。GitHub Actions のランナーの Docker）: Chromium のサンドボックスと seccomp のプロファイル（段階 1d の CI）に加えて、推奨の運用（`--cap-drop=ALL` に 5 つの capability・`deploy/seccomp-sora.json`・`no-new-privileges`・メモリと PID の上限・`--read-only`）の `strict` のコンテナが、起動の確認を通り、`scripts/vps-check.sh` が `[FAIL]` なしで通ることを、CI（`scripts/verify-image.sh` の 15）が、イメージを作るたびに確かめています。ただし、CI は `--offline --skip-network` で流すので、外の通信が要る確認（公開のページ・PDF・ウォッチ）と、コンテナの外側のネットワークの制限は、root の Docker では確かめていません（[`vps.md` の 8 章](vps.md#8-この手引で確かめていないこと)）。足りないものは、起動の検査が教えます。
 - `standard`（信頼できる範囲の利用）の動作確認も、Docker・Podman だけです。
 
 **未検証（保留）**

@@ -4,3 +4,8 @@ scratch
 server
 .git
 wreq-native-update
+# 秘密・手元の DB・道具の設定は、ビルドに使わない（最後のイメージには入らないが、ビルドの段の層には残る）
+**/.env*
+**/*.db
+**/*.db-*
+.claude

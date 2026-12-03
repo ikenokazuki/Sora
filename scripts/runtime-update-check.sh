@@ -24,7 +24,10 @@ check_version() { [[ "$2" =~ $version_re ]] || { echo "unexpected $1 version: '$
 # $1 が $2 より新しければ 0
 newer_than() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
 
-tag="$(gh release view "${repo_args[@]}" --json tagName --jq .tagName)"
+# GitHub の「最新のリリース」は、データのリリース（判例の索引の cross-index-* など。イメージが無い）にもなるので、使わない。
+# コードのリリース（v<版>）のうち、版の最も新しいものを選ぶ
+tag="$(gh release list "${repo_args[@]}" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName --jq '.[].tagName' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1 || true)"
+[ -n "$tag" ] || { echo "no code release (v<version>) found" >&2; exit 1; }
 image="$IMAGE:${tag#v}"
 docker pull -q "$image" >/dev/null
 

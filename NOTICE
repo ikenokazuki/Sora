@@ -55,3 +55,33 @@ Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0). The attribution for t
 model's base model and training data (the U.S. tariff schedule, CBP rulings, the
 Flexify.AI dataset above, public product catalogues and Japan Customs advance
 rulings) is in the NOTICE file of that repository.
+
+deploy/seccomp-sora.json is the default seccomp profile of Docker (the Moby
+project, https://github.com/moby/moby; the file
+vendor/github.com/moby/profiles/seccomp/default.json at tag docker-v29.9.3)
+with one rule added at the end of "syscalls" that allows chroot, clone and
+unshare for the Chromium sandbox. Nothing else is changed
+(scripts/seccomp/profile.test.ts checks this). The original profile is
+licensed under the Apache License, Version 2.0. The NOTICE file of the Moby
+project reads, in part:
+
+  Docker
+  Copyright 2012-2017 Docker, Inc.
+
+  This product includes software developed at Docker, Inc. (https://www.docker.com).
+
+The container image built from Containerfile replaces the prebuilt native
+module of wreq-js
+(node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node) with
+one built from source: wreq-js (https://github.com/sqdshguy/wreq-js, tag
+v3.2.0; MIT License, see node_modules/wreq-js/LICENSE) with the changes in
+vendor/wreq-js (Cargo.toml.patch, body-cancel.patch). The module statically
+links the Rust crates pinned in vendor/wreq-js/Cargo.lock, among them
+wreq (https://github.com/0x676e67/wreq), wreq-util
+(https://github.com/0x676e67/wreq-util) and btls
+(https://github.com/0x676e67/btls), which builds BoringSSL
+(https://boringssl.googlesource.com/boringssl) into the module. At the pinned
+revisions, wreq, wreq-util and btls are licensed under the Apache License,
+Version 2.0, btls-sys under the MIT License, and the bundled BoringSSL (commit
+f1f2556a5dfa59e147d9d47279cc3f7f8a18b433) under the Apache License,
+Version 2.0. The license texts are in each repository at those revisions.
