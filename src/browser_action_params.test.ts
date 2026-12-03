@@ -182,6 +182,15 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     expect(taken.warnings).toBeUndefined();
   }, 60_000);
 
+  browserTest('screenshot: true と clipSelector を一緒に頼み、合う要素が無ければ、ページ全体を撮って、そのことを warnings で知らせる', async () => {
+    const missed = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, screenshot: true, clipSelector: '#nope' } });
+    expect(missed.screenshot).toBeDefined();
+    expect(missed.warnings?.join('\n')).toContain('clipSelector に合う要素が無かった');
+    const matched = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, screenshot: true, clipSelector: '#pic' } });
+    expect(matched.screenshot).toBeDefined();
+    expect(matched.warnings).toBeUndefined();
+  }, 60_000);
+
   browserTest('url が今のページと正規化の違い（末尾の /）だけなら、読み直さない（ページの状態を保つ）', async () => {
     rootHits = 0;
     const opened = await scraper.executeBrowserActions({ createSession: true, url: base(), extract: { markdown: false } });

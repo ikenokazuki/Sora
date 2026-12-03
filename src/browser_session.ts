@@ -159,6 +159,8 @@ export function assertSessionId(sessionId: string | undefined): void {
 /** 指定した sessionId のセッションが無くて、新しく作ったときの警告。無かった理由（期限・数の上限・閉じた・再起動）は、区別しない */
 /** extract.screenshot・clipSelector で、画像を撮れなかったときの文（scrape の formats の screenshot と同じく、成功のまま知らせる） */
 const SCREENSHOT_MISSED_WARNING = 'extract.screenshot・clipSelector を指定しましたが、画像を取れませんでした（clipSelector に合う要素が無い・撮影の失敗）';
+/** extract.screenshot と clipSelector を一緒に頼み、要素の画像を撮れず、ページ全体を撮ったときの文 */
+const CLIP_MISSED_WARNING = 'extract.clipSelector に合う要素が無かった（または撮影に失敗した）ので、ページ全体の画像を返しました';
 const sessionRecreatedWarning = (lim: Readonly<Limits>): string =>
   `指定した sessionId のセッションが無かったので、新しく作りました。前に同じ sessionId で操作していた場合、ログインの状態と開いていたページは引き継がれていません（セッションは、${SESSION_TTL_MS / 60_000} 分使わないとき・作ってから ${lim.browserSessionMaxMs / 3_600_000} 時間たったとき・数の上限を超えたときに閉じ、サーバーの再起動でも消えます）`;
 
@@ -815,6 +817,7 @@ export async function handleBrowserSessionAction(
             }
           } catch {}
         }
+        const clipped = screenshot !== undefined;
         if (!screenshot && extract.screenshot) {
           try {
             const isFull = extract.screenshotFullPage ?? true;
@@ -846,6 +849,7 @@ export async function handleBrowserSessionAction(
           }
         }
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
+        else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
 
       // closeSession は、抽出まで済ませてから閉じる
