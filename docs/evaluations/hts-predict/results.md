@@ -59,7 +59,7 @@ CBP の判例検索（rulings.cbp.gov の API）が、2026 年 11 月からプ�
 
 - **決め方**: 索引の作り方と照会の形は、dev だけで決めました（下の表）。test と holdout は、決めたあとに 1 回だけ測りました。holdout は 2026-10-15 に続いて 2 回目の使用です（1 回目の結果を見ているので、完全な held-out ではありません）。
 - **条件**: HTS は 2026 年 Revision 22 の export（木の読み方の修正後）です。2026-10-15 の CBP の API の値は、そのときの HTS の写しで測ったものです。HTS の版の違いで、判例なしの値は変わりませんでした（37.3%）。
-- **実行**: `SORA_CROSS_INDEX_URL=file://… SORA_CROSS_INDEX_SHA256=… bun scripts/eval-hts-predict.ts`（索引の用意を待ってから流します）。
+- **実行**: `SORA_CROSS_INDEX_URL=file://… SORA_CROSS_INDEX_SHA256=… bun scripts/eval-hts-predict.ts`（索引の用意を待ってから流します）。v5.0.0 から、この 2 つの名前は `SORA_HTS_CROSS_INDEX_URL`・`SORA_HTS_CROSS_INDEX_SHA256` です（旧名は読みません）。いま流し直すときは、新しい名前で渡します。
 
 dev で比べた形（1 位の 6 桁の一致、52 件）:
 
