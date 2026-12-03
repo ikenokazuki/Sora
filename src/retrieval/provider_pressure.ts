@@ -56,6 +56,8 @@ export class ProviderPressureController {
   private cooldownUntil = 0;
   private circuit: ProviderCircuit = 'closed';
   private events: ProviderEvent[] = [];
+  /** 半開きで試しの 1 件を通した時刻 */
+  private probeAt = 0;
 
   constructor(private readonly options: ProviderPressureOptions) {
     this.spacingMs = options.initialSpacingMs;
@@ -115,6 +117,13 @@ export class ProviderPressureController {
       if (now < this.cooldownUntil) return false;
       // Cooldown expired: allow exactly one probe.
       this.circuit = 'half-open';
+      this.probeAt = now;
+      return true;
+    }
+    if (this.circuit === 'half-open') {
+      // 試しの 1 件の結果（onSuccess・onRateLimit）を待つ。429 以外で失敗して結果が来ないまま冷却期間を過ぎたら、次の 1 件を試しに通す
+      if (now - this.probeAt < this.options.circuitCooldownMs) return false;
+      this.probeAt = now;
       return true;
     }
     return now >= this.cooldownUntil;
@@ -147,6 +156,7 @@ export class ProviderPressureController {
     this.cooldownUntil = 0;
     this.circuit = 'closed';
     this.events = [];
+    this.probeAt = 0;
   }
 }
 

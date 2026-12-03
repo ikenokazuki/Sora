@@ -15,6 +15,7 @@ import {
   createWebAnchorHints,
   createYahooGate,
   fetchYahooWebDirect,
+  findOfficialXHandle,
   isYahooRateLimitedError,
   recordYahooWebResult,
   resetYahooBreaker,
@@ -376,6 +377,23 @@ describe('callYahooMcp（同梱バイナリ）', () => {
   });
 });
 
+// 以前は、X のリアルタイム検索（Yahoo の JSON の直取得）が、利用者ごとの予算を数えなかった
+describe('X のリアルタイム検索（順番は通らず、予算だけ）', () => {
+  const page = JSON.stringify({ timeline: { head: { totalResultsAvailable: 1 }, entry: [{ id: '1', screenName: 'a', displayText: 'x', createdAt: 1758000000 }] } });
+  test('予算を 1 回ずつ使う（strict）。使い切ったら、提供元へ出さずに断る', async () => {
+    let fetched = 0;
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: new Response(page) }; }) as never));
+    process.env.SORA_ISOLATION = 'strict';
+    await runAsCaller('name:A', () => searchYahooRealtime({ query: 'id:kimisora_JPN', disableFallback: true, detailEnrichment: false }));
+    expect(fetched).toBe(1);
+    expect(yahooGate.budget.usedBy('name:A')).toBe(1);
+    for (let i = 1; i < 60; i++) runAsCaller('name:A', () => yahooGate.spend());
+    const busy = await busyOf(runAsCaller('name:A', () => searchYahooRealtime({ query: 'id:other', disableFallback: true, detailEnrichment: false })));
+    expect(busy).toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
+    expect(fetched).toBe(1);
+  });
+});
+
 describe('fetchYahooWebDirect（Web 検索の直取得。順番は通らず、予算だけ）', () => {
   const html = '<html><body><div class="sw-Card"></div></body></html>';
   test('予算を 1 回使う（strict）。使い切ったら、提供元へ出さずに断る', async () => {
@@ -543,15 +561,24 @@ describe('順番・予算で断られても、劣化した結果を作らない�
     clearYahooSearchCache();
     const query = '東京 ライブ 予定 2026年11月20日';
     const weak = [{ title: 'weak', url: 'https://example.com/w', snippet: 'x' }];
-    const deps = { fetchYahooWebDirect: async () => weak } as never; // 直取得は偽物（予算を使わない）。追加の検索は、本物の入口（予算）を通る
+    const rescueHit = [{ title: 'rescue hit', url: 'https://example.org/r', snippet: '東京 ライブ 予定' }];
+    // 直取得は偽物。1 回目（主の検索）は予算を使わずに弱い結果、2 回目（追加の検索。主の検索と同じ経路）は本物の入口（予算）を通る
+    const deps = () => {
+      let n = 0;
+      return {
+        fetchYahooWebDirect: async () => {
+          if (++n === 1) return weak;
+          yahooGate.spend();
+          return rescueHit;
+        },
+      } as never;
+    };
     exhaust('name:A');
-    await expect(runAsCaller('name:A', () => searchYahooWeb({ query }, deps))).rejects.toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
+    await expect(runAsCaller('name:A', () => searchYahooWeb({ query }, deps()))).rejects.toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
     // 予算に余裕のある B は、A の弱い結果を受け取らない（キャッシュに入っていない）
-    const calls = fakeSpawn('{"items":[{"title":"rescue hit","url":"https://example.org/r","description":"東京 ライブ 予定"}]}');
-    const b: any = await runAsCaller('name:B', () => searchYahooWeb({ query }, deps));
+    const b: any = await runAsCaller('name:B', () => searchYahooWeb({ query }, deps()));
     expect(b.cached).toBeUndefined();
     expect(b.adaptiveUnion).toBe(true);
-    expect(calls).toHaveLength(1);
   });
 
   const LOVE_TITLES = ['=LOVE（イコールラブ）オフィシャルサイト', 'SCHEDULE | =LOVE（イコールラブ）公式サイト', '=LOVE 全国ツアー2026 ライブ日程 - チケットぴあ'];
@@ -600,6 +627,17 @@ describe('順番・予算で断られても、劣化した結果を作らない�
     expect(res.items.length).toBeGreaterThan(0);
   });
 
+  // 以前は、公式 X アカウントの探索が、Web 検索の断りを握りつぶし（公式なしの結果になり）、欠けた結果がキャッシュに入った
+  test('findOfficialXHandle: Web 検索の順番・予算の断りは握らず、投げる。混み合い以外の失敗は、これまでどおり「見つからない」', async () => {
+    process.env.SORA_ISOLATION = 'strict';
+    clearYahooSearchCache();
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { throw new Error('network'); }) as never));
+    exhaust('name:A');
+    await expect(runAsCaller('name:A', () => findOfficialXHandle('君と見るそら'))).rejects.toMatchObject({ resource: 'yahoo', reason: 'tenant_budget' });
+    fakeSpawn('{"items":[]}'); // 直取得が失敗したあとの代替のバイナリも、外へ出さない
+    expect(await runAsCaller('name:B', () => findOfficialXHandle('君と見るそら'))).toBeUndefined();
+  });
+
   test('createWebAnchorHints: Web 検索の断りは握らず、webTitles の失敗として投げる。混み合い以外は空', async () => {
     process.env.SORA_ISOLATION = 'strict';
     clearYahooSearchCache(); // 前のテストの検索結果（新しいキャッシュ）に当たると、提供元へ出ず、予算の断りまで進まない
@@ -608,6 +646,7 @@ describe('順番・予算で断られても、劣化した結果を作らない�
     await expect(runAsCaller('name:A', () => createWebAnchorHints('=LOVE ライブ 予定').webTitles())).rejects.toMatchObject({ reason: 'tenant_budget' });
     spies.pop()?.mockRestore();
     spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { throw new Error('network'); }) as never));
+    fakeSpawn('{"items":[]}'); // 直取得が失敗したあとの代替のバイナリも、外へ出さない
     resetYahooCallGate();
     clearYahooSearchCache();
     expect(await createWebAnchorHints('=LOVE ライブ 予定 別').webTitles()).toEqual([]);

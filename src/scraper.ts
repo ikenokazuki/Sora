@@ -83,8 +83,9 @@ import {
 export * from './types.js';
 export * from './cache.js';
 
-/** 何も取れなかった統合検索（結果 0 件・no-usable-content）は、取り直せるように短くだけキャッシュする。 */
-const integratedSearchCacheTtl = (response: unknown) => (isUnusableIntegratedSearch(response) ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT);
+/** 何も取れなかった統合検索（結果 0 件・no-usable-content）と、一部が欠けた統合検索（degraded）は、取り直せるように短くだけキャッシュする。 */
+const integratedSearchCacheTtl = (response: unknown) =>
+  (isUnusableIntegratedSearch(response) || (response as { degraded?: unknown } | null)?.degraded ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT);
 /** 本文を読み取れなかった scrape（contentStatus が unavailable）と、警告の付いた scrape（画像を撮れなかったなど。一時的な失敗のことがある）も、短くだけキャッシュする。 */
 const scrapeCacheTtl = (result: { contentStatus?: string; warnings?: string[] } | null | undefined) =>
   result?.contentStatus === 'unavailable' || (result?.warnings?.length ?? 0) > 0 ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT;
@@ -807,9 +808,9 @@ export async function scrapeUrl(options: {
   }
 
   /** 結果を置く。状態を使った取得なら tenant のキー、使わなければ共有のキー（資格情報つきの取得は、どちらにも置かない） */
-  const cacheResult = (result: ScrapeResult) => {
+  const cacheResult = (result: ScrapeResult, ttlMs = scrapeCacheTtl(result)) => {
     if (!useSharedCache) return;
-    setToTenantCache(tenantId, cacheKey, result, scrapeCacheTtl(result));
+    setToTenantCache(tenantId, cacheKey, result, ttlMs);
   };
 
   const scrapeTask = async () => {
@@ -838,7 +839,8 @@ export async function scrapeUrl(options: {
     if (!wantsPage && isModuleActive('youtube') && parseYouTubeUrl(url)) {
       const page = await getYoutubePage(url, { noCache: options.noCache, query: options.query, maxChars });
       result = await finalizeScrapeResult(videoPageResult(url, page, 'YouTube', maxChars), finalizeOpts);
-      cacheResult(result);
+      // 字幕が無い・配信中・取得の失敗は、字幕の記録と同じく短くだけ残す（あとで自動字幕が付く・配信が終わる）
+      cacheResult(result, page.contentStatus === 'body' ? scrapeCacheTtl(result) : CACHE_TTL_EMPTY);
       return result;
     }
 
@@ -1095,7 +1097,7 @@ export async function scrapeUrl(options: {
       if (page) {
         const video = videoPageResult(url, page, 'TikTok', maxChars);
         result = await finalizeScrapeResult({ ...video, ...withBrowserWarnings(video.warnings) }, finalizeOpts);
-        cacheResult(result);
+        cacheResult(result, page.captionFailed ? CACHE_TTL_EMPTY : scrapeCacheTtl(result)); // 字幕の取得の失敗は、取り直せるように短くだけ残す
         return result;
       }
     }
@@ -2098,6 +2100,8 @@ async function integratedSearchTracked(options: {
   // 結果のページ・動画の検索・動画のページの読み取りが、順番・予算で断られたとき（ResourceBusyError）。断った利用者の欠けた結果（scrapeError つき・動画なし）は、共有のキャッシュに入れない。
   // 動画の検索は、Web 検索と並行して先に始まるので、ここ（動画の検索より前）で宣言する
   let busyHit = false;
+  // 欠けた部分（X の検索の失敗・一部の失敗、古い・制限中・失敗した Web 検索、検索・読み取りに失敗した動画）。応答の degraded で知らせ、短くだけキャッシュする
+  const degraded = new Set<'web' | 'realtime' | 'videos'>();
   const scrapeTracked: typeof scrapeUrl = async (...scrapeArgs) => {
     try {
       return await scrapeUrl(...scrapeArgs);
@@ -2128,7 +2132,10 @@ async function integratedSearchTracked(options: {
               highlightMaxCount, noCache,
             }).catch(() => null);
             // 取得できなかった動画は根拠に入れない（字幕の無い動画は、説明文だけの結果として入れる）
-            if (!scrape || scrape.contentStatus === 'unavailable') return null;
+            if (!scrape || scrape.contentStatus === 'unavailable') {
+              degraded.add('videos');
+              return null;
+            }
             return {
               title: scrape.title, url: item.url, snippet: item.summary, source: 'youtube', media: scrape.media,
               description: scrape.description, publishedTime: scrape.publishedTime, author: scrape.author, siteName: scrape.siteName,
@@ -2142,6 +2149,7 @@ async function integratedSearchTracked(options: {
         .catch((e: unknown) => {
           // 動画の検索（Yahoo）の順番・予算の断りは、動画なしの結果にして握るが、共有のキャッシュには入れない（busyHit）
           if (e instanceof ResourceBusyError) busyHit = true;
+          else degraded.add('videos');
           return [];
         })
     : Promise.resolve([]);
@@ -2152,7 +2160,11 @@ async function integratedSearchTracked(options: {
     if (!posts) {
       posts = searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false })
         .then((r) => r.items)
-        .catch(() => []);
+        .catch((e: unknown) => {
+          if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、共有のキャッシュには入れない
+          else degraded.add('realtime');
+          return [];
+        });
       officialPostsByHandle.set(handle, posts);
     }
     return posts;
@@ -2178,9 +2190,15 @@ async function integratedSearchTracked(options: {
             return handle ? fetchOfficialPosts(handle) : [];
           },
         },
-      }).catch(() => null)
+      }).catch((e: unknown) => {
+        // X の検索（アンカー判定の Web 検索・公式アカウントの探索を含む）の順番・予算の断りは、X なしの結果にして握るが、共有のキャッシュには入れない
+        if (e instanceof ResourceBusyError) busyHit = true;
+        else degraded.add('realtime');
+        return null;
+      })
     : Promise.resolve(null);
   const webParsedRes = await webSearchPromise;
+  if (webParsedRes?.stale || webParsedRes?.throttled || webParsedRes?.failed) degraded.add('web');
 
   const searchResults = Array.isArray(webParsedRes?.items)
     ? webParsedRes.items
@@ -2464,11 +2482,18 @@ async function integratedSearchTracked(options: {
 
   // リアルタイム検索結果のマージ (公式枠 ＋ 一般枠の重複排除ハイブリッド)
   const realtimeMcpRes = await realtimeSearchPromise;
+  if (realtimeMcpRes?.partial || realtimeMcpRes?.throttled) degraded.add('realtime');
   // 固有名詞が分かれば、公式枠も固有名詞の公式にそろえる（「ライブ 予定 =LOVE」で @LoveLive_staff を公式枠にしない）。
   // 別名の検出で公式を探していればそれを使い（取得済み）、そうでなければ自動抽出した公式だけを確かめる
   if (includeRealtime && !officialAccountId && realtimeMcpRes?.anchorTerm) {
     const anchoredHandle = anchorOfficialHandle
-      ?? (targetOfficialHandle ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults) : undefined);
+      ?? (targetOfficialHandle
+        ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults).catch((e: unknown) => {
+          if (!(e instanceof ResourceBusyError)) throw e;
+          busyHit = true; // 公式の探索の断りは、見つからない扱いにして握るが、共有のキャッシュには入れない
+          return undefined;
+        })
+        : undefined);
     if (anchoredHandle && anchoredHandle !== targetOfficialHandle) {
       targetOfficialHandle = anchoredHandle;
       officialRealtimePromise = fetchOfficialPosts(anchoredHandle);
@@ -2546,6 +2571,7 @@ async function integratedSearchTracked(options: {
     source: 'integrated',
     results: enrichedResults,
     count: enrichedResults.length,
+    ...(degraded.size > 0 ? { degraded: (['web', 'realtime', 'videos'] as const).filter((part) => degraded.has(part)) } : {}),
     cached: false,
   };
 

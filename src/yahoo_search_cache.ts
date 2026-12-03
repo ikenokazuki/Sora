@@ -1,6 +1,6 @@
 // REST と MCP の Yahoo の画像・動画・ニュース・知恵袋・サジェスト・リアルタイムの検索。
 // キャッシュのキーと残す時間は REST の今までのもので、REST と MCP は同じ項目を共有する。noCache（読まず・書かない）は REST だけが渡す。
-import { CACHE_TTL_TREND, getFromCache, searchCacheTtl, setToCache } from './cache.js';
+import { CACHE_TTL_EMPTY, CACHE_TTL_TREND, getFromCache, searchCacheTtl, setToCache } from './cache.js';
 import {
   buildRealtimeSearchCacheKey,
   createWebAnchorHints,
@@ -10,6 +10,7 @@ import {
   searchYahooNews,
   searchYahooRealtime,
   searchYahooVideo,
+  YahooProviderError,
   type YahooRealtimeOptions,
   type YahooVideoSearchOptions,
 } from './services/yahoo.js';
@@ -33,14 +34,18 @@ export function searchImageCached({ noCache, ...o }: { query: string; limit?: nu
   return withCache(`search:image:${o.query}:${o.limit || ''}:${o.page || ''}`, noCache, () => searchYahooImage(o));
 }
 
+/** 字幕の取得に失敗した動画（transcript.status が unavailable）を含む結果は、取り直せるように短くだけ残す（字幕の記録も残さない） */
+const videoSearchTtl = (result: { items?: Array<{ transcript?: { status?: string } }> }) =>
+  (result.items ?? []).some((item) => item.transcript?.status === 'unavailable') ? CACHE_TTL_EMPTY : searchCacheTtl(result);
+
 /** transcripts は呼び出し側で決めた本数（youtube モジュールが無効なら 0）。 */
 export function searchVideoCached({ noCache, transcripts = 0, transcriptChars = 2000, ...o }: YahooVideoSearchOptions & NoCache & { transcripts?: number; transcriptChars?: number }) {
   const filters = `${o.updated && o.updated !== 'all' ? `:u${o.updated}` : ''}${o.platform && o.platform !== 'all' ? `:p${o.platform}` : ''}`;
   const key = `search:video:${o.query}:${o.limit || ''}:${o.page || ''}${transcripts ? `:t${transcripts}x${transcriptChars}` : ''}${filters}`;
   return withCache(key, noCache, async () => {
     const result = await searchYahooVideo(o);
-    return transcripts ? attachVideoTranscripts(result, o.query, { count: transcripts, maxChars: transcriptChars }) : result;
-  });
+    return transcripts ? attachVideoTranscripts(result, o.query, { count: transcripts, maxChars: transcriptChars, noCache }) : result;
+  }, videoSearchTtl);
 }
 
 export function searchNewsCached({ noCache, ...o }: { query: string; limit?: number } & NoCache) {
@@ -60,6 +65,10 @@ export function searchRealtimeCached({ noCache, ...options }: YahooRealtimeOptio
   const verbose = options.verbose === true;
   return withCache(`${buildRealtimeSearchCacheKey(options)}:${verbose ? 'verbose' : 'compact'}`, noCache, async () => {
     const r = await searchYahooRealtime({ ...options, ...(options.query ? { anchorHints: createWebAnchorHints(options.query) } : {}) });
+    // Yahoo の 429 で止めて 1 件も無いときは、空の成功にせず、失敗にする（REST は 502 と Retry-After）
+    if (r.throttled && r.count === 0) {
+      throw new YahooProviderError('Yahoo のリアルタイム検索が、Yahoo に制限されています（HTTP 429）。時間をおいて再試行してください', 429, r.retryAfterMs);
+    }
     return {
       query: r.originalQuery,
       effectiveQuery: r.effectiveQuery,

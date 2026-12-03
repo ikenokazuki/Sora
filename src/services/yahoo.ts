@@ -19,7 +19,7 @@ import { TenantBudget } from '../security/tenant_budget.js';
 import { ProviderPressureController, getYahooQueryBudget, defaultYahooPressureOptions } from '../retrieval/provider_pressure.js';
 import { setYahooSearchCache, getYahooFreshCache, getYahooStaleCache } from '../retrieval/yahoo_cache.js';
 import { getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
-import { searchYahooRealtimePage } from './yahoo_realtime_api.js';
+import { parseRetryAfterMs, searchYahooRealtimePage, type YahooRealtimePageOptions } from './yahoo_realtime_api.js';
 import {
   anchorCandidates,
   detectAliasFromOfficialPosts,
@@ -208,15 +208,7 @@ export class YahooProviderError extends Error {
   }
 }
 
-/** Parse Retry-After (delta seconds or HTTP date) into milliseconds. */
-export function parseRetryAfterMs(value: string | null, now: number = Date.now()): number | undefined {
-  if (!value) return undefined;
-  const seconds = Number(value);
-  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
-  const date = Date.parse(value);
-  if (!Number.isFinite(date)) return undefined;
-  return Math.max(0, date - now);
-}
+export { parseRetryAfterMs };
 
 /** Provider-wide Yahoo Web pressure controller (spec section 11). Never shared with X Realtime. */
 export const yahooWebPressure = new ProviderPressureController(defaultYahooPressureOptions());
@@ -259,6 +251,19 @@ export function recordYahooWebResult(err: unknown): boolean {
 export function recordYahooWebSuccess(): void {
   try { incrementSecurityCounter('yahoo_request_total'); } catch {}
   yahooWebPressure.onSuccess();
+}
+
+/**
+ * Web 検索の代替の経路（同梱バイナリ）の 1 回を、カウンターにだけ数える。429 なら true。
+ * 直取得の混み具合（yahooWebPressure。全員の直取得の門）には入れない: バイナリの 429 はバイナリの指紋への制限で、ブレーカーがバイナリだけを止める
+ */
+function countYahooBinaryResult(err?: unknown): boolean {
+  const limited = err !== undefined && (isYahooRateLimitedError(err) || (err instanceof Error && /429|too many requests|rate limit/i.test(err.message)));
+  try {
+    incrementSecurityCounter('yahoo_request_total');
+    if (limited) incrementSecurityCounter('yahoo_429_total');
+  } catch {}
+  return limited;
 }
 
 /** Yahoo-Japan-Search-MCP 実行 (ステートレス 5ms 起動 & タイムアウト保護) */
@@ -566,7 +571,8 @@ export async function searchYahooWeb(options: YahooWebSearchOptions, deps?: Yaho
     () => searchYahooWebUncached(options, deps, flightKey),
     () => { try { incrementSecurityCounter('yahoo_singleflight_join_total'); } catch {} },
   );
-  if (res && Array.isArray(res.items) && res.items.length > 0 && !res.throttled) {
+  // 古い結果の予備（stale）は、保存し直さない（新しい結果として残すと、失敗が続く間、古い結果が期限切れにならない）
+  if (res && Array.isArray(res.items) && res.items.length > 0 && !res.throttled && !res.stale) {
     setYahooSearchCache(flightKey, res);
   }
   return res;
@@ -579,6 +585,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
   // The bundled MCP binary carries a fingerprint Yahoo currently rate-limits
   // (HTTP 429) while direct fetches with a browser fingerprint succeed.
   // Direct fetch is therefore the primary route; the binary is the alternate.
+  // 2 つの経路の守りは別々: 直取得は混み具合（yahooWebPressure）、バイナリはブレーカー（バイナリの 429 で、直取得の Web 検索を全員ぶん止めない）
   const normDirectItem = (item: any): any => ({
     source: 'web' as const,
     title: item.title,
@@ -591,176 +598,148 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
   const candidateQueries = options.disableFallback
     ? [options.query]
     : extractRealtimeFallbackQueries(options.query);
+  // どれかの経路が答えたか（0 件を含む）。どれも答えなかった空の結果には failed を付ける（呼び出し側が、本当の 0 件と見分けて、保存しないように）
+  let answered = false;
 
+  /**
+   * 1 つの候補の検索（主の検索と追加の検索の共通）。直取得を先に、失敗か 0 件なら代替の同梱バイナリ（ブレーカーが開いている間は呼ばない）。
+   * 結果の JSON か、'limited'（429 で結果なし。この検索をやめる）か、null（失敗）を返す。順番・予算の断り（ResourceBusyError）は投げる
+   */
+  const runCandidate = async (q: string): Promise<any> => {
+    let query = q;
+    let site: string | undefined;
+    if (options.includeDomains?.length === 1) site = options.includeDomains[0];
+    else if (options.includeDomains && options.includeDomains.length > 1) query += ` (${options.includeDomains.map((d) => `site:${d}`).join(' OR ')})`;
+    if (options.excludeDomains?.length) query += ` ${options.excludeDomains.map((d) => `-site:${d}`).join(' ')}`;
+    let directLimited = false;
+    try {
+      const directItems = await fetchDirect(query, 10, undefined, { updated: options.updated, ...(site ? { includeDomains: [site] } : {}) });
+      answered = true;
+      recordYahooWebSuccess();
+      if (directItems.length > 0) return { items: directItems.map(normDirectItem) };
+    } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // Sora の側の制限（予算）。提供元の失敗でも、throttled の結果でもない。429 にする
+      providerErrors.push({ query: q, message: `direct: ${(errorMessage(err) ?? String(err)).slice(0, 280)}` });
+      directLimited = recordYahooWebResult(err);
+    }
+    if (isYahooBreakerOpen()) return directLimited ? 'limited' : null; // 代替のバイナリは、429 のあと止めている
+    try {
+      const mcpRes = await callMcp('yahoo_web_search', {
+        query,
+        ...(site ? { site } : {}),
+        ...(options.updated && options.updated !== 'all' ? { updated: options.updated } : {}),
+      });
+      const content = mcpRes?.content?.[0]?.text || '[]';
+      if (mcpRes?.isError) {
+        const message = String(content).slice(0, 300);
+        providerErrors.push({ query: q, message });
+        return countYahooBinaryResult(new Error(message)) || directLimited ? 'limited' : null;
+      }
+      const json = JSON.parse(content);
+      answered = true;
+      countYahooBinaryResult();
+      // 直取得が 429 なら、代替が 0 件のときは、この検索をやめる（429 の直取得を、次の候補で重ねない）
+      return directLimited && !(Array.isArray(json?.items) && json.items.length > 0) ? 'limited' : json;
+    } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // 順番・予算で断られたのは、利用者が待って再試行できる 429
+      providerErrors.push({ query: q, message: (errorMessage(err) ?? String(err)).slice(0, 300) });
+      return countYahooBinaryResult(err) || directLimited ? 'limited' : null;
+    }
+  };
   // Pressure-aware query budget (spec sections 15-17): the more loaded the provider, the fewer queries.
-  const yahooPressureLevel = yahooWebPressure.getLevel();
-  const yahooQueryBudget = getYahooQueryBudget(yahooPressureLevel);
+  const queryBudget = () => getYahooQueryBudget(yahooWebPressure.getLevel());
 
   let lastParsedData: any = { items: [], count: 0, source: 'web' };
 
   let webSequentialThrottled = false;
   for (let i = 0; i < candidateQueries.length; i++) {
-    const q = candidateQueries[i];
-    if (isYahooBreakerOpen()) {
-      webSequentialThrottled = true;
-      break;
-    }
+    // 候補の数も、混み具合の問い合わせの数で絞る（失敗が続く語で、候補ごとに上流を呼び続けない）
+    if (i >= queryBudget()) break;
     if (!yahooWebPressure.canRequest()) {
       webSequentialThrottled = true;
       break;
     }
     if (i > 0) await paceForYahooPressure();
-    let effectiveWebQuery = q;
-    let webSiteArg: string | undefined = undefined;
-
-    if (options.includeDomains && options.includeDomains.length > 0) {
-      if (options.includeDomains.length === 1) {
-        webSiteArg = options.includeDomains[0];
-      } else {
-        effectiveWebQuery += ` (${options.includeDomains.map((d) => `site:${d}`).join(' OR ')})`;
-      }
+    const q = candidateQueries[i];
+    const json = await runCandidate(q);
+    if (json === 'limited') {
+      webSequentialThrottled = true;
+      break;
     }
-
-    if (options.excludeDomains && options.excludeDomains.length > 0) {
-      effectiveWebQuery += ` ${options.excludeDomains.map((d) => `-site:${d}`).join(' ')}`;
-    }
-
-    try {
-      let json: any = null;
+    if (json && Array.isArray(json.items) && json.items.length > 0) {
+      // Provider ranking contains signals that are unavailable
+      // to our lightweight lexical scorer. Do not globally
+      // rerank a single SERP here. Local scores are used later
+      // for diagnostics and deep-retrieval selection only.
+      const normalizedItems = json.items.map((item: any, providerRank: number) => ({
+        source: 'web' as const,
+        snippet: item.description || item.snippet,
+        ...item,
+        providerRank,
+        providerRanks: [{ queryIndex: i, rank: providerRank }],
+        retrievalQuery: q,
+        retrievalQueryIndex: i,
+      }));
+      const filtered = filterByDomains(normalizedItems, options.includeDomains, options.excludeDomains);
+      // 診断用 lexical スコアのみ付与し、順序は provider順のまま返す
       try {
-        const directItems = await fetchDirect(effectiveWebQuery, 10, undefined, { updated: options.updated, ...(webSiteArg ? { includeDomains: [webSiteArg] } : {}) });
-        if (directItems.length > 0) json = { items: directItems.map(normDirectItem) };
-      } catch (err) {
-        if (err instanceof ResourceBusyError) throw err; // Sora の側の制限（予算）。提供元の失敗でも、throttled の結果でもない。429 にする
-        providerErrors.push({ query: q, message: `direct: ${((err as Error)?.message ?? String(err)).slice(0, 280)}` });
-        recordYahooWebResult(err);
-      }
-      if (!json) {
-        const mcpRes = await callMcp('yahoo_web_search', {
-          query: effectiveWebQuery,
-          ...(webSiteArg ? { site: webSiteArg } : {}),
-          ...(options.updated && options.updated !== 'all' ? { updated: options.updated } : {}),
-        });
-
-        const content = mcpRes?.content?.[0]?.text || '[]';
-        if (mcpRes?.isError) {
-          const message = String(content).slice(0, 300);
-          providerErrors.push({ query: q, message });
-          if (recordYahooWebResult(new Error(message))) {
-            webSequentialThrottled = true;
-            break;
-          }
-          if (i < candidateQueries.length - 1) await paceForYahooPressure();
-          continue;
+        const scored = scoreSearchCandidate(filtered, options.query);
+        for (const s of scored) {
+          (s.item as any).lexicalScore = s.lexicalScore;
         }
-        json = JSON.parse(content);
+      } catch {
+        // 診断失敗時は無視
       }
-      if (json && Array.isArray(json.items) && json.items.length > 0) {
-        recordYahooWebSuccess();
-        // Provider ranking contains signals that are unavailable
-        // to our lightweight lexical scorer. Do not globally
-        // rerank a single SERP here. Local scores are used later
-        // for diagnostics and deep-retrieval selection only.
-        const normalizedItems = json.items.map((item: any, providerRank: number) => ({
-          source: 'web' as const,
-          snippet: item.description || item.snippet,
-          ...item,
-          providerRank,
-          providerRanks: [{ queryIndex: i, rank: providerRank }],
-          retrievalQuery: q,
-          retrievalQueryIndex: i,
-        }));
-        const filtered = filterByDomains(normalizedItems, options.includeDomains, options.excludeDomains);
-        // 診断用 lexical スコアのみ付与し、順序は provider順のまま返す
-        try {
-          const scored = scoreSearchCandidate(filtered, options.query);
-          for (const s of scored) {
-            (s.item as any).lexicalScore = s.lexicalScore;
-          }
-        } catch {
-          // 診断失敗時は無視
-        }
-        // P1-2: 初回ヒットが弱い場合のみ1回だけ追加検索 (adaptive)
-        // 0件時フォールバックとは別に、件数・カバレッジ・ドメイン偏りで判定する
-        if (i === 0 && candidateQueries.length > 1 && yahooQueryBudget >= 2 && yahooWebPressure.canRequest()) {
-          const conf = assessRetrievalConfidence(filtered, options.query);
-          if (!conf.good) {
-            try {
-              const rescueQ = candidateQueries[1];
-              let rescueEffective = rescueQ;
-              let rescueSiteArg: string | undefined = undefined;
-              if (options.includeDomains && options.includeDomains.length === 1) {
-                rescueSiteArg = options.includeDomains[0];
-              } else if (options.includeDomains && options.includeDomains.length > 1) {
-                rescueEffective += ` (${options.includeDomains.map((d) => `site:${d}`).join(' OR ')})`;
-              }
-              if (options.excludeDomains && options.excludeDomains.length > 0) {
-                rescueEffective += ` ${options.excludeDomains.map((d) => `-site:${d}`).join(' ')}`;
-              }
-              const rescueRes = await callYahooMcp('yahoo_web_search', {
-                query: rescueEffective,
-                ...(rescueSiteArg ? { site: rescueSiteArg } : {}),
-                ...(options.updated && options.updated !== 'all' ? { updated: options.updated } : {}),
-              });
-              const rescueContent = rescueRes?.content?.[0]?.text || '[]';
-              const rescueJson = JSON.parse(rescueContent);
-              if (rescueJson && Array.isArray(rescueJson.items) && rescueJson.items.length > 0) {
-                const merged = mergeYahooWebQueryBatches(
-                  [
-                    { query: q, queryIndex: 0, items: json.items },
-                    { query: rescueQ, queryIndex: 1, items: rescueJson.items },
-                  ],
-                  options.query,
-                  options.includeDomains,
-                  options.excludeDomains,
-                );
-                if (merged.length > 0) {
-                  try { incrementSecurityCounter('sora_search_queries_total'); } catch {}
-                  return {
-                    items: merged,
-                    count: merged.length,
-                    source: 'web',
-                    originalQuery: options.query,
-                    bindingQuery: options.query,
-                    retrievalQueries: [q, rescueQ],
-                    effectiveQuery: options.query,
-                    isFallback: true,
-                    adaptiveUnion: true,
-                    confidenceReasons: conf.reasons,
-                  };
-                }
-              }
-            } catch (rescueErr) {
-              // 順番・予算で断られたときは、初回の弱い結果を返さず、断る（弱い結果が共有キャッシュに入って、予算に余裕のある別の利用者に返らないように）
-              if (rescueErr instanceof ResourceBusyError) throw rescueErr;
-              // 追加検索失敗時は初回結果をそのまま返す
-              recordYahooWebResult(rescueErr);
+      // P1-2: 初回ヒットが弱い場合のみ1回だけ追加検索 (adaptive)
+      // 0件時フォールバックとは別に、件数・カバレッジ・ドメイン偏りで判定する
+      if (i === 0 && candidateQueries.length > 1 && queryBudget() >= 2 && yahooWebPressure.canRequest()) {
+        const conf = assessRetrievalConfidence(filtered, options.query);
+        if (!conf.good) {
+          const rescueQ = candidateQueries[1];
+          // 順番・予算で断られたときは、初回の弱い結果を返さず、断る（弱い結果が共有キャッシュに入って、予算に余裕のある別の利用者に返らないように）。
+          // ほかの失敗は、初回の結果をそのまま返す
+          const rescueJson = await runCandidate(rescueQ);
+          if (rescueJson && rescueJson !== 'limited' && Array.isArray(rescueJson.items) && rescueJson.items.length > 0) {
+            const merged = mergeYahooWebQueryBatches(
+              [
+                { query: q, queryIndex: 0, items: json.items },
+                { query: rescueQ, queryIndex: 1, items: rescueJson.items },
+              ],
+              options.query,
+              options.includeDomains,
+              options.excludeDomains,
+            );
+            if (merged.length > 0) {
+              try { incrementSecurityCounter('sora_search_queries_total'); } catch {}
+              return {
+                items: merged,
+                count: merged.length,
+                source: 'web',
+                originalQuery: options.query,
+                bindingQuery: options.query,
+                retrievalQueries: [q, rescueQ],
+                effectiveQuery: options.query,
+                isFallback: true,
+                adaptiveUnion: true,
+                confidenceReasons: conf.reasons,
+              };
             }
           }
         }
-        json.items = filtered;
-        json.count = json.items.length;
-        json.source = 'web';
-        json.effectiveQuery = q;
-        json.isFallback = i > 0;
-        try { incrementSecurityCounter('sora_search_queries_total'); } catch {}
-        if (providerErrors.length > 0) json.providerErrors = providerErrors;
-        return json;
       }
-      if (json && Array.isArray(json.items)) {
-        lastParsedData = json;
-      }
-    } catch (seqErr) {
-      if (seqErr instanceof ResourceBusyError) throw seqErr; // 順番・予算で断られたのは、利用者が待って再試行できる 429
-      const message = ((seqErr as Error)?.message ?? String(seqErr)).slice(0, 300);
-      providerErrors.push({ query: q, message });
-      const seqLimited = recordYahooWebResult(seqErr);
-      if (seqLimited || isYahooRateLimitedError(seqErr)) {
-        webSequentialThrottled = true;
-        break;
-      }
-      // 候補クエリの次を試行（失敗は記録する）
-      if (i < candidateQueries.length - 1) await paceForYahooPressure();
+      json.items = filtered;
+      json.count = json.items.length;
+      json.source = 'web';
+      json.effectiveQuery = q;
+      json.isFallback = i > 0;
+      try { incrementSecurityCounter('sora_search_queries_total'); } catch {}
+      if (providerErrors.length > 0) json.providerErrors = providerErrors;
+      return json;
+    }
+    if (json && Array.isArray(json.items)) {
+      lastParsedData = json;
+    } else if (!json && i < candidateQueries.length - 1) {
+      await paceForYahooPressure(); // 候補クエリの次を試行（失敗は記録した）
     }
   }
 
@@ -797,6 +776,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
     items: [],
     count: 0,
     providerErrors,
+    ...(!answered && providerErrors.length > 0 ? { failed: true } : {}),
   };
 }
 
@@ -1498,6 +1478,8 @@ export interface YahooRealtimeQueryBatch {
   queryIndex: number;
   items: any[];
   throttled?: boolean;
+  /** 429 の Retry-After（ミリ秒） */
+  retryAfterMs?: number;
   wave?: number;
   sort?: 'recent' | 'popular';
 }
@@ -1566,10 +1548,16 @@ function readRealtimeProviderList(res: any): any[] {
   throw new Error('Invalid realtime provider response shape');
 }
 
+/** X のリアルタイム検索の 1 ページ（Yahoo の JSON の直取得）。Web 検索の直取得と同じく、順番は通らず、利用者ごとの予算を 1 回使う（使い切っていれば、提供元へ出さずに断る） */
+function searchYahooRealtimePageBudgeted(options: YahooRealtimePageOptions): ReturnType<typeof searchYahooRealtimePage> {
+  yahooGate.spend();
+  return searchYahooRealtimePage(options);
+}
+
 /** 既定の realtime 取得。Yahoo JSON を直接呼び、MCP互換形状で返す。バイナリ不使用。 */
 export async function callYahooRealtimeJson(toolName: string, args: Record<string, any>): Promise<any> {
   void toolName;
-  const page = await searchYahooRealtimePage({
+  const page = await searchYahooRealtimePageBudgeted({
     query: args.query,
     sort: args.sort,
     limit: args.limit,
@@ -1598,9 +1586,11 @@ async function fetchRealtimeBatch(
     const rawList = readRealtimeProviderList(mcpRes);
     return { query, queryIndex, wave, sort, items: rawList.map((item: any) => normalizeRealtimeItem(item)) };
   } catch (batchErr) {
+    if (batchErr instanceof ResourceBusyError) throw batchErr; // 順番・予算の断りは、提供元の失敗にしない（429 で断る）
     errors?.push({ query, message: errorMessage(batchErr) || String(batchErr) });
     if (isYahooRateLimitedError(batchErr)) {
-      return { query, queryIndex, wave, sort, items: [], throttled: true };
+      const retryAfterMs = (batchErr as { retryAfterMs?: unknown }).retryAfterMs;
+      return { query, queryIndex, wave, sort, items: [], throttled: true, ...(typeof retryAfterMs === 'number' ? { retryAfterMs } : {}) };
     }
     try { incrementSecurityCounter('sora_x_provider_error_total'); } catch {}
     return { query, queryIndex, wave, sort, items: [] };
@@ -1621,6 +1611,8 @@ async function runRealtimeWave(
     queries.map((q, i) => fetchRealtimeBatch(q, startIndex + i, sort, limit, page, callMcp, wave, errors)),
   );
 
+  const busy = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected' && r.reason instanceof ResourceBusyError);
+  if (busy) throw busy.reason;
   return settled.map((r, i) => {
     if (r.status === 'fulfilled') return r.value;
     errors?.push({ query: queries[i], message: 'wave settled without a response' });
@@ -1636,7 +1628,7 @@ const REALTIME_TERM_TOTAL_TTL_MS = 24 * 60 * 60 * 1000;
  */
 export async function fetchRealtimeTermTotals(
   terms: string[],
-  searchPage: typeof searchYahooRealtimePage = searchYahooRealtimePage,
+  searchPage: typeof searchYahooRealtimePage = searchYahooRealtimePageBudgeted,
 ): Promise<Record<string, number>> {
   const totals: Record<string, number> = {};
   await Promise.all(terms.map(async (term) => {
@@ -1646,7 +1638,7 @@ export async function fetchRealtimeTermTotals(
       totals[term] = cached.total;
       return;
     }
-    const page = await searchPage({ query: term }).catch(() => null);
+    const page = await searchPage({ query: term }).catch(rethrowBusy(null));
     if (page?.total === undefined) return;
     totals[term] = page.total;
     setToCache(key, { total: page.total }, REALTIME_TERM_TOTAL_TTL_MS);
@@ -1686,7 +1678,7 @@ async function resolveRealtimeAnchor(
   const detect = async () => {
     const candidates = anchorCandidates(terms);
     const [titles, totals] = candidates.length > 1
-      ? await Promise.all([hints.webTitles().catch(rethrowBusy([])), termTotals(candidates).catch(() => ({}))])
+      ? await Promise.all([hints.webTitles().catch(rethrowBusy([])), termTotals(candidates).catch(rethrowBusy({}))])
       : [[], {}];
     return detectRealtimeAnchor(terms, titles, totals);
   };
@@ -1721,6 +1713,8 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
   throttled?: boolean;
   partial?: boolean;
   providerErrors?: Array<{ query: string; message: string }>;
+  /** 429 で止めたとき（throttled）の Retry-After（ミリ秒） */
+  retryAfterMs?: number;
 }> {
   const builtQuery = buildYahooRealtimeQuery(options);
   const originalQuery = builtQuery || (typeof options === 'object' ? options.query || '' : options);
@@ -1839,13 +1833,19 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     };
   };
 
+  /** 429 で止めた結果の印。Retry-After（いちばん長いもの）があれば残す */
+  const throttledResult = <T extends object>(done: T, from: YahooRealtimeQueryBatch[]) => {
+    const retryAfterMs = Math.max(0, ...from.map((b) => b.retryAfterMs ?? 0));
+    return { ...done, throttled: true, ...(retryAfterMs > 0 ? { retryAfterMs } : {}) };
+  };
+
   if (options.disableFallback === true) {
     const q = builtQuery;
     const batches = q ? await runRealtimeWave([q], 0, sort, limit, page, callMcp, 1, providerErrors) : [];
     if (batches.some((b) => b.throttled)) {
       const dfCov = evaluateRealtimeRetrievalCoverage([], requirements);
       const dfDone = await finish([], 0, 'throttled', dfCov, q ? [q] : []);
-      return { ...dfDone, throttled: true };
+      return throttledResult(dfDone, batches);
     }
     const merged = mergeRealtimeQueryBatches(batches);
     throwIfTotalFailure(merged.items);
@@ -1908,7 +1908,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     if (sawThrottle) {
       const w1Cov = evaluateRealtimeRetrievalCoverage(mergeRealtimeQueryBatches(batches).items, requirements);
       const w1Done = await finish(batches, executedWaves, 'throttled', w1Cov, exactVariants);
-      return { ...w1Done, throttled: true };
+      return throttledResult(w1Done, batches);
     }
   }
   let coverage = evaluateRealtimeRetrievalCoverage(mergeRealtimeQueryBatches(batches).items, requirements);
@@ -1968,7 +1968,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     executedWaves = 2;
     if (sawThrottle) {
       const w2Done = await finish(batches, executedWaves, 'throttled', evaluate(), exactVariants);
-      return { ...w2Done, throttled: true };
+      return throttledResult(w2Done, batches);
     }
   }
   coverage = evaluate();
@@ -2009,7 +2009,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
   coverage = evaluate();
   if (sawThrottle) {
     const done = await finish(batches, executedWaves, 'throttled', coverage, exactVariants);
-    return { ...done, throttled: true };
+    return throttledResult(done, batches);
   }
   throwIfTotalFailure(mergeRealtimeQueryBatches(batches).items);
   if (coverage.hasFullCoverage) {
@@ -2088,7 +2088,7 @@ export async function fetchTweetsForUrlOrUser(
     if (cleanTitle.length > 2) searchQueries.push(cleanTitle);
   }
 
-  const searchPage: typeof searchYahooRealtimePage = options._searchPage || searchYahooRealtimePage;
+  const searchPage: typeof searchYahooRealtimePage = options._searchPage || searchYahooRealtimePageBudgeted;
   let matchedItems: any[] = [];
   let authorName = '';
 
@@ -2104,7 +2104,9 @@ export async function fetchTweetsForUrlOrUser(
         authorName = items[0].author_name || (items[0] as any).author || handle;
         break;
       }
-    } catch {}
+    } catch (error) {
+      if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りで、欠けた結果を作らない（scrape の共有のキャッシュに入る）
+    }
   }
 
   // リアルタイム検索でヒットしなかった場合、または個別ポストでスニペット/タイトルがある場合のフォールバック
@@ -2333,11 +2335,14 @@ export async function searchYahooChiebukuro(options: {
     const json = JSON.parse(content);
     json.source = 'chiebukuro';
     if (Array.isArray(json.items)) {
+      // 同梱バイナリの欄は posted_at・updated_at・answer_count（ベストアンサーの欄は無い）。日時は文書の欄（postedAt・updatedAt）にも入れる
       const normalized = json.items.map((item: any) => ({
         source: 'chiebukuro' as const,
         siteName: 'Yahoo!知恵袋',
         publishedTime: item.posted_at || item.updated_at,
-        snippet: item.best_answer || item.snippet || item.description || item.content,
+        ...(item.posted_at ? { postedAt: item.posted_at } : {}),
+        ...(item.updated_at ? { updatedAt: item.updated_at } : {}),
+        snippet: item.snippet || item.description || item.content,
         ...item,
       }));
       json.items = rerankSearchResults(normalized, options.query);
@@ -2403,7 +2408,8 @@ export async function findOfficialXHandle(anchor: string, webItems: any[] = []):
   const pick = (items: any[]) => extractOfficialXHandleFromWebResults(items.filter((i) => termHits(anchor, String(i?.title || ''))));
   const fromQuery = pick(webItems);
   if (fromQuery) return fromQuery;
-  const res: any = await searchYahooWeb({ query: anchor, includeDomains: ['x.com'], disableFallback: true }).catch(() => null);
+  // 順番・予算の断りは握らない（握ると、公式なしの欠けた結果が、共有のキャッシュに入る）
+  const res: any = await searchYahooWeb({ query: anchor, includeDomains: ['x.com'], disableFallback: true }).catch(rethrowBusy(null));
   return pick(Array.isArray(res?.items) ? res.items : []);
 }
 

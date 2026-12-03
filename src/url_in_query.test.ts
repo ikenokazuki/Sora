@@ -18,9 +18,18 @@ afterEach(() => {
 let seq = 0;
 const vid = () => `q${String(++seq).padStart(10, '0')}`;
 
-/** player と timedtext だけを差し替え、それ以外（テスト用のローカルのページ）は本物の fetch に渡す。 */
+/**
+ * player と timedtext（標準の fetch）と、動画のページ（fetchWithSafeRedirects）を差し替え、それ以外（テスト用のローカルのページ）は本物に渡す。
+ * 動画のページは、再生器の応答の無い作り物のページにする（以前は本物の YouTube に取りに行っていた）
+ */
 function stubYoutube(title: string) {
   const real = globalThis.fetch;
+  const realFetchPage = httpFetcher.fetchWithSafeRedirects;
+  const watchPage = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, ...rest: unknown[]) => {
+    if (!url.startsWith('https://www.youtube.com/watch')) return (realFetchPage as (...args: unknown[]) => unknown)(url, ...rest);
+    return { finalUrl: url, response: new Response('<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } }) };
+  }) as never);
+  cleanups.push(() => watchPage.mockRestore());
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (url.startsWith('https://www.youtube.com/youtubei/v1/player')) {

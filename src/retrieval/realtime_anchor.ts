@@ -115,12 +115,12 @@ export function officialAccountMatches(
   return posts.filter((p) => postMentions({ text: p.text }, terms)).length >= posts.length * 0.3;
 }
 
-/** 上限を超えて残す投稿の数の上限（上限内のどの投稿にも無い語を含む投稿）。 */
-const MAX_EVIDENCE_EXTRA = 5;
+/** 入れ替えて残す投稿の数の上限（上限内のどの投稿にも無い語を含む投稿）。 */
+const MAX_EVIDENCE_SWAPS = 5;
 
 /**
  * 返す投稿を上限まで選ぶ。検索（retrievalQueryIndex）ごとに交互に選び、第三者優先では同じ投稿者を後回しにする。
- * 上限内のどの投稿にも無い語を含む投稿は、上限を超えて残す（最大5件）。選んだ投稿は元の順序で返す。
+ * 上限内のどの投稿にも無い語を含む投稿は、上限の中の後ろの投稿と入れ替えて残す（最大5件。上限は超えない）。選んだ投稿は元の順序で返す。
  */
 export function selectRealtimeItems<T extends Record<string, any>>(
   items: T[],
@@ -149,15 +149,19 @@ export function selectRealtimeItems<T extends Record<string, any>>(
   }
   const selected = new Set(order.slice(0, options.cap));
   const covers = (i: number, term: string) => postMentions(items[i], [term, ...(options.aliases?.[term] ?? [])]);
-  let extra = 0;
+  // 外してよいのは、ほかに含む投稿の無い語を持たない投稿だけ（入れ替えで、別の語が上限から消えないように）
+  const onlyCover = (i: number) => options.terms.some((t) => covers(i, t) && ![...selected].some((j) => j !== i && covers(j, t)));
+  let swaps = 0;
   for (const term of options.terms) {
-    if (extra >= MAX_EVIDENCE_EXTRA) break;
+    if (swaps >= MAX_EVIDENCE_SWAPS) break;
     if ([...selected].some((i) => covers(i, term))) continue;
     const add = order.find((i) => !selected.has(i) && covers(i, term));
-    if (add !== undefined) {
-      selected.add(add);
-      extra++;
-    }
+    if (add === undefined) continue;
+    const drop = [...order].reverse().find((i) => selected.has(i) && !onlyCover(i));
+    if (drop === undefined) break;
+    selected.delete(drop);
+    selected.add(add);
+    swaps++;
   }
   const out = items.filter((_, i) => selected.has(i));
   return { items: out, omitted: items.length - out.length };

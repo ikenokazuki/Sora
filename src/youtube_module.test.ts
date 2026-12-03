@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import * as httpFetcher from './http_fetcher.js';
 import { app } from './index.js';
 import { buildSoraMcpInstructions, createMcpServer, toolCatalogOf } from './mcp.js';
 import { isModuleActive } from './mcp/registry.js';
@@ -62,6 +63,11 @@ describe('MCP tool get_youtube', () => {
       }
       return new Response(JSON.stringify({ events: [{ tStartMs: 0, segs: [{ utf8: 'てすと' }] }] }));
     }) as unknown as typeof fetch;
+    // 動画のページ（fetchWithSafeRedirects）も作り物にする（以前は本物の YouTube に取りに行っていた）
+    const watchPage = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => ({
+      finalUrl: url,
+      response: new Response('<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } }),
+    })) as never);
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const server = createMcpServer({ deferTools: false });
     const client = new Client({ name: 'youtube-test', version: '1.0.0' });
@@ -84,6 +90,7 @@ describe('MCP tool get_youtube', () => {
       expect(bad.content[0].text).toContain('使い方');
     } finally {
       globalThis.fetch = saved;
+      watchPage.mockRestore();
       await client.close();
       await server.close();
     }

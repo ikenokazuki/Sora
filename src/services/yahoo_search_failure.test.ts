@@ -1,6 +1,7 @@
-import { describe, expect, test, beforeEach } from 'bun:test';
+import { describe, expect, spyOn, test, beforeEach } from 'bun:test';
+import * as yahooModule from './yahoo.js';
 import { searchYahooWeb, resetYahooWebPressure, resetYahooBreaker, resetYahooCallGate, yahooWebSearchFlightKey } from './yahoo.js';
-import { setYahooSearchCache, clearYahooSearchCache } from '../retrieval/yahoo_cache.js';
+import { setYahooSearchCache, clearYahooSearchCache, getYahooFreshCache } from '../retrieval/yahoo_cache.js';
 
 beforeEach(() => {
   clearYahooSearchCache();
@@ -35,6 +36,17 @@ describe('web search distinguishes upstream failure from empty results', () => {
     );
     expect(r.items).toEqual([]);
     expect(r.providerErrors).toEqual([]);
+  });
+  // 以前は、全部の経路が失敗した空の結果と、本当の 0 件を、呼び出し側（歌詞など）が見分けられなかった
+  test('every route failing is marked failed; a genuine empty answer is not', async () => {
+    const down = await searchYahooWeb({ query: 'x', disableFallback: true, noCache: true }, { fetchYahooWebDirect: directDown, callYahooMcp: async () => { throw new Error('Yahoo MCP tool "yahoo_web_search" timed out after 15000ms'); } } as any);
+    expect(down.items).toEqual([]);
+    expect(down.failed).toBe(true);
+    const empty = await searchYahooWeb({ query: 'y', disableFallback: true, noCache: true }, { fetchYahooWebDirect: directEmpty, callYahooMcp: async () => { throw new Error('spawn ENOENT'); } } as any);
+    expect(empty.items).toEqual([]);
+    expect(empty.failed).toBeUndefined(); // 直取得は 0 件と答えた
+    const viaBinary = await searchYahooWeb({ query: 'z', disableFallback: true, noCache: true }, { fetchYahooWebDirect: directDown, callYahooMcp: async () => ({ content: [{ text: JSON.stringify({ items: [] }) }] }) } as any);
+    expect(viaBinary.failed).toBeUndefined(); // 代替のバイナリが 0 件と答えた
   });
   test('direct fetch is the primary route and skips the binary', async () => {
     let mcpCalls = 0;
@@ -105,6 +117,21 @@ describe('web search distinguishes upstream failure from empty results', () => {
     expect(r.stale).toBe(true);
     expect(r.throttled).toBe(true);
   });
+  // 以前は、古い結果の予備（429 以外の失敗）を、新しい結果として保存し直し、失敗が続く間、古い結果が期限切れにならなかった
+  test('a stale fallback after a non-429 failure is not saved again as fresh', async () => {
+    const opts = { query: 'stale restore check', disableFallback: true };
+    const key = yahooWebSearchFlightKey(opts);
+    setYahooSearchCache(key, { items: [{ title: 'stale', url: 'https://e/stale' }], count: 1 }, 5 * 60_000, 30 * 60_000, Date.now() - 10 * 60_000);
+    let calls = 0;
+    const fail = { fetchYahooWebDirect: async () => { calls++; throw new Error('ECONNRESET'); }, callYahooMcp: async () => { calls++; throw new Error('spawn ENOENT'); } } as any;
+    const r1 = await searchYahooWeb(opts, fail);
+    expect(r1.stale).toBe(true);
+    expect(getYahooFreshCache(key)).toBeNull();
+    const before = calls;
+    const r2 = await searchYahooWeb(opts, fail);
+    expect(r2.stale).toBe(true);
+    expect(calls - before).toBe(2); // 取り直しを試す（新しいキャッシュから返さない）
+  });
   test('10 concurrent identical searches issue one provider request', async () => {
     let calls = 0;
     const deps = {
@@ -120,5 +147,33 @@ describe('web search distinguishes upstream failure from empty results', () => {
     );
     expect(calls).toBe(1);
     expect(results.every((r) => r.items.length === 1)).toBe(true);
+  });
+});
+
+// 同梱バイナリの知恵袋の欄（posted_at・updated_at・answer_count）を、文書の欄（postedAt・updatedAt）にも入れる。
+// 以前は、文書の bestAnswer・postedAt・updatedAt が作られず、ベストアンサーの欄（best_answer）を読むコードは届かなかった
+describe('searchYahooChiebukuro の欄', () => {
+  test('posted_at・updated_at を postedAt・updatedAt に入れ、bestAnswer は作らない', async () => {
+    const spy = spyOn(yahooModule, 'callYahooMcp').mockResolvedValue({ content: [{ type: 'text', text: JSON.stringify({ items: [
+      { title: '質問', url: 'https://detail.chiebukuro.yahoo.co.jp/qa/question_detail/q1', snippet: '本文', posted_at: '2026/11/30 10:00', updated_at: '2026/12/01 09:00', answer_count: 3, status: '解決済み' },
+      { title: '日時なし', url: 'https://detail.chiebukuro.yahoo.co.jp/qa/question_detail/q2', snippet: 'x' },
+    ] }) }] } as never);
+    try {
+      const r = await yahooModule.searchYahooChiebukuro({ query: '質問' });
+      const first = r.items.find((i: any) => i.title === '質問');
+      expect(first).toMatchObject({ postedAt: '2026/11/30 10:00', updatedAt: '2026/12/01 09:00', answer_count: 3, publishedTime: '2026/11/30 10:00' });
+      expect('bestAnswer' in first).toBe(false);
+      const second = r.items.find((i: any) => i.title === '日時なし');
+      expect('postedAt' in second).toBe(false);
+      expect('updatedAt' in second).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('文書（スキーマ・MCP の説明）に bestAnswer が無く、answer_count がある', async () => {
+    const { ChiebukuroSearchItemSchema } = await import('../types.js');
+    expect(Object.keys(ChiebukuroSearchItemSchema.shape)).not.toContain('bestAnswer');
+    expect(Object.keys(ChiebukuroSearchItemSchema.shape)).toContain('answer_count');
   });
 });

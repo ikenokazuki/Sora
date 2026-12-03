@@ -500,7 +500,7 @@ export async function getYoutubeExcerpt(options: YoutubeExcerptOptions, deps: Yo
 export async function attachVideoTranscripts<T extends { items?: Array<{ url?: string }> }>(
   result: T,
   query: string,
-  options: { count: number; maxChars: number },
+  options: { count: number; maxChars: number; noCache?: boolean },
   deps: { excerpt?: typeof getYoutubeExcerpt } = {},
 ): Promise<T> {
   const items = Array.isArray(result.items) ? result.items : [];
@@ -509,7 +509,7 @@ export async function attachVideoTranscripts<T extends { items?: Array<{ url?: s
   const excerpt = deps.excerpt ?? getYoutubeExcerpt;
   const attached = new Map(await Promise.all(targets.map(async (item) => {
     try {
-      return [item, (await excerpt({ url: item.url as string, query, maxChars: options.maxChars })).transcript] as const;
+      return [item, (await excerpt({ url: item.url as string, query, maxChars: options.maxChars, noCache: options.noCache })).transcript] as const;
     } catch (err) {
       const message = errorMessage(err) || String(err);
       return [item, { status: 'unavailable', reason: /bot check|login required/i.test(message) ? 'blocked' : 'request-failed', message } as YoutubeExcerpt] as const;

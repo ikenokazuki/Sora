@@ -140,6 +140,21 @@ describe('page fetch', () => {
     expect('total' in (await page())).toBe(false);
   });
 
+  // 以前は、429 を code の無いただの誤りにし、Retry-After も捨てていた（429 で止める処理が効かなかった）
+  test('turns HTTP 429 into the rate-limited error (code YAHOO_RATE_LIMITED) and keeps Retry-After', async () => {
+    const error: any = await searchYahooRealtimePage({ query: 'SPARK' }, {
+      fetchImpl: async () => new Response('', { status: 429, headers: { 'retry-after': '120' } }),
+    }).then(() => undefined, (e: unknown) => e);
+    expect(error?.message).toBe('Yahoo realtime HTTP 429'); // 国の情報が、この文から提供元の状態を読む
+    expect(error?.code).toBe('YAHOO_RATE_LIMITED');
+    expect(error?.status).toBe(429);
+    expect(error?.retryAfterMs).toBe(120_000);
+    const other: any = await searchYahooRealtimePage({ query: 'SPARK' }, {
+      fetchImpl: async () => new Response('', { status: 503 }),
+    }).then(() => undefined, (e: unknown) => e);
+    expect(other?.code).toBeUndefined();
+  });
+
   test('does not report provider failure as successful zero hits', async () => {
     await expect(searchYahooRealtimePage({ query: 'SPARK' }, {
       fetchImpl: async () => new Response('unavailable', { status: 503 }),

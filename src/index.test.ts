@@ -83,6 +83,7 @@ import * as cheerio from 'cheerio';
 import { deliverWebhook, extractQueryHighlightDetails, replaceMarkdownImages } from './enrichment.js';
 import * as enrichmentModule from './enrichment.js';
 import { sendAdminAlert } from './services/health.js';
+import { defaultXDetailProvider } from './services/x_detail.js';
 import { removedSettings, withEnv } from './test_fixtures/env.js';
 import { Hono } from 'hono';
 import { app } from './index.js';
@@ -5517,14 +5518,21 @@ describe('Sora REST & MCP Endpoints', () => {
     });
 
     it('fetchTweetsForUrlOrUser should handle /status/ and /i/web/status/ URLs with snippet fallback', async () => {
-      const statusRes = await fetchTweetsForUrlOrUser('https://x.com/i/web/status/19639572481928374', {
-        contextTitle: '君と見るそら【公式】 on X: "【明日のタイテ】9/6 渋谷音楽堂 18:35〜"',
-        snippet: '明日のタイテ解禁！9/6(日) 渋谷音楽堂 出演時間 18:35〜18:55 チケット発売中',
-      });
-      expect(statusRes).toBeDefined();
-      expect(statusRes?.content).toContain('9/6');
-      expect(statusRes?.content).toContain('渋谷音楽堂');
-      expect(statusRes?.siteName).toBe('X (Twitter)');
+      // FxTwitter とリアルタイム検索は、どちらも見つからない扱いにする（以前は本物の FxTwitter と Yahoo に取りに行き、外へ出られないときの失敗でスニペットに落ちていた）
+      const detail = spyOn(defaultXDetailProvider, 'fetchStatus').mockResolvedValue(null);
+      try {
+        const statusRes = await fetchTweetsForUrlOrUser('https://x.com/i/web/status/19639572481928374', {
+          contextTitle: '君と見るそら【公式】 on X: "【明日のタイテ】9/6 渋谷音楽堂 18:35〜"',
+          snippet: '明日のタイテ解禁！9/6(日) 渋谷音楽堂 出演時間 18:35〜18:55 チケット発売中',
+          _searchPage: async () => ({ items: [], count: 0, page: 1 }),
+        });
+        expect(statusRes).toBeDefined();
+        expect(statusRes?.content).toContain('9/6');
+        expect(statusRes?.content).toContain('渋谷音楽堂');
+        expect(statusRes?.siteName).toBe('X (Twitter)');
+      } finally {
+        detail.mockRestore();
+      }
     });
 
     itLive('searchYahooWeb should support query fallback when initial query has redundant noise', async () => {

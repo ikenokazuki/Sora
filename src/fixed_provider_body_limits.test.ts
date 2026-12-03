@@ -8,7 +8,7 @@ import { createWorldBankProvider } from './services/country_intel/providers/worl
 import { createGeocoder } from './services/geocoding.js';
 import { searchOpenPoi } from './services/poi.js';
 import { searchYahooRealtimePage } from './services/yahoo_realtime_api.js';
-import { FxTwitterDetailProvider } from './services/x_detail.js';
+import { FxTwitterDetailProvider, XDetailUpstreamError } from './services/x_detail.js';
 import { withEnv } from './test_fixtures/env.js';
 
 /**
@@ -37,7 +37,7 @@ function stallingServer(): { port: number } {
 }
 
 describe('wreq-js の取得の本文の時間の上限', () => {
-  test('X の詳細: 本文が止まっても、SORA_X_DETAIL_TIMEOUT_MS で読むのをやめて null を返す（本文の予算も返す）', async () => {
+  test('X の詳細: 本文が止まっても、SORA_X_DETAIL_TIMEOUT_MS で読むのをやめて、提供元の失敗にする（本文の予算も返す）', async () => {
     const { port } = stallingServer();
     await withEnv(
       {
@@ -50,7 +50,7 @@ describe('wreq-js の取得の本文の時間の上限', () => {
       async () => {
         const statusId = String(Date.now()) + String(Math.floor(Math.random() * 1e6)); // キャッシュに当てない
         const started = Date.now();
-        expect(await new FxTwitterDetailProvider().fetchStatus(statusId)).toBeNull();
+        await expect(new FxTwitterDetailProvider().fetchStatus(statusId)).rejects.toBeInstanceOf(XDetailUpstreamError); // 見つからない（null）にしない
         expect(Date.now() - started).toBeLessThan(5_000);
         expect(bodyBudget.used()).toBe(0);
       },

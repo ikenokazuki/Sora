@@ -72,6 +72,27 @@ describe('provider pressure controller', () => {
     expect(c.snapshot(200 + 15_000).circuit).toBe('half-open');
   });
 
+  // 以前は、冷却期間のあと、半開きの間に呼んだ全員を通していた（試しの 1 件にならなかった）
+  test('half-open lets exactly one probe through until it reports back', () => {
+    const c = new ProviderPressureController(opts());
+    for (const t of [0, 100, 200]) c.onRateLimit(undefined, t);
+    const after = 200 + 15_000;
+    expect([c.canRequest(after), c.canRequest(after), c.canRequest(after + 1)]).toEqual([true, false, false]);
+    c.onSuccess(after + 2);
+    expect(c.canRequest(after + 3)).toBe(true);
+    expect(c.canRequest(after + 3)).toBe(true);
+  });
+
+  test('a half-open probe that never reports back admits the next probe after another cooldown', () => {
+    const c = new ProviderPressureController(opts());
+    for (const t of [0, 100, 200]) c.onRateLimit(undefined, t);
+    const after = 200 + 15_000;
+    expect(c.canRequest(after)).toBe(true); // the probe fails with a non-429 error: neither onSuccess nor onRateLimit
+    expect(c.canRequest(after + 14_999)).toBe(false);
+    expect(c.canRequest(after + 15_000)).toBe(true);
+    expect(c.canRequest(after + 15_000)).toBe(false);
+  });
+
   test('half-open success closes, half-open 429 reopens', () => {
     const c = new ProviderPressureController(opts());
     c.onRateLimit(undefined, 0);

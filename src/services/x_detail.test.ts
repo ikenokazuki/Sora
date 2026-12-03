@@ -2,7 +2,7 @@
  * X Long-form Detail Provider & Adaptive Enrichment Tests (X1 to X12 & T1 to T6 & Real Fixture)
  */
 
-import { describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import {
   FxTwitterDetailProvider,
   type XPostDetailProvider,
@@ -10,7 +10,7 @@ import {
   isLikelyYahooRealtimeTruncated,
   enrichRealtimeItemsWithXDetail,
 } from './x_detail.js';
-import { fetchXPostDetail } from './x_detail.js';
+import { fetchXPostDetail, XDetailUpstreamError } from './x_detail.js';
 
 describe('X Long-form Detail Provider Tests (X1 - X12)', () => {
   // ---------------------------------------------------------------------------
@@ -827,5 +827,54 @@ describe('fetchXPostDetail (per-tweet direct fetch)', () => {
     const result = await fetchXPostDetail({ statusId: '999' }, nullProvider);
     expect(result.found).toBe(false);
     expect(result.reason).toBe('not_found');
+  });
+});
+
+// 以前は、FxTwitter の 503・時間切れを「見つからない」にしていた（REST の /realtime/post は 404、MCP は "X post not found"）
+describe('FxTwitter の失敗は、見つからないではなく、上流の誤り', () => {
+  const ENV = ['SORA_FETCH_ALLOW_PRIVATE_NETWORK', 'SORA_X_DETAIL_BASE_URL', 'SORA_X_DETAIL_TIMEOUT_MS'] as const;
+  const saved = Object.fromEntries(ENV.map((k) => [k, process.env[k]]));
+  let server: ReturnType<typeof Bun.serve>;
+  let id = 2100871827090600000n;
+  const nextId = () => String(++id);
+  beforeAll(() => {
+    server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (req) => {
+        const path = new URL(req.url).pathname;
+        if (path.startsWith('/busy/')) return new Response('busy', { status: 503 });
+        if (path.startsWith('/missing/')) return new Response('{"code":404}', { status: 404 });
+        await new Promise((r) => setTimeout(r, 1000)); // /slow/
+        return new Response('{}');
+      },
+    });
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    process.env.SORA_X_DETAIL_TIMEOUT_MS = '200';
+  });
+  afterAll(() => {
+    server.stop(true);
+    for (const k of ENV) {
+      if (saved[k] === undefined) delete process.env[k];
+      else process.env[k] = saved[k];
+    }
+  });
+  const provider = (prefix: string) => {
+    process.env.SORA_X_DETAIL_BASE_URL = `http://127.0.0.1:${server.port}/${prefix}`;
+    return new FxTwitterDetailProvider();
+  };
+
+  it('503 and timeouts reject with XDetailUpstreamError; 404 is still "not found"', async () => {
+    await expect(fetchXPostDetail({ statusId: nextId() }, provider('busy'))).rejects.toBeInstanceOf(XDetailUpstreamError);
+    await expect(fetchXPostDetail({ statusId: nextId() }, provider('slow'))).rejects.toBeInstanceOf(XDetailUpstreamError);
+    const statusId = nextId();
+    expect(await fetchXPostDetail({ statusId }, provider('missing'))).toEqual({ found: false, statusId, reason: 'not_found' });
+  });
+
+  it('the realtime enrichment stays fail-soft on upstream errors', async () => {
+    const longText = '一部テキストのみですが240文字以上の長文切断疑い投稿です。線香花火大会の開催概要についてお知らせいたします。'.padEnd(245, '。');
+    const items = [{ id: nextId(), text: longText }];
+    const { items: enriched } = await enrichRealtimeItemsWithXDetail(items, '線香花火 何時', provider('busy'));
+    expect(enriched[0].text).toBe(longText);
   });
 });

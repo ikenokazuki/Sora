@@ -22,8 +22,8 @@ import {
   TransitRouteRequestSchema,
   TrendSearchRequestSchema,
 } from '../types.js';
-import { buildYahooRealtimeQuery } from '../services/yahoo.js';
-import { fetchXPostDetail } from '../services/x_detail.js';
+import { buildYahooRealtimeQuery, YahooProviderError } from '../services/yahoo.js';
+import { fetchXPostDetail, XDetailUpstreamError } from '../services/x_detail.js';
 import { busyResponse, dropNullFields, formatError, jsonBodyOr400 } from './utils.js';
 import { SearchWebRequestSchema, searchWebForRest } from '../search_web_formats.js';
 import { formatIntegratedSearchHostResponse } from '../integrated_search_host_response.js';
@@ -86,6 +86,8 @@ const handleRealtimeSearch = async (c: Context) => {
     try {
       return c.json(await searchRealtimeCached({ ...options, noCache: body.noCache }));
     } catch (err) {
+      // Yahoo の 429 で 1 件も取れなかったときは、Yahoo の Retry-After を付ける
+      if (err instanceof YahooProviderError && err.retryAfterMs) c.header('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
       return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Realtime search failed', 'SEARCH_UPSTREAM_ERROR', 502, true);
     }
   } catch (err) {
@@ -109,6 +111,7 @@ searchRoutes.post('/realtime/post', async (c) => {
     }
     return c.json(result);
   } catch (err) {
+    if (err instanceof XDetailUpstreamError) return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
     return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'X投稿の取得に失敗しました', 'SEARCH_ERROR', 500);
   }
 });

@@ -38,6 +38,16 @@ export interface YahooRealtimePage {
 
 export type RealtimeFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
+/** Parse Retry-After (delta seconds or HTTP date) into milliseconds. */
+export function parseRetryAfterMs(value: string | null, now: number = Date.now()): number | undefined {
+  if (!value) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const date = Date.parse(value);
+  if (!Number.isFinite(date)) return undefined;
+  return Math.max(0, date - now);
+}
+
 const ENDPOINT = 'https://search.yahoo.co.jp/realtime/api/v1/pagination';
 const MAX_OFFSET = 10000;
 
@@ -189,7 +199,11 @@ export async function searchYahooRealtimePage(
     throw new Error(`Yahoo realtime fetch failed: ${errorMessage(err) || err}`);
   }
   if (!response.ok) {
-    throw new Error(`Yahoo realtime HTTP ${response.status}`);
+    // 文は変えない（国の情報が、この文から提供元の状態を読む）。429 は、ほかの Yahoo の検索と同じ「制限中」の誤り（code）にし、
+    // Retry-After を残す（呼び出し側の 429 で止める処理が効くように）
+    const error = Object.assign(new Error(`Yahoo realtime HTTP ${response.status}`), { status: response.status });
+    if (response.status !== 429) throw error;
+    throw Object.assign(error, { code: 'YAHOO_RATE_LIMITED', retryAfterMs: parseRetryAfterMs(response.headers.get('retry-after')) });
   }
   let payload: unknown;
   try {

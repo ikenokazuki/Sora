@@ -5,7 +5,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer, McpSessionManager } from './mcp.js';
 import { generateOpenApiDocument } from './types.js';
 import { app } from './index.js';
-import type { XPostDetailProvider } from './services/x_detail.js';
+import { defaultXDetailProvider, XDetailUpstreamError, type XPostDetailProvider } from './services/x_detail.js';
 
 function stubProvider(calls: string[]): XPostDetailProvider {
   return {
@@ -106,6 +106,32 @@ describe('fetch_social_post (X) contract', () => {
     } finally {
       await Promise.all([client.close(), server.close()]);
     }
+  });
+
+  // 以前は、FxTwitter の 503・時間切れを、REST は 404「投稿が見つかりませんでした」、MCP は "X post not found" にしていた
+  test('an FxTwitter failure is an upstream error: REST 502 (retryable), MCP isError with the reason', async () => {
+    const failing: XPostDetailProvider = { fetchStatus: async () => { throw new XDetailUpstreamError('FxTwitter HTTP 503'); } };
+    const server = createMcpServer({ deferTools: false, xDetailProvider: failing });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 'contract', version: '1' });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const res: any = await client.callTool({ name: 'fetch_social_post', arguments: { statusId: '2100871827090501852' } });
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toContain('FxTwitter');
+      expect(res.content[0].text).not.toContain('not found');
+    } finally {
+      await Promise.all([client.close(), server.close()]);
+    }
+    const spy = spyOn(defaultXDetailProvider, 'fetchStatus').mockRejectedValue(new XDetailUpstreamError('FxTwitter HTTP 503'));
+    try {
+      const rest = await app.request('/realtime/post', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ statusId: '2100871827090501852' }) });
+      expect(rest.status).toBe(502);
+      expect(await rest.json()).toMatchObject({ code: 'SEARCH_UPSTREAM_ERROR', retryable: true });
+    } finally {
+      spy.mockRestore();
+    }
+    expect((generateOpenApiDocument() as any).paths['/realtime/post'].post.responses['502']).toBeDefined();
   });
 
   test('REST rejects invalid input without fetching and documents the endpoint', async () => {

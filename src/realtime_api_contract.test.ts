@@ -1,6 +1,7 @@
 import { afterEach, expect, test, spyOn } from 'bun:test';
 import account from '../test/fixtures/yahoo-realtime/account.json';
 import { app } from './index.js';
+import * as yahoo from './services/yahoo.js';
 import { buildRealtimeSearchCacheKey, searchYahooRealtime } from './services/yahoo.js';
 import * as httpFetcher from './http_fetcher.js';
 
@@ -102,6 +103,8 @@ test('HTTP maps provider outage to 502', async () => {
   const fetchSpy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation(async () => {
     throw new Error('down');
   });
+  // 固有名詞の判定の Web 検索が、直取得の失敗のあとに使う代替の同梱バイナリも、落ちている扱いにする（以前は本物のバイナリが Yahoo へ出ていた）
+  const binarySpy = spyOn(yahoo, 'callYahooMcp').mockRejectedValue(new Error('down'));
   try {
   const res = await app.request('/search/realtime', {
     method: 'POST',
@@ -111,5 +114,6 @@ test('HTTP maps provider outage to 502', async () => {
   expect(res.status).toBe(502);
   } finally {
     fetchSpy.mockRestore();
+    binarySpy.mockRestore();
   }
 });

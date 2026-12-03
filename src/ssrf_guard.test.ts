@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import dns from 'node:dns';
 import { isBlockedHostname, isPrivateIp } from './browser_engine.js';
 import { validateHostIpDns } from './net/precheck.js';
 
@@ -21,15 +22,24 @@ describe('公開ホスト名は遮断しない（IPv6 の前方一致をホス�
   }
 
   test('validateHostIpDns は公開ホスト名を SSRF として拒否しない', async () => {
-    // DNS 解決に失敗する環境でも（空配列を返すだけで）例外にならない。拒否メッセージだけを不合格とする
-    for (const host of ['fda.gov', 'fcc.gov', 'ffmpeg.org']) {
-      let message = '';
-      try {
-        await validateHostIpDns(host);
-      } catch (e) {
-        message = String((e as Error)?.message ?? e);
+    // 名前の解決は作り物にする（以前は本物の DNS に問い合わせ、解決に失敗する環境では空配列のまま通っていた）。公開の IP に解決する名前を、拒否しない
+    const answers: Record<string, string> = { 'fda.gov': '23.192.228.80', 'fcc.gov': '23.11.231.50', 'ffmpeg.org': '79.124.17.100' };
+    const lookup = spyOn(dns.promises, 'lookup').mockImplementation((async (host: string) => [{ address: answers[host], family: 4 }]) as never);
+    try {
+      for (const host of Object.keys(answers)) {
+        let message = '';
+        let addresses: string[] = [];
+        try {
+          addresses = await validateHostIpDns(host);
+        } catch (e) {
+          message = String((e as Error)?.message ?? e);
+        }
+        expect(message).not.toContain('遮断');
+        expect(addresses).toEqual([answers[host]]);
       }
-      expect(message).not.toContain('遮断');
+      expect(lookup).toHaveBeenCalledTimes(3);
+    } finally {
+      lookup.mockRestore();
     }
   });
 });

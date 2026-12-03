@@ -3,6 +3,9 @@ import * as scraper from '../scraper.js';
 import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
 import { createScrapeArticleAdapter } from './country_intel/runtime.js';
 import { checkProductCompliance } from './trade.js';
+import { setHtsModelForTest } from './hts_model.js';
+import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
+import { fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
 
 /**
  * 利用者を持たない取得（Sora が自分の都合で読むページ）は、public の tenant で読む（設計 5。穴 17）。
@@ -27,6 +30,9 @@ describe('public の tenant で読む取得', () => {
   test('trade の商品ページの取得（check_product_compliance の url）', async () => {
     const spy = spyOn(scraper, 'scrapeUrl').mockResolvedValue(page);
     const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    // 関税分類モデルと判例の索引は、作り物にする（以前は、GitHub のリリースからモデルと索引を取りに行っていた）
+    const restoreFixtures = installExternalApiFixtures();
+    setHtsModelForTest(fakeHtsModel([[/helmet/i, modelAnswer(['6506103045', '6506103030'])]]));
     try {
       await checkProductCompliance({ url: 'https://shop.example.com/p', productName: 'Helmet', description: 'A helmet', hasBattery: false }).catch(() => {});
       expect(spy).toHaveBeenCalledTimes(1);
@@ -34,6 +40,8 @@ describe('public の tenant で読む取得', () => {
     } finally {
       spy.mockRestore();
       warn.mockRestore();
+      setHtsModelForTest(undefined);
+      restoreFixtures();
     }
   });
 });

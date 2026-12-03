@@ -519,6 +519,18 @@ describe('attachVideoTranscripts: video search results with transcripts', () => 
     expect(r.items[3]).not.toHaveProperty('transcript');
   });
 
+  // 以前は、noCache を字幕の抜粋に渡さず、覚えた字幕の記録を使った
+  test('passes noCache to the transcript excerpt', async () => {
+    const asked: Array<{ noCache?: boolean }> = [];
+    const excerpt = (async (o: { url: string; noCache?: boolean }) => {
+      asked.push({ noCache: o.noCache });
+      return { found: true, videoId: 'x', url: o.url, transcript: { status: 'ok' as const, excerpt: 'head' as const, text: '[0:00] ok' } };
+    }) as unknown as typeof getYoutubeExcerpt;
+    await attachVideoTranscripts(search(), 'q', { count: 1, maxChars: 2000, noCache: true }, { excerpt });
+    await attachVideoTranscripts(search(), 'q', { count: 1, maxChars: 2000 }, { excerpt });
+    expect(asked).toEqual([{ noCache: true }, { noCache: undefined }]);
+  });
+
   test('keeps the other videos when one transcript fails, and does nothing for count 0', async () => {
     const excerpt = (async (o: { url: string }) => {
       if (o.url.endsWith('bbbbbbbbbbb')) throw new Error('YouTube request failed: fetch failed');

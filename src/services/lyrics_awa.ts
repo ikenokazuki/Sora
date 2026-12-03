@@ -38,7 +38,8 @@ export interface AwaOutcome {
 }
 
 export interface AwaDeps {
-  search?: (query: string) => Promise<{ items?: Array<{ url?: string; title?: string }>; throttled?: boolean }>;
+  /** failed: 全部の経路が失敗した（searchYahooWeb の印。本当の 0 件ではない） */
+  search?: (query: string) => Promise<{ items?: Array<{ url?: string; title?: string }>; throttled?: boolean; failed?: boolean }>;
   fetchPage?: (url: string) => Promise<string>;
 }
 
@@ -93,7 +94,7 @@ async function findSeeds(artist: string, title: string, search: NonNullable<AwaD
     } catch {
       return { seeds: [], unavailable: true };
     }
-    if (res.throttled) return { seeds: [], unavailable: true };
+    if (res.throttled || res.failed) return { seeds: [], unavailable: true };
     const seeds = new Map<string, { id: string; title: string }>();
     for (const item of res.items ?? []) {
       const id = TRACK_URL.exec(item.url ?? '')?.[1];

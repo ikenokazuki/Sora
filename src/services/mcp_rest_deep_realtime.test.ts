@@ -389,6 +389,10 @@ describe('MCP & REST Deep / Realtime / Scrape / Tracking Multi-surface Integrati
         }
         return { content: [{ type: 'text', text: '[]' }] };
       });
+      // searchYahooWeb tries direct fetch first; keep this test hermetic (it reached the real Yahoo before).
+      const yahooDirectSpy = spyOn(yahooService, 'fetchYahooWebDirect').mockImplementation(async () => {
+        throw new Error('direct down (test)');
+      });
       const yahooRealtimeSpy = spyOn(yahooService, 'callYahooRealtimeJson').mockImplementation(async (toolName) => {
         if (toolName === 'yahoo_realtime_search') {
           return {
@@ -537,6 +541,7 @@ describe('MCP & REST Deep / Realtime / Scrape / Tracking Multi-surface Integrati
         expect(deepParsed.realtime.items[0].text).toContain('アンコール曲は「青空」でした');
       } finally {
         yahooSpy.mockRestore();
+        yahooDirectSpy.mockRestore();
         yahooRealtimeSpy.mockRestore();
         fetchStatusSpy.mockRestore();
       }
