@@ -25,6 +25,7 @@
 
 ```bash
 docker run -d --name sora -p 127.0.0.1:3016:8000 \
+  --restart unless-stopped --memory=2g --pids-limit=512 \
   --security-opt seccomp=$PWD/seccomp-sora.json \
   -v "/srv/sora/keys:/run/secrets/sora-keys:ro" \
   -e SORA_ISOLATION=strict \
@@ -36,6 +37,7 @@ docker run -d --name sora -p 127.0.0.1:3016:8000 \
 ```
 
 - `-p 127.0.0.1:3016:8000`: 上のとおり、手元のポートにだけ開けます。
+- `--restart`・`--memory`・`--pids-limit`: [`strict.md` の 1 章](strict.md#1-起動に必要なもの)のとおりです（メモリと PID の上限は必須。値は VPS のメモリに合わせます）。
 - `SORA_ALLOWED_HOSTS`: 公開ホスト名です（**Host ヘッダーと同じ書き方**。標準のポート 443 なら、ポートは書きません）。MCP（`/mcp`・`/sse`・`/message`）と、ブラウザ上のページからの REST が、許可していない Host を 403 で断ります（確認: 許可していない Host の MCP は 403）。curl やサーバー間通信の REST は、Host を見ません。プロキシは、Host をそのまま渡します（下の例のとおり）。
 
 ## 3. Caddy

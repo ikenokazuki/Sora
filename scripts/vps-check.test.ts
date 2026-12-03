@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import {
   auditInspect,
   auditIsolation,
@@ -178,6 +179,41 @@ describe('auditInspect（コンテナの起動の設定。docker inspect・podma
     const text = JSON.stringify(findings);
     expect(text).not.toContain('very-secret-value-123');
     expect(text).not.toContain('sk-never-print');
+  });
+
+  test('手引（strict.md・vps.md）の起動の例のとおりに起動すると、FAIL も再起動の WARN も出ない', () => {
+    /** docker run の例を、このスクリプトが見る inspect の欄に写す（例が使う引数だけ） */
+    const inspectOf = (command: string): any[] => {
+      const args = command.replace(/\\\n/g, ' ').replace(/"/g, '').split(/\s+/).filter(Boolean);
+      const host: Record<string, any> = { SecurityOpt: [], PortBindings: {} };
+      const env: string[] = [];
+      const mounts: any[] = [];
+      for (let i = 0; i < args.length; i++) {
+        const [flag, inline] = args[i]?.split(/=(.*)/s) ?? [];
+        const value = () => inline ?? args[++i] ?? '';
+        if (flag === '--memory') host.Memory = value() ? 1 : 0;
+        else if (flag === '--pids-limit') host.PidsLimit = Number(value());
+        else if (flag === '--restart') host.RestartPolicy = { Name: value() };
+        else if (flag === '--security-opt') host.SecurityOpt.push(value());
+        else if (flag === '-e') env.push(value());
+        else if (flag === '-v') {
+          const [source, destination, mode] = value().split(':');
+          mounts.push({ Type: 'bind', Source: source, Destination: destination, RW: mode !== 'ro' });
+        } else if (flag === '-p') {
+          const parts = value().split(':');
+          host.PortBindings[`${parts.at(-1)}/tcp`] = [{ HostIp: parts.length === 3 ? parts[0] : '', HostPort: parts.at(-2) }];
+        }
+      }
+      return [{ State: { Running: true }, Config: { User: '', Env: env }, HostConfig: host, Mounts: mounts }];
+    };
+    for (const doc of ['docs/operations/strict.md', 'docs/operations/vps.md']) {
+      const text = readFileSync(new URL(`../${doc}`, import.meta.url), 'utf8');
+      const commands = [...text.matchAll(/```bash\n(docker run [\s\S]*?)```/g)].map((m) => m[1] ?? '');
+      expect(commands.length).toBe(1);
+      const findings = auditInspect(inspectOf(commands[0] ?? ''));
+      expect({ doc, fail: of(findings, 'FAIL') }).toEqual({ doc, fail: [] });
+      expect({ doc, restart: of(findings, 'WARN').includes('container.restart') }).toEqual({ doc, restart: false });
+    }
   });
 });
 
