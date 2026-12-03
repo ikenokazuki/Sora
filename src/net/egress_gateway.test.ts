@@ -649,6 +649,24 @@ describe('利用者ごとの同時の接続（ownerSharePercent）', () => {
     expect((await readBytes(b1.socket, 2, b1.rest)).toString()).toBe('ok');
   });
 
+  test('watchBusyRefusals は、見張っている間の、その名前の上限の断りと、全体の上限の断りだけを数える（ほかの名前の断り・見張りの外の断りは数えない）', async () => {
+    const { gateway, port, target } = await setup({ maxConnections: 10, ownerSharePercent: 10 }); // 1 人 1 本
+    expect((await rawRequest(port, ownedConnectHead(target, 'aaa'))).status).toBe(200);
+    expect((await rawRequest(port, ownedConnectHead(target, 'aaa'))).status).toBe(503); // 見張りの前
+    const watchA = gateway.watchBusyRefusals('aaa');
+    const watchB = gateway.watchBusyRefusals('bbb');
+    expect((await rawRequest(port, ownedConnectHead(target, 'aaa'))).headers['x-sora-egress-deny']).toBe('tenant_limit');
+    expect(watchB()).toBe(false); // aaa の断りは、bbb には数えない
+    expect(watchA()).toBe(true);
+    expect(gateway['busyWatches'].size).toBe(0); // 見張りを終えた名前は残さない
+
+    const full = await setup({ maxConnections: 1 });
+    const watchC = full.gateway.watchBusyRefusals('ccc');
+    expect((await rawRequest(full.port, ownedConnectHead(full.target, 'ccc'))).status).toBe(200);
+    expect((await rawRequest(full.port, ownedConnectHead(full.target, 'ddd'))).headers['x-sora-egress-deny']).toBe('limit');
+    expect(watchC()).toBe(true); // 全体の上限の断りは、どの見張りにも数える（頭部を読む前に断るので、名前が分からない）
+  });
+
   test('平文の http（絶対 URI の要求）も、同じ名前の数に入る', async () => {
     const { port, target } = await setup({ maxConnections: 10, ownerSharePercent: 10 }); // 1 人 1 本
     const tunnel = await rawRequest(port, ownedConnectHead(target, 'aaa'));
