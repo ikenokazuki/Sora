@@ -273,6 +273,26 @@ describe('X のリアルタイム検索の 429', () => {
     expect([termCalls, webTitleCalls]).toEqual([0, 0]);
   });
 
+  // 以前は、3 つ目の波（wave 3）の 429 を数えず、throttled の印も Retry-After も付かなかった
+  test('3 つ目の波の 429 も、throttled で止め、Retry-After を残す', async () => {
+    const queries: string[] = [];
+    const res: any = await searchYahooRealtime({
+      query: 'りんご みかん ぶどう',
+      detailEnrichment: false,
+      // 1 つ目の波（1 語）と 2 つ目の波（2 語）は、りんごだけの投稿を返し、網羅できない。3 つ目の波は 429
+      _callMcp: (async (_tool: string, args: { query: string }) => {
+        queries.push(args.query);
+        if (queries.length > 3) throw rateLimited();
+        return { content: [{ type: 'text', text: JSON.stringify([{ id: String(queries.length), text: 'りんご が好き', author_handle: 'a', created_at: 1 }]) }] };
+      }) as never,
+    });
+    expect(queries.length).toBeGreaterThan(3);
+    expect(res.executedWaves).toBe(3);
+    expect(res.stopReason).toBe('throttled');
+    expect(res.throttled).toBe(true);
+    expect(res.retryAfterMs).toBe(120_000);
+  });
+
   test('search_realtime（REST・MCP）は、429 で 1 件も取れなければ、空の成功にせず、Retry-After つきの失敗にする', async () => {
     const error: any = await searchRealtimeCached({
       query: 'id:kimisora_JPN',

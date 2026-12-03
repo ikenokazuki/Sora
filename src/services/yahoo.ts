@@ -1851,35 +1851,21 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     return { ...done, throttled: true, ...(retryAfterMs > 0 ? { retryAfterMs } : {}) };
   };
 
-  if (options.disableFallback === true) {
+  // 緩めない指定・複雑な式・2ページ目以降は、原式の単発取得に固定し、意味を変えるrelaxを行わない。429 は、ほかの波と同じく throttled で止める
+  const fallbackDisabled = options.disableFallback === true;
+  if (fallbackDisabled || requiresExactRealtimeQuery(builtQuery) || (page !== undefined && page > 1)) {
     const q = builtQuery;
     const batches = q ? await runRealtimeWave([q], 0, sort, limit, page, callMcp, 1, providerErrors) : [];
     if (batches.some((b) => b.throttled)) {
-      const dfCov = evaluateRealtimeRetrievalCoverage([], requirements);
-      const dfDone = await finish([], 0, 'throttled', dfCov, q ? [q] : []);
-      return throttledResult(dfDone, batches);
+      const exactCov = evaluateRealtimeRetrievalCoverage([], requirements);
+      const exactDone = await finish([], 0, 'throttled', exactCov, q ? [q] : []);
+      return throttledResult(exactDone, batches);
     }
     const merged = mergeRealtimeQueryBatches(batches);
     throwIfTotalFailure(merged.items);
     const coverage = evaluateRealtimeRetrievalCoverage(merged.items, requirements);
-    return finish(batches, batches.length > 0 ? 1 : 0, 'fallback_disabled', coverage, q ? [q] : []);
-  }
-
-  // 複雑な式・2ページ目以降は原式の単発取得に固定し、意味を変えるrelaxを行わない。
-  if (requiresExactRealtimeQuery(builtQuery) || (page !== undefined && page > 1)) {
-    const batches = builtQuery
-      ? await runRealtimeWave([builtQuery], 0, sort, limit, page, callMcp, 1, providerErrors)
-      : [];
-    const merged = mergeRealtimeQueryBatches(batches);
-    throwIfTotalFailure(merged.items);
-    const coverage = evaluateRealtimeRetrievalCoverage(merged.items, requirements);
-    return finish(
-      batches,
-      batches.length > 0 ? 1 : 0,
-      coverage.hasFullCoverage ? 'full_coverage' : 'no_next_candidate',
-      coverage,
-      builtQuery ? [builtQuery] : [],
-    );
+    const stopReason = fallbackDisabled ? 'fallback_disabled' : coverage.hasFullCoverage ? 'full_coverage' : 'no_next_candidate';
+    return finish(batches, batches.length > 0 ? 1 : 0, stopReason, coverage, q ? [q] : []);
   }
 
   const prefix = requirements.protectedModifiers.join(' ').trim();
@@ -2016,6 +2002,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
   for (const b of res3) {
     batches.push(b);
     executed.add(b.query);
+    if (b.throttled) sawThrottle = true;
   }
   executedWaves = 3;
   coverage = evaluate();

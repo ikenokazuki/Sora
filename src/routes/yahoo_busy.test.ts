@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
 import { ResourceBusyError } from '../errors.js';
 import { YahooProviderError } from '../services/yahoo.js';
+import * as httpFetcher from '../http_fetcher.js';
 import * as scraper from '../scraper.js';
 import * as searchWebFormats from '../search_web_formats.js';
 import * as yahooSearchCache from '../yahoo_search_cache.js';
@@ -65,5 +66,21 @@ test.each(['/search/realtime', '/realtime'])('POST %s: Yahoo の 429 は 502 と
   const res = await app().request(path, post());
   expect(res.status).toBe(502);
   expect(res.headers.get('retry-after')).toBe('120');
+  expect(await res.json()).toMatchObject({ code: 'SEARCH_UPSTREAM_ERROR', retryable: true });
+});
+
+// 以前は、そのまま検索する経路（引用符・括弧・OR・orWords・url・page が 2 以上）の 429 が、ただの失敗になり、Retry-After の無い 502 だった
+test.each([
+  ['引用符', { query: '"ライブ 告知"' }],
+  ['page 2', { query: 'ライブ 告知', page: 2 }],
+  ['orWords', { query: 'ライブ', orWords: ['告知', '出演'] }],
+] as const)('POST /search/realtime（そのまま検索する経路: %s）: Yahoo の 429 は 502 と Retry-After', async (_name, body) => {
+  spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+    if (!String(url).startsWith('https://search.yahoo.co.jp/realtime/api/')) throw new Error(`unexpected url in test: ${url}`);
+    return { response: new Response('{}', { status: 429, headers: { 'retry-after': '30' } }) };
+  }) as never));
+  const res = await app().request('/search/realtime', post({ ...body, noCache: true }));
+  expect(res.status).toBe(502);
+  expect(res.headers.get('retry-after')).toBe('30');
   expect(await res.json()).toMatchObject({ code: 'SEARCH_UPSTREAM_ERROR', retryable: true });
 });
