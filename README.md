@@ -2778,10 +2778,10 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 
 さらに、外向きの通信（ブラウザ・静的取得・Bun の `fetch` を使う取得（固定の提供元・webhook など）・通信する子プロセス（同梱の Yahoo 検索バイナリ・住所データの構築））を、Sora の中の**出口のゲートウェイ**に通せます（`SORA_EGRESS_GATEWAY=on`。既定は off です）。ページや取得先の応答が、DNS rebinding などで、ループバック・社内のアドレス・クラウドのメタデータの IP へ向かおうとしても、ゲートウェイが名前を 1 回だけ解決し、内部の IP が 1 つでもあれば断り、検査した IP にだけつなぎます。ブラウザ自身の名前解決と HTTP/3 も止めるので、起動の引数の上では、ブラウザがゲートウェイを通らない経路は残りません。ゲートウェイは、同時の接続を全体で 2,048 本まで受けます（広告の多いページは、ブラウザで 1 枚開くだけで約 240 本を使います）。`strict` では、1 人の利用者が持てるのは、その 4 分の 1（512 本）までで、超えた利用者の新しい接続だけを断ります（4.6 の表）。Bun の `fetch` は、`globalThis.fetch` を包んで、すべてゲートウェイに通します。Bun は、環境変数 `NO_PROXY` が挙げた宛先には、指定したプロキシも使わず直接つなぐので、ゲートウェイを使うときは、最初の通信のあとに、Sora のプロセスの環境から `NO_PROXY` を外します（運用者の `NO_PROXY` は、ゲートウェイが、上流のプロキシを使わず直接つなぐ宛先として、これまでどおり受け持ちます）。子プロセスには、`HTTP_PROXY`・`HTTPS_PROXY` でゲートウェイを指し、`ALL_PROXY`・`NO_PROXY` は渡しません。ただし、環境変数に従わない子プロセスと、乗っ取られたブラウザ・子プロセスは、起動の引数や環境変数を無視して直接つなげます。それを防ぐのは、上の別 uid・サンドボックスと、コンテナの外向きの通信を絞るネットワークの設定です。ゲートウェイを通しても、ブラウザと静的取得の TLS の ClientHello は変わりません（イメージの中で確かめています）。ゲートウェイを有効にすると、内部の宛先（プライベートな IP・許していないポート）へは、運用者が設定した宛先（`SORA_X_DETAIL_BASE_URL` に指定した、社内の自前の FxEmbed など）も、届かなくなります。届かせたい宛先は、`SORA_EGRESS_ALLOW_HOSTS` に `host:port` で 1 つずつ挙げます（挙げた宛先は、Sora を使う人が指定した URL でも届くので、必要なものだけにしてください。クラウドのメタデータなどは、挙げても通しません）。運用者のプロキシ（`SORA_PROXY_URL` など）があるときは、挙げた宛先もそのプロキシに回ります。内部のサーバーに直接つなぐには、同じ宛先を `NO_PROXY` にも挙げてください。
 
-Docker でもサンドボックスを使うには、Docker の既定の seccomp プロファイルに、`clone`・`unshare`・`chroot` の許可だけを足したプロファイル [`deploy/seccomp-sora.json`](deploy/seccomp-sora.json) を渡します。
+Docker でもサンドボックスを使うには、Docker の既定の seccomp プロファイルに、`clone`・`unshare`・`chroot` の許可だけを足したプロファイル [`deploy/seccomp-sora.json`](deploy/seccomp-sora.json) を渡します。プロファイルは、動かすイメージと同じ版のタグから取ります（`ghcr.io/ikenokazuki/sora:5.0.0` なら `v5.0.0`。main は、次の版の変更を含むことがあります。main のビルドの `:latest` を動かすときだけ、`main` から取ります）。
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/ikenokazuki/Sora/main/deploy/seccomp-sora.json
+curl -fsSLO https://raw.githubusercontent.com/ikenokazuki/Sora/v5.0.0/deploy/seccomp-sora.json
 docker run -d --name sora -p 3016:8000 \
   --security-opt seccomp=$PWD/seccomp-sora.json \
   -e SORA_BROWSER_SANDBOX=on \
