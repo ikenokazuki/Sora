@@ -91,4 +91,25 @@ describe('同じ DB を 2 つのプロセスが同時に開いても、移行で
       db.close();
     }
   }, 60000);
+
+  // WAL への切り替え（PRAGMA journal_mode = WAL）は、ほかの接続が書き込みの鍵を持っていると、SQLite が busy_timeout を待たずに
+  // SQLITE_BUSY を返す。同時に起動した 2 つのプロセスでは、それがまれに起きる（CI の 2 コアの機械で、新しい DB の試験が落ちた）
+  test('ほかの接続が書き込みの鍵を持っているあいだに開いても、鍵が放されるのを待って WAL に切り替える', async () => {
+    const path = join(dir, 'held.db');
+    const holder = new Database(path, { create: true });
+    holder.run('CREATE TABLE held (x INTEGER)');
+    holder.run('BEGIN IMMEDIATE');
+    const child = Bun.spawn([process.execPath, CHILD, path], { env: { ...process.env, NODE_ENV: 'test' }, stdout: 'ignore', stderr: 'pipe' });
+    await Bun.sleep(400);
+    holder.run('COMMIT');
+    holder.close();
+    const [code, stderr] = [await child.exited, (await new Response(child.stderr).text()).trim()];
+    expect([code, stderr]).toEqual([0, '']);
+    const db = new Database(path, { readonly: true });
+    try {
+      expect(db.query('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' });
+    } finally {
+      db.close();
+    }
+  }, 30000);
 });
