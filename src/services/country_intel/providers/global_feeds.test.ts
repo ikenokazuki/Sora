@@ -88,6 +88,28 @@ describe('feed dates (audit C1)', () => {
     expect(at('yesterday')).toBeUndefined();
   });
 
+  test('時差の無い日時と、国で意味の違う略号（CST）は空にし、サーバーの時間帯（TZ）に依らない（再監査 N8）', () => {
+    const at = (date: string) => parseFeed(rss(date), 'f')[0].publishedAt;
+    const previous = process.env.TZ;
+    try {
+      for (const tz of ['UTC', 'Asia/Tokyo', 'America/New_York']) {
+        process.env.TZ = tz;
+        // CST は米国中部・中国・キューバで違う（Date.parse は米国中部と読む）
+        expect(at('Tue, 01 Dec 2026 10:00:00 CST'), tz).toBeUndefined();
+        for (const local of ['2026-12-01T10:00:00', '2026-12-01 10:00:00', '2026/12/01 10:00:00', 'Tue, 01 Dec 2026 10:00:00']) expect(at(local), `${tz} ${local}`).toBeUndefined();
+        expect(at('2026-12-01T10:00:00+09:00'), tz).toBe('2026-12-01T01:00:00.000Z');
+        expect(at('Tue, 01 Dec 2026 10:00:00 +0900 (JST)'), tz).toBe('2026-12-01T01:00:00.000Z');
+        expect(at('Tue, 01 Dec 2026 10:00:00 UT'), tz).toBe('2026-12-01T10:00:00.000Z');
+        expect(at('01 Dec 2026 10:00 EST'), tz).toBe('2026-12-01T15:00:00.000Z');
+        expect(at('Tue, 1 Dec 2026 10:00:00 AEST'), tz).toBe('2026-12-01T00:00:00.000Z');
+        expect(at('2026-12-01'), tz).toBe('2026-12-01T00:00:00.000Z'); // 日付だけは UTC（ECMAScript の決まり）
+      }
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
   test('one unreadable date does not fail the whole report', async () => {
     const { researchCountryContext } = await import('../report.js');
     const { createGlobalFeedsProvider } = await import('./feeds.js');
