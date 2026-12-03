@@ -167,13 +167,13 @@ describe('公開のワークフロー（docker-publish.yml）', () => {
     const build = buildJob.indexOf('docker build ');
     expect(meta).toBeGreaterThan(-1);
     expect(build).toBeGreaterThan(meta);
-    expect(buildJob).toContain('${{ steps.meta.outputs.labels }}');
-    expect(buildJob.slice(build, buildJob.indexOf('\n', build))).toContain('"${label_args[@]}"');
+    expect(buildJob).toMatch(/: \$\{\{ steps\.meta\.outputs\.labels \}\}\n/);
+    expect(buildJob.slice(build, buildJob.indexOf('\n', build))).toMatch(/ "\$\{label_args\[@\]\}" /);
   });
 
   test('タグのビルドは、タグの版と package.json の版が違えば止まる', () => {
     expect(buildJob).toContain("if: startsWith(github.ref, 'refs/tags/v')");
-    expect(buildJob).toContain('"${GITHUB_REF_NAME#v}" != "$version"');
+    expect(buildJob).toMatch(/"\$\{GITHUB_REF_NAME#v\}" != "\$version"/);
     expect(buildJob).toContain('version="$(jq -r .version package.json)"');
   });
 });
