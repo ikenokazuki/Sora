@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import * as enrichment from '../enrichment.js';
 import { closeDb, dbGetWatchTarget, dbListWatchTargets } from '../db.js';
 import { ScrapeInputError } from '../errors.js';
-import { checkAllWatchTargets, checkWatchTarget, registerWatchTarget, WatchSelectorNotFoundError } from './watch.js';
+import { checkAllWatchTargets, checkWatchTarget, computeContentHash, registerWatchTarget, WatchSelectorNotFoundError } from './watch.js';
 
 const TENANT = 'name:watch-test';
 
@@ -358,10 +358,51 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
     }
   });
 
-  test('登録の最初の取得が読めないページなら、基準を作らず initialError で返す', async () => {
+  test('登録の最初の取得が読めないページなら、誤りの文を基準にせず（空の基準）、initialError で返す', async () => {
     const { target, initialError } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/down' }, unavailableScrape as never);
     expect(initialError?.code).toBe('WATCH_PAGE_UNAVAILABLE');
-    expect(dbGetWatchTarget(target.id, TENANT)?.last_hash ?? undefined).toBeUndefined();
+    const saved = dbGetWatchTarget(target.id, TENANT);
+    expect(saved?.last_hash).toBe(computeContentHash(''));
+    expect(saved?.last_content ?? undefined).toBeUndefined();
+  });
+
+  test('登録のときに読めなかったページ（公開前）が読めるようになったら、変化として Webhook を送る。誤りが続く間は送らない（再監査 N3）', async () => {
+    // 本物の scrape で、手元の 127.0.0.1 のページを読む（404 の画面 → 公開）
+    const previousLocal = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    let status = 404;
+    // 本文が短いとブラウザで描き直すので、静的な取得で読める長さにする
+    const page = (title: string, text: string) => `<html><head><title>${title}</title></head><body><main><h1>${title}</h1>${`<p>${text}</p>`.repeat(6)}</main></body></html>`;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: () => status === 404
+        ? new Response(page('Not Found', 'The page you are looking for does not exist yet. Please check the address and try again later.'), { status, headers: { 'content-type': 'text/html' } })
+        : new Response(page('Tickets', 'Tickets for the winter live are on sale now. Apply by December 20 from the official ticket page.'), { headers: { 'content-type': 'text/html' } }),
+    });
+    try {
+      const url = `http://127.0.0.1:${server.port}/tickets`;
+      const { target, initialError } = await registerWatchTarget({ tenantId: TENANT, url, webhookUrl: 'https://hooks.example.com/x' });
+      expect(initialError?.code).toBe('WATCH_PAGE_UNAVAILABLE');
+      let error: unknown;
+      try {
+        await checkWatchTarget(target.id, TENANT);
+      } catch (e) { error = e; }
+      expect((error as { code?: string }).code).toBe('WATCH_PAGE_UNAVAILABLE');
+      expect(deliver).not.toHaveBeenCalled();
+      status = 200;
+      const appeared = await checkWatchTarget(target.id, TENANT);
+      expect([appeared.changed, appeared.webhookSent]).toEqual([true, true]);
+      expect(appeared.snapshotSnippet).toContain('on sale now');
+      expect(deliver).toHaveBeenCalledTimes(1);
+      const again = await checkWatchTarget(target.id, TENANT);
+      expect(again.changed).toBe(false);
+      expect(deliver).toHaveBeenCalledTimes(1);
+    } finally {
+      server.stop(true);
+      if (previousLocal === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+      else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = previousLocal;
+    }
   });
 });
 
