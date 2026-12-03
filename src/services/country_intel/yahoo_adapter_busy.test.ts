@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { ResourceBusyError } from '../../errors.js';
 import * as httpFetcher from '../../http_fetcher.js';
 import { clearYahooSearchCache } from '../../retrieval/yahoo_cache.js';
@@ -78,6 +78,7 @@ describe('official_web（既定の実行口）: 制限中・失敗の Web 検索
     globalThis.fetch = (async () => { throw new Error('no network in tests'); }) as unknown as typeof fetch;
   });
   afterEach(() => {
+    setSystemTime();
     globalThis.fetch = realFetch;
     if (savedWebSearch === undefined) delete process.env.SORA_INTEL_WEB_SEARCH;
     else process.env.SORA_INTEL_WEB_SEARCH = savedWebSearch;
@@ -90,6 +91,23 @@ describe('official_web（既定の実行口）: 制限中・失敗の Web 検索
     { disabledProviders: defaultCountryIntelProviderIds.filter((id) => id !== 'official_web'), scrapeArticle: async () => ({}) },
   );
   const officialRun = (r: Awaited<ReturnType<typeof report>>) => r.providerCoverage.find((p) => p.provider === 'official_web');
+
+  // 以前は、Web 検索が制限中に返した古い結果（stale）を、ふつうの結果として共有のキャッシュに 1 時間入れていた（古い結果が 1 時間ずつ延びた）
+  test('Web 検索が古い結果（stale・throttled）を返したら、報告には使うが、partial にして、キャッシュに入れない', async () => {
+    const serp = '<a href="https://www.kantei.go.jp/jp/a" class="sw-Card__titleInner"><h3><span>首相官邸の発表</span></h3></a><p class="sw-Card__summary">日本 政府 発表</p>';
+    let status = 200;
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: new Response(status === 200 ? serp : 'x', { status }) }; }) as never));
+    const first = await report();
+    expect(officialRun(first)?.status).toBe('success');
+    expect(sets.filter((key) => key.includes('official_web')).length).toBeGreaterThan(0);
+    sets = [];
+    status = 429;
+    setSystemTime(new Date(Date.now() + 6 * 60_000)); // Web 検索の新しい結果の 5 分を過ぎ、古い結果の 30 分の内
+    const second = await report();
+    expect(officialRun(second)).toMatchObject({ status: 'partial', errorCode: 'PROVIDER_PARTIAL' });
+    expect(officialRun(second)?.itemCount).toBeGreaterThan(0);
+    expect(sets.filter((key) => key.includes('official_web'))).toEqual([]);
+  });
 
   test('Web 検索が全部失敗したら、official_web は失敗で、キャッシュに入らない', async () => {
     fakeYahoo(503);

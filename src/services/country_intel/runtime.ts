@@ -25,7 +25,7 @@ import { ProviderHttpError, ProviderNetworkError, defaultProviderCache } from '.
 import type { ProviderFetch } from './provider_http.js';
 import { createNagerProvider } from './providers/nager.js';
 import { createWorldBankProvider } from './providers/worldbank.js';
-import { createOfficialWebProvider, type WebSearchItem } from './providers/official_web.js';
+import { createOfficialWebProvider, type WebSearchItem, type WebSearchResult } from './providers/official_web.js';
 import type { ScrapedArticle } from './providers/official_web.js';
 import { OFFICIAL_DOMAIN_SEEDS, seedDomainsForCountry } from './official_domains.js';
 import { resolveRegion } from './region.js';
@@ -76,13 +76,14 @@ export function createScrapeArticleAdapter(): (url: string, signal: AbortSignal)
  * Yahoo Web 検索アダプタ。地域条件を落とすフォールバック再検索は行わない。
  * Yahoo へ出すのは searchYahooWeb だけ（回路・混み具合の記録・利用者ごとの予算を通る。直取得をもう 1 回は出さない）。
  * 失敗は、握って空の結果にしない（空の「成功」が、tenant を含まないキーで 1 時間キャッシュされ、別の利用者にも 0 件が返る）。
- * 順番・予算の断り（ResourceBusyError）はそのまま、制限中（throttled）は 429、どの経路も答えなかった（failed）は通信の失敗として投げる
+ * 順番・予算の断り（ResourceBusyError）はそのまま、制限中（throttled）は 429、どの経路も答えなかった（failed）は通信の失敗として投げる。
+ * 項目のある古い・欠けた結果（stale・throttled・partial）は、degraded の印を付けて返す（報告には使い、共有のキャッシュには入れない）
  */
-export function createYahooWebSearchAdapter(): (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[]> {
+export function createYahooWebSearchAdapter(): (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[] | WebSearchResult> {
   return async (query: string, maxItems: number, signal: AbortSignal) => {
     const { searchYahooWeb } = await import('../yahoo.js');
     if (signal.aborted) return [];
-    const result: { items?: Array<Record<string, unknown>>; throttled?: boolean; failed?: boolean } | undefined = await searchYahooWeb({ query, disableFallback: true });
+    const result: { items?: Array<Record<string, unknown>>; throttled?: boolean; failed?: boolean; stale?: boolean; partial?: boolean } | undefined = await searchYahooWeb({ query, disableFallback: true });
     if (signal.aborted) return [];
     const items = Array.isArray(result?.items) ? result.items : [];
     if (items.length === 0 && result?.throttled) throw new ProviderHttpError(429);
@@ -96,7 +97,7 @@ export function createYahooWebSearchAdapter(): (query: string, maxItems: number,
       const publishedAt = typeof item.publishedAt === 'string' ? item.publishedAt : undefined;
       return [{ url, ...(title ? { title } : {}), ...(snippet ? { snippet } : {}), ...(domain ? { domain } : {}), ...(publishedAt ? { publishedAt } : {}) }];
     });
-    return mapped;
+    return result?.stale || result?.throttled || result?.partial ? { items: mapped, degraded: true } : mapped;
   };
 }
 
