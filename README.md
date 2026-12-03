@@ -251,12 +251,16 @@ GitHub Container Registry (GHCR) から 1 コマンドで即座に起動でき�
 docker run -d \
   --name sora \
   --restart unless-stopped \
+  --memory=2g --pids-limit=512 \
   -p 3016:8000 \
   -e SORA_MODULES="all" \
   ghcr.io/ikenokazuki/sora:latest
 ```
 
-`--restart unless-stopped` は、Sora のプロセスが終了したときに、立ち上がり直すためです。受け止め忘れの失敗（unhandled rejection）では終了せず、記録して `sora_unhandled_rejection_total` を数えます（0 でなければ不具合です）。同期の例外では、状態が壊れているおそれがあるので終了します。
+`--restart unless-stopped` は、Sora のプロセスが終了したときに、立ち上がり直すためです。受け止め忘れの失敗（unhandled rejection）では終了せず、記録して `sora_unhandled_rejection_total` を数えます（0 でなければ不具合です）。同期の例外では、状態が壊れているおそれがあるので終了します。`--memory` と `--pids-limit` は、PDF の解析などの別プロセスが、メモリやプロセスを使い切るのを止める最後の守りです（`--memory` は、機械のメモリに合わせて決めます。4.4）。
+
+> [!IMPORTANT]
+> **v4 から更新するときは、先に [RELEASE_NOTES.md の「更新の手順」](RELEASE_NOTES.md#更新の手順)を読んでください。** 環境変数の名前が変わり（旧名だけだと起動しないものがあります）、公開イメージの DB の場所が `/app/data` から `/data` に移りました。
 
 APIキーによる認証は任意です。必要な場合のみ `-e SORA_API_KEY="..." ` を追加してください（設定時はキー必須、未設定時は認証なしで利用可能）。
 
@@ -374,6 +378,7 @@ v5.0.0 で、MCP のツールを用途ごとに 53 個から 33 個にまとめ�
 - **ツールの統合では、REST を変えていません。** まとめたツールが呼ぶ REST の URL・リクエスト・レスポンスの欄は同じで（応答の文だけ変えたものがあります）、`GET /tools` の操作の名前（`operationId`）も旧いツール名のままです（v4.2.0 からの REST の変更（`GET /client` の廃止など）は [RELEASE_NOTES.md](RELEASE_NOTES.md) の v5.0.0 の節）。型付きクライアント（`client/`）は、`GET /client` の廃止とともに消しました。
 - 統合したツールは、入力（`type`・`action`・`include`・`part`・`agencies`、URL の形、どの引数を渡したか）で使い方を選びます。選んだ使い方に無い引数を既定と違う値で渡すと、正しい使い方を添えた入力の誤り（`isError`、「入力の誤り: …」）になります。既定と同じ値は通ります。
 - 応答の形とエラーの変化は、[RELEASE_NOTES.md](RELEASE_NOTES.md) の v5.0.0 の節にあります。
+- サーバーを動かす人の更新の手順（環境変数の改名・ボリュームの場所・`docker run` の引数など）は、[RELEASE_NOTES.md の「更新の手順」](RELEASE_NOTES.md#更新の手順)にあります。
 
 | 旧ツール名 | 新ツール名 | 呼び方（引数） | 備考 |
 |---|---|---|---|
@@ -1450,6 +1455,23 @@ URL またはピンポイント CSS セレクタの内容を、`POST /watch/chec
 - **ターゲット一覧 (`GET /watch/list`)**
 - **ターゲット削除 (`DELETE /watch/:id`)**
 - **持ち主**: 登録したのは、認証が決めた利用者（tenant。4.2）で、一覧・確認・削除は、その利用者の分だけに効きます。別の利用者の `id` は、存在しない `id` と同じ扱いです（確認は「見つからない」、削除は `success: false`）。`id` を省いた確認も、呼んだ利用者の分だけです（別の利用者の分は、取得も Webhook も動きません）。確認のときの取得は、持ち主の利用者の保存済みのセッション（Cookie など）で行います。v4 までに登録した行は、鍵なしの利用者（`legacy`）のものになり、鍵を設定した運用の利用者には見えません。
+- <a name="watch-owner-migration"></a>**v4 のウォッチの付け替え（鍵を設定した運用）**: v4 までに登録した行は DB に残っていて、持ち主の列（`watch_targets.tenant_id`）が `legacy` です。鍵の利用者に移すには、v5 で 1 回起動したあと（持ち主の列を足す移行が済みます）、Sora を止めて、その列を書き換えます。`SORA_API_KEY` の利用者は `key:` と鍵の SHA-256 の先頭 16 文字（16 進）、鍵ファイルの利用者は `name:<name>` です。
+
+  ```sql
+  UPDATE watch_targets SET tenant_id = '<key:… か name:…>' WHERE tenant_id = 'legacy';
+  ```
+
+  公開イメージには `sqlite3` が無いので、同じイメージの bun で流せます（`--volumes-from` で、止めた Sora のボリュームを使います。`SORA_DB_PATH` を変えている運用は、同じ値を `-e SORA_DB_PATH=…` で渡します）。
+
+  ```bash
+  TENANT="key:$(printf '%s' "$SORA_API_KEY" | sha256sum | cut -c1-16)"   # 鍵ファイルの利用者なら TENANT=name:alice
+  docker stop sora
+  docker run --rm --volumes-from sora -e TENANT="$TENANT" --entrypoint /usr/local/bin/bun ghcr.io/ikenokazuki/sora:latest \
+    -e 'const { Database } = require("bun:sqlite"); const db = new Database(process.env.SORA_DB_PATH); console.log(db.run("UPDATE watch_targets SET tenant_id = ? WHERE tenant_id = ?", [process.env.TENANT, "legacy"]).changes)'
+  docker start sora
+  ```
+
+  表示される数が、付け替えた行の数です。
 
 ---
 
