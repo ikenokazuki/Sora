@@ -62,7 +62,13 @@ vendor/github.com/moby/profiles/seccomp/default.json at tag docker-v29.9.3)
 with one rule added at the end of "syscalls" that allows chroot, clone and
 unshare for the Chromium sandbox. Nothing else is changed
 (scripts/seccomp/profile.test.ts checks this). The original profile is
-distributed under the license of that repository.
+licensed under the Apache License, Version 2.0. The NOTICE file of the Moby
+project reads, in part:
+
+  Docker
+  Copyright 2012-2017 Docker, Inc.
+
+  This product includes software developed at Docker, Inc. (https://www.docker.com).
 
 The container image built from Containerfile replaces the prebuilt native
 module of wreq-js
@@ -74,5 +80,8 @@ links the Rust crates pinned in vendor/wreq-js/Cargo.lock, among them
 wreq (https://github.com/0x676e67/wreq), wreq-util
 (https://github.com/0x676e67/wreq-util) and btls
 (https://github.com/0x676e67/btls), which builds BoringSSL
-(https://boringssl.googlesource.com/boringssl) into the module. Each is
-distributed under the license of its own repository.
+(https://boringssl.googlesource.com/boringssl) into the module. At the pinned
+revisions, wreq, wreq-util and btls are licensed under the Apache License,
+Version 2.0, btls-sys under the MIT License, and the bundled BoringSSL (commit
+f1f2556a5dfa59e147d9d47279cc3f7f8a18b433) under the Apache License,
+Version 2.0. The license texts are in each repository at those revisions.
