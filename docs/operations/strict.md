@@ -20,7 +20,7 @@
 | `SORA_EGRESS_GATEWAY` | `on` | 外向きの通信を、出口のゲートウェイに通して、内部のネットワークへの接続を断ちます |
 | `SORA_BROWSER_UID` | `off` 以外（未設定でよい） | tenant ごとの Chromium を、別の uid に落として分けるため |
 | `SORA_PDF_UID` | `off` 以外（未設定でよい） | PDF の解析の別プロセスを、別の uid に落として、運用者の秘密とほかの利用者のプロセスから離すため |
-| `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです（公開イメージの Bun は 1.4.4）。自分でイメージを作って Bun が古いときは、`true` にします |
+| `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです。公開イメージの Bun は、ビルドした時点の `oven/bun:1` の版で、版を固定していません（`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` で確かめます）。Bun が 1.4.4 より古いときは、`true` にします |
 | `SORA_FETCH_ALLOW_PRIVATE_NETWORK` | `true` にしない | `true` のとき、出口のゲートウェイは使われません |
 | `SORA_TRACKING_PAGE_SECRET` | 設定するなら 32 文字以上 | 荷物ごとの表示ページの署名には期限が無いので、短い秘密は、発行した URL 1 つから総当たりで見つけられます |
 
