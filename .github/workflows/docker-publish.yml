@@ -53,6 +53,10 @@ jobs:
             if [ -n "$label" ]; then label_args+=(--label "$label"); fi
           done <<<"$OCI_LABELS"
           docker build -f Containerfile "${label_args[@]}" -t "$CANDIDATE_TAG" .
+      # 押すイメージそのものを、Containerfile の PR（containerfile-check.yml）と同じ確認に通す。土台のイメージ（oven/bun:1・distroless・
+      # Debian の Chromium）は版を固定しないので、PR で確かめたイメージと、ここで作ったイメージは別のビルド。秘密は使わない（偽の値だけ）
+      - name: Verify inside the candidate image
+        run: bash scripts/verify-image.sh "$CANDIDATE_TAG"
       - name: Record candidate image id
         run: |
           docker inspect --format '{{.Id}}' "$CANDIDATE_TAG" | tee candidate-image-id.txt

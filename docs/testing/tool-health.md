@@ -63,7 +63,7 @@ npm run test:tools:live
 ## CI配線
 
 - PR: `test.yml`（全test＋typecheck）。Secret不要。
-- main push／tag: `docker-publish.yml`（本体検査→候補build→候補のままlive→同一image push）。別buildの差し替えなし。
+- main push／tag: `docker-publish.yml`（本体検査→候補build→候補のイメージの中の確認（`scripts/verify-image.sh`）→候補のままlive→同一image push）。別buildの差し替えなし。
 - 定期（UTC 19:23）・手動: `live-tools.yml`（standard のみ。ホテルレーンは廃止した）。
 - 公開保留条件: liveの `fail`/未登録、または `unavailable` が全体の 25% 超（exit 1）。`unavailable`/`blocked`/`unverified` だけなら soft hold（exit 3）で公開は進む。外部障害と本体退行をreportで分けて確認し、契約を弱めて通さない。
 

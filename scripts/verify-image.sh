@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ビルドしたイメージの中で、静的取得の native とブラウザの整合を確かめる。
-# .github/workflows/containerfile-check.yml（Containerfile などを変える PR）と、wreq-native-update.yml（上流の新しい rev の試しビルド）が使う。
+# .github/workflows/containerfile-check.yml（Containerfile などを変える PR）と、docker-publish.yml（押す候補のイメージ）と、wreq-native-update.yml（上流の新しい rev の試しビルド）が使う。
 #   1. wreq-js の native が、Containerfile で置き換えたものを読めている（scripts/image-smoke.ts）
 #   2. ブラウザ（イメージの Chromium）と静的取得（自前の native）が、同じ ClientHello を送る（scripts/tls-fingerprint/run.ts。docs/browser-alignment.md）
 #   3. Chromium が別 uid で動き、運用者の秘密を読めない（scripts/browser-isolation-check.ts。設計: docs/superpowers/specs/2026-11-12-isolation-design.md）

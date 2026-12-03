@@ -181,6 +181,14 @@ describe('公開のワークフロー（docker-publish.yml）', () => {
     expect(buildJob.slice(build, buildJob.indexOf('\n', build))).toMatch(/ "\$\{label_args\[@\]\}" /);
   });
 
+  test('押す候補のイメージにも、イメージの中の確認（scripts/verify-image.sh）を流す（ビルドのあと、押すイメージとして保存する前）', () => {
+    // 土台のイメージは版を固定しないので、Containerfile の PR で確かめたイメージと、押すイメージは別のビルド
+    const build = buildJob.indexOf('docker build ');
+    const verify = buildJob.indexOf('run: bash scripts/verify-image.sh "$CANDIDATE_TAG"\n');
+    expect(verify).toBeGreaterThan(build);
+    expect(buildJob.indexOf('docker save ')).toBeGreaterThan(verify);
+  });
+
   test('タグのビルドは、タグの版と package.json の版が違えば止まる', () => {
     expect(buildJob).toContain("if: startsWith(github.ref, 'refs/tags/v')");
     expect(buildJob).toMatch(/"\$\{GITHUB_REF_NAME#v\}" != "\$version"/);
