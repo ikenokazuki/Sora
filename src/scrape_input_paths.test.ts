@@ -10,6 +10,7 @@ import { scrapeBatchUrls, scrapeUrl } from './scraper.js';
 import { scrapeRoutes } from './routes/scrape.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 import { installFakePdfLauncher } from './test_fixtures/pdf_launcher.js';
+import { waitFor } from './test_fixtures/wait.js';
 
 // 手元のサーバーで、scrape（url・urls）の入力が取得の経路ごとにどう効くかを確かめる（外へは出ない）
 const filler = '静的に取れる、十分に長い本文の文です。'.repeat(20);
@@ -17,8 +18,8 @@ const mail = 'contact@example.com';
 const phone = '03-1234-5678';
 const pdfText = 'Sora PDF body text for screenshot test';
 
-/** 1 ページに英字を 1 行書いただけの、最小の PDF */
-function minimalPdf(text: string): string {
+/** 1 ページに英字を 1 行書いただけの、最小の PDF。pad は、頭の行のあとに足す注（% で始まる行。大きさを変える） */
+function minimalPdf(text: string, pad = ''): string {
   const stream = `BT /F1 18 Tf 20 80 Td (${text}) Tj ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -27,7 +28,7 @@ function minimalPdf(text: string): string {
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
-  let out = '%PDF-1.4\n';
+  let out = `%PDF-1.4\n${pad}`;
   const offsets = objects.map((body, i) => {
     const at = out.length;
     out += `${i + 1} 0 obj\n${body}\nendobj\n`;
@@ -44,6 +45,8 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
   let server: ReturnType<typeof Bun.serve>;
   let other: ReturnType<typeof Bun.serve>;
   const seen: Array<{ path: string; headers: Headers }> = [];
+  /** /held.pdf・/held-html.pdf の本体の残りを送るのを、これが終わるまで止める */
+  let heldGate: Promise<void> = Promise.resolve();
   const otherSeen: Array<{ path: string; headers: Headers }> = [];
   const prevAllow = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
   const html = (body: string) => new Response(`<!doctype html><html><head><title>${mail} の案内</title></head><body><main><h1>案内</h1><p>${body}</p></main></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -84,6 +87,22 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         if (path === '/missing.pdf') return new Response(`<!doctype html><html><head><title>見つかりません</title></head><body><main><h1>見つかりません</h1><p>${filler}</p></main></body></html>`, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (path === '/viewer.pdf') return html(`${filler} 閲覧用のページです。`);
         if (path === '/octet.pdf') return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/octet-stream' } });
+        // 型が PDF でない .pdf の URL の本体を、先頭（1.5KB）だけ送り、残りは heldGate が終わってから送る
+        if (path === '/held.pdf' || path === '/held-html.pdf') {
+          const body = new TextEncoder().encode(path === '/held.pdf' ? minimalPdf(pdfText, `%${'x'.repeat(2048)}\n`) : `<!doctype html><html><head><title>閲覧</title></head><body><main><h1>閲覧</h1><!--${'x'.repeat(2048)}--><p>${filler} 末尾の文です。</p></main></body></html>`);
+          const gate = heldGate;
+          return new Response(
+            new ReadableStream({
+              start: (controller) => controller.enqueue(body.slice(0, 1500)),
+              pull: async (controller) => {
+                await gate;
+                controller.enqueue(body.slice(1500));
+                controller.close();
+              },
+            }),
+            { headers: { 'content-type': path === '/held.pdf' ? 'application/octet-stream' : 'text/html; charset=utf-8' } },
+          );
+        }
         if (path.endsWith('.pdf')) return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
         if (path.endsWith('.png')) return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/clip') {
@@ -177,6 +196,33 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
       const octet = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/octet.pdf`, mode: 'fast', noCache: true });
       expect(octet.contentType).toBe('application/pdf');
       expect(octet.content).toContain(pdfText);
+    });
+
+    test('型が PDF でない .pdf の URL は、先頭だけを読んで決める。PDF なら、本体の残りは解析の順番が来てから読む（待っている間に、本体を読み切って持たない）', async () => {
+      const leases = [await pdfSlots.acquire('name:hold1'), await pdfSlots.acquire('name:hold2')];
+      let open!: () => void;
+      heldGate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const run = scrapeUrl({ tenantId: 'legacy', url: `${base()}/held.pdf`, mode: 'fast', noCache: true });
+      try {
+        // 本体の残りが届く前に、PDF の解析の順番を待ち始める
+        await waitFor(() => pdfSlots.pendingCount === 1, 3000);
+      } finally {
+        open();
+        for (const release of leases) release();
+      }
+      const pdf = await run;
+      expect(pdf.contentType).toBe('application/pdf');
+      expect(pdf.content).toContain(pdfText);
+    });
+
+    test('先頭を読んだ .pdf の URL が HTML なら、先頭と残りをつないで、ふつうのページとして読む', async () => {
+      heldGate = Promise.resolve();
+      const page = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/held-html.pdf`, mode: 'fast', noCache: true });
+      expect(page.contentType).toBe('text/html');
+      expect(page.title).toBe('閲覧');
+      expect(page.content).toContain('末尾の文です。');
     });
 
     test('mode: "browser"・renderJs でも、PDF は PDF として読み、ブラウザを使わなかったことを warnings に書く（ブラウザでは本文が空になる）', async () => {

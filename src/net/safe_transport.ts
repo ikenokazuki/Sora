@@ -106,6 +106,56 @@ export async function readBodyWithLimit(
   return out;
 }
 
+/**
+ * 本文の先頭だけを読む（中身で種類を決めるため）。headBytes に達するか、本文が終わるまで読む（読み込みの 1 回分なので、少し超えることがある）。
+ * rest は、読んだ先頭から読み直せる応答（読み終わるまで、残りは読まない。頭は本文の予算に数えない）。読み込みには timeoutMs の上限がある
+ */
+export async function peekBody(response: Response, headBytes: number, options: BodyReadOptions): Promise<{ head: Uint8Array; rest: Response }> {
+  const reader = response.body?.getReader();
+  if (!reader) return { head: new Uint8Array(0), rest: response };
+  const deadline = AbortSignal.timeout(options.timeoutMs);
+  const stop = options.signal ? AbortSignal.any([deadline, options.signal]) : deadline;
+  const cancel = () => { reader.cancel().catch(() => {}); };
+  if (stop.aborted) cancel();
+  else stop.addEventListener('abort', cancel, { once: true });
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  let ended = false;
+  try {
+    while (size < headBytes) {
+      const { done, value } = await reader.read();
+      if (stop.aborted) {
+        if (deadline.aborted && stop.reason === deadline.reason) throw new BodyTimeoutError(`本文の読み込みがタイムアウトしました（${options.timeoutMs}ms）`);
+        throw stop.reason;
+      }
+      if (done) {
+        ended = true;
+        break;
+      }
+      chunks.push(value);
+      size += value.byteLength;
+    }
+  } finally {
+    stop.removeEventListener('abort', cancel);
+  }
+  const head = Buffer.concat(chunks);
+  const rest = new Response(
+    new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        if (ended) controller.close();
+      },
+      async pull(controller) {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      },
+      cancel: (reason) => reader.cancel(reason),
+    }),
+  );
+  return { head, rest };
+}
+
 /** 本文を、大きさと時間の上限つきで、文字列（UTF-8）として読む。Response.text() の代わり（text() には、どちらの上限も無い） */
 export async function readTextWithLimit(response: Response, maxBytes: number, options: BodyReadOptions): Promise<string> {
   return new TextDecoder().decode(await readBodyWithLimit(response, maxBytes, options));

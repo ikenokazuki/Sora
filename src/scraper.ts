@@ -115,7 +115,7 @@ import {
   defaultReferrerHeaders,
   fetchWithSafeRedirects,
 } from './http_fetcher.js';
-import { BodyTimeoutError, BodyTooLargeError, DEFAULT_MAX_BODY_BYTES, readBodyWithLimit, readTextWithLimit } from './net/safe_transport.js';
+import { BodyTimeoutError, BodyTooLargeError, DEFAULT_MAX_BODY_BYTES, peekBody, readBodyWithLimit, readTextWithLimit } from './net/safe_transport.js';
 import { extractQueryRequirements } from './retrieval/requirements.js';
 import { settleWithDeadline } from './scrape_deadline.js';
 import { isUnusableIntegratedSearch, summarizeContextSufficiency } from './context_sufficiency.js';
@@ -183,8 +183,10 @@ const MEDIA_CONTENT_TYPE = /^(?:image|audio|video)\//;
 
 /** URL のパスが .pdf で終わる（問い合わせ・断片は見ない） */
 const isPdfPath = (url: string): boolean => new URL(url).pathname.toLowerCase().endsWith('.pdf');
+/** 型が PDF でない .pdf の URL で、中身を確かめるために先に読む量（バイト）。looksLikePdf が見る範囲 */
+const PDF_SNIFF_BYTES = 1024;
 /** 中身が PDF か。PDF の頭（%PDF-）は、先頭の 1024 バイトの中にある（pdf.js と同じ許し方） */
-const looksLikePdf = (body: Uint8Array): boolean => Buffer.from(body.buffer, body.byteOffset, Math.min(body.byteLength, 1024)).includes('%PDF-');
+const looksLikePdf = (body: Uint8Array): boolean => Buffer.from(body.buffer, body.byteOffset, Math.min(body.byteLength, PDF_SNIFF_BYTES)).includes('%PDF-');
 
 /** 動画（YouTube・TikTok）を字幕と説明文で本文にした結果。 */
 function videoPageResult(
@@ -953,15 +955,17 @@ export async function scrapeUrl(options: {
 
       const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
 
-      // PDF かは、型と中身で決める。型が PDF でない .pdf の URL（404 の画面・閲覧用のページ・型の無い PDF）は、本体を先に読み、先頭（%PDF-）で確かめる
-      const sniffed = !contentType.includes('application/pdf') && (isPdfPath(url) || isPdfPath(finalUrl)) ? await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }) : undefined;
-      if (contentType.includes('application/pdf') || (sniffed && looksLikePdf(sniffed))) {
+      // PDF かは、型と中身で決める。型が PDF でない .pdf の URL（404 の画面・閲覧用のページ・型の無い PDF）は、先頭（1KB）だけを読み、%PDF- で確かめる。
+      // 本文は、先頭から読み直せる body から読む（PDF なら解析の順番が来てから、ほかは下で）
+      const sniffed = !contentType.includes('application/pdf') && (isPdfPath(url) || isPdfPath(finalUrl)) ? await peekBody(response, PDF_SNIFF_BYTES, { timeoutMs }) : undefined;
+      const body = sniffed?.rest ?? response;
+      if (contentType.includes('application/pdf') || (sniffed && looksLikePdf(sniffed.head))) {
         // 解析の順番が来てから、本体（最大 30MB）を読む（待っている間に、本体をメモリに持たない）。断られたら、読まずに、接続を閉じる
         let parsed: Awaited<ReturnType<typeof parsePdfToMarkdown>>;
         try {
-          parsed = await parsePdfToMarkdown(sniffed ?? (() => readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs })), finalUrl, maxChars, { tenantId });
+          parsed = await parsePdfToMarkdown(() => readBodyWithLimit(body, DEFAULT_MAX_BODY_BYTES, { timeoutMs }), finalUrl, maxChars, { tenantId });
         } catch (e) {
-          await response.body?.cancel().catch(() => {});
+          await body.body?.cancel().catch(() => {});
           throw e;
         }
         const { fullContent, ...pdfResult } = parsed;
@@ -972,13 +976,13 @@ export async function scrapeUrl(options: {
       }
 
       if (MEDIA_CONTENT_TYPE.test(contentType)) {
-        await response.body?.cancel().catch(() => {});
+        await body.body?.cancel().catch(() => {});
         result = markHttpError(await finalizeScrapeResult(mediaFileResult(finalUrl, contentType, response.headers.get('Content-Length')), finalizeOpts), response.status);
         cacheResult(result);
         return result;
       }
 
-      const buf = sniffed ?? (await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }));
+      const buf = await readBodyWithLimit(body, DEFAULT_MAX_BODY_BYTES, { timeoutMs });
       const html = decodeHtmlBuffer(buf, contentType);
       // 変換（onlyMainContent なら本文の抽出も）。strict と要素の多いページは別プロセスで動かす（html_convert.ts）
       const { parsed, warnings: extractionWarnings } = await convertPage(
