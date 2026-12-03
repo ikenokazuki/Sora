@@ -5,15 +5,12 @@ import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import { stripTags } from '../../../strip_tags.js';
+import { textMentionsRegion } from '../region_link.js';
 export const WIKI_CURRENT_API = 'https://en.wikipedia.org/w/api.php';
 export const WIKI_CURRENT_MAX_ITEMS = 10;
 export function currentEventsPageFor(date: Date): string {
   const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   return 'Portal:Current events/' + String(date.getUTCFullYear()) + ' ' + months[date.getUTCMonth()] + ' ' + String(date.getUTCDate());
-}
-export function regionMatchKeys(region: ProviderInput['region']): string[] {
-  const keys = [region.name, region.nativeName, region.countryCode, ...(region.aliases ?? [])];
-  return keys.filter((k): k is string => typeof k === 'string' && k.trim().length > 0);
 }
 function stripMarkup(text: string): string {
   const plain = text.replace(/\[\[[^\]|]*\|([^\]]+)\]\]/g, '$1').replace(/\[\[([^\]]+)\]\]/g, '$1').replace(/'''?/g, '').replace(/\{\{[^}]*\}\}/g, '');
@@ -24,18 +21,18 @@ function sourceLink(line: string): string | undefined {
   const url = /\[(https?:\/\/[^\s\]]+)/.exec(line)?.[1];
   return url && URL.canParse(url) ? url : undefined;
 }
-/** wikitext箇条書きから地域言及行だけ抽出。本文・辞書ハードコードなし。 */
+/**
+ * wikitext箇条書きから地域言及行だけ抽出。本文・辞書ハードコードなし。
+ * 言及は本文・見出しと同じ照らし方（textMentionsRegion。2 文字の符号は大文字の語としてだけ。小文字の部分文字列では KR が Ukraine に当たる）
+ */
 export function extractRegionBullets(wikitext: string, region: ProviderInput['region']): Array<{ text: string; sourceUrl?: string }> {
-  const keys = regionMatchKeys(region).map((k) => k.toLowerCase());
-  if (!keys.length) return [];
   const out: Array<{ text: string; sourceUrl?: string }> = [];
   for (const line of wikitext.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('*') || trimmed.startsWith('**')) continue;
     const text = stripMarkup(trimmed.replace(/^\*+\s*/, ''));
     if (!text) continue;
-    const lower = text.toLowerCase();
-    if (!keys.some((k) => lower.includes(k))) continue;
+    if (!textMentionsRegion(text, region)) continue;
     const sourceUrl = sourceLink(trimmed);
     out.push(sourceUrl ? { text, sourceUrl } : { text });
     if (out.length >= WIKI_CURRENT_MAX_ITEMS) break;
