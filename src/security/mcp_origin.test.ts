@@ -132,11 +132,12 @@ describe('既定の Host 許可: loopback のホスト名はポートを問わ�
     expect(allowed.headers.get('access-control-allow-origin')).toBe('http://localhost:3016');
   });
 
-  test('拒否時の 403 には、設定すべき環境変数のヒントを含める', async () => {
+  test('拒否時の 403 は、REST の守りと同じ誤りの形（code・status・retryable）で、設定すべき環境変数のヒントを含める', async () => {
     const app = buildApp({ port: 8000 });
     const host = await req(app, '/mcp', 'POST', { host: 'mcp.example.com' });
     expect(host.status).toBe(403);
     const hostBody = (await host.json()) as any;
+    expect(hostBody).toMatchObject({ code: 'HOST_NOT_ALLOWED', status: 403, retryable: false });
     expect(hostBody.error).toContain('untrusted host or origin');
     expect(hostBody.hint).toContain('SORA_ALLOWED_HOSTS');
     expect(hostBody.hint).toContain('mcp.example.com');
@@ -144,6 +145,7 @@ describe('既定の Host 許可: loopback のホスト名はポートを問わ�
     const origin = await req(app, '/mcp', 'POST', { host: 'localhost:8000', origin: 'https://evil.example' });
     expect(origin.status).toBe(403);
     const originBody = (await origin.json()) as any;
+    expect(originBody).toMatchObject({ code: 'ORIGIN_NOT_ALLOWED', status: 403, retryable: false });
     expect(originBody.hint).toContain('SORA_ALLOWED_ORIGINS');
     expect(JSON.stringify(originBody)).not.toContain('evil.example');
   });

@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { errorMessage } from '../errors.js';
 import { getYoutubeChannel, getYoutubeTranscript, YoutubeInputError } from '../services/youtube.js';
 import { YoutubeChannelRequestSchema, YoutubeTranscriptRequestSchema } from '../types.js';
-import { formatError } from './utils.js';
+import { busyResponse, formatError } from './utils.js';
 
 /** 本文を検証して run を呼ぶ。入力の誤りは 400、YouTube の側の失敗（同意の画面・ブロック・通信）は再試行できる 502。 */
 const handle = <S extends z.ZodType>(schema: S, run: (input: z.infer<S>) => Promise<unknown>) => async (c: Context) => {
@@ -24,7 +24,7 @@ const handle = <S extends z.ZodType>(schema: S, run: (input: z.infer<S>) => Prom
     return c.json(await run(parsed.data));
   } catch (err) {
     if (err instanceof YoutubeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return formatError(c, errorMessage(err) || 'YouTube lookup failed', 'YOUTUBE_UPSTREAM_ERROR', 502, true);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'YouTube lookup failed', 'YOUTUBE_UPSTREAM_ERROR', 502, true);
   }
 };
 

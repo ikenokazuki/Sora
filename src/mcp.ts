@@ -97,7 +97,7 @@ export function createMcpServer(options?: McpServerOptions): McpServer {
   if (shouldEnableLyrics) registerLyricsTools(context);
   if (shouldEnableYoutube) registerYoutubeTools(context);
   if (shouldEnableShazam) registerShazamTools(context);
-  registerToolSearch(context, {web: shouldEnableWeb, browser: shouldEnableBrowser, yahoo: shouldEnableYahoo, life: shouldEnableLife, disaster: shouldEnableDisaster, watch: shouldEnableWatch, music: shouldEnableMusic, gov: shouldEnableGov, trade: shouldEnableTrade, media: shouldEnableMedia, lyrics: shouldEnableLyrics, youtube: shouldEnableYoutube, shazam: shouldEnableShazam});
+  registerToolSearch(context, {web: shouldEnableWeb, browser: shouldEnableBrowser, yahoo: shouldEnableYahoo, life: shouldEnableLife, disaster: shouldEnableDisaster, watch: shouldEnableWatch, music: shouldEnableMusic, gov: shouldEnableGov, trade: shouldEnableTrade, media: shouldEnableMedia, intel: shouldEnableIntel, lyrics: shouldEnableLyrics, youtube: shouldEnableYoutube, shazam: shouldEnableShazam});
 
   registerSkillResources(mcpServer);
 

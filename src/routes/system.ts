@@ -19,7 +19,7 @@ import { LEGACY_TENANT_ID } from '../security/tenant_context.js';
 import { isolationGaugeLines, isolationStatus } from '../security/isolation_status.js';
 import { getSecurityMetrics } from '../security/metrics.js';
 import { SORA_VERSION, generateOpenApiDocument } from '../types.js';
-import { isModuleActive } from '../mcp/registry.js';
+import { isOperationActive } from '../rest_operations.js';
 import { mcpSessionManager } from './mcp_route.js';
 
 export const systemRoutes = new Hono();
@@ -29,7 +29,8 @@ systemRoutes.get('/', (c) => {
     service: 'sora',
     description: 'Unified Web Scraping, Deep Search, Transit & MCP Service',
     version: SORA_VERSION,
-    endpoints: {
+    // 今の設定で使えない経路（無効なモジュール・SORA_ADDRESS_MODE=off の住所）は挙げない
+    endpoints: Object.fromEntries(Object.entries({
       health: 'GET /health',
       metrics: 'GET /metrics',
       docs: 'GET /docs (Scalar API Reference)',
@@ -44,7 +45,6 @@ systemRoutes.get('/', (c) => {
       searchRealtime: 'POST /search/realtime',
       searchTrend: 'POST /search/trend',
       searchIntegrated: 'POST /search',
-      searchStream: 'POST /search/stream',
       searchImage: 'POST /search/image',
       searchVideo: 'POST /search/video',
       searchNews: 'POST /search/news',
@@ -90,12 +90,19 @@ systemRoutes.get('/', (c) => {
       crawl: 'POST /crawl',
       crawlStream: 'POST /crawl/stream',
       cacheClear: 'POST /cache/clear',
-      ...(isModuleActive('lyrics') ? { lyrics: 'POST /lyrics' } : {}),
-      ...(isModuleActive('shazam') ? { musicRecognize: 'POST /music/recognize', musicRecognizeSignature: 'POST /music/recognize/signature' } : {}),
-      ...(isModuleActive('hts-archive') ? { tradeHtsReleases: 'GET /trade/hts/releases, GET /trade/hts/releases/:id' } : {}),
-    },
+      lyrics: 'POST /lyrics',
+      musicRecognize: 'POST /music/recognize',
+      musicRecognizeSignature: 'POST /music/recognize/signature',
+      tradeHtsReleases: 'GET /trade/hts/releases, GET /trade/hts/releases/:id',
+    }).filter(([, line]) => isListed(line))),
   });
 });
+
+/** 案内の行の最初の経路（'POST/GET /weather, GET /weather/:city' なら POST /weather）が、今の設定で使えるか */
+function isListed(line: string): boolean {
+  const [, methods, path] = /^([A-Z/]+) (\/[^\s,]*)/.exec(line)!;
+  return isOperationActive(methods.split('/')[0], path);
+}
 
 /**
  * 鍵なしで開く経路（auth.ts の公開の一覧）のうち、strict のときだけ管理者の鍵を求めるものの関所（/health?detailed=true と /metrics。設計 5・穴 14）。

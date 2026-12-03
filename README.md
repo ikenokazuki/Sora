@@ -1094,6 +1094,8 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
 
 閉じたあと（無操作の 5 分・作ってからの最長の時間・数の上限・サーバーの再起動）に同じ `sessionId` を使うと、新しいセッションを作り、応答の `warnings` で知らせます（前のログインの状態と開いていたページは引き継がれません）。
 
+**セッションの持ち主の確かめ方は、REST と MCP で違います（意図した違いです）。** どちらも、別の利用者（tenant）のセッションは見つかりません。そのうえで、REST は本文の `ownerToken` を読まず、鍵ファイルを使わない運用（`SORA_API_KEY` の鍵が 1 つか、鍵なし）では、`Authorization: Bearer`（または `X-API-Key`）の値を持ち主の印にします（鍵ファイルの名前つきの鍵では、印を使わず、tenant だけで確かめます。鍵の入れ替えの間も、同じ tenant の別の鍵で続けられるようにするためです）。MCP の `browser_action` は、引数の `ownerToken` を持ち主の印にします。そのため、鍵が 1 つの運用で REST で作ったセッションを MCP で続けるときは、`ownerToken` に同じ鍵の値を渡します。MCP で `ownerToken` を付けて作ったセッションは、鍵ファイルの運用では REST から続けられません（REST が印を送らないため）。
+
 ---
 
 ### 3.4 万能深層Web検索 (`POST /search` / `/search/deep` / `/search/integrated` / `/deep-search`) & Web 検索 (`POST /search/web`)
@@ -2701,7 +2703,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 | `SORA_ADDRESS_BUILD_CONCURRENCY` | `1` | 住所データ構築子プロセスの並行実行数（1〜4） |
 | `SORA_ADDRESS_DIR` | `<SORA_DB_PATH のあるディレクトリ>/address` | 住所データ（ABR/郵便番号/索引）の保存先ディレクトリ。`SORA_DB_PATH` が `:memory:` のときは一時ディレクトリ |
 | `SORA_ADDRESS_MAX_MB` | `2048` | 住所データのディスク容量予算（MB）。上限超過時は古い市区町村データから自動 evict |
-| `SORA_ADDRESS_MODE` | `lazy` | 住所データ機能の動作モード。`lazy`: `lookup_address`（REST は `/geo/postal-code` / `/geo/address/normalize` / `/geo/reverse`）が呼ばれたときだけ必要な市区町村を取得する（`get_place_info` / `search_poi` の座標解決は、取得済みのデータだけをローカル優先で使い、取得は頼まない）。`eager`: `lazy` に加えて、座標解決でデータが無い地域を見つけたとき、待たずに裏で取得を始める。`off`: `lookup_address` を登録せず、REST は 404 `ADDRESS_DISABLED`（取得も子プロセスも起こさない） |
+| `SORA_ADDRESS_MODE` | `lazy` | 住所データ機能の動作モード。`lazy`: `lookup_address`（REST は `/geo/postal-code` / `/geo/address/normalize` / `/geo/reverse`）が呼ばれたときだけ必要な市区町村を取得する（`get_place_info` / `search_poi` の座標解決は、取得済みのデータだけをローカル優先で使い、取得は頼まない）。`eager`: `lazy` に加えて、座標解決でデータが無い地域を見つけたとき、待たずに裏で取得を始める。`off`: `lookup_address` を登録せず、REST は 404 `ADDRESS_DISABLED`（OpenAPI・`GET /tools`・`GET /` にも載せない。取得も子プロセスも起こさない） |
 | `SORA_ADDRESS_PRELOAD` | *(未設定)* | 事前取得する範囲。都道府県コードのカンマ区切り（例: `13,14`）または `all`。指定したときだけ、起動の10秒後から、範囲内の市区町村を低優先度で順に取得して残す（予算を超えても破棄しない。再起動で続きから進む。進み具合は保存先の `preload.json`）。未設定なら起動時に何もしない。詳細は運用手引 `docs/operations/address-data.md` の §4 |
 | `SORA_ADDRESS_WAIT_MS` | `20000` | 初回データ構築の待機上限（ms）。超過時は暫定結果（`incomplete: true`）を返し裏で継続 |
 
@@ -2934,7 +2936,7 @@ docker run -d --name sora -p 3016:8000 \
 | 読み込み中の本文の量（1 人の利用者） | 制限なし | 64MB（最大の本文 30MB が 2 本読める） | 同上 |
 | 出口のゲートウェイ（`SORA_EGRESS_GATEWAY=on`）の接続のうち、1 人の利用者が同時に持てる数（全体は 2,048 本。Sora の本体の取得と、その利用者のブラウザのプロセスの接続を合わせて数え、接続が閉じるまで数えます） | すべて | 4 分の 1（512 本） | その利用者の新しい接続だけを断ります。静的な取得は 429（`RESOURCE_BUSY`・`Retry-After: 5`）、ブラウザで開いたページは、超えた分の要求が失敗します |
 | 音声・動画のファイルの長さ（デコードの前に調べる） | 1 時間 | 15 分 | デコードせずに断る（`recognize_song` は `reason: too-large`） |
-| 利用者が送る文字列の欄（検索語・名前など、下の 2 行以外のすべて。欄の名前も） | 10,000 字 | 4,000 字 | 処理の前に 400（`INVALID_INPUT`）。MCP は、ツールの結果の入力の誤り。指紋（`signature`）だけは 65,536 字 |
+| 利用者が送る文字列の欄（検索語・名前など、下の 2 行以外のすべて。欄の名前も。REST のクエリの値とパスの変数も） | 10,000 字 | 4,000 字 | 処理の前に 400（`INVALID_INPUT`）。MCP は、ツールの結果の入力の誤り。指紋（`signature`）だけは 65,536 字 |
 | 長い文章の欄（`description`・`productDescription`・`text`・`script`・`headers`・`cookies` と、その中の値） | 100,000 字 | 20,000 字 | 同上 |
 | URL の欄（`url`・`urls`・`webhookUrl`） | 32,768 字 | 8,192 字 | 同上 |
 | 1 回の要求の文字列（欄の名前を含む）の合計 | 5,000,000 字 | 500,000 字 | 同上 |

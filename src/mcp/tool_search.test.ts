@@ -58,3 +58,12 @@ describe('search_tools detail / activate', () => {
     expect(((await search(server, { query: '荷物追跡' })).content[0].text as string)).toContain('GET /tools');
   });
 });
+
+describe('search_tools: 見つからないときの有効なカテゴリ', () => {
+  test('intel だけが有効なら、intel を挙げる（遅延の 2 ツールがあるのに、何も挙げなかった）', async () => {
+    const server = createMcpServer({ deferTools: true, modules: ['intel'] });
+    const text = (await search(server, { query: 'zzzz-no-such-tool' })).content[0].text as string;
+    expect(text).toContain('一致する追加ツールは見つかりませんでした');
+    expect(text).toContain('現在有効なカテゴリ: intel (国・地域の情報)');
+  });
+});

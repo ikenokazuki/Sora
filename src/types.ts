@@ -2441,18 +2441,28 @@ export function generateOpenApiDocument() {
             },
             '401': { description: 'detailed=true を strict で呼ぶとき、管理者の鍵が無い・誤り' },
             '403': { description: 'detailed=true を strict で呼ぶとき、管理者でない鍵' },
+            '503': {
+              description: 'detailed=true で SQLite が使えないとき。本文は誤りの形ではなく、200 と同じ健康の報告（status: "degraded"）',
+              content: { 'application/json': { schema: zodToOpenApiSchema(HealthResponseSchema) } },
+            },
           },
         },
       },
       '/metrics': {
         get: {
           summary: 'Prometheus / JSON 運用メトリクス',
+          parameters: [
+            { name: 'format', in: 'query', schema: { type: 'string', enum: ['prometheus'] }, description: 'prometheus なら Prometheus のテキスト形式（text/plain）で返す。Accept: text/plain でも同じ' },
+          ],
           responses: {
             '200': {
               description: 'プロセス稼働時間、キャッシュ統計、メモリ使用量などの運用メトリクス',
               content: {
                 'application/json': {
                   schema: zodToOpenApiSchema(MetricsResponseSchema),
+                },
+                'text/plain': {
+                  schema: { type: 'string', description: 'Prometheus のテキスト形式（format=prometheus か Accept: text/plain のとき）' },
                 },
               },
             },
@@ -3692,6 +3702,7 @@ export function generateOpenApiDocument() {
             { name: 'bbox', in: 'query', schema: { type: 'string' }, description: '矩形範囲 "minLng,minLat,maxLng,maxLat"' },
             { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 10 }, description: '最大件数 (1-50, デフォルト: 10)' },
             { name: 'noCache', in: 'query', schema: { type: 'boolean' }, description: '地名解決の24時間キャッシュを使わず再取得する。1.1秒間隔は維持' },
+            { name: 'withAddress', in: 'query', schema: { type: 'boolean' }, description: PoiSearchRequestSchema.shape.withAddress.description },
           ],
           responses: {
             '200': {

@@ -124,6 +124,23 @@ describe('REST で掛ける', () => {
     expect((await app.request('/tools?q=scrape')).status).toBe(200);
   });
 
+  test('パスの変数（/intelligence/context/:contextId など）も、クエリの値と同じ上限で調べる', async () => {
+    const long = 'a'.repeat(STANDARD_LIMITS.inputTextChars + 1);
+    for (const [path, name] of [[`/intelligence/context/${long}`, 'contextId'], [`/intelligence/context/${long}/evidence`, 'contextId'], [`/tools/${long}`, 'name']]) {
+      const res = await app.request(path);
+      expect(res.status, path.slice(0, 40)).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'INVALID_INPUT', error: expect.stringContaining(`「${name}」が長すぎます`) });
+    }
+    // 上限ちょうどは経路に届く（無い報告・無い操作は、経路が答える 404）
+    const atLimit = 'a'.repeat(STANDARD_LIMITS.inputTextChars);
+    expect((await app.request(`/intelligence/context/${atLimit}`)).status).toBe(404);
+    expect((await app.request(`/tools/${atLimit}`)).status).toBe(404);
+    withIsolation('strict');
+    const strict = await app.request(`/tools/${'a'.repeat(STRICT_LIMITS.inputTextChars + 1)}`);
+    expect(strict.status).toBe(400);
+    expect((await strict.json()).error).toContain(`上限は ${STRICT_LIMITS.inputTextChars} 字です`);
+  });
+
   test('上限の内の要求は、そのまま経路に届く', async () => {
     const spy = stubWebSearch();
     const res = await post('/search/web', { query: 'a'.repeat(STANDARD_LIMITS.inputTextChars), formats: ['markdown'] });

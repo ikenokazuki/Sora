@@ -109,7 +109,7 @@ searchRoutes.post('/realtime/post', async (c) => {
     }
     return c.json(result);
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'X投稿の取得に失敗しました', 'SEARCH_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'X投稿の取得に失敗しました', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -120,7 +120,7 @@ searchRoutes.post('/search/trend', async (c) => {
     if (!parsed.success) return formatError(c, inputErrorMessage(parsed.error), 'INVALID_INPUT', 400);
     return c.json(await fetchRealtimeTrends(parsed.data.limit));
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'Search trend failed', 'SEARCH_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Search trend failed', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -273,7 +273,7 @@ searchRoutes.post('/transit/route', async (c) => {
   try {
     return c.json(await searchTransitRoute(parsed.data));
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'Transit route search failed', 'TRANSIT_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Transit route search failed', 'TRANSIT_ERROR', 500);
   }
 });
 
@@ -295,7 +295,7 @@ export const handleSongSearch = async (c: Context) => {
     const result = await searchSong(parsed.data);
     return c.json(result);
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'Song search failed', 'MUSIC_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Song search failed', 'MUSIC_ERROR', 500);
   }
 };
 searchRoutes.post('/search/song', handleSongSearch);
@@ -319,7 +319,7 @@ export const handleArtistSearch = async (c: Context) => {
     const result = await searchArtist(parsed.data);
     return c.json(result);
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'Artist search failed', 'MUSIC_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Artist search failed', 'MUSIC_ERROR', 500);
   }
 };
 searchRoutes.post('/search/artist', handleArtistSearch);
@@ -343,6 +343,6 @@ searchRoutes.post('/search/music', async (c) => {
     const result = await searchMusic(parsed.data);
     return c.json(result);
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'Music search failed', 'MUSIC_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Music search failed', 'MUSIC_ERROR', 500);
   }
 });

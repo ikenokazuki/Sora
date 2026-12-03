@@ -17,7 +17,7 @@ import {
   ProductComplianceRequestSchema,
   GenerateGccCertificateRequestSchema,
 } from '../types.js';
-import { formatError } from './utils.js';
+import { busyResponse, formatError } from './utils.js';
 import { errorMessage } from '../errors.js';
 
 export const tradeRoutes = new Hono();
@@ -41,7 +41,7 @@ tradeRoutes.post('/trade/cpsc-check', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return formatError(c, errorMessage(err) || 'CPSC certificate check failed', 'TRADE_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'CPSC certificate check failed', 'TRADE_ERROR', 500);
   }
 });
 
@@ -85,7 +85,7 @@ tradeRoutes.post('/trade/hts-verify', async (c) => {
     const result = await verifyHtsCode(parsed.data);
     return c.json(result);
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'HTS code verification failed', 'TRADE_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'HTS code verification failed', 'TRADE_ERROR', 500);
   }
 });
 
@@ -108,7 +108,7 @@ tradeRoutes.post('/trade/hts-predict', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return formatError(c, errorMessage(err) || 'HTS code prediction failed', 'TRADE_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'HTS code prediction failed', 'TRADE_ERROR', 500);
   }
 });
 
@@ -131,7 +131,7 @@ tradeRoutes.post('/trade/compliance', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return formatError(c, errorMessage(err) || 'Product compliance check failed', 'TRADE_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Product compliance check failed', 'TRADE_ERROR', 500);
   }
 });
 
@@ -157,6 +157,6 @@ tradeRoutes.post('/trade/gcc-generate', async (c) => {
       return formatError(c, err.message, err.code, 422, false, err.details);
     }
     if (err instanceof TradeInputError) return formatError(c, err.message, err.code, 400, false);
-    return formatError(c, errorMessage(err) || 'GCC certificate generation failed', 'TRADE_ERROR', 500);
+    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'GCC certificate generation failed', 'TRADE_ERROR', 500);
   }
 });
