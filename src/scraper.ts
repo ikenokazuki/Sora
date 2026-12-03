@@ -42,7 +42,7 @@ import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
 import { stripHighlightInternals } from './highlight_surface.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
-import { type ConvertWant, convertPage, rememberLast } from './html_convert.js';
+import { type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
 import { buildSearchDiagnostics } from './search_diagnostics.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 import { projectRequestedScrapeFormats } from './search_format_projection.js';
@@ -87,9 +87,12 @@ export * from './cache.js';
 /** 何も取れなかった統合検索（結果 0 件・no-usable-content）と、一部が欠けた統合検索（degraded）は、取り直せるように短くだけキャッシュする。 */
 const integratedSearchCacheTtl = (response: unknown) =>
   (isUnusableIntegratedSearch(response) || (response as { degraded?: unknown } | null)?.degraded ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT);
-/** 本文を読み取れなかった scrape（contentStatus が unavailable）と、警告の付いた scrape（画像を撮れなかったなど。一時的な失敗のことがある）も、短くだけキャッシュする。 */
+/**
+ * 本文を読み取れなかった scrape（contentStatus が unavailable）と、警告の付いた scrape（画像を撮れなかったなど。一時的な失敗のことがある）も、短くだけキャッシュする。
+ * 結果が欠けていないことを知らせるだけの警告（本体で変換し直した・PDF をブラウザを使わずに読んだ）は、数えない
+ */
 const scrapeCacheTtl = (result: { contentStatus?: string; warnings?: string[] } | null | undefined) =>
-  result?.contentStatus === 'unavailable' || (result?.warnings?.length ?? 0) > 0 ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT;
+  result?.contentStatus === 'unavailable' || (result?.warnings ?? []).some((w) => !COMPLETE_RESULT_WARNINGS.has(w)) ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT;
 export * from './db.js';
 export * from './enrichment.js';
 export * from './browser_engine.js';
@@ -345,6 +348,8 @@ const unsendableHeaderWarning = (names: string[]) => `ブラウザが送れな�
 
 /** mode: "browser"・renderJs で PDF を読んだときの文（ブラウザでは本文が空になるので、ブラウザを使わずに読んだ） */
 const PDF_NOT_RENDERED_WARNING = 'PDF はブラウザで描画できない（本文が空になる）ので、ブラウザを使わずに PDF として読みました';
+/** 結果は欠けていない（キャッシュを短くしない）警告 */
+const COMPLETE_RESULT_WARNINGS: ReadonlySet<string> = new Set([PDF_NOT_RENDERED_WARNING, CONVERTED_IN_PROCESS_WARNING]);
 
 /** ブラウザで描画できず、静的な取得の結果を返したことを知らせる文（付いた結果は、短い時間だけキャッシュする） */
 const BROWSER_FALLBACK_WARNING = 'ブラウザで描画できなかった（時間切れなど）ので、静的な取得の結果を返しました。JavaScript で表示する内容が欠けていることがあります';

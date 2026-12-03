@@ -5,6 +5,7 @@ import { ResourceBusyError } from './errors.js';
 import { pdfSlots } from './pdf.js';
 import * as browserStealth from './browser_stealth.js';
 import * as cache from './cache.js';
+import * as htmlConvert from './html_convert.js';
 import * as scraper from './scraper.js';
 import { scrapeBatchUrls, scrapeUrl } from './scraper.js';
 import { scrapeRoutes } from './routes/scrape.js';
@@ -260,6 +261,44 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         expect(seen.findLast((s) => s.path === path)?.headers.get('cookie'), mode).toContain('sid=abc');
       }
     }, 60_000);
+  });
+
+  describe('結果が欠けていないことを知らせる警告は、キャッシュを短くしない', () => {
+    let setSpy: ReturnType<typeof spyOn<typeof cache, 'setToCache'>>;
+    let convertSpy: ReturnType<typeof spyOn<typeof htmlConvert, 'convertPage'>>;
+    beforeEach(() => {
+      setSpy = spyOn(cache, 'setToCache');
+      // 変換の子がメモリの上限で止められ、本体で変換し直したときの警告を足す（子の上限を本当に超えさせるのは重いので、変換は本物のまま、警告だけ足す）
+      const realConvert = htmlConvert.convertPage;
+      convertSpy = spyOn(htmlConvert, 'convertPage').mockImplementation(async (input, options) => {
+        const converted = await realConvert(input, options);
+        return { ...converted, warnings: [...converted.warnings, htmlConvert.CONVERTED_IN_PROCESS_WARNING] };
+      });
+    });
+    afterEach(() => {
+      setSpy.mockRestore();
+      convertSpy.mockRestore();
+    });
+    const ttlsFor = (url: string) => setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v11:${url}:`)).map(([, , ttl]) => ttl);
+
+    test('本体で変換し直した結果（結果は変わらない）と、PDF をブラウザを使わずに読んだ結果は、ふつうの時間（30 分）置く', async () => {
+      const pageUrl = `${base()}/ttl-converted-${Date.now()}`;
+      const page = await scrapeUrl({ tenantId: 'legacy', url: pageUrl, mode: 'fast' });
+      expect(page.warnings).toEqual([htmlConvert.CONVERTED_IN_PROCESS_WARNING]);
+      const pdfUrl = `${base()}/ttl-doc-${Date.now()}.pdf`;
+      const pdf = await scrapeUrl({ tenantId: 'legacy', url: pdfUrl, mode: 'browser' });
+      expect(pdf.warnings?.join('\n')).toContain('PDF はブラウザで描画できない');
+      expect([...ttlsFor(pageUrl), ...ttlsFor(pdfUrl)]).toEqual([cache.CACHE_TTL_DEFAULT, cache.CACHE_TTL_DEFAULT]);
+    });
+
+    test('ほかの警告も付いた結果は、これまでどおり短く（1 分）置く', async () => {
+      // fast では画像を撮れない（警告が付く）
+      const url = `${base()}/ttl-shot-${Date.now()}`;
+      const shot = await scrapeUrl({ tenantId: 'legacy', url, mode: 'fast', formats: ['markdown', 'screenshot'] });
+      expect(shot.contentStatus).not.toBe('unavailable');
+      expect(shot.warnings?.length).toBe(2);
+      expect(ttlsFor(url)).toEqual([cache.CACHE_TTL_EMPTY]);
+    });
   });
 
   describe('maskPii', () => {
