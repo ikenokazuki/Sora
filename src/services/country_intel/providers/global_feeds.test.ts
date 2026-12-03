@@ -102,3 +102,43 @@ describe('feed dates (audit C1)', () => {
     expect(report.evidence.find((e) => e.url === 'https://example.kr/b')?.publishedAt).toBeUndefined();
   });
 });
+
+describe('1 つの配信・1 つの項目の失敗で、ほかの配信の項目を捨てない（再監査 N1）', () => {
+  const item = (title: string, link: string) => `<item><title>${title}</title><link>${link}</link><description>${title}</description><pubDate>Mon, 01 Dec 2026 10:00:00 +0900</pubDate></item>`;
+  const rss = (...items: string[]) => `<rss><channel><language>en</language>${items.join('')}</channel></rss>`;
+  const entry = (id: string, url: string) => ({ id, url, publisher: id, languages: ['en'], areas: ['media_activity'], sourceType: 'international_media' as const, verificationBasis: 'x', pollIntervalMs: 1, contentPolicy: 'excerpt_only' as const });
+  const catalog = [entry('good-feed', 'https://good.example/rss'), entry('bad-feed', 'https://bad.example/news/rss')];
+  const run = async (bad: () => Response) => {
+    const { researchCountryContext } = await import('../report.js');
+    const { createGlobalFeedsProvider } = await import('./feeds.js');
+    const good = rss(item('South Korea economy grows', 'https://example.kr/a'));
+    const provider = createGlobalFeedsProvider((async (url: string) => (url.includes('good.example') ? new Response(good, { status: 200 }) : bad())) as never, catalog as never);
+    return researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+  };
+
+  test('相対のリンクは配信の URL を基準に読み、読めないリンクの項目だけを飛ばす', async () => {
+    const report = await run(() => new Response(rss(
+      item('South Korea politics', '/news/2026/12/01/b'),
+      item('South Korea trade', 'http://[::1'),
+      item('South Korea script', 'javascript:alert(1)'),
+    ), { status: 200 }));
+    expect(report.evidence.map((e) => e.url).sort()).toEqual(['https://bad.example/news/2026/12/01/b', 'https://example.kr/a']);
+    expect(report.providerCoverage.find((run) => run.provider === 'global_feeds')?.status).toBe('success');
+  });
+
+  test('1 つの配信の 503 は、その配信だけを欠けにし（partial）、ほかの配信の項目は返す', async () => {
+    const report = await run(() => new Response('x', { status: 503 }));
+    expect(report.evidence.map((e) => e.url)).toEqual(['https://example.kr/a']);
+    const feeds = report.providerCoverage.find((run) => run.provider === 'global_feeds');
+    expect(feeds).toMatchObject({ status: 'partial', errorCode: 'PROVIDER_PARTIAL' });
+    expect(feeds?.gaps?.[0].reason).toContain('bad-feed');
+  });
+
+  test('全部の配信が失敗したら、これまでどおり提供元の失敗（HTTP の誤りは HTTP の誤りとして）', async () => {
+    const { createGlobalFeedsProvider } = await import('./feeds.js');
+    const { researchCountryContext } = await import('../report.js');
+    const provider = createGlobalFeedsProvider((async () => new Response('x', { status: 503 })) as never, catalog as never);
+    const report = await researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    expect(report.providerCoverage.find((run) => run.provider === 'global_feeds')).toMatchObject({ status: 'unavailable', errorCode: 'PROVIDER_HTTP_5XX' });
+  });
+});

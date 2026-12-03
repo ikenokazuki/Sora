@@ -106,9 +106,18 @@ function cleanFeedText(value: string): string {
   return $.text().replace(/\s+/gu, ' ').trim();
 }
 
+/** 項目のリンク。相対のリンクは配信の URL を基準に読む。読めない・http(s) でないリンクは undefined（その項目だけを飛ばす） */
+function absoluteLink(link: string | undefined, base: string): string | undefined {
+  if (!link || !URL.canParse(link, base)) return undefined;
+  const url = new URL(link, base);
+  return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : undefined;
+}
+
 export function feedEntriesToAcquisition(entries: FeedEntry[], entry: SourceCatalogEntry, input: ProviderInput, now = new Date()): AcquisitionItem[] {
-  return entries.flatMap((item, index) => {
-    if (!item.link) return [];
+  return entries.flatMap((raw, index) => {
+    const link = absoluteLink(raw.link, entry.url);
+    if (!link) return [];
+    const item = { ...raw, link };
     const title = cleanFeedText(item.title ?? item.link);
     const rawExcerpt = item.description;
     const excerpt = rawExcerpt ? cleanFeedText(rawExcerpt).slice(0, 2000) : undefined;
@@ -152,21 +161,26 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
       const all: AcquisitionItem[] = [];
       const now = new Date();
       const feeds = selectFeedsForRegion(catalog, input.region?.countryCode);
+      // 1 つの配信の失敗は、その配信だけを欠け（gaps）にして、ほかの配信を続ける。順番・予算の断りは、そのまま投げる
+      const gaps: { area: string; reason: string }[] = [];
+      let firstError: unknown;
       for (const entry of feeds) {
-        let res: Response;
         try {
-          res = await fetchProviderResponse(entry.url, { timeoutMs: 10000, signal, fetchFn: runFetch });
+          const res = await fetchProviderResponse(entry.url, { timeoutMs: 10000, signal, fetchFn: runFetch });
+          all.push(...feedEntriesToAcquisition(parseFeed(await res.text(), entry.id), entry, input, now));
         } catch (e) {
           rethrowIfBusy(e);
           if (signal.aborted) throw e;
-          if (e instanceof ProviderHttpError) throw e;
-          throw new ProviderNetworkError(String(e));
+          firstError ??= e;
+          gaps.push({ area: 'media_activity', reason: `${entry.id}: ${String((e as Error)?.message ?? e).slice(0, 160)}` });
         }
-        const xml = await res.text();
-        all.push(...feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now));
         if (signal.aborted) throw signal.reason;
       }
-      return { items: all, coverage: ['media_activity'] };
+      if (feeds.length > 0 && gaps.length === feeds.length) {
+        if (firstError instanceof ProviderHttpError) throw firstError;
+        throw new ProviderNetworkError(String(firstError));
+      }
+      return { items: all, coverage: ['media_activity'], ...(gaps.length > 0 ? { gaps, status: 'partial' as const } : {}) };
     },
   };
 }
