@@ -243,7 +243,7 @@ Sora の中の出口のゲートウェイは、Sora が通信の道筋を決め�
 
 **確かめてあるもの**
 - rootless Podman: 公開イメージを、README 4.5 の強化した設定（`deploy/seccomp-sora.json`・`no-new-privileges`・`--cap-drop=ALL` に 5 つの capability を足す）で動かして、`strict` の起動、2 人の利用者のページの描画、利用者ごとに別の uid（65532・65533。Sora 本体は 0）、内部のアドレス 9 種（メタデータ・ループバック・プライベート・16 進と 10 進のループバック）への取得の拒否、`--read-only`（`/tmp` と `/data` は tmpfs）を、確かめました（2026-11-19。1 回ずつの実測です）。
-- Docker: Chromium のサンドボックスと、seccomp のプロファイル（段階 1d の CI）。root の Docker で、`strict` の全体を通した確認は、まだありません。足りないものは、起動の検査が教えます。
+- Docker（root。GitHub Actions のランナーの Docker）: Chromium のサンドボックスと seccomp のプロファイル（段階 1d の CI）に加えて、推奨の運用（`--cap-drop=ALL` に 5 つの capability・`deploy/seccomp-sora.json`・`no-new-privileges`・メモリと PID の上限・`--read-only`）の `strict` のコンテナが、起動の確認を通り、`scripts/vps-check.sh` が `[FAIL]` なしで通ることを、CI（`scripts/verify-image.sh` の 15）が、イメージを作るたびに確かめています。ただし、CI は `--offline --skip-network` で流すので、外の通信が要る確認（公開のページ・PDF・ウォッチ）と、コンテナの外側のネットワークの制限は、root の Docker では確かめていません（[`vps.md` の 8 章](vps.md#8-この手引で確かめていないこと)）。足りないものは、起動の検査が教えます。
 - `standard`（信頼できる範囲の利用）の動作確認も、Docker・Podman だけです。
 
 **未検証（保留）**

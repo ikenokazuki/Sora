@@ -170,7 +170,7 @@ bash scripts/vps-check.sh sora --url https://sora.example.com    # sora は、�
 - **`[FAIL]`** は、手引が必須とすること、または strict が約束することが、そうなっていないものです（1 つでもあれば、終了コード 1）。直します。
 - **`[WARN]`** は、手引の推奨との差です（読み取り専用のルート・`--cap-drop=ALL`・再起動の設定など）。直さなくても動きますが、見直してください。
 - **`[SKIP]`** は、確かめられなかったものです（鍵が無い・`--offline`・Chromium が動いていない、など）。
-- 確かめた環境: rootless Podman 5.7.0（推奨の運用で `[FAIL]` なし。わざと弱くした運用〔メモリの上限なし・seccomp を外す・特権に近い capability・standard〕で `[FAIL]` 15 件・終了コード 1）と、GitHub Actions の Docker（CI の `scripts/verify-image.sh` の 15。推奨の運用の strict のコンテナで `[FAIL]` なし）。インターネットに出ている実際の VPS での通しは、運用者の側で確かめてください（下の 8 章）。
+- 確かめた環境: rootless Podman 5.7.0（推奨の運用で `[FAIL]` なし。わざと弱くした運用〔メモリの上限なし・seccomp を外す・特権に近い capability・standard〕で `[FAIL]` 15 件・終了コード 1）と、GitHub Actions の Docker（root。CI の `scripts/verify-image.sh` の 15。推奨の運用の strict のコンテナで `[FAIL]` なし。外の通信を使わない `--offline --skip-network` で流します）。インターネットに出ている実際の VPS での通しは、運用者の側で確かめてください（下の 8 章）。
 
 ## 7. 日々の運用
 
@@ -183,8 +183,8 @@ bash scripts/vps-check.sh sora --url https://sora.example.com    # sora は、�
 ## 8. この手引で確かめていないこと
 
 - 公開ホスト名での証明書の取得（Let's Encrypt）、HTTP/3。
-- root の Docker での通しの確認（rootless Podman だけです）。
+- root の Docker での、外の通信を含む通しの確認（root の Docker は、CI の `--offline --skip-network` の確認だけです。外の通信を含む通しは、rootless Podman だけです）。
 - nginx の `proxy_read_timeout 300s` で、長い取得が切れないか。
 - プロキシの手前に CDN を置く構成。
 - 鍵の渡し方（登録の画面・メール）は、この手引の外です。
-- `scripts/vps-check.sh` の、インターネットに出ている実際の VPS（root の Docker）での通し。手元の rootless Podman と、CI の Docker で確かめました（6 章）。ホストのファイアウォール・TLS の証明書・CDN の設定そのものは、このスクリプトでは確かめません（コンテナから出られる先と、`--url` の外から見える応答だけを見ます）。
+- `scripts/vps-check.sh` の、インターネットに出ている実際の VPS（root の Docker）での通し。手元の rootless Podman と、CI の Docker（外の通信なし）で確かめました（6 章）。ホストのファイアウォール・TLS の証明書・CDN の設定そのものは、このスクリプトでは確かめません（コンテナから出られる先と、`--url` の外から見える応答だけを見ます）。
