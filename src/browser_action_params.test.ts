@@ -10,6 +10,7 @@ import { createMcpServer } from './mcp.js';
 import { browserRoutes } from './routes/browser.js';
 import { mediaRoutes } from './routes/media.js';
 import * as scraper from './scraper.js';
+import { clearThrottledHosts, throttledHostCount } from './http_fetcher.js';
 import { closeBrowserSession, getActiveSessionCount } from './browser_session.js';
 import { BrowserActionRequestSchema, BrowserActionStepSchema, generateOpenApiDocument } from './types.js';
 import { within } from './test_fixtures/browser_slots.js';
@@ -189,6 +190,12 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     const matched = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, screenshot: true, clipSelector: '#pic' } });
     expect(matched.screenshot).toBeDefined();
     expect(matched.warnings).toBeUndefined();
+  }, 60_000);
+
+  browserTest('最初の URL を開くときは、同じホストへの間隔（scrape と同じ）を空ける', async () => {
+    clearThrottledHosts();
+    await scraper.executeBrowserActions({ url: `${base()}/form`, extract: { markdown: false } });
+    expect(throttledHostCount()).toBe(1);
   }, 60_000);
 
   browserTest('url が今のページと正規化の違い（末尾の /）だけなら、読み直さない（ページの状態を保つ）', async () => {
