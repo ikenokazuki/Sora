@@ -275,6 +275,15 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         expect(seen.findLast((s) => s.path === path)?.headers.get('cookie'), mode).toContain('sid=abc');
       }
     }, 60_000);
+
+    browserTest('__Secure-・__Host- で始まる Cookie は、secure を省いても、ブラウザで送る（ブラウザは secure なしの名前を受け付けない）', async () => {
+      for (const name of ['__Secure-sid', '__Host-sid']) {
+        const path = `/cookie-prefixed-${name}`;
+        const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, mode: 'browser', cookies: [{ name, value: 'abc' }], noCache: true });
+        expect(result.content, name).toContain('静的に取れる');
+        expect(seen.findLast((s) => s.path === path)?.headers.get('cookie'), name).toContain(`${name}=abc`);
+      }
+    }, 60_000);
   });
 
   describe('結果が欠けていないことを知らせる警告は、キャッシュを短くしない', () => {

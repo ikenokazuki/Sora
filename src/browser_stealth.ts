@@ -448,14 +448,15 @@ async function renderWithStealthBrowser(
       }
 
       if (customCookies && customCookies.length > 0) {
-        // domain を省いた Cookie は、保存した Cookie と同じく、取得先のホストのものにする（静的な取得と同じ。省くと Chromium が受け付けない）
+        // domain を省いた Cookie は、保存した Cookie と同じく、取得先のホストのものにする（静的な取得と同じ。省くと Chromium が受け付けない）。
+        // __Secure-・__Host- で始まる名前（大文字小文字は区別しない）は、secure が要る（無いと Chromium が受け付けず、取得が失敗する）。secure の Cookie は、https の要求（と localhost）にだけ送られる
         const puppeteerCookies = customCookies.map((c) => ({
           name: c.name,
           value: c.value,
           domain: c.domain || domain,
           path: c.path || '/',
           httpOnly: c.httpOnly,
-          secure: c.secure,
+          secure: c.secure || /^__(?:secure|host)-/i.test(c.name),
           sameSite: c.sameSite,
         }));
         await page.setCookie(...(puppeteerCookies as any));
