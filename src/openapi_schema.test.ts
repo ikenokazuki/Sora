@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { zodToOpenApiSchema, ScrapeResponseSchema, IntegratedSearchResponseSchema } from './types.js';
+import { zodToOpenApiSchema, ScrapeResponseSchema, IntegratedSearchResponseSchema, generateOpenApiDocument } from './types.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 
 describe('OpenAPI schema conversion', () => {
@@ -31,6 +31,14 @@ describe('OpenAPI schema conversion', () => {
 });
 
 describe('public response schemas', () => {
+  // 以前は、Web 検索が返す制限中・古い結果・失敗の印と、リアルタイム検索の誤りの応答が、仕様書に無かった
+  test('/search/web declares the throttled, stale and failed markers; /search/realtime declares its error responses', () => {
+    const doc: any = generateOpenApiDocument();
+    const data = doc.paths['/search/web'].post.responses['200'].content['application/json'].schema.properties.data.properties;
+    expect(Object.keys(data)).toEqual(expect.arrayContaining(['failed', 'throttled', 'stale', 'providerErrors']));
+    expect(Object.keys(doc.paths['/search/realtime'].post.responses)).toEqual(expect.arrayContaining(['400', '429', '502']));
+  });
+
   test('the compact scrape response satisfies its documented schema', () => {
     const compact = formatCompactScrapeResult({ url: 'https://example.com', title: 'Fixture', content: '# Fixture\n\nPage content', isTruncated: false, contentType: 'text/html', source: 'web', contentStatus: 'body' });
     expect(ScrapeResponseSchema.safeParse(compact).success).toBe(true);
