@@ -85,3 +85,5 @@ revisions, wreq, wreq-util and btls are licensed under the Apache License,
 Version 2.0, btls-sys under the MIT License, and the bundled BoringSSL (commit
 f1f2556a5dfa59e147d9d47279cc3f7f8a18b433) under the Apache License,
 Version 2.0. The license texts are in each repository at those revisions.
+The container image has this NOTICE, LICENSE and the text of the Apache
+License, Version 2.0 in /usr/share/licenses/sora/.

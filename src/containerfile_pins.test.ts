@@ -114,6 +114,16 @@ describe('信頼できない入力を読む子プロセスの入口（server.js 
   });
 });
 
+describe('イメージに入るライセンスの表示', () => {
+  const finalStage = containerfile.split(/^FROM /m).at(-1) ?? '';
+
+  test('最後の段が、LICENSE・NOTICE と、NOTICE が挙げる Apache-2.0 の部品（wreq-js の native に静的に入る wreq・btls・BoringSSL など）のライセンスの本文を入れる', () => {
+    expect(finalStage).toMatch(/^COPY LICENSE NOTICE \/usr\/share\/licenses\/sora\/$/m);
+    expect(finalStage).toMatch(/^COPY --from=wreq-native \/usr\/share\/common-licenses\/Apache-2\.0 \/usr\/share\/licenses\/sora\/Apache-2\.0$/m);
+    expect(readFileSync(root('NOTICE'), 'utf8')).toContain('/usr/share/licenses/sora/');
+  });
+});
+
 describe('ビルドの文脈（Containerfile が読むリポジトリのファイル）', () => {
   /** イメージの材料: COPY の元・bun build と bun scripts/ の入口（と、その script が読む src）・builder から最後の段に写すリポジトリのファイル */
   const imageInputs = (): string[] => {

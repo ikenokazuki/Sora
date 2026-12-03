@@ -168,6 +168,10 @@ COPY --from=ca-bundle /tmp/ca-bundle.pem /etc/ssl/certs/ca-certificates.crt
 # 本文の取り出し（src/extractor/rs_trafilatura.ts が SORA_RS_TRAFILATURA_PATH から呼ぶ）
 COPY --from=rs-trafilatura /src/target/release/extract_stdin /usr/local/bin/rs-trafilatura
 COPY --from=rs-trafilatura /src/LICENSE-MIT /src/LICENSE-APACHE /usr/share/licenses/rs-trafilatura/
+# Sora のライセンスと NOTICE。NOTICE が挙げる Apache-2.0 の部品（wreq-js の native に静的に入る wreq・wreq-util・btls・BoringSSL）のため、
+# Apache License 2.0 の本文も置く（Stage 1b の Debian の base-files が持つもの）
+COPY LICENSE NOTICE /usr/share/licenses/sora/
+COPY --from=wreq-native /usr/share/common-licenses/Apache-2.0 /usr/share/licenses/sora/Apache-2.0
 # PID 1 で孤児プロセスを回収する init。bun が PID 1 だと、共有 Chromium を閉じるたびに
 # 補助プロセス（zygote・crashpad）がゾンビとして残る
 COPY --from=browser-harvester /usr/bin/tini-static /usr/bin/tini

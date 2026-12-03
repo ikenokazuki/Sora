@@ -3086,7 +3086,7 @@ robots.txt の本文は 512KiB まで、crawl でたどるリンクの URL は 8
 - **Change Date (オープンソース転換日)**:
   - **2030年8月1日**（またはそれ以前）に、自動的に完全な **MIT License** に転換されます。
 
-詳細については [LICENSE](LICENSE) をご確認ください。ただし `packages/audio-signature/`（npm の `audio-signature`）は、移植元に合わせて MIT License です（[packages/audio-signature/LICENSE](packages/audio-signature/LICENSE)）。
+詳細については [LICENSE](LICENSE) をご確認ください。ただし `packages/audio-signature/`（npm の `audio-signature`）は、移植元に合わせて MIT License です（[packages/audio-signature/LICENSE](packages/audio-signature/LICENSE)）。公開イメージには、`LICENSE`・[`NOTICE`](NOTICE)・Apache License 2.0 の本文を `/usr/share/licenses/sora/` に入れています。
 
 Copyright (c) 2026 ikeno
 
