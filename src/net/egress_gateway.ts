@@ -252,6 +252,10 @@ export class EgressGateway {
   private readonly ownerCounts = new Map<string, number>();
   /** 1 人の利用者が同時に持てる接続の数 */
   private readonly perOwnerLimit: number;
+  /** 全体の上限で断った数（利用者は分からない: 頭部を読む前に断る） */
+  private limitRefusals = 0;
+  /** 見張っている利用者（watchBusyRefusals）の、利用者ごとの上限で断った数。見張りが終われば消す */
+  private readonly busyWatches = new Map<string, { watchers: number; refusals: number }>();
   /** すでに警告に出した文（同じ文は、要求のたびには出さない） */
   private readonly warned = new Set<string>();
 
@@ -325,6 +329,22 @@ export class EgressGateway {
     return (this.ownerCounts.get(owner) ?? 0) >= this.perOwnerLimit;
   }
 
+  /**
+   * 返す関数を呼ぶまで、混んでいて断った接続（全体の上限か、owner の上限）があったかを見張る。返す関数は、見張りを終えて、断ったかを返す（1 回だけ呼ぶ）。
+   * wreq-js は、CONNECT の断りの理由を返さないので、本体の取得が、断りを混雑と見分けるのに使う。全体の上限の断りは、どの見張りにも数える
+   */
+  watchBusyRefusals(owner: string): () => boolean {
+    const watch = this.busyWatches.get(owner) ?? { watchers: 0, refusals: 0 };
+    watch.watchers++;
+    this.busyWatches.set(owner, watch);
+    const ownBefore = watch.refusals;
+    const limitBefore = this.limitRefusals;
+    return () => {
+      if (--watch.watchers === 0) this.busyWatches.delete(owner);
+      return watch.refusals !== ownBefore || this.limitRefusals !== limitBefore;
+    };
+  }
+
   /** 待ち受けをやめ（足した受け口も）、中継中の接続もすべて切る */
   async stop(): Promise<void> {
     const servers = [...(this.server ? [this.server] : []), ...this.extraServers.splice(0)];
@@ -349,6 +369,7 @@ export class EgressGateway {
       client.once('close', () => clearTimeout(wait));
       client.once('data', () => {
         clearTimeout(wait);
+        this.limitRefusals++;
         this.deny(client, new GatewayError(503, '同時の接続数の上限', 'limit'));
       });
       return;
@@ -374,7 +395,10 @@ export class EgressGateway {
       client.pause(); // 転送を始めるまで、頭部のあとのバイトを読まない（読んだ分は rest で渡す）
       const head = received.subarray(0, end).toString('latin1');
       const rest = received.subarray(end + 4);
-      if (!this.claimOwner(client, fixedOwner ? fixedOwner() : ownerFromHead(head))) {
+      const owner = fixedOwner ? fixedOwner() : ownerFromHead(head);
+      if (!this.claimOwner(client, owner)) {
+        const watch = this.busyWatches.get(owner);
+        if (watch) watch.refusals++;
         this.deny(client, new GatewayError(503, '利用者ごとの同時の接続数の上限', 'tenant_limit'));
         return;
       }

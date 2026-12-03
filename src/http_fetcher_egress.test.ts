@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { promises as dnsPromises } from 'dns';
+import net from 'node:net';
 import { ResourceBusyError } from './errors.js';
 import { closeHttpSession, fetchWithSafeRedirects, NativeFetchSession } from './http_fetcher.js';
-import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, stopEgressGateway } from './net/egress.js';
+import { egressOwnerAtLimit, egressOwnerToken, egressProxyUrlFor, getEgressGateway, stopEgressGateway } from './net/egress.js';
 import { createEgressTestKit, fakeResolver } from './net/egress_test_kit.js';
 import { runAsCaller } from './security/caller.js';
 import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
@@ -105,6 +107,23 @@ describe('fetchWithSafeRedirects と出口のゲートウェイ', () => {
     for (const name of ['proxy-authorization', 'proxy-x-custom', 'keep-alive', 'te', 'trailer', 'upgrade']) expect(head).not.toMatch(new RegExp(`^${name}:`, 'im'));
     expect(head).not.toMatch(/x-thing/i);
   });
+
+  test('名前が HTTP の token でないヘッダー（前後の空白・制御文字など）は、どの宛先にも送らない（Proxy-・hop-by-hop・資格情報の名前の比べ方を通らない）', async () => {
+    const origin = await kit.startOrigin('x');
+    process.env.SORA_EGRESS_GATEWAY = 'off';
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    const forged = 'Basic Zm9yZ2VkOg==';
+    const headers = {
+      ' Proxy-Authorization': forged, '\tProxy-Authorization': forged, ' Proxy-Authorization': forged, '\nProxy-Authorization': forged,
+      'Proxy-Authorization ': forged, ' Connection': 'x-thing', ' Authorization': forged, 'X-Custom': 'v',
+    };
+    await fetchWithSafeRedirects(`http://127.0.0.1:${origin.port}/`, 5000, 0, headers);
+
+    const head = origin.requests[0].head;
+    expect(head).toMatch(/^x-custom: v$/im);
+    expect(head).not.toContain('Zm9yZ2VkOg==');
+    expect(head).not.toMatch(/x-thing/i);
+  });
 });
 
 describe('利用者ごとの接続の数（ゲートウェイが印で数える）', () => {
@@ -151,6 +170,59 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     expect((refused as ResourceBusyError).resource).toBe('egress');
   });
 
+  describe('https（CONNECT）を、ゲートウェイが混んでいて断ったとき', () => {
+    // wreq-js は、CONNECT の断りの理由を返さない（どの断りも同じ誤り）。混雑の断りを、ほかの失敗と同じに扱うと、
+    // map_site が robots.txt・サイトマップを「無い」と読み、欠けた結果を共有のキャッシュに入れる
+    const holders: net.Socket[] = [];
+    /** owner の印で、ゲートウェイに CONNECT の接続を 1 本張る（ほかの取得が、接続を握っている形） */
+    const hold = async (port: number, target: string, owner: string) => {
+      const socket = net.connect({ host: '127.0.0.1', port });
+      holders.push(socket);
+      await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+      socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: Basic ${Buffer.from(`${owner}:`).toString('base64')}\r\n\r\n`);
+      await new Promise<void>((resolve) => socket.once('data', () => resolve())); // 200 Connection Established
+    };
+    let lookup: ReturnType<typeof spyOn>;
+    beforeEach(() => {
+      lookup = spyOn(dnsPromises, 'lookup').mockResolvedValue([] as never); // 名前は、ゲートウェイが解決する
+    });
+    afterEach(() => {
+      lookup.mockRestore();
+      for (const socket of holders.splice(0)) socket.destroy();
+    });
+
+    test('全体の上限で断られたら ResourceBusyError（方針による断りは、これまでどおり、ほかの誤り）', async () => {
+      const echo = await kit.startEchoServer();
+      const { resolve } = fakeResolver({ 'owner-a.test': ['127.0.0.1'], 'rebind.test': ['10.0.0.1'] });
+      const { port } = await getEgressGateway({ allowedPorts: [echo.port], resolve, maxConnections: 2, isPrivateIp: (ip) => ip.startsWith('10.') });
+
+      const denied = await fetchWithSafeRedirects(`https://rebind.test:${echo.port}/`, 5000, 0, undefined, undefined, 'name:alice').catch((error: unknown) => error);
+      expect(denied).toBeInstanceOf(Error);
+      expect(denied).not.toBeInstanceOf(ResourceBusyError);
+
+      for (const owner of ['other1', 'other2']) await hold(port, `owner-a.test:${echo.port}`, owner);
+      expect(egressOwnerAtLimit('name:alice')).toBe(false); // 事前の確かめは、利用者ごとの数だけを見る
+      const refused = await fetchWithSafeRedirects(`https://owner-a.test:${echo.port}/sitemap.xml`, 5000, 0, undefined, undefined, 'name:alice').catch((error: unknown) => error);
+      expect(refused).toBeInstanceOf(ResourceBusyError);
+      expect((refused as ResourceBusyError).resource).toBe('egress');
+    });
+
+    test('事前の確かめのあと、CONNECT までのあいだに、利用者の上限に達して断られても ResourceBusyError', async () => {
+      const echo = await kit.startEchoServer();
+      const { resolve } = fakeResolver({ 'owner-a.test': ['127.0.0.1'] });
+      const { port } = await getEgressGateway({ allowedPorts: [echo.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
+      // 事前の確かめ（egressOwnerAtLimit）を通ったあとの名前の検査のあいだに、alice の別の取得が、alice の 1 本を使う
+      lookup.mockImplementation((async () => {
+        await hold(port, `owner-a.test:${echo.port}`, egressOwnerToken('name:alice'));
+        return [];
+      }) as never);
+
+      const refused = await fetchWithSafeRedirects(`https://owner-a.test:${echo.port}/robots.txt`, 5000, 0, undefined, undefined, 'name:alice').catch((error: unknown) => error);
+      expect(egressOwnerAtLimit('name:alice')).toBe(true);
+      expect(refused).toBeInstanceOf(ResourceBusyError);
+    });
+  });
+
   test('strict で tenantId の無い取得（Sora 自身の上流への取得）は、いま呼んでいる利用者の印で通る', async () => {
     const stalled = await startStalledOrigin();
     const { resolve } = fakeResolver({ 'owner-c.test': ['127.0.0.1'] });
@@ -189,6 +261,19 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     expect(refused).toBeInstanceOf(ResourceBusyError);
     expect(stalled.connections).toHaveLength(1);
     expect(egressOwnerAtLimit('name:bob')).toBe(false);
+  });
+
+  test('名前の前に空白などを付けた Proxy-Authorization でも、数える利用者は替わらない', async () => {
+    const stalled = await startStalledOrigin();
+    const { resolve } = fakeResolver({ 'owner-a.test': ['127.0.0.1'], 'owner-b.test': ['127.0.0.1'] });
+    await getEgressGateway({ allowedPorts: [stalled.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
+    const basic = (user: string) => `Basic ${Buffer.from(`${user}:`).toString('base64')}`;
+
+    await fetchWithSafeRedirects(`http://owner-a.test:${stalled.port}/`, 5000, 0, { ' Proxy-Authorization': basic('forged1') }, undefined, 'name:alice');
+    expect(egressOwnerAtLimit('name:alice')).toBe(true);
+    const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, { '\tProxy-Authorization': basic('forged2') }, undefined, 'name:alice').catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(ResourceBusyError);
+    expect(stalled.connections).toHaveLength(1);
   });
 
   test('NativeFetchSession は、作るときに渡した印つきの URL で通る', async () => {

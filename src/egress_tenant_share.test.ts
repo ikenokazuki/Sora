@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeHttpSession } from './http_fetcher.js';
@@ -37,7 +38,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await stopEgressGateway();
-  for (const host of [...stalledHosts, 'ok.test']) for (const name of ['mallory', 'victim']) await closeHttpSession(host, tenantIdForName(name));
+  for (const host of [...stalledHosts, 'ok.test', 'site.test']) for (const name of ['mallory', 'victim']) await closeHttpSession(host, tenantIdForName(name));
   await kit.cleanup();
   rmSync(dir, { recursive: true, force: true });
   resetApiKeyStoreCache();
@@ -88,4 +89,33 @@ describe('出口のゲートウェイの接続は、利用者ごとに数える'
     const after = await scrape(VICTIM, `http://ok.test:${ok.port}/again`);
     expect(after.status).toBe(200);
   }, 20_000);
+
+  test('https の取得で、ゲートウェイが混んでいて CONNECT を断ったら、/map は 429（robots.txt・サイトマップが無いことにして、欠けた一覧を返さない・置かない）', async () => {
+    const echo = await kit.startEchoServer();
+    const { resolve } = fakeResolver({ 'site.test': ['127.0.0.1'] });
+    const { port } = await getEgressGateway({ allowedPorts: [echo.port], resolve, isPrivateIp: () => false, maxConnections: 2 });
+    // ほかの取得が、全体の 2 本を握っている（CONNECT のトンネルを張ったまま）
+    const holders: net.Socket[] = [];
+    try {
+      for (const owner of ['other1', 'other2']) {
+        const socket = net.connect({ host: '127.0.0.1', port });
+        holders.push(socket);
+        await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+        socket.write(`CONNECT site.test:${echo.port} HTTP/1.1\r\nHost: site.test:${echo.port}\r\nProxy-Authorization: Basic ${Buffer.from(`${owner}:`).toString('base64')}\r\n\r\n`);
+        await new Promise<void>((resolve) => socket.once('data', () => resolve()));
+      }
+      const res = await app.fetch(
+        new Request('http://localhost/map', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${VICTIM}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: `https://site.test:${echo.port}/` }),
+        }),
+        { remoteAddr: null },
+      );
+      expect(res.status).toBe(429);
+      expect(((await res.json()) as { code: string }).code).toBe('RESOURCE_BUSY');
+    } finally {
+      for (const socket of holders) socket.destroy();
+    }
+  });
 });

@@ -54,6 +54,7 @@ import {
 } from './services/x_detail.js';
 
 import { resolveChromiumPath, unsendableBrowserHeaderNames } from './browser_engine.js';
+import { HEADER_NAME } from './net/egress_gateway.js';
 import { parsePdfToMarkdown } from './pdf.js';
 import {
   searchYahooWeb,
@@ -711,8 +712,11 @@ export function buildScrapeCacheKey(
  * セレクタの個数と長さの上限は、水準（SORA_ISOLATION）で決まる（設計 6・穴 21）。上限の検査は、セレクタを読む検査より先にする
  * （長すぎるセレクタを、読む前に断る）
  */
-export function assertScrapeInputs(options: { mode?: 'auto' | 'fast' | 'browser'; renderJs?: boolean; fastOnly?: boolean; removeSelectors?: string[]; selectors?: Record<string, string>; clipSelector?: string }): void {
+export function assertScrapeInputs(options: { mode?: 'auto' | 'fast' | 'browser'; renderJs?: boolean; fastOnly?: boolean; removeSelectors?: string[]; selectors?: Record<string, string>; clipSelector?: string; headers?: Record<string, string> }): void {
   if (options.fastOnly && options.renderJs) throw new ScrapeInputError('fastOnly と renderJs は同時に指定できません');
+  // 名前が HTTP の token でないヘッダー（前後の空白・制御文字を含むものなど）は、どの経路でも送れない。黙って外さず、断る
+  const badHeader = Object.keys(options.headers ?? {}).find((name) => !HEADER_NAME.test(name));
+  if (badHeader !== undefined) throw new ScrapeInputError(`headers の名前 ${JSON.stringify(badHeader)} は使えません（HTTP のヘッダー名だけ。前後の空白・制御文字・区切りの文字は含められません）`);
   // 食い違う mode も断る（黙ってブラウザにしない）。fastOnly・renderJs だけ、mode と同じ向きの組は、今までどおり
   if (options.mode === 'fast' && options.renderJs) throw new ScrapeInputError('mode "fast" と renderJs は同時に指定できません');
   if (options.mode === 'browser' && options.fastOnly) throw new ScrapeInputError('mode "browser" と fastOnly は同時に指定できません');

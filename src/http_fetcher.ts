@@ -13,7 +13,8 @@ import { isolationLevel, limits } from './security/limits.js';
 import { trimMap } from './security/bounded_map.js';
 import { hasSensitiveRequestCredentials, isSensitiveHeaderName } from './security/credential_scope.js';
 import { markTenantStateUsed } from './security/tenant_state.js';
-import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled } from './net/egress.js';
+import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled, watchEgressBusyRefusals } from './net/egress.js';
+import { HEADER_NAME } from './net/egress_gateway.js';
 import { isProxyBypassed } from './net/no_proxy.js';
 import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
 import { errorMessage, ResourceBusyError } from './errors.js';
@@ -625,7 +626,9 @@ async function followSafeRedirects(
     if (customHeaders) {
       for (const [k, v] of Object.entries(customHeaders)) {
         const lk = k.toLowerCase();
-        if (isUnforwardedHeader(lk)) continue;
+        // 名前が HTTP の token でないもの（前後の空白・制御文字を含むものなど）も、どの宛先にも送らない。wreq-js は、名前の前の空白などを削って送るので、
+        // 下の名前の比べ方（Proxy-・hop-by-hop・資格情報）を通らずに、その名前で届く（scrape の入力では、入力の誤りとして先に断る）
+        if (!HEADER_NAME.test(k) || isUnforwardedHeader(lk)) continue;
         if (originChanged && (lk === 'authorization' || lk === 'proxy-authorization' || lk === 'x-api-key' || lk === 'x-auth-token' || lk === 'x-access-token')) { strippedAuth = true; continue; }
         if (hostChanged && lk === 'cookie') { strippedAuth = true; continue; }
         sanitizedCustomHeaders[k] = v;
@@ -640,12 +643,21 @@ async function followSafeRedirects(
 
     const timeout = AbortSignal.timeout(timeoutMs);
     const combined = parentSignal ? AbortSignal.any([timeout, parentSignal]) : timeout;
-    const res = await session.fetch(currentUrl, {
-      method: 'GET',
-      headers,
-      redirect: 'manual',
-      signal: combined,
-    });
+    // https の CONNECT を、ゲートウェイが混んでいて断ると、wreq-js は理由のない誤りを返す。この取得のあいだに混雑で断った接続があれば、混雑の断りにする
+    // （ほかの誤りにすると、map_site が robots.txt・サイトマップを「無い」と読み、欠けた結果を共有のキャッシュに入れる）
+    const busyRefused = gatewayUrl ? watchEgressBusyRefusals(owner) : undefined;
+    let res: Response;
+    try {
+      res = await session.fetch(currentUrl, {
+        method: 'GET',
+        headers,
+        redirect: 'manual',
+        signal: combined,
+      });
+    } catch (error) {
+      throw busyRefused?.() ? egressBusyError() : error;
+    }
+    busyRefused?.();
     // ゲートウェイが混んでいて断った平文 http の応答（全体か、この利用者の接続の上限）は、ページとして返さない（その URL の性質ではないので、
     // 結果を共有のキャッシュに入れると、ほかの利用者にも「読めない」と返る）
     const denied = gatewayUrl ? res.headers.get('x-sora-egress-deny') : null;

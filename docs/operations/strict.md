@@ -200,7 +200,7 @@ groups:
 |---|---|
 | 鍵なし・誤った鍵・管理者でない鍵（401・403） | `sora_auth_rejected_missing_total`・`sora_auth_rejected_invalid_total`・`sora_auth_rejected_not_admin_total` |
 | 日次の上限（`SORA_AUTH_DAILY_LIMIT`）を超えて断った（429。一括・crawl の件数で断った分も） | `sora_quota_exceeded_total` |
-| ブラウザの枠・共有の外部資源の順番が混んでいて断った（429） | `sora_<資源>_busy_<理由>_total`（資源は `browser`・`geocoding`・`yahoo`・`country_intel`・`address`・`pdf`・`convert`・`egress`・`body`。理由は `tenant_queue_full`・`queue_full`・`queue_timeout`・`tenant_budget`。ブラウザは、ほかに `process_limit`・`session_limit`。`egress` は `connection_limit`〈出口のゲートウェイの接続が、その利用者の上限か全体の上限に達していて、静的な取得をしなかった〉。`body` は `memory_limit`〈読み込み中の本文の量が、その利用者の上限〔64MB〕か全体の上限〔機械のメモリの 25%〕に達していて、読み込みを止めた〉） |
+| ブラウザの枠・共有の外部資源の順番が混んでいて断った（429） | `sora_<資源>_busy_<理由>_total`（資源は `browser`・`geocoding`・`yahoo`・`country_intel`・`address`・`pdf`・`convert`・`egress`・`body`。理由は `tenant_queue_full`・`queue_full`・`queue_timeout`・`tenant_budget`。ブラウザは、ほかに `process_limit`・`session_limit`。`egress` は `connection_limit`〈出口のゲートウェイの接続が、その利用者の上限か全体の上限に達していて、静的な取得をしなかったか、接続のときにゲートウェイに断られた〉。`body` は `memory_limit`〈読み込み中の本文の量が、その利用者の上限〔64MB〕か全体の上限〔機械のメモリの 25%〕に達していて、読み込みを止めた〉） |
 | ウォッチの登録数・確認の間隔の上限 | `sora_watch_limit_exceeded_total`・`sora_watch_too_frequent_total` |
 | MCP セッションの上限 | `sora_mcp_session_rejected_total`（新しい接続を断った）・`sora_mcp_session_evicted_total`（全体の上限で、古い接続を閉じて空けた）・`sora_mcp_session_tenant_limit_total`（1 人の利用者の上限で、その利用者の古い接続を閉じた）・`sora_mcp_stateless_tenant_limit_total`（セッションなしの単発の要求を、1 人の利用者の同時数の上限〈セッションと同じ数〉で断った。429） |
 | ブラウザのページから来た REST 要求を、Host・Origin で断った | `sora_rest_origin_rejected_total` |
@@ -214,7 +214,7 @@ groups:
 - ゲートウェイの `private_ip`・`blocked_host` が増えるのは、事前検査を通った要求が、接続のときに内部の IP と分かった場合です（名前の答えが、検査と接続のあいだで変わった場合など）。
 - ブラウザは、断った**要求**ごとに数えます。ページが内部の宛先へ何本も要求を出せば、その本数だけ増えるので、1 回の取得で 1 つとは限りません（実機では、内部の IP を `mode=browser` で開くと 2 増えました）。静的な取得・`browser_action` の URL・webhook は、1 回につき 1 つです。
 - 数えないもの: `http`・`https` 以外の URL を断った分、広告・トラッカー・メディアの中止、`SORA_FETCH_ALLOW_PRIVATE_NETWORK=true` で検査を外している間（断らないので）。
-- ゲートウェイの `limit` と `tenant_limit` は、同時の接続数の上限です。全体は 2,048 本で、`strict` では 1 人の利用者が 512 本まで（`tenant_limit`）です。利用者は、Sora の本体の取得では、ゲートウェイへの要求に付ける印で、ブラウザでは、利用者ごとのプロセスがつなぐ受け口で見分けます。印は、プロセスごとの秘密の鍵で作るので、利用者の名前を知っていても作れません。静的な取得は、呼び出し側が `headers` に入れた `Proxy-` で始まるヘッダーと hop-by-hop のヘッダー（`Connection`・`Keep-Alive`・`TE`・`Trailer`・`Transfer-Encoding`・`Upgrade`）を、どの宛先にも送らないので、呼び出し側が印を替えて、自分の上限を逃れたり、ほかの利用者の分に数えさせたりすることもできません。`tenant_limit` が増え続けるのは、1 人の利用者が、終わらないページなどで接続を握り続けている場合です。ほかの利用者の取得には響きません。
+- ゲートウェイの `limit` と `tenant_limit` は、同時の接続数の上限です。全体は 2,048 本で、`strict` では 1 人の利用者が 512 本まで（`tenant_limit`）です。利用者は、Sora の本体の取得では、ゲートウェイへの要求に付ける印で、ブラウザでは、利用者ごとのプロセスがつなぐ受け口で見分けます。印は、プロセスごとの秘密の鍵で作るので、利用者の名前を知っていても作れません。静的な取得は、呼び出し側が `headers` に入れた `Proxy-` で始まるヘッダーと hop-by-hop のヘッダー（`Connection`・`Keep-Alive`・`TE`・`Trailer`・`Transfer-Encoding`・`Upgrade`）を、どの宛先にも送らず、名前が HTTP のヘッダー名（token）でないもの（前後の空白・制御文字を含むものなど）は、取得の前に入力の誤り（400）として断るので、呼び出し側が印を替えて、自分の上限を逃れたり、ほかの利用者の分に数えさせたりすることもできません。`tenant_limit` が増え続けるのは、1 人の利用者が、終わらないページなどで接続を握り続けている場合です。ほかの利用者の取得には響きません。
 
 コンテナの死活確認に使う `GET /health`（`detailed` なし）は、`strict` でも鍵なしで開きます（`cachedEntries`・`activeMcpSessions` の、全利用者の合計の数字は見えます）。
 

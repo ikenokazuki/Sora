@@ -181,6 +181,11 @@ export function egressOwnerAtLimit(tenantId: string): boolean {
   return running?.ownerAtLimit(egressOwnerToken(tenantId)) ?? false;
 }
 
+/** その利用者の取得のあいだに、ゲートウェイが混んでいて接続を断ったかを見張る（EgressGateway.watchBusyRefusals）。ゲートウェイが動いていなければ、いつも false */
+export function watchEgressBusyRefusals(tenantId: string): () => boolean {
+  return running?.watchBusyRefusals(egressOwnerToken(tenantId)) ?? (() => false);
+}
+
 /**
  * 子プロセス（Yahoo の検索バイナリ・住所データの構築）の環境変数に足す、出口のゲートウェイの指定（`childEnv` の extra に渡す）。
  * 使わないときは空（子プロセスの環境は、これまでどおり）。使うときは、HTTP_PROXY・HTTPS_PROXY（大文字・小文字）をゲートウェイの URL にし、
