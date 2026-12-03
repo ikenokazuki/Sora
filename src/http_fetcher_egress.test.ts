@@ -105,6 +105,23 @@ describe('fetchWithSafeRedirects と出口のゲートウェイ', () => {
     for (const name of ['proxy-authorization', 'proxy-x-custom', 'keep-alive', 'te', 'trailer', 'upgrade']) expect(head).not.toMatch(new RegExp(`^${name}:`, 'im'));
     expect(head).not.toMatch(/x-thing/i);
   });
+
+  test('名前が HTTP の token でないヘッダー（前後の空白・制御文字など）は、どの宛先にも送らない（Proxy-・hop-by-hop・資格情報の名前の比べ方を通らない）', async () => {
+    const origin = await kit.startOrigin('x');
+    process.env.SORA_EGRESS_GATEWAY = 'off';
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    const forged = 'Basic Zm9yZ2VkOg==';
+    const headers = {
+      ' Proxy-Authorization': forged, '\tProxy-Authorization': forged, ' Proxy-Authorization': forged, '\nProxy-Authorization': forged,
+      'Proxy-Authorization ': forged, ' Connection': 'x-thing', ' Authorization': forged, 'X-Custom': 'v',
+    };
+    await fetchWithSafeRedirects(`http://127.0.0.1:${origin.port}/`, 5000, 0, headers);
+
+    const head = origin.requests[0].head;
+    expect(head).toMatch(/^x-custom: v$/im);
+    expect(head).not.toContain('Zm9yZ2VkOg==');
+    expect(head).not.toMatch(/x-thing/i);
+  });
 });
 
 describe('利用者ごとの接続の数（ゲートウェイが印で数える）', () => {
@@ -189,6 +206,19 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     expect(refused).toBeInstanceOf(ResourceBusyError);
     expect(stalled.connections).toHaveLength(1);
     expect(egressOwnerAtLimit('name:bob')).toBe(false);
+  });
+
+  test('名前の前に空白などを付けた Proxy-Authorization でも、数える利用者は替わらない', async () => {
+    const stalled = await startStalledOrigin();
+    const { resolve } = fakeResolver({ 'owner-a.test': ['127.0.0.1'], 'owner-b.test': ['127.0.0.1'] });
+    await getEgressGateway({ allowedPorts: [stalled.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
+    const basic = (user: string) => `Basic ${Buffer.from(`${user}:`).toString('base64')}`;
+
+    await fetchWithSafeRedirects(`http://owner-a.test:${stalled.port}/`, 5000, 0, { ' Proxy-Authorization': basic('forged1') }, undefined, 'name:alice');
+    expect(egressOwnerAtLimit('name:alice')).toBe(true);
+    const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, { '\tProxy-Authorization': basic('forged2') }, undefined, 'name:alice').catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(ResourceBusyError);
+    expect(stalled.connections).toHaveLength(1);
   });
 
   test('NativeFetchSession は、作るときに渡した印つきの URL で通る', async () => {

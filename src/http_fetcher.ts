@@ -14,6 +14,7 @@ import { trimMap } from './security/bounded_map.js';
 import { hasSensitiveRequestCredentials, isSensitiveHeaderName } from './security/credential_scope.js';
 import { markTenantStateUsed } from './security/tenant_state.js';
 import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled } from './net/egress.js';
+import { HEADER_NAME } from './net/egress_gateway.js';
 import { isProxyBypassed } from './net/no_proxy.js';
 import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
 import { errorMessage, ResourceBusyError } from './errors.js';
@@ -625,7 +626,9 @@ async function followSafeRedirects(
     if (customHeaders) {
       for (const [k, v] of Object.entries(customHeaders)) {
         const lk = k.toLowerCase();
-        if (isUnforwardedHeader(lk)) continue;
+        // 名前が HTTP の token でないもの（前後の空白・制御文字を含むものなど）も、どの宛先にも送らない。wreq-js は、名前の前の空白などを削って送るので、
+        // 下の名前の比べ方（Proxy-・hop-by-hop・資格情報）を通らずに、その名前で届く（scrape の入力では、入力の誤りとして先に断る）
+        if (!HEADER_NAME.test(k) || isUnforwardedHeader(lk)) continue;
         if (originChanged && (lk === 'authorization' || lk === 'proxy-authorization' || lk === 'x-api-key' || lk === 'x-auth-token' || lk === 'x-access-token')) { strippedAuth = true; continue; }
         if (hostChanged && lk === 'cookie') { strippedAuth = true; continue; }
         sanitizedCustomHeaders[k] = v;
