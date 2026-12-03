@@ -199,7 +199,7 @@ describe('字幕の無い動画を含む検索の結果は、scrape と同じく
     const set = spyOn(cache, 'setToCache');
     spies.push(set);
     const query = `字幕なし 動画の検索 ${id}`;
-    const r = await searchVideoCached({ query, transcripts: 1 });
+    const r: any = await searchVideoCached({ query, transcripts: 1 });
     expect(r.items[0].transcript.status).toBe('none');
     expect((set.mock.calls as unknown[][]).find((c) => String(c[0]).startsWith(`search:video:${query}:`))?.[2]).toBe(CACHE_TTL_EMPTY);
   });
