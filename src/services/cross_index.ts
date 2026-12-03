@@ -1,6 +1,6 @@
 // CBP の分類判例（CROSS）の手元の索引。CBP の API はボット対策の後ろにあり、プログラムからは引けないため、公開の判例データから作った
 // 索引を Sora のリリースから取得し、SQLite の FTS5 にして引く。HTS の全件データと同じく、使われたときだけ取得し、起動時の処理や
-// タイマーは持たない。用意ができるまでは呼び出し側が全文検索だけで答える（準備中の間、検索は undefined を返す）。
+// タイマーは持たない。用意ができるまでは呼び出し側が判例を添えずに答える（準備中の間、検索は undefined を返す）。
 import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';

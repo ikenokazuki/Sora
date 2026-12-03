@@ -27,7 +27,7 @@ describe('global feeds', () => {
     const xml = '<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Rate decision</title><link href="https://example.org/atom/1"/><summary>Held steady.</summary><published>2026-09-21T10:00:00Z</published></entry></feed>';
     const [entry] = parseFeed(xml, 'atom-source');
     expect(entry.link).toBe('https://example.org/atom/1');
-    expect(entry.publishedAt).toBe('2026-09-21T10:00:00Z');
+    expect(entry.publishedAt).toBe('2026-09-21T10:00:00.000Z');
   });
 
   test('usgs attributes ISO country names from place without dropping records', () => {
@@ -70,5 +70,35 @@ describe('global feeds', () => {
     const selected = selectFeedsForRegion(GLOBAL_FEED_CATALOG, 'TV');
     expect(selected.length).toBeGreaterThan(0);
     expect(selected.every((entry) => !(entry.countryCodes?.length))).toBe(true);
+  });
+});
+
+describe('feed dates (audit C1)', () => {
+  const rss = (date: string) => `<rss><channel><item><title>t</title><link>https://example.kr/a</link><pubDate>${date}</pubDate></item></channel></rss>`;
+
+  test('reads the common zone names Bun does not, and leaves an unreadable date empty', () => {
+    const at = (date: string) => parseFeed(rss(date), 'f')[0].publishedAt;
+    expect(at('Mon, 01 Dec 2026 11:00:00 JST')).toBe('2026-12-01T02:00:00.000Z');
+    expect(at('01 Dec 2026 11:00:00 KST')).toBe('2026-12-01T02:00:00.000Z');
+    expect(at('Mon, 01 Dec 2026 11:00:00 CET')).toBe('2026-12-01T10:00:00.000Z');
+    expect(at('Mon, 01 Dec 2026 11:00:00 GMT')).toBe('2026-12-01T11:00:00.000Z');
+    expect(at('Mon, 01 Dec 2026 11:00:00 +0900')).toBe('2026-12-01T02:00:00.000Z');
+    // 国で意味の違う略号（IST）と、日付でない文は空にする
+    expect(at('Mon, 01 Dec 2026 11:00:00 IST')).toBeUndefined();
+    expect(at('yesterday')).toBeUndefined();
+  });
+
+  test('one unreadable date does not fail the whole report', async () => {
+    const { researchCountryContext } = await import('../report.js');
+    const { createGlobalFeedsProvider } = await import('./feeds.js');
+    const xml = `<rss><channel><language>en</language>
+<item><title>South Korea economy grows</title><link>https://example.kr/a</link><description>South Korea economy news</description><pubDate>Mon, 01 Dec 2026 10:00:00 +0900</pubDate></item>
+<item><title>South Korea politics</title><link>https://example.kr/b</link><description>South Korea politics news</description><pubDate>Mon, 01 Dec 2026 11:00:00 IST</pubDate></item>
+</channel></rss>`;
+    const catalog = [{ id: 'test-feed', url: 'https://feed.example/rss', publisher: 'T', languages: ['en'], areas: ['media_activity'], sourceType: 'international_media' as const, verificationBasis: 'x', pollIntervalMs: 1, contentPolicy: 'excerpt_only' as const }];
+    const provider = createGlobalFeedsProvider((async () => new Response(xml, { status: 200 })) as never, catalog as never);
+    const report = await researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    expect(report.evidence.map((e) => e.url).sort()).toEqual(['https://example.kr/a', 'https://example.kr/b']);
+    expect(report.evidence.find((e) => e.url === 'https://example.kr/b')?.publishedAt).toBeUndefined();
   });
 });

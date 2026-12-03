@@ -106,7 +106,8 @@ function buildReports(input: RecentContextInput): RecentReport[] {
       ageClass: ageClass(canonical.publishedAt, nowMs),
     });
   }
-  reports.sort((left, right) => (right.publishedAt ?? '').localeCompare(left.publishedAt ?? ''));
+  // 日付は時刻で比べる（提供元ごとに RFC 822・オフセットつきの ISO 8601 などと形が違う）。読めない日付は最後
+  reports.sort((left, right) => (Date.parse(right.publishedAt ?? '') || 0) - (Date.parse(left.publishedAt ?? '') || 0));
   const seen = new Set<string>();
   return reports.filter((report) => {
     if (seen.has(report.evidenceId)) return false;

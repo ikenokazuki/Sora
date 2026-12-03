@@ -6,6 +6,15 @@ import { formatError } from './utils.js';
 const moduleDisabled = (c: Context) =>
   formatError(c, 'hts-archive module is not enabled. Add it to SORA_MODULES by name (e.g. SORA_MODULES=all,hts-archive); "all" alone does not include it.', 'MODULE_DISABLED', 404, false);
 
+/** Accept-Encoding が gzip を受けるか（gzip;q=0 は断り。RFC 9110 12.5.3） */
+function acceptsGzip(header: string): boolean {
+  return header.split(',').some((part) => {
+    const [coding, ...params] = part.split(';').map((s) => s.trim().toLowerCase());
+    const q = params.find((p) => p.startsWith('q='));
+    return coding === 'gzip' && (q === undefined || Number(q.slice(2)) > 0);
+  });
+}
+
 /** HTS の版の保存（GET /trade/hts/releases, GET /trade/hts/releases/:id）。モジュール 'hts-archive' を SORA_MODULES に名前で挙げたときだけ応答する。 */
 export const htsArchiveRoutes = new Hono();
 
@@ -18,7 +27,7 @@ htsArchiveRoutes.get('/trade/hts/releases/:id', async (c) => {
   const gz = readArchivedRelease(id);
   if (!gz) return formatError(c, `HTS release not archived: ${id}`, 'NOT_FOUND', 404, false);
   // 保存した gzip は、受け取れる相手にはそのまま返す（約 12MB を毎回展開しない）
-  if (/\bgzip\b/.test(c.req.header('accept-encoding') ?? '')) {
+  if (acceptsGzip(c.req.header('accept-encoding') ?? '')) {
     return c.body(gz, 200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip' });
   }
   // 受け取れない相手には、ストリームで解凍して返す（同期の Bun.gunzipSync は、解凍の間イベントループを止め、展開後の全体を、リクエストのたびにメモリへ置く）。

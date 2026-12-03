@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
 import { clearCache } from '../cache.js';
 import { crossFixture, installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 import { type FakeHtsModel, fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
+import { within } from '../test_fixtures/browser_slots.js';
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { HTS_EXPORT_URL, resetHtsDataForTest } from './hts_data.js';
 import { HTS_MODEL_VERSION, setHtsModelForTest } from './hts_model.js';
@@ -209,7 +210,7 @@ describe('HTS prediction and product compliance', () => {
     });
 
     it('asks only what the CPSC/FDA checks actually need, not what keywords suggest', async () => {
-      // 食器: 食品接触の有無で FDA の扱いが分かれる。電池や年齢は聞かない
+      // 食器: 食品接触の有無で FDA の扱いが分かれる。電池は聞かない
       const mug = await predictHtsCode({ productName: 'Travel Coffee Mug', description: 'Insulated mug for hot drinks' });
       expect(mug.missingInputs).toContain('foodContact');
       expect(mug.missingInputs).not.toContain('hasBattery');
@@ -218,9 +219,10 @@ describe('HTS prediction and product compliance', () => {
       const table = await predictHtsCode({ productName: 'Solid Oak Dining Table', description: 'Modern minimalist wooden dining table for home furniture.' });
       expect(table.bestMatch.htsCode).toStartWith('9403.60');
       expect(table.missingInputs).toEqual(['targetAge', 'material']);
-      // CPSC・FDA のどちらの対象でもない電池では、何も聞かない
+      // CPSC の一覧に無い電池では、年齢だけを聞く（12 歳以下向けなら CPSIA の CPC と eFiling が要る。audit fork B #5）
       const battery = await predictHtsCode({ productName: 'Rechargeable Power Bank', description: 'Portable lithium-ion battery pack with USB cable.' });
-      expect(battery.missingInputs).toBeUndefined();
+      expect(battery.missingInputs).toEqual(['targetAge']);
+      expect((await predictHtsCode({ productName: 'Rechargeable Power Bank', targetAge: 'adult' })).missingInputs).toBeUndefined();
     });
 
     it('returns the cosmetic and food classes with their FDA flags', async () => {
@@ -497,15 +499,26 @@ describe('HTS prediction and product compliance', () => {
       expect(res.fda?.fdFlag).toBe('FD1');
     });
 
-    it('says why when the model cannot be used, instead of proceeding with a default code', async () => {
+    it('fails with the reason when the model cannot be used, instead of asking the user for product details (audit fork B #4)', async () => {
       setHtsModelForTest(() => {
         throw new Error('関税分類モデルを用意できませんでした（HTTP 503）');
       });
-      const res = await checkProductCompliance({ productName: 'PU Leather Coaster', description: 'Round coaster of PU leather, 8.8 cm' });
-      expect(res.overallStatus).toBe('needs_more_info');
-      expect(res.clarifyingQuestions?.[0]).toContain('関税分類モデルを用意できませんでした');
-      expect(res.missingInputs).toEqual(['productDetails']);
-      expect(res.htsPrediction).toBeUndefined();
+      // サーバー側の失敗なので、利用者に商品の情報を聞く needs_more_info にしない（既定のコードでも進めない）
+      await expect(within(checkProductCompliance({ productName: 'PU Leather Coaster', description: 'Round coaster of PU leather, 8.8 cm' }), 3000)).rejects.toThrow('関税分類モデルを用意できませんでした');
+      // htsCode を渡していれば、推測は章の食い違いを調べるためだけなので、判定を続ける
+      const given = await checkProductCompliance({ productName: 'Ceramic Coffee Mug', htsCode: '6912.00.44.00', foodContact: true });
+      expect(given.overallStatus).not.toBe('needs_more_info');
+      expect(given.htsPrediction).toBeUndefined();
+    });
+
+    it('treats a whitespace-only htsCode as absent and keeps the prediction questions (audit fork B #3)', async () => {
+      // 確度 medium の推測は、素材を聞く
+      setHtsModelForTest(fakeHtsModel([[/mug/i, modelAnswer(['6912004400', '6912004500'], { six: 0.7 })]]));
+      const omitted = await checkProductCompliance({ productName: 'Coffee mug', targetAge: 'adult', foodContact: true });
+      const blank = await checkProductCompliance({ productName: 'Coffee mug', targetAge: 'adult', foodContact: true, htsCode: ' ' });
+      expect(omitted.missingInputs).toContain('material');
+      expect(blank.missingInputs).toEqual(omitted.missingInputs);
+      expect(blank.clarifyingQuestions).toEqual(omitted.clarifyingQuestions);
     });
 
     it('asks for the product name when there is nothing to classify', async () => {
@@ -1045,8 +1058,51 @@ describe('checkCpscCertificate on a code the CPSC list does not carry', () => {
     expect(extra).toEqual(plain);
   });
 
+  it('asks for the age on an unlisted code when it is unknown, since a child product needs a CPC and eFiling (audit fork B #5)', async () => {
+    const unknown = await checkCpscCertificate({ htsCode: '4202.92.30.31', targetAge: 'unknown', material: 'polyester' });
+    const child = await checkCpscCertificate({ htsCode: '4202.92.30.31', targetAge: 'child', material: 'polyester' });
+    expect(child.certificateType).toBe('CCC');
+    expect(unknown.inputCompleteness).toBe('partial');
+    expect(unknown.missingInputs).toEqual(['targetAge']);
+    expect(unknown.clarifyingQuestions?.[0]).toContain('12歳以下');
+    // 大人と分かっていれば聞かない
+    expect((await checkCpscCertificate({ htsCode: '4202.92.30.31', targetAge: 'adult' })).missingInputs).toBeUndefined();
+  });
+
   it('keeps asking for targetAge and material on a listed code', async () => {
     const res = await checkCpscCertificate({ htsCode: '9503.00.0073', targetAge: 'unknown' });
     expect(res.missingInputs).toEqual(['targetAge', 'material']);
+  });
+});
+
+describe('HTS codes written with spaces or hyphens (audit B1)', () => {
+  let restore: (() => void) | undefined;
+  beforeAll(() => {
+    restore = installExternalApiFixtures();
+  });
+  afterAll(() => restore?.());
+  beforeEach(() => {
+    clearCache();
+    resetHtsDataForTest();
+  });
+
+  it('gives CPSC, FDA and the HTS check the same answer as the dotted form', async () => {
+    const strip = <T extends { htsCode?: string }>(r: T) => ({ ...r, htsCode: undefined });
+    for (const [dotted, ...others] of [
+      ['6506.10.30.45', '6506 10 30 45', '6506-10-30-45'],
+      ['8506.10.00.10', '8506 10 00 10', '8506-10-00-10'],
+      ['6912.00.35.10', '6912 00 35 10', '6912-00-35-10'],
+    ]) {
+      const cpsc = await checkCpscCertificate({ htsCode: dotted, targetAge: 'adult' });
+      const fda = checkFdaRegulated({ htsCode: dotted, foodContact: true });
+      const verify = await verifyHtsCode({ htsCode: dotted, productDescription: 'x' });
+      for (const code of others) {
+        expect(JSON.stringify(await checkCpscCertificate({ htsCode: code, targetAge: 'adult' })).replaceAll(code, dotted)).toBe(JSON.stringify(cpsc));
+        expect(checkFdaRegulated({ htsCode: code, foodContact: true })).toEqual(fda);
+        expect(strip(await verifyHtsCode({ htsCode: code, productDescription: 'x' }))).toEqual(strip(verify));
+      }
+    }
+    // CPSC の一覧のヘルメットは、空白で書いても eFiling が要る
+    expect((await checkCpscCertificate({ htsCode: '6506 10 30 45', targetAge: 'adult' })).eFilingRequired).toBe(true);
   });
 });

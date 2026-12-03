@@ -71,3 +71,22 @@ describe('intel mcp details', () => {
     }
   });
 });
+
+test('a whitespace-only region is an input error with a plain message, not raw zod JSON (audit fork C #8)', async () => {
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  let called = false;
+  const server = createMcpServer({ modules: ['intel'], deferTools: false, intelResearch: (async () => { called = true; throw new Error('not reached'); }) as never });
+  const client = new Client({ name: 'intel-test', version: '1.0.0' });
+  await server.connect(serverTransport);
+  await client.connect(clientTransport);
+  try {
+    const result = (await client.callTool({ name: 'research_country_context', arguments: { region: '   ' } })) as unknown as { isError?: boolean; content: { text: string }[] };
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toStartWith('入力の誤り: ');
+    expect(result.content[0].text).toContain('region');
+    expect(result.content[0].text).not.toContain('"code"');
+    expect(called).toBe(false);
+  } finally {
+    await client.close();
+  }
+});

@@ -23,7 +23,6 @@ function stubFetch(failHost?: string) {
     'www.gdacs.org': load('gdacs.json'),
     'api.worldbank.org': load('worldbank.json'),
     'date.nager.at': load('nager.json'),
-    'www.wikidata.org': load('wikidata.json'),
     'earthquake.usgs.gov': load('usgs.json'),
     'eonet.gsfc.nasa.gov': load('eonet.json'),
   };

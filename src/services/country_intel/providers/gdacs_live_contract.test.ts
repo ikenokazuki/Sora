@@ -30,6 +30,16 @@ describe('gdacs live contract', () => {
     expect(item.detail?.structuredData).toMatchObject({ alertLevel: 'Orange', affectedCountryCodes: ['CN'] });
   });
 
+  test('API times without an offset are UTC, whatever the server time zone is (audit fork C #7)', () => {
+    const fixture = load('gdacs-api-multicountry.json') as Parameters<typeof parseGdacsApi>[0];
+    const [item] = parseGdacsApi(fixture, china, now);
+    // fixture の fromdate は "2026-07-31T01:00:00"（GDACS は UTC で、オフセットを書かない）
+    const utc = Date.UTC(2026, 6, 31, 1, 0, 0);
+    expect(Date.parse(item.evidence?.publishedAt ?? '')).toBe(utc);
+    expect(Date.parse(item.detail?.occurredAt ?? '')).toBe(utc);
+    expect(item.evidence?.publishedAt).toEndWith('Z');
+  });
+
   test('rss items resolve the same record key', () => {
     const xml = readFileSync(join(fixtureDir, 'gdacs-rss-sample.xml'), 'utf8');
     const [item] = parseGdacsFeed(xml, china, now);

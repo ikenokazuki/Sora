@@ -103,6 +103,36 @@ describe('hts-archive REST', () => {
     expect(await res.json()).toMatchObject({ code: 'ARCHIVE_ERROR', retryable: false });
   });
 
+  test('does not send gzip to a client that refuses it with q=0 (audit fork B #6)', async () => {
+    process.env.SORA_MODULES = 'all,hts-archive';
+    for (const accept of ['gzip;q=0', 'gzip; q=0.0, identity', 'br, GZIP;Q=0']) {
+      const res = await app.request('/trade/hts/releases/2026HTSRev22', { headers: { 'accept-encoding': accept } });
+      expect([accept, res.headers.get('content-encoding')]).toEqual([accept, null]);
+      expect(await res.text()).toBe(body);
+    }
+    for (const accept of ['gzip;q=0.5', 'deflate, gzip']) {
+      const res = await app.request('/trade/hts/releases/2026HTSRev22', { headers: { 'accept-encoding': accept } });
+      expect([accept, res.headers.get('content-encoding')]).toEqual([accept, 'gzip']);
+    }
+  });
+
+  test('says in lastError that nothing is archived when there is no storage (audit fork B #7)', async () => {
+    process.env.SORA_MODULES = 'all,hts-archive';
+    delete process.env.SORA_HTS_DIR;
+    const savedDb = process.env.SORA_DB_PATH;
+    process.env.SORA_DB_PATH = ':memory:';
+    try {
+      const res = await app.request('/trade/hts/releases');
+      expect(res.status).toBe(200);
+      const json = await res.json();
+      expect(json.releases).toEqual([]);
+      expect(json.lastError).toContain('SORA_HTS_DIR');
+    } finally {
+      if (savedDb === undefined) delete process.env.SORA_DB_PATH;
+      else process.env.SORA_DB_PATH = savedDb;
+    }
+  });
+
   test('rejects a malformed id with 400 and an unknown one with 404', async () => {
     process.env.SORA_MODULES = 'all,hts-archive';
     expect((await app.request('/trade/hts/releases/bad.name')).status).toBe(400);

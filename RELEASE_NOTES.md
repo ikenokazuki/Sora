@@ -27,6 +27,7 @@
 - **`get_disaster_info` を引数なしで呼ぶと、最近の地震を返します。** 旧 `search_disaster_warnings` は、地域を省くと東京地方の警報を返していました。警報は `city` か `areaCode` が必要で、`include: ["warnings"]` で地域が無いと入力の誤りです。REST の `/disaster/warnings` は、今までどおり東京地方が既定です。
 - **`check_regulations` の判定に CPSC を含むとき（既定）は、`targetAge` が必要です。** 旧 `check_fda_regulated` のように `htsCode` だけで呼ぶと入力の誤りで、`targetAge` を足すか `agencies: ["fda"]` にするよう案内します（不明なら `targetAge: "unknown"`）。
 - **`lookup_hts` で HTS コードを照合するときは、商品の説明を `description` で渡します**（旧 `verify_hts_code` の `productDescription`）。REST の `/trade/hts-verify` は `productDescription` のままです。
+- **`check_product_compliance`（REST の `/trade/compliance`）で `htsCode` を省いたとき、関税分類モデルか関税率表を用意できなければ、エラーです**（REST は 500 `TRADE_ERROR`、MCP は `isError`）。これまでは `needs_more_info` で、利用者に商品の情報（`productDetails`）を聞く形で返していました。サーバー側の失敗で、聞いても直らないためです。`htsCode` を渡したときは、これまでどおり判定を続けます（「HTS の推測を関税分類モデルに入れ替え」）。
 - **利用者が送る文字列に、長さの上限があります。** 超えると、処理の前に 400（`INVALID_INPUT`）で、欄の名前・字数・上限を返します（MCP は、ツールの結果の「入力の誤り」）。`standard` は、検索語などの欄が 10,000 字、長い文章の欄（`description`・`text`・`script`・`headers`・`cookies` など）が 100,000 字、URL の欄が 32,768 字です。`strict` は、4,000 字・20,000 字・8,192 字です。1 回の要求の合計にも上限があります（README の 4.6 の表）。REST は、本文とクエリの欄に加えて、パスの変数（`/intelligence/context/{contextId}` の `contextId`・`/tools/{name}` の `name` など）も、クエリの値と同じ上限で調べます。
 - **段を重ねると時間が掛け算で伸びる `removeSelectors`・`selectors`（watch の `selector` も）は、400 で断ります。** `:has` の中の `:has` と、1 つのセレクタに `~` が 2 つ以上の形です。
 - **とても大きいページの変換は、時間とメモリの上限を超えると、失敗になります。** 取得したページの変換（HTML を Markdown にする処理と、本文の抽出の前後）は、`strict` ではすべてのページ、`standard` では要素（タグ）が 1 万を超えるページだけ、別プロセスで動きます。上限は、1 件の時間が `standard` 60 秒・`strict` 30 秒、メモリがサーバーの機械のメモリの 25%（256〜1,024MB）で、超えると、そのページは失敗です（時間は 408、メモリは 500。文に理由を書きます）。以前は、上限が無い代わりに、メモリが足りないとサーバーごと止まりました。混み合うと、順番を待ち、待てる数と時間を超えると 429（`RESOURCE_BUSY`）です。ふつうのページ（`standard` で要素が 1 万以下）は、今までどおりです。
@@ -56,6 +57,17 @@
   - UPS・FedEx・DHL の資格情報なしのブラウザでの追跡で、ページの文を 1 行につぶしてから行ごとに読んでいたため、ふつうの長さ（300 字を超える）のページでは、履歴（`events`）も状態の行（`statusText`）も取れていませんでした。自動判別では、配達済みの荷物を `not_found` と答えていました。いまは、段落・表の行などの区切りを改行として残して読みます。v4.2.0 からある不具合です。
   - `track_package` の UPS・FedEx の API が 200 の中で「見つからない」と答えた番号（FedEx の `trackResults[].error`、UPS の荷物の無い `shipment` と `warnings`）を、`in_transit`「配送状況確認済」にしていたのを `not_found` にしました。DHL の API の 404（見つからない番号）も、ブラウザでの照会と案内に回さず `not_found` にします。UPS・FedEx・DHL の鍵を設定していて API に断られた（401 など）ときの案内の文は、「鍵が設定されていない」ではなく、API の失敗と理由（`token HTTP 401` など）を書きます。v4.2.0 からある不具合です。
   - `search_deep` の各ページに `media` を付けます（説明どおり）。`adaptiveScrape` の追加取得は、補充で取得に失敗した予備も使ったと数え、同じページを取り直しません。
+  - HTS コードを空白やハイフンで区切って書いたとき（例: `6506 10 30 45`）も、点で区切ったときと同じに、CPSC の一覧と FDA の表に照らします（`check_regulations`・`check_product_compliance`・`lookup_hts` の照合と、REST の `/trade/cpsc-check`・`/trade/fda-check`・`/trade/hts-verify`・`/trade/compliance`）。これまでは点だけを外していたので、一覧に載るヘルメットのコードで `eFilingRequired: false` を返すなど、答えを誤っていました（v4.2.0 にもある不具合）。GCC の証明書は、もとから同じに扱っています。
+  - 国・地域の情報（`research_country_context`・REST の `POST /intelligence/country`）で、提供元の日付が読めない 1 件（RSS の `… JST` など）のために、報告全体が失敗していた（REST は 500）のを直しました。よく使う地域の時刻の略号（JST・KST・CET など。IST のように国で意味の違うものは除きます）は読み、読めない日付は空にして、ほかの根拠と一緒に報告を返します。RSS・Atom の日付は、ISO 8601（UTC）の形で返します。`recentContext.reports` の新しい順と、単独の観測の行（`summaryFacts`）の日付も、日付の形（RFC 822・オフセットつきの ISO 8601）によらず時刻で決めます（これまでは文字列で比べ、新しい記事が上位 20 件から落ちることがありました）。どちらも v4.2.0 にもある不具合です。
+  - 国・地域の情報の GDELT（`gdelt_export`）の国コードの表を、FIPS 10-4 に合わせて直しました。これまでは、オーストリアの行（FIPS の AU）をオーストラリアに、エルサルバドル（ES）をスペインに、セネガル（SG）をシンガポールに、ザンビア（ZA）を南アフリカに、ニジェール（NG）をナイジェリアに、ポルトガル（PO）をポーランドにして、別の国の出来事を根拠に入れていました。ベトナム・フィリピン・チェコ・チリ・スイスの行は拾えませんでした。あわせて、`SOURCEURL` が URL でない行（`BBC Monitoring` など）が 1 行あると、`gdelt_export` の取得全体が `PROVIDER_NETWORK` で失敗していたのを、その行だけを飛ばすようにしました（どちらも v4.2.0 にもある不具合）。
+  - `check_product_compliance`（REST の `/trade/compliance`）で、空白だけの `htsCode` を、渡さなかったのと同じに扱います。これまでは、推測したコードで判定しながら、推測が返した質問（素材など）を落としていました。
+  - CPSC の判定（`check_regulations` の `cpsc`・`lookup_hts` の推測・`check_product_compliance`）で、CPSC の一覧に無いコードの品は、`targetAge` が `unknown`（推測と総合判定で省いたときも）なら、年齢を聞きます（`missingInputs: ["targetAge"]`・`inputCompleteness: "partial"`）。12 歳以下向けなら CPC（CCC）と eFiling が要るのに、これまでは何も聞かずに `complete` と返していました（v4.2.0 にもある不具合）。
+  - 国・地域の情報の Wikipedia の Current events（`wiki_current`）の項目が、どれも同じ頁の URL なので、重複の除去で 1 つにまとまっていたのを直しました（`providerCoverage` の件数と、報告の根拠の数が合いませんでした）。根拠の `url` は、項目が出典に挙げる記事の URL です（根拠の詳細の `sourceRecordUrl` は、これまでどおり Current events の頁です）。
+  - `get_country_context` の `part: "evidence"` の `evidenceIds: []`（REST の `GET /intelligence/context/{contextId}/evidence?ids=`）を、省いたのと同じに扱い、最初のページを返します。これまでは、`items: []` で `nextCursor` も無いページでした。
+  - 国・地域の情報の GDACS の API の時刻（オフセットの無い UTC）を、サーバーの時間帯（`TZ`）によらず UTC として読みます。`TZ` を設定した運用では、出来事の時刻と期間の絞り込みが、その時差だけずれていました（公開イメージは `TZ` を設定しないので、ずれません）。
+  - MCP の `research_country_context` で、空白だけの `region` は「入力の誤り: …」で返します（これまでは、zod の誤りの JSON をそのまま `Country intelligence error: …` に入れていました。REST は、もとから 400 です）。
+  - 国・地域の情報の祝日（Nager.Date）は、報告の期間（`period`）が去年に掛かるとき（年明けの 30 日・90 日など）、去年の祝日も読みます（そのときだけ、取得が 2 回になります）。これまでは今年の分だけを読み、年末の祝日を期間の数に入れていませんでした（v4.2.0 にもある不具合）。
+  - 国・地域の情報の取得先 Wikidata（`wikidata`）を外しました（取得先は 24 件から 23 件）。出典の候補を探す取得先でしたが、Wikidata の検索の API（`wbsearchentities`）は、どの結果にも Wikidata 自身の項目の頁（`//www.wikidata.org/wiki/Q…`）しか返さないので、候補を一度も出さず、報告ごとに 1 回の取得を使うだけでした。`providerCoverage` に `wikidata` が出なくなります。`SORA_INTEL_DISABLED` に `wikidata` を書いていても、起動は止まりません（何もしない指定になります）。出典の候補は、公式サイトの検索（`official_web`）がこれまでどおり出します。保存先の表と行は変えていません。
   - X の URL の判定を 1 つにしました（`x.com`・`twitter.com` と、その `www.`・`mobile.`）。`fetch_social_post` と REST の `/realtime/post` が `www.x.com` などの投稿の URL を読めるようになり、ほかのサイトの URL の中に X の URL があっても X の近道を使いません。`scrape` の X の近道は、ページそのもの（`html`・`rawHtml`・`links`・`screenshot`）やブラウザでの描画を求められたときは使いません（YouTube と同じ）。
   - `search_road_traffic` の道路ごとのページで、区間が始点と終点の 2 列に分かれた行の `section`・`status`・`cause` がずれていたのを直しました。
   - `search_route`（REST の `/transit/route`）の `date`・`time` は、数字の桁の数だけでなく、実在する日付と 0000〜2359 の時刻だけを受けます（`time: "2575"`・`date: "20261332"` などは入力の誤りで、REST は 400）。REST だけの `year`・`month`・`day` も、組み合わせた日付（省いた部分は `date` か日本時間の今日）が実在するかを確かめます（`month: 2, day: 31` などは 400）。これまでは、そのまま乗換案内に送っていました。
@@ -161,12 +173,12 @@
   - `candidates` は、モデルの上位の10桁の行（最大 5 件）です（これまでは、6桁ごとの代表の行）。`sources` は `model` と `cbp-ruling` です（`hts-text` は無くなりました）。
   - `decisionPoints` は、モデルの候補が最初に分かれる段の質問です。`missingInputs` の `classificationDetail` と `clarifyingQuestions` に入るのは、モデルが「聞いたほうがよい」と判断したときと、`confidence` が `low` のときだけです。
   - 新しい欄 `evidence.model`（モデルの名前・版・モデルの関税率表の版）。
-  - `targetAge`・`foodContact`・`hasBattery` は、推測には使わず、CPSC・FDA の判定にだけ使います。
+  - `targetAge`・`foodContact` は、推測には使わず、CPSC・FDA の判定にだけ使います。`hasBattery` は、推測にも CPSC・FDA の判定にも使いません（電池の種類で決まる 16 CFR 1263 は、`check_regulations` か `check_product_compliance` の `batteryType` で確かめます）。
 - **精度**: 評価セット（`eval/hts_predict_cases.json`）の1位の6桁は、dev 52 件で 41 → 48 件、test 51 件で 36 → 44 件です。短い通販の商品名（モデルの側のテスト用 422 品）では、6桁 14.0% → 38.4%、10桁 7.1% → 24.9% です。**1位の10桁は、そのまま申告に使える精度ではありません。** 数と限界は `docs/engines/hts-prediction.md` にあります。
-- **運用者へ**: モデルは Sora に同梱していません。HTS の推測が初めて呼ばれたときに、zeiban のリリース（v0.2.1）から 3 つのファイル（`zeiban.wasm`・`zeiban.json`・`zeiban.bin`、約 62MB）を取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。推測を使わなければ、取得もメモリの増えもありません。
+- **運用者へ**: モデルは Sora に同梱していません。HTS の推測が初めて呼ばれたときに、zeiban のリリース（v0.2.1）から 3 つのファイル（`zeiban.wasm`・`zeiban.json`・`zeiban.bin`、約 62MB）を取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。推測を使わなければ、取得もメモリの増えもありません。`check_product_compliance` は、`htsCode` を渡しても、商品情報から推測した章との食い違いを調べるために推測を使うので、取得が起きます（`lookup_hts` の照合・`check_regulations`・`generate_gcc_certificate` は推測を使いません）。
   - モデルは WebAssembly として、同じプロセスの中で動きます（子プロセスなし。外からの取り込みの無いモジュール）。読み込むとメモリが約 80MB 増え、1 件の計算は約 25 ミリ秒（同期）です。
   - 外に出られない環境では、3 つのファイルを置いた場所を、新しい設定 `SORA_HTS_MODEL_URL`（`https://` か `file://`）で指定します。SHA-256 は固定なので、別の版のファイルは読めません。
-  - 取得か読み込みに失敗すると、推測は理由つきのエラーになり、1 時間は取り直しません（`check_product_compliance` は、`htsCode` を省いたときに `needs_more_info` を返します）。
+  - 取得か読み込みに失敗すると、推測は理由つきのエラーになり、1 時間は取り直しません。`check_product_compliance` も、`htsCode` を省いたときはエラー（REST は 500 `TRADE_ERROR`、MCP は `isError`）で、利用者に商品の情報（`productDetails`）を聞く `needs_more_info` にはしません（サーバー側の失敗で、聞いても直らないためです）。`htsCode` を渡したときは、推測なしで判定を続けます。
 
 ## ツールの統合
 
@@ -289,12 +301,12 @@
 
 - **HTS の版の保存（モジュール `hts-archive`、#68）。** 米国 USITC の HTS の全件の JSON を、版ごとに保存します。`SORA_MODULES=all,hts-archive` のように名前を挙げたときだけ動き（`all` には入らない）、挙げなければ起動時の処理・タイマー・取得はありません。MCP のツールは無く、REST だけです。
   - 起動から 1 分後に 1 回、そのあと 24 時間ごとに `exportList` を取り、`records` の中身（キーを並べ替えた JSON の SHA-256）が最後に保存した版と違うときだけ、`releaseList` で `current` の版の名前を付けて保存します。同じ名前のまま中身が変わったときは、取得の時刻を付けた別の版にします。
-  - 保存先は `SORA_HTS_DIR` の `releases/` です（版ごとの gzip と `index.json`）。`GET /trade/hts/releases` で一覧、`GET /trade/hts/releases/:id` で 1 つの版を返します。無効のときは 404 `MODULE_DISABLED` です。
+  - 保存先は `SORA_HTS_DIR` の `releases/` です（版ごとの gzip と `index.json`）。`GET /trade/hts/releases` で一覧、`GET /trade/hts/releases/:id` で 1 つの版を返します（`Accept-Encoding` に `gzip` があれば gzip のまま。`gzip;q=0` は断りとして扱います）。無効のときは 404 `MODULE_DISABLED` です。保存先が無い（`SORA_HTS_DIR` が無く、`SORA_DB_PATH` が `:memory:`）と確認は動かず、一覧の `lastError` にそう書きます。
 - **HTS の推測の判例の索引を作り直しました（cross-index-2、#118）。** 前の索引は、2012〜2021 年の判例について、`evidence.rulings` の判例番号と URL が別の判例を指していることがありました。
   - 前の索引のもとのデータは、この期間の判例番号と中身（原文・コード）の対応が確かめられませんでした。別の公開データと判例番号が重なる 11,030 件のうち、6 桁のコードが合ったのは 28.3% です（2022〜2025 年は 96.4%）。票に使う中身は合っていたので、推測のコードへの影響は小さく、影響があったのは根拠に出す判例番号です。
   - 2012 年からの判例を、判例番号と中身の対応が確かめられた公開データ（`fklc/cbp-rulings-past-2012`、MIT）に替えました。2011 年までの判例と、判例番号の無い判例は前のままです。判例は 2026 年 7 月までになりました（前は 2025 年まで）。
   - 精度は変わっていません。評価の 150 件で、1 位の 6 桁の一致は 72.0% のままです（保留の 47 件は 68.1% から 66.0%。1 件の差）。
-  - 索引は gzip で約 6MB から約 8MB になります。更新後の最初の HTS の推測で、新しい索引を取り直します（その間は、HTS の全文検索だけで答えます）。`SORA_HTS_CROSS_INDEX_URL` で自分の索引を指定している場合は、変わりません。
+  - 索引は gzip で約 6MB から約 8MB になります。更新後の最初の HTS の推測で、新しい索引を取り直します（その間は、根拠の判例を添えずに、関税分類モデルの推測だけで答えます）。`SORA_HTS_CROSS_INDEX_URL` で自分の索引を指定している場合は、変わりません。
   - 出典の表示（`evidence.attribution`・`NOTICE`・索引の見出しの行）に、公開データの名前・著作権の表示・ライセンスを足しました。索引を作る台本（`scripts/cross-index/build_index.py`）は、前の索引と公開データから同じファイルを作り直せます。
 - **住所の座標化で、番地まである住所は国土地理院を先に引きます**（`get_place_info`・`search_poi` の中心地名、#69）。該当が無いときや国土地理院が使えないときは Nominatim に進みます。地名・駅名・施設名は今までどおり Nominatim が先で、国土地理院は Nominatim が「該当なし」のときだけです（Nominatim が HTTP エラーのときは、国土地理院に落とさずエラーです）。Nominatim の間隔（1 秒に 1 回）は Nominatim への問い合わせにだけかけます。
 - **地震は、気象庁の公式データ（`bosai/quake/data`）を主にし、取れないときだけ P2P地震情報から返します**（`get_disaster_info` の `earthquake`・`/disaster/earthquake`、#69）。同じ地震の報は 1 件にまとめ、国外の遠地地震は含めません。`minIntensity` の絞り込みは一覧の全件（直近約 1 か月・約 160 件）が対象です。各件の `source`（`jma` / `p2pquake`）で取得元が分かり、両方失敗したら両方の理由を書いたエラーです。応答の形は同じです。P2P地震情報から返すときも、同じ地震の報（震度速報・震源・震度情報など）は、いちばん新しい報 1 件にまとめます（これまでは報ごとに 1 件で、`limit` の枠を同じ地震が使いました。まとめるため、既定では `limit` の 4 倍の報を取ります）。津波の欄の無い報（震度速報など）は、「津波の心配なし」でなく `津波の有無は不明（詳細を取得できませんでした）` です。

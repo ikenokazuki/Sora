@@ -55,6 +55,12 @@ function epoch(value: string | number | undefined): number | null {
   return timestamp;
 }
 
+/** 提供元の日付（根拠の詳細の任意の欄）。読めない日付は空にして、報告の保存を止めない */
+function providerEpoch(value: string | undefined): number | null {
+  const timestamp = value === undefined ? Number.NaN : Date.parse(value);
+  return Number.isSafeInteger(timestamp) ? timestamp : null;
+}
+
 export function runMigrations(db: Database): void {
   applyCountryIntelMigrations(db);
 }
@@ -69,7 +75,7 @@ function writeEvidenceDetails(db: Database, contextId: string, details: readonly
     const blocks = JSON.stringify(detail.blocks);
     const structured = detail.structuredData ? JSON.stringify(detail.structuredData) : null;
     bytes += Buffer.byteLength(blocks) + (structured === null ? 0 : Buffer.byteLength(structured));
-    db.query('INSERT INTO intel_evidence_details(' + 'evidence_id, provider_id, provider_item_id, source_record_url, content_kind, language, blocks_json, structured_json, occurred_at, published_at, updated_at, retrieved_at, valid_from, valid_until, time_basis, geography_basis, source_status, content_truncated, expires_at' + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(evidence_id) DO UPDATE SET provider_id = excluded.provider_id, provider_item_id = excluded.provider_item_id, source_record_url = excluded.source_record_url, content_kind = excluded.content_kind, language = excluded.language, blocks_json = excluded.blocks_json, structured_json = excluded.structured_json, occurred_at = excluded.occurred_at, published_at = excluded.published_at, updated_at = excluded.updated_at, retrieved_at = excluded.retrieved_at, valid_from = excluded.valid_from, valid_until = excluded.valid_until, time_basis = excluded.time_basis, geography_basis = excluded.geography_basis, source_status = excluded.source_status, content_truncated = excluded.content_truncated, expires_at = excluded.expires_at').run(detail.evidenceId, detail.providerId, detail.providerItemId, detail.sourceRecordUrl, detail.contentKind, detail.language ?? null, blocks, structured, epoch(detail.occurredAt), epoch(detail.publishedAt), epoch(detail.updatedAt), retrievedAt, epoch(detail.validFrom), epoch(detail.validUntil), detail.timeBasis, detail.geographyBasis, detail.sourceStatus, detail.contentTruncated ? 1 : 0, expiresAt);
+    db.query('INSERT INTO intel_evidence_details(' + 'evidence_id, provider_id, provider_item_id, source_record_url, content_kind, language, blocks_json, structured_json, occurred_at, published_at, updated_at, retrieved_at, valid_from, valid_until, time_basis, geography_basis, source_status, content_truncated, expires_at' + ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(evidence_id) DO UPDATE SET provider_id = excluded.provider_id, provider_item_id = excluded.provider_item_id, source_record_url = excluded.source_record_url, content_kind = excluded.content_kind, language = excluded.language, blocks_json = excluded.blocks_json, structured_json = excluded.structured_json, occurred_at = excluded.occurred_at, published_at = excluded.published_at, updated_at = excluded.updated_at, retrieved_at = excluded.retrieved_at, valid_from = excluded.valid_from, valid_until = excluded.valid_until, time_basis = excluded.time_basis, geography_basis = excluded.geography_basis, source_status = excluded.source_status, content_truncated = excluded.content_truncated, expires_at = excluded.expires_at').run(detail.evidenceId, detail.providerId, detail.providerItemId, detail.sourceRecordUrl, detail.contentKind, detail.language ?? null, blocks, structured, providerEpoch(detail.occurredAt), providerEpoch(detail.publishedAt), providerEpoch(detail.updatedAt), retrievedAt, providerEpoch(detail.validFrom), providerEpoch(detail.validUntil), detail.timeBasis, detail.geographyBasis, detail.sourceStatus, detail.contentTruncated ? 1 : 0, expiresAt);
     db.query('INSERT INTO intel_context_evidence(context_id, evidence_id, sort_key) VALUES (?, ?, ?) ON CONFLICT(context_id, evidence_id) DO UPDATE SET sort_key = excluded.sort_key').run(contextId, detail.evidenceId, String(index).padStart(6, '0'));
   });
   return bytes;
@@ -296,7 +302,8 @@ export function getEvidencePage(contextId: string, tenantId: string, options: { 
   const limit = Math.min(Math.max(options.limit ?? 40, 1), 100);
   const live = isLiveContext(contextId, tenantId, now);
   const totalStored = live ? countContextEvidence(contextId) : 0;
-  if (options.ids) {
+  // 空の ids は、指定しなかったのと同じ（MCP の args と同じ扱い）
+  if (options.ids?.length) {
     // limit 件ずつ ids の窓を進める。窓の中でこの報告に無い ID は missingIds で返す。
     const ids = [...new Set(options.ids)];
     const k = Bun.hash(ids.join('\n')).toString(36);

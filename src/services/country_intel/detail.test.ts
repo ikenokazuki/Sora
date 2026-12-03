@@ -60,6 +60,13 @@ describe('evidence pages', () => {
     expect(getEvidenceDetails('ctx-page-1', 'legacy', [details[0].evidenceId])).toHaveLength(1);
   });
 
+  test('an empty id list reads the first page, the same as no ids (audit fork C #6)', () => {
+    saveWithReport('ctx-page-1', Array.from({ length: 3 }, (_, i) => makeDetail(i)));
+    const now = Date.now();
+    expect(getEvidencePage('ctx-page-1', 'legacy', { ids: [], limit: 2, now })).toEqual(getEvidencePage('ctx-page-1', 'legacy', { limit: 2, now }));
+    expect(getEvidencePage('ctx-page-1', 'legacy', { ids: [], limit: 2 }).items).toHaveLength(2);
+  });
+
   test('foreign context ids and tampered cursors are rejected', () => {
     saveWithReport('ctx-page-1', [makeDetail(0)]);
     expect(getEvidenceDetails('ctx-other', 'legacy', ['e-000'])).toEqual([]);

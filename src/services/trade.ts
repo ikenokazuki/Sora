@@ -254,8 +254,9 @@ function evaluate1610d(options: CpscCertificateCheckOptions): {
   return { missingInputs, clarifyingQuestions, missingFacts };
 }
 
+/** 数字だけにする（"6506.10.30.45"・"6506 10 30 45"・"6506-10-30-45" は同じ。GCC・hts_data の getHtsLine と同じ） */
 function normalizeHtsCode(htsCode: string): string {
-  return htsCode.replace(/\./g, '').trim();
+  return htsCode.replace(/\D/g, '');
 }
 
 /** 完全一致(10桁)で該当カテゴリを検索 */
@@ -689,6 +690,8 @@ export async function checkCpscCertificate(
     };
   }
 
+  // 年齢が分からないと、12 歳以下向けなら上の CPC（CCC）と eFiling になるので、年齢を聞く
+  const askAge = options.targetAge === 'unknown' && !/^0+$/.test(normalized);
   return {
     certificateRequired: 'unknown',
     certificateType: 'unknown',
@@ -702,7 +705,10 @@ export async function checkCpscCertificate(
       'CPSC公式に個別確認してください。非規制品目であれば、ACE通関エラー防止のため免責コード（Disclaimer）での申告を通関業者へ指示してください。',
     ],
     disclaimer: DISCLAIMER,
-    inputCompleteness: 'complete',
+    inputCompleteness: askAge ? 'partial' : 'complete',
+    ...(askAge
+      ? { missingInputs: ['targetAge'], clarifyingQuestions: ['この製品の対象年齢層は12歳以下の子供向けですか？それとも大人・一般向けですか？（子供向けなら CPSIA により CPC（CCC）と eFiling が要ります）'] }
+      : {}),
     impactExplanation:
       'CPSCのeFiling重点リストには掲載がありませんが、12歳以下の子供向け製品全般や特定安全基準品目はCPSC証明書が必要です。このリストだけでは判定できません。',
   };
@@ -1125,10 +1131,9 @@ export async function verifyHtsCode(options: {
 // ==========================================
 // 3.5. 商品情報からの HTS/HSコード推測エンジン (predictHtsCode)
 // ==========================================
-// 品目の規則表や辞書は持たない。次の二つの手がかりを6桁の単位で統合し、足りない情報は分岐点の質問で補う。
-//   (1) USITC 公式 HTS 全件の階層つき全文検索（hts_data.ts）
-//   (2) CBP の分類判例（CROSS）。普段の言葉と法令の用語をつなぐ
-// 判例が使えないとき（通信失敗・該当なし）は (1) だけで答える。
+// 品目の規則表や辞書は持たない。10桁は関税分類モデル（hts_model.ts）が決め、説明文・税率は USITC 公式 HTS 全件（hts_data.ts）から引く。
+// CBP の分類判例（CROSS）は根拠として添えるだけで、答えは変えない。判例が使えないとき（準備中・該当なし）は判例なしで答える。
+// 足りない情報は分岐点の質問で補う。
 
 /** 入力の誤り（品名が無い、頭の桁の形が違う、または仮置き・不確定データの混入）。REST では 400 にする。 */
 export class TradeInputError extends Error {
@@ -1675,7 +1680,9 @@ export async function checkProductCompliance(
   const targetAge = options.targetAge ?? 'unknown';
   const material = options.material?.trim();
   const productCategory = options.productCategory?.trim();
-  let htsCode = options.htsCode?.trim();
+  /** 呼び出し側が渡したコード（空白だけは渡さなかったのと同じ） */
+  const givenHtsCode = options.htsCode?.trim() || undefined;
+  let htsCode = givenHtsCode;
   if (options.hasBattery === false && options.batteryType === 'button_coin') {
     throw new TradeInputError(BATTERY_CONTRADICTION, 'INVALID_INPUT');
   }
@@ -1758,6 +1765,8 @@ export async function checkProductCompliance(
       hasBattery: options.hasBattery,
     });
   } catch (e) {
+    // モデル・関税率表を用意できないのはサーバー側の失敗。コードが無ければ判定できないので、利用者への質問にせず失敗で返す
+    if (!htsCode && !(e instanceof TradeInputError)) throw e;
     if (!(e instanceof TradeInputError)) console.warn('[TradeCompliance] predictHtsCode failed:', errorMessage(e));
     predictionNote = errorMessage(e);
   }
@@ -1816,14 +1825,14 @@ export async function checkProductCompliance(
   // 4.5. 安全弁（フェイルセーフ）：呼び出し元から指定された HTSコードと、商品情報から推測した章（Chapter）の乖離検知
   let hasChapterMismatch = false;
   let mismatchWarning: string | undefined = undefined;
-  if (options.htsCode && htsPrediction && htsPrediction.bestMatch.confidence !== 'low') {
-    const passedChapter = options.htsCode.replace(/\D/g, '').slice(0, 2);
+  if (givenHtsCode && htsPrediction && htsPrediction.bestMatch.confidence !== 'low') {
+    const passedChapter = givenHtsCode.replace(/\D/g, '').slice(0, 2);
     const predictedHts = htsPrediction.bestMatch.htsCode;
     const predictedChapter = predictedHts.replace(/\D/g, '').slice(0, 2);
 
     if (passedChapter && passedChapter !== predictedChapter) {
       hasChapterMismatch = true;
-      mismatchWarning = `【HTSコード乖離注意】指定されたHTSコード (${options.htsCode}, Chapter ${passedChapter}) は、商品情報から推定される品目分類 (${htsPrediction.category}, 推奨Chapter ${predictedChapter} / コード例: ${predictedHts}) と章（Chapter）が異なっています。AI・LLMによる推測値である場合は、htsCodeを未指定（省略）にして再実行するとSoraのUSITC公式推測エンジンによる最適なコードが自動判定されます。`;
+      mismatchWarning = `【HTSコード乖離注意】指定されたHTSコード (${givenHtsCode}, Chapter ${passedChapter}) は、商品情報から推定される品目分類 (${htsPrediction.category}, 推奨Chapter ${predictedChapter} / コード例: ${predictedHts}) と章（Chapter）が異なっています。AI・LLMによる推測値である場合は、htsCodeを未指定（省略）にして再実行するとSoraのUSITC公式推測エンジンによる最適なコードが自動判定されます。`;
       actionPlan.unshift(mismatchWarning);
     }
   }
@@ -1831,7 +1840,7 @@ export async function checkProductCompliance(
   // 5. サブモジュールからの不足情報・確認質問・実務影響の統合
   const subMissingInputs = Array.from(
     new Set([
-      ...(options.htsCode ? [] : htsPrediction?.missingInputs || []),
+      ...(givenHtsCode ? [] : htsPrediction?.missingInputs || []),
       ...(cpscResult.missingInputs || []),
       ...(fdaResult.missingInputs || []),
       ...(htsVerification.missingInputs || []),
@@ -1839,7 +1848,7 @@ export async function checkProductCompliance(
   );
   const subClarifyingQuestions = Array.from(
     new Set([
-      ...(options.htsCode ? [] : htsPrediction?.clarifyingQuestions || []),
+      ...(givenHtsCode ? [] : htsPrediction?.clarifyingQuestions || []),
       ...(cpscResult.clarifyingQuestions || []),
       ...(fdaResult.clarifyingQuestions || []),
       ...(htsVerification.clarifyingQuestions || []),

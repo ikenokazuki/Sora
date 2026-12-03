@@ -96,3 +96,15 @@ describe('gdelt export: the newest file is not always on the CDN yet', () => {
     expect(tried).toHaveLength(1);
   });
 });
+
+describe('gdelt export rows', () => {
+  test('a row whose SOURCEURL is not a URL is skipped, and the other rows are kept (audit C3)', async () => {
+    const [line] = tsv.split('\n').filter((l) => l.trim());
+    const cols = line.replace(/\r$/, '').split('\t');
+    const notUrl = [...cols.slice(0, 60), 'BBC Monitoring'].join('\t');
+    const fetchFn = (async (url: string) => new Response(url.endsWith('lastupdate.txt') ? '1 a http://data.gdeltproject.org/gdeltv2/20260921181500.export.CSV.zip\n' : 'zip-bytes', { status: 200 })) as (url: string, init?: RequestInit) => Promise<Response>;
+    const provider = createGdeltExportProvider({ fetchFn, decompressZip: async () => notUrl + '\n' + line });
+    const result = await provider.run({ request: { region: 'CN' } as never, region: china, queries: [] }, new AbortController().signal);
+    expect(result.items.filter((item) => item.evidence).map((item) => item.evidence?.url)).toEqual([cols[60].trim()]);
+  });
+});
