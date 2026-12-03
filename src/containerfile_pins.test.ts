@@ -189,6 +189,17 @@ describe('公開のワークフロー（docker-publish.yml）', () => {
     expect(buildJob.indexOf('docker save ')).toBeGreaterThan(verify);
   });
 
+  test('押すジョブは、リリースの本文（scripts/release-body.ts）を、イメージを押す前に作る（失敗したら、何も押さずに止まる）', () => {
+    const pushJob = workflow.slice(workflow.indexOf('\n  build-and-push:'));
+    const push = pushJob.indexOf('- name: Retag tested candidate and push\n');
+    expect(push).toBeGreaterThan(-1);
+    expect(pushJob.indexOf('uses: oven-sh/setup-bun@')).toBeGreaterThan(-1);
+    expect(pushJob.indexOf('uses: oven-sh/setup-bun@')).toBeLessThan(push);
+    expect(pushJob.indexOf('bun scripts/release-body.ts ')).toBeGreaterThan(-1);
+    expect(pushJob.indexOf('bun scripts/release-body.ts ')).toBeLessThan(push);
+    expect(pushJob.indexOf('uses: softprops/action-gh-release@')).toBeGreaterThan(push);
+  });
+
   test('タグのビルドは、タグの版と package.json の版が違えば止まる', () => {
     expect(buildJob).toContain("if: startsWith(github.ref, 'refs/tags/v')");
     expect(buildJob).toMatch(/"\$\{GITHUB_REF_NAME#v\}" != "\$version"/);
