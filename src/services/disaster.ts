@@ -313,7 +313,8 @@ async function fetchQuakeDetail(file: string, noCache: boolean): Promise<QuakeDe
     const summary = summarizeQuakeDetail(await fetchJmaQuake(file));
     if (!noCache) setToCache(key, summary, CACHE_TTL_QUAKE_DETAIL);
     return summary;
-  } catch {
+  } catch (error) {
+    if (error instanceof ResourceBusyError) throw error; // Sora の側の混み合いは、詳細の無い地震にしない（津波「不明」の結果を共有のキャッシュに入れない）
     return null;
   }
 }

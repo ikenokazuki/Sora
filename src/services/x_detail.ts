@@ -429,7 +429,11 @@ export async function enrichRealtimeItemsWithXDetail(
     if (!/^\d+$/.test(statusId)) continue;
 
     fxCalls++;
-    const detail = await provider.fetchStatus(statusId).catch(() => null); // fail-soft: 提供元の失敗でも、元の投稿のまま返す
+    // fail-soft: 提供元の失敗でも、元の投稿のまま返す。Sora の側の混み合いは投げる（補わない結果を、欠けていない結果としてキャッシュしない）
+    const detail = await provider.fetchStatus(statusId).catch((error: unknown) => {
+      if (error instanceof ResourceBusyError) throw error;
+      return null;
+    });
 
     if (detail?.text) {
       const originalText = item.text;
