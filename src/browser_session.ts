@@ -156,6 +156,8 @@ export function assertSessionId(sessionId: string | undefined): void {
 }
 
 /** 指定した sessionId のセッションが無くて、新しく作ったときの警告。無かった理由（期限・数の上限・閉じた・再起動）は、区別しない */
+/** extract.screenshot・clipSelector で、画像を撮れなかったときの文（scrape の formats の screenshot と同じく、成功のまま知らせる） */
+const SCREENSHOT_MISSED_WARNING = 'extract.screenshot・clipSelector を指定しましたが、画像を取れませんでした（clipSelector に合う要素が無い・撮影の失敗）';
 const sessionRecreatedWarning = (lim: Readonly<Limits>): string =>
   `指定した sessionId のセッションが無かったので、新しく作りました。前に同じ sessionId で操作していた場合、ログインの状態と開いていたページは引き継がれていません（セッションは、${SESSION_TTL_MS / 60_000} 分使わないとき・作ってから ${lim.browserSessionMaxMs / 3_600_000} 時間たったとき・数の上限を超えたときに閉じ、サーバーの再起動でも消えます）`;
 
@@ -755,8 +757,8 @@ export async function handleBrowserSessionAction(
         if (!envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK') && deniesHost(new URL(targetUrl).hostname)) {
           throw new Error(`Access to private or blocked host is forbidden: ${options.url}`);
         }
-        const currentUrl = page.url();
-        if (!currentUrl || currentUrl === 'about:blank' || currentUrl !== options.url) {
+        // 比べるのは、正規化した URL（toBrowserUrl。page.url() と同じ形）。末尾の / などの違いだけで読み直して、ページの状態を失わない
+        if (page.url() !== targetUrl) {
           await throttleDomain(new URL(targetUrl).hostname);
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, deadline - Date.now())) });
           await bypassCloudflareTurnstile(page);
@@ -775,16 +777,13 @@ export async function handleBrowserSessionAction(
       let html: string | undefined;
       let screenshot: string | undefined;
 
-      if (extract.html || extract.markdown !== false) {
-        await pruneInvisibleElements(page);
-      }
-
       if (extract.html) {
         html = await page.content().catch(() => '');
       }
 
       if (extract.markdown !== false) {
-        const rawHtml = html || (await page.content().catch(() => ''));
+        // 見えない要素は、写しから外す（セッションのページの DOM は変えない。hidden の input などを、次の操作が使う）
+        const rawHtml = (await pruneInvisibleElements(page)) || (await page.content().catch(() => ''));
         if (rawHtml) {
           // strict と要素の多いページは、別プロセスで変換する（html_convert.ts）
           const { markdown } = (await convertPage({ html: rawHtml, url: finalUrl, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;
@@ -836,6 +835,7 @@ export async function handleBrowserSessionAction(
             } catch {}
           }
         }
+        if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
       }
 
       // closeSession は、抽出まで済ませてから閉じる

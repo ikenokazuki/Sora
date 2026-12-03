@@ -121,23 +121,30 @@ describe('crawl の上限', () => {
     handler = site(Array.from({ length: 20 }, (_, i) => `http://127.0.0.1:1/dead-${i}`));
     const result = await crawl({ maxPages: 2 });
     expect(result.count).toBe(1);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings?.[0]).toContain('最大ページ数の 3 倍');
+    // 起点 + 失敗 5 件で、試みは 6 回。失敗したページの知らせと、上限の知らせ
+    expect(result.warnings).toHaveLength(2);
+    expect(result.warnings?.[0]).toStartWith('取得できなかったページが 5 件あります: ');
+    expect(result.warnings?.[1]).toContain('最大ページ数の 3 倍');
   }, 60_000);
 
   const dead = (n: number) => Array.from({ length: n }, (_, i) => `http://127.0.0.1:1/dead-${i}`);
 
-  test('最大ページ数がそろえば、試みの回数を使い切っていても、付けない', async () => {
+  test('最大ページ数がそろえば、試みの回数を使い切っていても、上限の知らせは付けない（失敗したページの知らせだけ）', async () => {
     // 起点 + 失敗 4 件 + 成功 1 件で、試みは 6 回（2 ページの 3 倍）。リンクは残っている
     handler = site([...dead(4), `${origin}/ok`, `${origin}/rest`]);
     const result = await crawl({ maxPages: 2 });
     expect(result.count).toBe(2);
-    expect(result.warnings).toBeUndefined();
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings?.[0]).toStartWith('取得できなかったページが 4 件あります: ');
   }, 60_000);
 
-  test('試みの回数をちょうど使い切って、残りのリンクが無ければ、付けない', async () => {
+  test('試みの回数をちょうど使い切って、残りのリンクが無ければ、上限の知らせは付けない（失敗したページの知らせだけ）', async () => {
     handler = site(dead(5));
-    expect((await crawl({ maxPages: 2 })).warnings).toBeUndefined();
+    const { warnings } = await crawl({ maxPages: 2 });
+    expect(warnings).toHaveLength(1);
+    expect(warnings?.[0]).toStartWith('取得できなかったページが 5 件あります: ');
+    // 理由は先頭の 3 件だけ書く
+    expect(warnings?.[0]).toEndWith(' ほか 2 件');
   }, 60_000);
 
   test('/crawl/stream の done にも、/crawl と同じ warnings を付ける', async () => {
@@ -146,12 +153,14 @@ describe('crawl の上限', () => {
     const text = await (await scrapeRoutes.request('/crawl/stream', { method: 'POST', headers: { 'content-type': 'application/json' }, body })).text();
     const done = [...text.matchAll(/^event: done\ndata: (.*)$/gm)].map(([, data]) => JSON.parse(data));
     expect(done).toHaveLength(1);
-    expect(done[0].warnings?.[0]).toContain('最大ページ数の 3 倍');
+    expect(done[0].warnings?.at(-1)).toContain('最大ページ数の 3 倍');
   }, 60_000);
 
-  test('取れないリンクがあっても、上限の前に全部試し終えたら、付けない', async () => {
+  test('取れないリンクがあっても、上限の前に全部試し終えたら、上限の知らせは付けない（失敗したページの知らせだけ）', async () => {
     handler = site([`http://127.0.0.1:1/dead-0`]);
-    expect((await crawl()).warnings).toBeUndefined();
+    const { warnings } = await crawl();
+    expect(warnings).toHaveLength(1);
+    expect(warnings?.[0]).toStartWith('取得できなかったページが 1 件あります: http://127.0.0.1:1/dead-0（');
   }, 60_000);
 });
 

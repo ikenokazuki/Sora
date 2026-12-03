@@ -37,7 +37,7 @@ import {
 import { bypassesSharedCache, isSensitiveHeaderName } from './security/credential_scope.js';
 import { type Limits, limits as currentLimits } from './security/limits.js';
 import { getFromTenantCache, setToTenantCache } from './security/tenant_cache.js';
-import { tenantCacheKey, trackTenantState } from './security/tenant_state.js';
+import { markTenantStateUsed, tenantCacheKey, trackTenantState } from './security/tenant_state.js';
 import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
 import { stripHighlightInternals } from './highlight_surface.js';
@@ -179,6 +179,11 @@ export async function executeBrowserActions(options: BrowserActionOptions): Prom
 }
 
 const MEDIA_CONTENT_TYPE = /^(?:image|audio|video)\//;
+
+/** URL のパスが .pdf で終わる（問い合わせ・断片は見ない） */
+const isPdfPath = (url: string): boolean => new URL(url).pathname.toLowerCase().endsWith('.pdf');
+/** 中身が PDF か。PDF の頭（%PDF-）は、先頭の 1024 バイトの中にある（pdf.js と同じ許し方） */
+const looksLikePdf = (body: Uint8Array): boolean => Buffer.from(body.buffer, body.byteOffset, Math.min(body.byteLength, 1024)).includes('%PDF-');
 
 /** 動画（YouTube・TikTok）を字幕と説明文で本文にした結果。 */
 function videoPageResult(
@@ -334,6 +339,9 @@ const NO_LARGE_FIELDS: ConvertWant = { links: false, images: false, jsonLd: fals
 
 /** ブラウザが送れず、外して開いた headers を知らせる文。名前だけを書く（値は資格情報のこともある） */
 const unsendableHeaderWarning = (names: string[]) => `ブラウザが送れない headers は外して開きました: ${names.map((name) => JSON.stringify(name)).join('、')}`;
+
+/** mode: "browser"・renderJs で PDF を読んだときの文（ブラウザでは本文が空になるので、ブラウザを使わずに読んだ） */
+const PDF_NOT_RENDERED_WARNING = 'PDF はブラウザで描画できない（本文が空になる）ので、ブラウザを使わずに PDF として読みました';
 
 /** ブラウザで描画できず、静的な取得の結果を返したことを知らせる文（付いた結果は、短い時間だけキャッシュする） */
 const BROWSER_FALLBACK_WARNING = 'ブラウザで描画できなかった（時間切れなど）ので、静的な取得の結果を返しました。JavaScript で表示する内容が欠けていることがあります';
@@ -877,7 +885,9 @@ export async function scrapeUrl(options: {
     // TikTok の動画は、静的な取得では WAF の確認画面しか返らないので、最初からブラウザで開く（ページそのものを求められたときは除く）
     const tiktokVideo = !wantsPage && parseTikTokVideoUrl(url) !== undefined;
     const wantsScreenshot = formats.includes('screenshot');
-    const isForcedBrowser = options.mode === 'browser' || options.renderJs === true || (tiktokVideo && !isFastMode && Boolean(resolveChromiumPath()));
+    const browserRequested = options.mode === 'browser' || options.renderJs === true;
+    // PDF は、ブラウザでは本文が空になる。パスが .pdf の URL は、ブラウザを頼まれても、まず静的に取得し、PDF なら PDF として読む（HTML なら、ブラウザで描画する）
+    const isForcedBrowser = (browserRequested && !isPdfPath(url)) || (tiktokVideo && !isFastMode && Boolean(resolveChromiumPath()));
     const fullPage = options.fullPage ?? true;
     // ブラウザを使った結果（本文・画像）に足す警告。静的な取得は、Proxy- で始まるものと hop-by-hop のもののほかは headers をそのまま送るので、付けない
     const unsendableHeaders = unsendableBrowserHeaderNames(options.headers);
@@ -939,16 +949,19 @@ export async function scrapeUrl(options: {
 
       const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
 
-      if (contentType.includes('application/pdf') || url.toLowerCase().endsWith('.pdf')) {
+      // PDF かは、型と中身で決める。型が PDF でない .pdf の URL（404 の画面・閲覧用のページ・型の無い PDF）は、本体を先に読み、先頭（%PDF-）で確かめる
+      const sniffed = !contentType.includes('application/pdf') && (isPdfPath(url) || isPdfPath(finalUrl)) ? await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }) : undefined;
+      if (contentType.includes('application/pdf') || (sniffed && looksLikePdf(sniffed))) {
         // 解析の順番が来てから、本体（最大 30MB）を読む（待っている間に、本体をメモリに持たない）。断られたら、読まずに、接続を閉じる
         let parsed: Awaited<ReturnType<typeof parsePdfToMarkdown>>;
         try {
-          parsed = await parsePdfToMarkdown(() => readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }), finalUrl, maxChars, { tenantId });
+          parsed = await parsePdfToMarkdown(sniffed ?? (() => readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs })), finalUrl, maxChars, { tenantId });
         } catch (e) {
           await response.body?.cancel().catch(() => {});
           throw e;
         }
         const { fullContent, ...pdfResult } = parsed;
+        if (browserRequested) pdfResult.warnings = [...(pdfResult.warnings ?? []), PDF_NOT_RENDERED_WARNING];
         result = await finalizeScrapeResult(pdfResult, { ...finalizeOpts, highlightSource: fullContent });
         cacheResult(result);
         return result;
@@ -961,7 +974,7 @@ export async function scrapeUrl(options: {
         return result;
       }
 
-      const buf = await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs });
+      const buf = sniffed ?? (await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }));
       const html = decodeHtmlBuffer(buf, contentType);
       // 変換（onlyMainContent なら本文の抽出も）。strict と要素の多いページは別プロセスで動かす（html_convert.ts）
       const { parsed, warnings: extractionWarnings } = await convertPage(
@@ -972,15 +985,17 @@ export async function scrapeUrl(options: {
       const bodyOnlyMarkdown = parsed.markdown.replace(/^---[\s\S]*?---\n*/, '').trim();
 
       const chromePath = resolveChromiumPath();
+      // ブラウザを頼まれたのに静的に取得したのは、.pdf の URL が HTML だったときだけ。頼まれたとおり、ブラウザで描画する
       const isSpaOrBlank =
-        !isFastMode &&
+        browserRequested ||
+        (!isFastMode &&
         chromePath &&
         (detectSpaOrBotPage({
           html,
           bodyOnlyMarkdown,
           status: response.status,
           headers: Object.fromEntries(response.headers.entries()),
-        }) || (parsed.quality !== undefined && parsed.quality < 45));
+        }) || (parsed.quality !== undefined && parsed.quality < 45)));
       if (isSpaOrBlank) botUpgradeCount++;
       // formats に screenshot があれば、auto でもブラウザで画像を撮る（fast を明示したとき、Chromium がないとき、
       // PDF・画像などのファイルは撮らず、finalizeScrapeResult が警告を付ける）
@@ -989,7 +1004,7 @@ export async function scrapeUrl(options: {
       // Late escalation (spec section 52): recall extraction on the static
       // body can demonstrate answers and skip the browser launch.
       let recallSaved = false;
-      if (isSpaOrBlank && options.query) {
+      if (isSpaOrBlank && options.query && !browserRequested) {
         try {
           const decision = shouldEscalateToBrowser({
             spaDetected: true,
@@ -1160,11 +1175,14 @@ export async function scrapeUrl(options: {
     onProgress?.({ stage: 'done', message: 'Scraping completed successfully', data: result });
     return result;
   };
-  const tracked = () => trackTenantState(scrapeTask).then(({ value }) => value);
+  const tracked = () => trackTenantState(scrapeTask);
   // Credential-scoped requests must not share in-flight results either.
-  if (!useSharedCache) return tracked();
-  // 取得の途中でまとめるのも、同じ tenant の中だけ（別の tenant が、状態で見える内容を受け取らない）
-  return runWithSingleFlight(ownKey, tracked);
+  if (!useSharedCache) return (await tracked()).value;
+  // 取得の途中でまとめるのも、同じ tenant の中だけ（別の tenant が、状態で見える内容を受け取らない）。
+  // まとめられた呼び出しは取得を走らせないので、先の取得が状態を使ったなら、ここで自分の範囲にも印を付ける（外側のキャッシュが、共有のキーに置かない）
+  const { value, used } = await runWithSingleFlight(ownKey, tracked);
+  if (used) markTenantStateUsed();
+  return value;
 }
 
 // ==========================================
@@ -1590,6 +1608,14 @@ const CRAWL_ATTEMPT_FACTOR = 3;
 /** crawl が上限で打ち切って、取得できていないページがありうるときの警告 */
 const CRAWL_PATTERN_WARNING = 'includePatterns・excludePatterns の照合が上限に達したので、途中から新しいリンクをたどっていません。取得できていないページがあることがあります';
 const CRAWL_ATTEMPT_WARNING = `取得を試みる回数の上限（最大ページ数の ${CRAWL_ATTEMPT_FACTOR} 倍）に達したので、残りのリンクはたどっていません。取得できていないページがあることがあります`;
+/** 取得できなかった（例外になった）ページの知らせに、URL と理由を書く件数。理由は、それぞれ短く切る */
+const CRAWL_FAILED_SHOWN = 3;
+const CRAWL_FAILED_REASON_MAX = 200;
+const crawlFailedWarning = (failed: Array<{ url: string; error: unknown }>): string => {
+  const shown = failed.slice(0, CRAWL_FAILED_SHOWN).map(({ url, error }) => `${url}（${(errorMessage(error) || '不明な誤り').slice(0, CRAWL_FAILED_REASON_MAX)}）`);
+  const rest = failed.length - shown.length;
+  return `取得できなかったページが ${failed.length} 件あります: ${shown.join('、')}${rest > 0 ? ` ほか ${rest} 件` : ''}`;
+};
 
 async function crawlSiteUrlCore(options: {
   url: string;
@@ -1622,7 +1648,7 @@ async function crawlSiteUrlCore(options: {
   count: number;
   totalPages: number;
   pages: CrawledPage[];
-  /** 上限で打ち切って、取得できていないページがありうるときの知らせ */
+  /** 取得できなかったページ（件数と理由）と、上限で打ち切って、取得できていないページがありうるときの知らせ */
   warnings?: string[];
 }> {
   assertCrawlInputs(options);
@@ -1657,6 +1683,8 @@ async function crawlSiteUrlCore(options: {
   const queue: Array<{ url: string; depth: number }> = [{ url: initialUrl, depth: 0 }];
   const pages: ScrapeResult[] = [];
   let seedError: unknown;
+  /** 起点以外の、取得できなかったページ（時間切れ・接続の誤り・遮断・混雑など）。ページには入れず、warnings で知らせる */
+  const failed: Array<{ url: string; error: unknown }> = [];
 
   // 後読みは、/ の長い並びのリンク（ページの側が決める）で、二乗の時間にならないため
   const visitKey = (u: string) => u.split('#')[0].replace(/(?<!\/)\/+$/, '');
@@ -1728,6 +1756,7 @@ async function crawlSiteUrlCore(options: {
       if (pages.length >= targetLimit) break;
       if ('error' in r) {
         if (r.item.depth === 0) seedError = r.error;
+        else failed.push({ url: r.item.url, error: r.error });
         continue;
       }
       const { item, scraped } = r;
@@ -1758,6 +1787,7 @@ async function crawlSiteUrlCore(options: {
   if (pages.length === 0 && seedError !== undefined) throw seedError;
 
   const warnings: string[] = [];
+  if (failed.length > 0) warnings.push(crawlFailedWarning(failed));
   if (patternBudgetSpent) warnings.push(CRAWL_PATTERN_WARNING);
   // ページが足りないのに、まだ見ていないリンクが残るのは、試みの回数の上限で止まったときだけ（ほかの終わり方は、リンクの待ち行列を使い切る）
   if (pages.length < targetLimit && queue.some((item) => !visited.has(visitKey(item.url)))) warnings.push(CRAWL_ATTEMPT_WARNING);

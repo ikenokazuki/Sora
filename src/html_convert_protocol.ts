@@ -9,6 +9,10 @@ import { EventItemSchema, FieldEvidenceSchema, ImageItemSchema, MediaInfoSchema,
  * 子は乗っ取られうるので、親は結果の形を ConvertResultSchema で検査し、合わなければ約束違反として捨てる。
  */
 
+/** 別プロセスの標準出力の合計の上限（バイト）。結果の JSON は、ページの大きさの数倍まで（頼んだ欄による）。乗っ取られた子が、親のメモリを増やさないように。
+ * standard で本体が直接起動する rs-trafilatura の出力（extractor/rs_trafilatura.ts）にも、同じ上限を使う */
+export const CONVERT_CHILD_MAX_OUTPUT_BYTES = 64 * 1024 ** 2;
+
 /** 結果に入れる、大きくなりうる欄。入れないものは、子が返さない（親が使わない大きな欄を、受け渡さない） */
 export interface ConvertWant {
   links: boolean;

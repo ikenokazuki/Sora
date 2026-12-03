@@ -55,6 +55,8 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
   const base = () => `http://127.0.0.1:${server.port}`;
   const restore: Array<() => void> = [];
   let svgHits = 0;
+  let rootHits = 0;
+  const submitted: string[] = [];
 
   beforeAll(() => {
     process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
@@ -70,6 +72,17 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
         if (path === '/clip') {
           return new Response('<!doctype html><html><body style="margin:0"><img id="pic" src="/red.svg" width="60" height="40"></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
+        if (path === '/form') {
+          return new Response(
+            '<!doctype html><html><body><main><h1>ログイン</h1><p>ログインの画面です。</p><form method="get" action="/submit"><input type="hidden" name="csrf" value="TOKEN123"><input name="user" value="u"><button id="go" type="submit">送る</button></form><div id="menu" style="display:none">閉じたメニュー</div></main></body></html>',
+            { headers: { 'content-type': 'text/html; charset=utf-8' } },
+          );
+        }
+        if (path === '/submit') {
+          submitted.push(new URL(req.url).search);
+          return new Response('<!doctype html><html><body><p>送りました</p></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
+        if (path === '/') rootHits++;
         if (path === '/page.png') return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/mislabeled.png') return new Response(PNG_1X1, { headers: { 'content-type': 'application/octet-stream' } });
         return new Response('<!doctype html><html><body>画像ではなくページです</body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -89,6 +102,48 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     expect(redPixels(clipOnly.screenshot!)).toBeGreaterThan(2000);
     const withScreenshot = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, screenshot: true, clipSelector: '#pic' } });
     expect(redPixels(withScreenshot.screenshot!)).toBe(redPixels(clipOnly.screenshot!));
+  }, 60_000);
+
+  browserTest('本文を取り出しても、セッションのページの見えない要素（hidden の input・閉じたメニュー）は消さない。html は生の HTML', async () => {
+    submitted.length = 0;
+    const opened = await scraper.executeBrowserActions({ createSession: true, url: `${base()}/form` });
+    const sessionId = opened.sessionId as string;
+    try {
+      // 本文（markdown）からは、見えない要素を外す（写しで外す）
+      expect(opened.markdown).toContain('ログインの画面です。');
+      expect(opened.markdown).not.toContain('閉じたメニュー');
+      const raw = await scraper.executeBrowserActions({ sessionId, extract: { markdown: false, html: true } });
+      expect(raw.html).toContain('TOKEN123');
+      expect(raw.html).toContain('閉じたメニュー');
+      // 前の呼び出しの本文の取り出しで、hidden の input が消えていない（送信に入る）
+      await scraper.executeBrowserActions({ sessionId, actions: [{ type: 'click', selector: '#go' }, { type: 'wait', ms: 500 }], extract: { markdown: false } });
+      expect(submitted).toEqual(['?csrf=TOKEN123&user=u']);
+    } finally {
+      await closeBrowserSession(sessionId);
+    }
+  }, 60_000);
+
+  browserTest('clipSelector に合う要素が無く、画像を撮れなかったら、warnings で知らせる（scrape と同じ）', async () => {
+    const missed = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, clipSelector: '#nope' } });
+    expect(missed.screenshot).toBeUndefined();
+    expect(missed.warnings?.join('\n')).toContain('画像を取れませんでした');
+    const taken = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, clipSelector: '#pic' } });
+    expect(taken.screenshot).toBeDefined();
+    expect(taken.warnings).toBeUndefined();
+  }, 60_000);
+
+  browserTest('url が今のページと正規化の違い（末尾の /）だけなら、読み直さない（ページの状態を保つ）', async () => {
+    rootHits = 0;
+    const opened = await scraper.executeBrowserActions({ createSession: true, url: base(), extract: { markdown: false } });
+    const sessionId = opened.sessionId as string;
+    try {
+      expect(opened.url).toBe(`${base()}/`);
+      await scraper.executeBrowserActions({ sessionId, url: base(), extract: { markdown: false } });
+      await scraper.executeBrowserActions({ sessionId, url: `${base()}/`, extract: { markdown: false } });
+      expect(rootHits).toBe(1);
+    } finally {
+      await closeBrowserSession(sessionId);
+    }
   }, 60_000);
 
   browserTest('スクリーンショットの指定なしで作ったセッションも、あとの呼び出しで画像が要るときは画像を読み込んで撮る', async () => {

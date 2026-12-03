@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CONVERT_CHILD_MAX_OUTPUT_BYTES } from '../html_convert_protocol.js';
 import { extractMainContentWithRs } from './rs_trafilatura.js';
 
 // 本物の rs-trafilatura の代わりに、決まった JSON を返すコマンドを作る
@@ -59,6 +60,15 @@ describe('extractMainContentWithRs', () => {
     expect(await extractMainContentWithRs('<html></html>', 'https://example.com/', fake('empty', '{"page_type":"article","content_html":""}'))).toBeUndefined();
     expect(await extractMainContentWithRs('<html></html>', 'https://example.com/', fake('broken', 'not json'))).toBeUndefined();
   });
+
+  test('標準出力が上限（変換の子の出力と同じ 64MB）を超えたら、読むのをやめて使わない（JSON にしない）', async () => {
+    const path = join(dir, 'flood');
+    // 形は正しい JSON だが、本文が上限より大きい
+    writeFileSync(path, `#!/bin/sh\ncat > /dev/null\nprintf '{"page_type":"listing","content_html":"'\nhead -c ${CONVERT_CHILD_MAX_OUTPUT_BYTES + 1024} /dev/zero | tr '\\0' a\nprintf '"}'\n`);
+    chmodSync(path, 0o755);
+    // 落ちたときに 64MB の本文を出力しないよう、真偽で比べる
+    expect((await extractMainContentWithRs('<html></html>', 'https://example.com/', path)) === undefined).toBe(true);
+  }, 30_000);
 });
 
 // 呼ばれた引数を <bin>.calls に 1 行ずつ書き、受け取った HTML を <bin>.stdin.<引数の数> に保存して、

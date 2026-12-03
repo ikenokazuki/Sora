@@ -9,6 +9,7 @@ Sora の取得は、静的取得（wreq-js のプロファイル）とブラウ�
   - 拡張 51764（Trust Anchor IDs）と署名アルゴリズムの GREASE: プロファイルが 152 未満なら止める。152 以上は、プロファイルも送る。
   - Accept の `image/jxl`（Chromium 156 以降）: wreq のプロファイル（154 まで確かめた）には無いので、止める。新しいプロファイルが送るようになったら、`emulatedFrom` にその版を入れて、止めないようにする。
   - 署名アルゴリズムの ML-DSA（Chromium 150 以降）: 止める機能名が無い。プロファイルが 150 以上なら同じになり、150 未満（上限が 149 のとき）は既知の差として残る。
+- **1 つの `--disable-features`**: Chromium は最後の `--disable-features` だけを読むので、Chromium が自分から Google へ通信する機能を止める名前（`browser_engine.ts` の `QUIET_FEATURES`）も、同じ並びに入れる（puppeteer も、自分の既定とまとめる）。どちらも、ページから見える値は変えない。
 - **ヘッダ**: `sec-ch-ua` のブランドは、Chromium の規則で作り直す（Debian の Chromium は "Google Chrome" のブランドを持たない）。規則は、wreq-js の chrome_136〜154 が送るものと一致する（`stealth_native.test.ts`）。
 
 ## 確かめ方

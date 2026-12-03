@@ -242,6 +242,22 @@ describe('BrowserHandle: 1 つのブラウザの寿命（共有ブラウザの�
     expect(browser.connected).toBe(false);
     expect(handle.usageCount).toBe(0);
   });
+
+  test('共有ブラウザも、開いているコンテキスト（browser_action のセッション）があれば、回数が上限でも閉じない。空いたあとの次の機会に閉じる', async () => {
+    const r = rig();
+    const handle = r.handleFor('*shared*');
+    const browser = await handle.get(undefined);
+    for (let i = 0; i < 200; i++) handle.recordUsage();
+    browser.contexts = 2; // 既定のコンテキストと、セッションのコンテキスト
+    handle.rotateIfWorn();
+    await sleep(20);
+    expect(browser.connected).toBe(true);
+    browser.contexts = 1;
+    handle.rotateIfWorn();
+    await sleep(20);
+    expect(browser.connected).toBe(false);
+    expect(handle.usageCount).toBe(0);
+  });
 });
 
 describe('BrowserPool: tenant ごとのブラウザのプロセス（別の番号 = 別の uid）', () => {

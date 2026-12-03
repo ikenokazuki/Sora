@@ -184,14 +184,25 @@ describe('crawlSiteUrl: 件数・並行度・失敗の扱い', () => {
     }
   });
 
-  test('起点以外のページの失敗は握りつぶして、取得できたページを返す', async () => {
+  test('起点以外のページの失敗は、取得できたページを返し、取得できなかった件数と理由を warnings で知らせる', async () => {
     const { server, base } = startSite();
+    // 閉じたポート（接続の誤り）。同じホストなので、たどる
+    const closed = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('') });
+    const dead = `http://127.0.0.1:${closed.port}/dead`;
+    closed.stop(true);
     try {
-      const withBroken = body('Home', ['/missing', '/about']);
+      const withBroken = body('Home', ['/missing', '/about', dead]);
       SITE['/'] = withBroken;
       const r = await crawlSiteUrl({ tenantId: 'legacy', url: base + '/', maxPages: 5, maxDepth: 1, noCache: true });
       expect(paths(r)).toContain('/');
       expect(paths(r)).toContain('/about');
+      expect(r.pages.map((p) => p.url)).not.toContain(dead);
+      expect(r.warnings).toHaveLength(1);
+      expect(r.warnings![0]).toStartWith('取得できなかったページが 1 件あります: ');
+      expect(r.warnings![0]).toContain(dead);
+      // 失敗の無い crawl には、付けない
+      SITE['/'] = body('Home', ['/about']);
+      expect((await crawlSiteUrl({ tenantId: 'legacy', url: base + '/', maxPages: 5, maxDepth: 1, noCache: true })).warnings).toBeUndefined();
     } finally {
       SITE['/'] = body('Home', ['/docs/a', '/tag/x', '/docs/b', '/about']);
       server.stop(true);
