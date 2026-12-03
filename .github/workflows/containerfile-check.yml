@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - Containerfile
+      - .dockerignore
       - package.json
       - bun.lock
       - patches/**
@@ -13,6 +14,9 @@ on:
       - scripts/verify-image.sh
       - scripts/tls-fingerprint/**
       - scripts/wreq-native/**
+      - scripts/build-ca-bundle.ts
+      - bin/yahoo-search-mcp
+      - plugins/**/skills/**
       - scripts/browser-isolation-check.ts
       - scripts/browser-capdrop-check.ts
       - scripts/browser-egress-check.ts
@@ -34,6 +38,8 @@ on:
       - src/browser_stealth.ts
       - src/http_fetcher.ts
       - src/services/address_builder.ts
+      - src/services/address_build_main.ts
+      - src/tls_trust.ts
       - src/net/egress.ts
       - src/net/egress_fetch.ts
       - src/net/egress_gateway.ts

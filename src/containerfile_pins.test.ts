@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 const root = (path: string) => new URL(`../${path}`, import.meta.url);
 const containerfile = readFileSync(root('Containerfile'), 'utf8');
@@ -110,6 +110,50 @@ describe('信頼できない入力を読む子プロセスの入口（server.js 
     ]) {
       expect(containerfile).toContain(`RUN bun build ${entry} --target=bun --outfile=${outfile}\n`);
       expect(finalStage).toContain(`COPY --from=builder /app/${outfile} /app/${outfile}\n`);
+    }
+  });
+});
+
+describe('ビルドの文脈（Containerfile が読むリポジトリのファイル）', () => {
+  /** イメージの材料: COPY の元・bun build と bun scripts/ の入口（と、その script が読む src）・builder から最後の段に写すリポジトリのファイル */
+  const imageInputs = (): string[] => {
+    const inputs = new Set<string>();
+    for (const m of containerfile.matchAll(/^COPY (?!--from)(.+) \S+$/gm)) for (const src of (m[1] ?? '').split(' ')) if (src !== '.') inputs.add(src.replace(/\*$/, ''));
+    for (const m of containerfile.matchAll(/^RUN bun build \.\/(\S+)/gm)) inputs.add(m[1] ?? '');
+    for (const m of containerfile.matchAll(/^RUN bun (scripts\/\S+)/gm)) {
+      inputs.add(m[1] ?? '');
+      for (const i of readFileSync(root(m[1] ?? ''), 'utf8').matchAll(/from '\.\.\/(src\/[^']+)\.js'/g)) inputs.add(`${i[1]}.ts`);
+    }
+    for (const m of containerfile.matchAll(/^COPY --from=builder \/app\/(\S+) /gm)) if (existsSync(root(m[1] ?? ''))) inputs.add(m[1] ?? '');
+    return [...inputs];
+  };
+
+  test('イメージの材料を変える PR では、containerfile-check（イメージを実際にビルドする CI）が動く', () => {
+    const workflow = readFileSync(root('.github/workflows/containerfile-check.yml'), 'utf8');
+    const block = workflow.slice(workflow.indexOf('    paths:\n'), workflow.indexOf('\nconcurrency:'));
+    const globs = [...block.matchAll(/^ {6}- (\S+)$/gm)].map((m) => new Bun.Glob(m[1] ?? ''));
+    const covered = (path: string) => globs.some((g) => g.match(path) || g.match(`${path}/x`));
+    const inputs = imageInputs();
+    expect(inputs).toContain('scripts/build-ca-bundle.ts');
+    expect(inputs).toContain('src/services/address_build_main.ts');
+    // COPY . . の中身は、.dockerignore で決まる
+    if (containerfile.includes('\nCOPY . .\n')) inputs.push('.dockerignore');
+    expect(inputs.filter((path) => !covered(path))).toEqual([]);
+  });
+
+  test('.dockerignore は、秘密・手元の DB・道具の設定を外し、イメージの材料は外さない', () => {
+    const patterns = readFileSync(root('.dockerignore'), 'utf8')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '' && !line.startsWith('#'))
+      .map((line) => new Bun.Glob(line.replace(/\/$/, '')));
+    // ディレクトリに合う形は、その中のすべてを外す（Docker と同じ）
+    const ignored = (path: string) => path.split('/').some((_, i, parts) => patterns.some((g) => g.match(parts.slice(0, i + 1).join('/'))));
+    for (const path of ['.env', '.env.local', 'src/.env', 'sora.db', 'sora.db-wal', 'data/sora.db', 'src/cache.db', '.claude/settings.json', '.claude/settings.local.json']) {
+      expect({ path, ignored: ignored(path) }).toEqual({ path, ignored: true });
+    }
+    for (const path of [...imageInputs(), 'src/index.ts', 'packages/audio-signature/src/index.ts', 'tsconfig.json']) {
+      expect({ path, ignored: ignored(path) }).toEqual({ path, ignored: false });
     }
   });
 });
