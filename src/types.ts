@@ -3906,6 +3906,8 @@ export function generateOpenApiDocument() {
           responses: {
             '200': { description: '配達状況の HTML ページ', content: { 'text/html': { schema: { type: 'string' } } } },
             '404': { description: '署名が合わない、または表示ページが無効' },
+            '429': { description: 'SORA_ISOLATION=strict の日次の上限（認証のない利用の分。RATE_LIMIT_EXCEEDED、Retry-After は次の UTC の日の始まりまでの秒）か、混み合い（RESOURCE_BUSY・BROWSER_BUSY、Retry-After つき）' },
+            '500': { description: '照会の途中の失敗（INTERNAL_ERROR）' },
           },
         },
       },
