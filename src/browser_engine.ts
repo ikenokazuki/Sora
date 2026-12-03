@@ -532,9 +532,12 @@ export function browserIdleTtlMs(): number {
   return envInt('SORA_BROWSER_IDLE_TTL_MS');
 }
 
-/** 枠を取ったあとに数える（呼んだ tenant。tenant ごとのブラウザのとき、その tenant のブラウザの回数になる）。 */
+/**
+ * 枠を取ったあとに数える（呼んだ tenant。tenant ごとのブラウザのとき、その tenant のブラウザの回数になる）。
+ * public の取得は、getBrowser と同じく、呼んでいる利用者のプロセスに数える（resourceTenant）
+ */
 export function recordBrowserUsage(tenantId?: string): void {
-  if (perTenantBrowsersEnabled()) browserPool.recordUsage(tenantId ?? 'legacy');
+  if (perTenantBrowsersEnabled()) browserPool.recordUsage(resourceTenant(tenantId ?? 'legacy'));
   else sharedBrowser.recordUsage();
 }
 
