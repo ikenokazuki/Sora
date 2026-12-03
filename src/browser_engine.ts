@@ -667,7 +667,7 @@ export async function guardBrowserDocuments(browser: Browser): Promise<void> {
 /**
  * Chromium のローカルネットワークの守り（公開の IP のページから、ローカル・ループバックの宛先への要求を止める。WebSocket・Service Worker・Worker の通信も、
  * 接続した IP で止まる）に、Sora が断る範囲（ループバックのほか。Chromium が公開とみなす 168.63.129.16・100.64/10・198.18/15・NAT64 なども）を、ローカルとして教える。
- * 書き方は `<CIDR>=local`（IPv6 は `[<アドレス>]/<長さ>`）で、先に一致したものが使われ、読めない項目は飛ばされる（Chromium 148 で実測）。
+ * 書き方は `<CIDR>=local`（IPv6 は `[<アドレス>]/<長さ>`）で、先に一致したものが使われ、読めない項目は飛ばされる（Chromium 148・156 で実測。古い版では効かないことがある）。
  * ゲートウェイを使うとき（strict）は、付けない（ゲートウェイが検査する）
  */
 export function browserLocalNetworkArgs(cidrs: readonly string[] = blockedNonLoopbackCidrs()): string[] {

@@ -13,6 +13,12 @@ import { blockedNonLoopbackCidrs, isPrivateIp } from './net/ip_policy.js';
  */
 const chromePath = resolveChromiumPath();
 const browserTest = chromePath ? test : test.skip;
+/**
+ * ローカルネットワークの守りの試験は、確かめた版（Chromium 148・156）以上でだけ回す。CI の Chrome 141 では、教えないときの対照
+ * （公開の範囲とした 127.0.0.3 へ、Service Worker の fetch が届く）が成り立たない
+ */
+const chromiumMajor = chromePath ? Number(/(\d+)\./.exec(Bun.spawnSync([chromePath, '--version']).stdout.toString())?.[1] ?? 0) : 0;
+const localNetworkTest = chromiumMajor >= 148 ? test : test.skip;
 const touchedKeys = ['SORA_PROXY_URL', 'SORA_PROXY_LIST', 'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy', 'SORA_FETCH_ALLOW_PRIVATE_NETWORK', 'SORA_EGRESS_GATEWAY'];
 
 let hits: string[] = [];
@@ -126,7 +132,7 @@ describe('standard のブラウザの、ページの割り込みが届かない�
     }
   }, 60_000);
 
-  browserTest('Sora が断る範囲として教えた宛先へは、公開のページの WebSocket・Service Worker の fetch が届かない。対照: 教えなければ届く', async () => {
+  localNetworkTest('Sora が断る範囲として教えた宛先へは、公開のページの WebSocket・Service Worker の fetch が届かない。対照: 教えなければ届く', async () => {
     for (const told of [false, true]) {
       hits = [];
       // 127.0.0.3 を、Sora が断る範囲の 1 つとして、Sora と同じ書き方で教える（実際の範囲は、手元では立てられない）
