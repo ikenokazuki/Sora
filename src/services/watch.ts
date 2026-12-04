@@ -173,8 +173,8 @@ async function checkAndStore(
   const unreadable = unreadablePageReason(scraped);
   if (unreadable) {
     // まだ基準が無い（登録のときから読めない。公開前のページなど）なら、空の基準を置く。読めるようになった最初の確認が変化（Webhook）になる。
-    // 基準があるときは触らない（一時的な誤りの画面を変化と言わない）
-    if (!target.last_hash) dbUpdateWatchTargetCheck(target, tenantId, computeContentHash(''), undefined, claimedAt);
+    // 基準があるときは触らない（一時的な誤りの画面を変化と言わない）。取得のあいだに同時の確認が基準を置いていれば、それも触らない
+    if (!target.last_hash) dbUpdateWatchTargetCheck(target, tenantId, computeContentHash(''), undefined, claimedAt, true);
     throw new WatchPageUnavailableError(target.url, unreadable);
   }
   if (target.selector && typeof scraped.extracted?.content !== 'string') {
