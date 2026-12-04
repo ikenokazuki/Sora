@@ -653,6 +653,25 @@ describe('地震（get_disaster_info の earthquake、REST は /disaster/earthqu
         ['e1', '石川県能登地方', 3.1],
       ]);
     });
+
+    it('続報で規模が改定された地震（同じ分・同じ震源と位置）は 1 件にまとめ、新しい報の規模を返す。位置の違う同じ分の地震は分ける（再監査 D-3）', async () => {
+      const report = (id: string, type: string, hypocenter: Record<string, unknown>) => ({
+        id, code: 551, issue: { type }, time: '2024/01/01 16:10:00.000',
+        earthquake: { time: '2024/01/01 16:10:00', maxScale: 70, domesticTsunami: 'Warning', hypocenter: { depth: 10, latitude: 37.5, longitude: 137.2, ...hypocenter } },
+        points: [],
+      });
+      stubFetch((url) => (url.hostname === 'www.jma.go.jp' ? new Response('unavailable', { status: 503 }) : url.hostname === 'api.p2pquake.net' ? [
+        report('r3', 'DetailScale', { name: '石川県能登地方', magnitude: 7.6 }),
+        report('s1', 'DetailScale', { name: '石川県能登地方', magnitude: 5.5, latitude: 37.2, longitude: 136.7 }),
+        report('r2', 'DetailScale', { name: '石川県能登地方', magnitude: 7.4 }),
+        report('r1', 'ScalePrompt', { name: '', magnitude: -1, depth: -1, latitude: -200, longitude: -200 }),
+      ] : undefined));
+      const r = await fetchRecentEarthquakes({ limit: 10, noCache: true });
+      expect(r.earthquakes.map((e) => [e.id, e.hypocenter.name, e.hypocenter.magnitude])).toEqual([
+        ['r3', '石川県能登地方', 7.6],
+        ['s1', '石川県能登地方', 5.5],
+      ]);
+    });
   });
 
   it('どちらも取得に失敗したら 0 件ではなくエラーにし（両方の理由を書く）、失敗はキャッシュしない', async () => {
