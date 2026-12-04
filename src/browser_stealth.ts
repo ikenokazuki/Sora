@@ -22,6 +22,7 @@ import { hasSensitiveRequestCredentials } from './security/credential_scope.js';
 import { markTenantStateUsed } from './security/tenant_state.js';
 import { enrichTimeTreeHtml, waitForTimeTreeResponses } from './timetree.js';
 import { envInt } from './config.js';
+import { errorMessage } from './errors.js';
 
 export const PORT = envInt('PORT');
 export function getFallbackUserAgent(): string {
@@ -343,6 +344,20 @@ export async function inlineShadowDomContent(page: Page): Promise<void> {
 /** 通信静止（networkidle）を待つ上限。超えたら現在の DOM で本文取得へ進む。 */
 const NETWORK_IDLE_CAP_MS = 5000;
 
+/** Sora の守り（ページの要求の割り込み）が断った移動の誤りと、mode: "fast" の事前検査と同じ文（REST では 403 SSRF_BLOCKED） */
+const BLOCKED_NAVIGATION: Record<string, string> = {
+  ERR_ACCESS_DENIED: 'プライベートネットワークまたは安全でないホストへのアクセスは遮断されています（転送先を含む）',
+  ERR_NAME_NOT_RESOLVED: '名前を解決できないため、宛先の IP を確かめられず、遮断されました',
+};
+
+/** 移動が通信の段階で失敗した（net::ERR_*。Sora の守りが断った要求も）なら、失敗にする。Chrome の誤りの画面（約 185KB）を本文として返さない */
+function throwIfNetworkFailure(error: unknown, url: string): void {
+  const code = /net::(ERR_[A-Z0-9_]+)/.exec(errorMessage(error) ?? '')?.[1];
+  if (!code) return;
+  const blocked = BLOCKED_NAVIGATION[code];
+  throw new Error(blocked ? `${blocked}: ${new URL(url).hostname}` : `ブラウザでページを開けませんでした（net::${code}）: ${url}`);
+}
+
 /**
  * Stealth Chromium レンダリング
  */
@@ -502,6 +517,7 @@ async function renderWithStealthBrowser(
           navigation.catch(() => {}); // 上限で先に進んだ後の goto 失敗は無視する
           await Promise.race([navigation, idleCapped]);
         } catch (gotoErr) {
+          throwIfNetworkFailure(gotoErr, url);
           // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）
           const currentLength = await page.evaluate(() => document.documentElement?.outerHTML.length ?? 0).catch(() => 0);
           if (currentLength <= 500) {
