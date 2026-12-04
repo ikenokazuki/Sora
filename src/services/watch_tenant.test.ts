@@ -169,3 +169,91 @@ describe('一覧と登録の応答（tenant で絞ったあとも、これまで
     expect(target.last_checked_at).toBeGreaterThan(0);
   });
 });
+
+describe('確認の最中に、行が消されたり置き換えられたりしたとき', () => {
+  // 確認は、取得の前に持ち主の行を読み、取得のあとで結果を保存する。そのあいだに、持ち主がウォッチを消し、
+  // 別の tenant が同じ id で登録すると、前の持ち主の取得した内容が、新しい行に書かれていた（id だけで書いていた）
+  const ALICE_TEXT = 'alice の取得した内容です。';
+  const cases: Array<{ name: string; baseline?: string; page: Record<string, unknown> }> = [
+    { name: '初回の基準', page: { content: ALICE_TEXT } },
+    { name: '変化あり', baseline: '前の内容です。', page: { content: ALICE_TEXT } },
+    { name: '変化なし', baseline: ALICE_TEXT, page: { content: ALICE_TEXT } },
+    { name: '読めないページの空の基準', page: { content: 'HTTP 503 が返ったため、本文として扱いません。', contentStatus: 'unavailable' } },
+  ];
+  for (const c of cases) {
+    test(`${c.name}: 別の tenant が同じ id で登録した行には、何も書かない`, async () => {
+      const a = await registerWatchTarget({ tenantId: ALICE, id: 'price', url: 'https://example.com/a', initialFetch: false });
+      if (c.baseline) await checkWatchTarget(a.target.id, ALICE, scrapeText(c.baseline) as never);
+      const scrape = async () => {
+        expect(deleteWatchTarget('price', ALICE)).toBe(true);
+        await registerWatchTarget({ tenantId: BOB, id: 'price', url: 'https://example.com/b', initialFetch: false });
+        return { url: 'https://example.com/a', ...c.page };
+      };
+      await checkWatchTarget('price', ALICE, scrape as never).catch(() => undefined);
+      const bob = dbGetWatchTarget('price', BOB);
+      expect(bob?.url).toBe('https://example.com/b');
+      expect(bob?.last_hash ?? null).toBeNull();
+      expect(bob?.last_content ?? null).toBeNull();
+      expect(bob?.last_checked_at ?? null).toBeNull();
+    });
+  }
+
+  test('持ち主が同じ id を別の URL で登録し直した行にも、前の URL の確認の結果を書かない（消してからの登録も、上書きの登録も）', async () => {
+    for (const replace of ['delete', 'overwrite'] as const) {
+      await registerWatchTarget({ tenantId: ALICE, id: `re-${replace}`, url: 'https://example.com/old', initialFetch: false });
+      const scrape = async () => {
+        if (replace === 'delete') deleteWatchTarget(`re-${replace}`, ALICE);
+        await registerWatchTarget({ tenantId: ALICE, id: `re-${replace}`, url: 'https://example.com/new', initialFetch: false });
+        return { url: 'https://example.com/old', content: ALICE_TEXT };
+      };
+      const error = await checkWatchTarget(`re-${replace}`, ALICE, scrape as never).catch((e: unknown) => e);
+      expect((error as { code?: string }).code).toBe('WATCH_NOT_FOUND'); // 保存したとは答えない
+      const row = dbGetWatchTarget(`re-${replace}`, ALICE);
+      expect(row?.url).toBe('https://example.com/new');
+      expect(row?.last_hash ?? null).toBeNull();
+      expect(row?.last_content ?? null).toBeNull();
+    }
+  });
+
+  test('確認の最中に消されたウォッチは、変化の Webhook を送らず、保存したとも答えない（本物の取得と、手元の Webhook の受け口）', async () => {
+    const previousLocal = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    let version = 'one';
+    let deleteDuringFetch = false;
+    const hooks: unknown[] = [];
+    // 本文が短いとブラウザで描き直すので、静的な取得で読める長さにする
+    const page = () => `<html><head><title>Tickets</title></head><body><main><h1>Tickets</h1>${`<p>Version ${version} of the ticket page. Tickets for the winter live are on sale now from the official page.</p>`.repeat(6)}</main></body></html>`;
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: async (req) => {
+        if (new URL(req.url).pathname === '/hook') {
+          hooks.push(await req.json());
+          return new Response('ok');
+        }
+        if (deleteDuringFetch) deleteWatchTarget('gone', ALICE);
+        return new Response(page(), { headers: { 'content-type': 'text/html' } });
+      },
+    });
+    try {
+      const base = `http://127.0.0.1:${server.port}`;
+      const { initialResult } = await registerWatchTarget({ tenantId: ALICE, id: 'gone', url: `${base}/page`, webhookUrl: `${base}/hook` });
+      expect(initialResult?.currentHash).toBeDefined();
+      version = 'two';
+      const changed = await checkWatchTarget('gone', ALICE);
+      expect([changed.changed, changed.webhookSent]).toEqual([true, true]);
+      expect(hooks).toHaveLength(1);
+
+      version = 'three';
+      deleteDuringFetch = true;
+      const error = await checkWatchTarget('gone', ALICE).catch((e: unknown) => e);
+      expect((error as { code?: string }).code).toBe('WATCH_NOT_FOUND');
+      expect(hooks).toHaveLength(1);
+      expect(dbGetWatchTarget('gone', ALICE)).toBeUndefined();
+    } finally {
+      server.stop(true);
+      if (previousLocal === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+      else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = previousLocal;
+    }
+  });
+});

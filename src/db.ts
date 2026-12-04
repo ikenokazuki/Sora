@@ -518,18 +518,25 @@ export function dbReleaseWatchCheck(id: string, tenantId: string, at: number, pr
   }
 }
 
-/** 確認の結果を保存する。確認の時刻は at（確認の権利を取った時刻。省くと、いま） */
-export function dbUpdateWatchTargetCheck(id: string, hash: string, content?: string, at?: number): void {
+/**
+ * 確認の結果を保存する。確認の時刻は at（確認の権利を取った時刻。省くと、いま）。
+ * 書くのは、確認の前に読んだ行（target）が、tenantId の行のまま残っているときだけ（作成の時刻・URL・セレクタも同じ）。
+ * 確認の最中に消され、別の tenant が同じ id で登録した行や、別の URL で登録し直した行には、書かない。
+ * onlyIfNoBaseline は、書くときにまだ基準が無いときだけ書く（空の基準。同時の確認が置いた本物の基準を上書きしない）。
+ * 書いたら true、当てはまる行が無ければ false、DB に書けなければ undefined（失敗に数える）
+ */
+export function dbUpdateWatchTargetCheck(target: Pick<WatchTargetRecord, 'id' | 'created_at' | 'url' | 'selector'>, tenantId: string, hash: string, content?: string, at?: number, onlyIfNoBaseline = false): boolean | undefined {
   try {
     const db = getDb();
-    db.query(`
+    return db.query(`
       UPDATE watch_targets
       SET last_hash = ?, last_content = ?, last_checked_at = ?
-      WHERE id = ?
-    `).run(hash, content || null, at ?? Date.now(), id);
+      WHERE id = ? AND tenant_id = ? AND created_at = ? AND url = ? AND selector IS ?${onlyIfNoBaseline ? ' AND last_hash IS NULL' : ''}
+    `).run(hash, content || null, at ?? Date.now(), target.id, tenantId, target.created_at, target.url, target.selector ?? null).changes > 0;
   } catch (err) {
     countWriteFailure();
     console.warn('[Sora/DB] Failed to update watch target check:', err);
+    return undefined;
   }
 }
 

@@ -404,6 +404,21 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
       else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = previousLocal;
     }
   });
+
+  test('読めない確認の取得中に、別の確認が本物の基準を置いたら、空の基準で上書きしない（次の同じ内容は変化にしない）', async () => {
+    const { target } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/p', webhookUrl: 'https://hooks.example.com/x', initialFetch: false });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slowUnavailable = async () => { await gate; return unavailableScrape(); };
+    const pending = checkWatchTarget(target.id, TENANT, slowUnavailable as never).catch((e: unknown) => e);
+    const first = await checkWatchTarget(target.id, TENANT, matchScrape('Tickets on sale now.') as never);
+    release();
+    expect((await pending as { code?: string }).code).toBe('WATCH_PAGE_UNAVAILABLE');
+    expect(dbGetWatchTarget(target.id, TENANT)?.last_hash).toBe(first.currentHash);
+    const next = await checkWatchTarget(target.id, TENANT, matchScrape('Tickets on sale now.') as never);
+    expect(next.changed).toBe(false);
+    expect(deliver).not.toHaveBeenCalled();
+  });
 });
 
 describe('README のとおりの誤りの形', () => {
