@@ -4,6 +4,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { clearCache } from '../cache.js';
+import { ResourceBusyError } from '../errors.js';
+import { bodyBudget } from '../net/body_budget.js';
 import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 import { fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
 import { lookupCrossRulings, setCrossSearchForTest } from './cbp_cross.js';
@@ -100,6 +102,24 @@ describe('local CROSS ruling index', () => {
     const ready = await lookupCrossRulings(['stoneware coffee mug', 'coffee mug']);
     expect(ready.status).toBe('ok');
     expect(ready.rulings[0].rulingNumber).toBe('NY N000001');
+  });
+
+  it('does not remember a busy refusal (the body budget of Sora is full) for an hour: the next lookup prepares the index again', async () => {
+    useIndex(LINES);
+    const hold = bodyBudget['totalBytes']() - bodyBudget.used();
+    bodyBudget.reserve('name:filler', hold);
+    let busy: unknown;
+    try {
+      busy = await ensureCrossIndex().catch((e) => e);
+    } finally {
+      bodyBudget.release('name:filler', hold);
+    }
+    expect(busy).toBeInstanceOf(ResourceBusyError);
+    const next = await lookupCrossRulings(['coffee mug']);
+    expect(next.status).toBe('unavailable');
+    expect(next.error).toContain('準備中'); // 別の利用者の混み合いを、1 時間「用意できませんでした」にしない
+    await ensureCrossIndex();
+    expect((await lookupCrossRulings(['stoneware coffee mug'])).status).toBe('ok');
   });
 
   it('refuses an index file whose SHA-256 differs, and says why', async () => {

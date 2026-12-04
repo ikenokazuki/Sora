@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { envError, envStr, envUrl } from '../config.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { readBodyWithLimit } from '../net/safe_transport.js';
 import type { CrossRuling } from './cbp_cross.js';
 import { htsDirectory, queryTerms } from './hts_data.js';
@@ -125,7 +125,7 @@ let loading: Promise<Database> | undefined;
 let lastError: string | undefined;
 let retryAt = 0;
 
-/** 索引を用意する（取得・確かめ・組み立て）。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さない。 */
+/** 索引を用意する（取得・確かめ・組み立て）。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さない（Sora の側の混み合いは、その利用者の一時の断りなので覚えない）。 */
 export function ensureCrossIndex(): Promise<Database> {
   if (current) return Promise.resolve(current);
   if (!loading) {
@@ -137,6 +137,7 @@ export function ensureCrossIndex(): Promise<Database> {
       return current;
     })()
       .catch((err) => {
+        if (err instanceof ResourceBusyError) throw err;
         lastError = errorMessage(err);
         retryAt = Date.now() + RETRY_MS;
         throw err;

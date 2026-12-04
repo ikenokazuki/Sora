@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { envError, envUrl } from '../config.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { readBodyWithLimit, writeBodyToFileWithLimit } from '../net/safe_transport.js';
 import { htsDirectory } from './hts_data.js';
 
@@ -201,7 +201,7 @@ let loading: Promise<HtsClassifier> | undefined;
 let lastError: string | undefined;
 let retryAt = 0;
 
-/** モデルを用意する（取得・確かめ・読み込み）。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さず、同じ失敗を返す。 */
+/** モデルを用意する（取得・確かめ・読み込み）。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さず、同じ失敗を返す（Sora の側の混み合いは、その利用者の一時の断りなので覚えない）。 */
 export function ensureHtsModel(): Promise<HtsClassifier> {
   if (current) return Promise.resolve(current);
   if (lastError && Date.now() < retryAt) return Promise.reject(new Error(`関税分類モデルを用意できませんでした（${lastError}）。しばらくしてから再実行してください`));
@@ -222,6 +222,7 @@ export function ensureHtsModel(): Promise<HtsClassifier> {
       return current;
     })()
       .catch((err) => {
+        if (err instanceof ResourceBusyError) throw err;
         lastError = errorMessage(err);
         retryAt = Date.now() + RETRY_MS;
         throw err;
