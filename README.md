@@ -2402,7 +2402,7 @@ REST `POST /search`（別名 `/search/deep` / `/search/integrated` / `/deep-sear
     "notice": "歌詞は著作物です。個人利用の範囲で使い、再配布・公開はしないでください。…"
   }
   ```
-- **見つからないとき**は HTTP 200 で `found: false` を返し、`reason` で区別します。`no-match`（見つからない。`candidates` に別の候補）、`no-lyrics-registered`（曲は特定できたが AWA にも TuneCore にも歌詞が登録されていない。`track` に曲）、`search-unavailable`（取得元が使えず判断できない。取り直せるようキャッシュしません）。想定外の失敗は 502 `LYRICS_UPSTREAM_ERROR`（`retryable: true`）です。
+- **見つからないとき**は HTTP 200 で `found: false` を返し、`reason` で区別します。`no-match`（見つからない。`candidates` に別の候補）、`no-lyrics-registered`（曲は特定できたが AWA にも TuneCore にも歌詞が登録されていない。`track` に曲）、`search-unavailable`（取得元が使えず判断できない。取り直せるようキャッシュしません）。取得元のどれかが使えなかったときの `no-lyrics-registered` も、キャッシュしません。想定外の失敗は 502 `LYRICS_UPSTREAM_ERROR`（`retryable: true`）です。
 - 取得元は、まず LRCLIB（利用者投稿の歌詞データベース）、無ければ AWA の公開の曲ページ、それでも無ければ TuneCore Japan の LinkCore です。`source`（`lrclib` / `awa` / `tunecore`）と、人が開ける `sourceUrl`（AWA は曲ページ、LinkCore は歌詞ページ）で分かります。
 
 ### 3.32 YouTube の字幕・説明文 (`POST /youtube/transcript`, v2.46.0)

@@ -114,7 +114,8 @@ async function searchLrclib(title: string, artist: string | undefined, fetchFn: 
   return pickLrclibRecord(records, title, artist);
 }
 
-async function lookup(title: string, artist: string | undefined, deps: LyricsDeps): Promise<LyricsResult> {
+/** down は、歌詞を持っていたかもしれない取得元のどれかが使えなかったこと（見つからない答えを、キャッシュしない） */
+async function lookup(title: string, artist: string | undefined, deps: LyricsDeps): Promise<{ result: LyricsResult; down: boolean }> {
   const fetchFn = deps.fetchFn ?? fetch;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let candidates: Candidate[] = [];
@@ -125,13 +126,16 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
     if (picked.chosen) {
       const r = picked.chosen;
       return {
-        found: true,
-        track: candidateOf(r),
-        lyrics: body(r),
-        source: 'lrclib',
-        sourceUrl: `https://lrclib.net/api/get/${r.id}`,
-        candidates: picked.candidates,
-        notice: LYRICS_NOTICE,
+        result: {
+          found: true,
+          track: candidateOf(r),
+          lyrics: body(r),
+          source: 'lrclib',
+          sourceUrl: `https://lrclib.net/api/get/${r.id}`,
+          candidates: picked.candidates,
+          notice: LYRICS_NOTICE,
+        },
+        down: false,
       };
     }
     candidates = picked.candidates;
@@ -140,7 +144,7 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
     lrclibDown = true; // 2 回失敗しても TuneCore を試す
   }
 
-  if (!artist) return { found: false, reason: lrclibDown ? 'search-unavailable' : 'no-match', candidates, notice: LYRICS_NOTICE };
+  if (!artist) return { result: { found: false, reason: lrclibDown ? 'search-unavailable' : 'no-match', candidates, notice: LYRICS_NOTICE }, down: lrclibDown };
 
   // AWA と TuneCore は、どちらも Web 検索（Yahoo）で入口を見つける。検索が使えなければ、もう一方も引かない
   const sources: Array<{ source: 'awa' | 'tunecore'; run: () => Promise<AwaOutcome | LinkcoreOutcome> }> = [
@@ -159,7 +163,7 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
       continue;
     }
     if (out.status === 'found' && out.track && out.lyrics) {
-      return { found: true, track: out.track, lyrics: out.lyrics, source, sourceUrl: out.sourceUrl, candidates: [], notice: LYRICS_NOTICE };
+      return { result: { found: true, track: out.track, lyrics: out.lyrics, source, sourceUrl: out.sourceUrl, candidates: [], notice: LYRICS_NOTICE }, down: false };
     }
     if (out.status === 'no-lyrics-registered') unregistered ??= out.track;
     if (out.status === 'search-unavailable') {
@@ -169,8 +173,8 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
     candidates = [...candidates, ...out.candidates.map((t) => ({ title: t, artist }))];
   }
   const merged = [...new Map(candidates.map((c) => [`${normalizeName(c.title)}\u0000${normalizeName(c.artist)}`, c])).values()].slice(0, MAX_CANDIDATES);
-  if (unregistered) return { found: false, reason: 'no-lyrics-registered', track: unregistered, candidates: merged, notice: LYRICS_NOTICE };
-  return { found: false, reason: down ? 'search-unavailable' : 'no-match', candidates: merged, notice: LYRICS_NOTICE };
+  if (unregistered) return { result: { found: false, reason: 'no-lyrics-registered', track: unregistered, candidates: merged, notice: LYRICS_NOTICE }, down };
+  return { result: { found: false, reason: down ? 'search-unavailable' : 'no-match', candidates: merged, notice: LYRICS_NOTICE }, down };
 }
 
 export async function getLyrics(options: LyricsOptions, deps: LyricsDeps = {}): Promise<LyricsResult> {
@@ -184,8 +188,8 @@ export async function getLyrics(options: LyricsOptions, deps: LyricsDeps = {}): 
     if (cached) return cached;
   }
   // 取得をまとめるのは、利用者ごと（まとめると、取得が先頭の利用者の Yahoo の予算・順番で動き、その断りが、同じ曲を同時に頼んだ別の利用者に返る）。キャッシュ（key）は共有
-  const result = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookup(title, artist, deps));
-  // 取得元が使えなかった結果は、次の呼び出しで取り直せるようにキャッシュしない
-  if (!options.noCache && result.reason !== 'search-unavailable') setToCache(key, result);
+  const { result, down } = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookup(title, artist, deps));
+  // 取得元のどれかが使えなかったときの見つからない答え（search-unavailable・no-lyrics-registered）は、次の呼び出しで取り直せるようにキャッシュしない
+  if (!options.noCache && (result.found || !down)) setToCache(key, result);
   return result;
 }

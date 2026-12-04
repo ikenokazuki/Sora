@@ -88,36 +88,41 @@ export function createOfficialWebProvider(deps: OfficialWebDeps): CountryIntelPr
       const queries = input.queries.filter((q) => q.providerId === 'official_web').slice(0, 12);
       const all: AcquisitionItem[] = [];
       let degradedSearch = false;
-      try {
-        for (const q of queries.length ? queries : [{ pass: 1 as const, providerId: 'official_web', query: input.region.name, topics: [], maxItems: 10 }]) {
+      let answered = 0;
+      let failedAt: number | undefined;
+      for (const q of queries.length ? queries : [{ pass: 1 as const, providerId: 'official_web', query: input.region.name, topics: [], maxItems: 10 }]) {
+        try {
           const found = await searchWeb(q.query, Math.min(q.maxItems, 20), signal);
           const items = Array.isArray(found) ? found : found.items;
           if (!Array.isArray(found) && found.degraded) degradedSearch = true;
           all.push(...webItemsToAcquisition(items, input, deps.verifiedDomains, new Date()));
+          answered += 1;
           if (signal.aborted) throw signal.reason;
+        } catch (e) {
+          // Yahoo の順番・予算の断りは、提供元の失敗に包まず（再試行されて、予算をもう 1 回使う）、集めた項目があっても、提供元ごと断る
+          rethrowIfBusy(e);
+          if (signal.aborted) throw e;
+          // 最初の検索語の失敗は、提供元の失敗（1 回だけ再試行される）。あとの検索語の失敗は、それまでの項目を捨てず、
+          // 制限中・失敗の上流へ続きの検索語を出さずにやめる（投げると、提供元ごとやり直して、成功した検索語も取り直す）
+          if (answered === 0) {
+            if (e instanceof ProviderHttpError || e instanceof ProviderNetworkError) throw e;
+            throw new ProviderNetworkError(String(e));
+          }
+          failedAt = answered + 1;
+          break;
         }
-      } catch (e) {
-        // Yahoo の順番・予算の断りは、提供元の失敗に包まず（再試行されて、予算をもう 1 回使う）、そのまま投げる
-        rethrowIfBusy(e);
-        if (e instanceof ProviderHttpError || e instanceof ProviderNetworkError) throw e;
-        if (signal.aborted) throw e;
-        throw new ProviderNetworkError(String(e));
       }
       const busyHit = scrape ? await upgradeWithArticles(all, scrape, maxArticles, signal, deps.scrapeBudgetMs ?? 4000) : false;
+      const gaps: { area: string; reason: string }[] = [];
       // 記事本文の取得が、順番・予算で断られた。見出しと概要だけの結果は、断られた利用者には返してよいが、共有のキャッシュには入れない
       // （入れると、余裕のある別の利用者にも、1 時間、本文なしの結果が返る）
-      if (busyHit) {
-        return {
-          items: all, coverage: ['official'], status: 'partial' as const, errorCode: 'PROVIDER_BUSY', cacheable: false,
-          gaps: [{ area: 'official', reason: '記事本文の取得が、順番・予算で断られました（見出しと概要だけの項目があります。この結果は共有のキャッシュに入れません）' }],
-        };
-      }
+      if (busyHit) gaps.push({ area: 'official', reason: '記事本文の取得が、順番・予算で断られました（見出しと概要だけの項目があります。この結果は共有のキャッシュに入れません）' });
+      // あとの検索語が制限中・失敗だった。集めた項目は返すが、共有のキャッシュには入れない（入れると、欠けた結果が 1 時間、全員に返る）
+      if (failedAt !== undefined) gaps.push({ area: 'official', reason: `Web 検索の ${failedAt} 語目が制限中か失敗したため、そこから先の検索語の結果がありません（この結果は共有のキャッシュに入れません）` });
       // Web 検索が制限中の古い結果・欠けた結果を返した。報告には使うが、共有のキャッシュには入れない（入れると、古い結果が 1 時間ずつ延びる）
-      if (degradedSearch) {
-        return {
-          items: all, coverage: ['official'], status: 'partial' as const, cacheable: false,
-          gaps: [{ area: 'official', reason: 'Web 検索が制限中か一部失敗したため、古い結果か欠けた結果です（この結果は共有のキャッシュに入れません）' }],
-        };
+      if (degradedSearch) gaps.push({ area: 'official', reason: 'Web 検索が制限中か一部失敗したため、古い結果か欠けた結果です（この結果は共有のキャッシュに入れません）' });
+      if (gaps.length > 0) {
+        return { items: all, coverage: ['official'], status: 'partial' as const, ...(busyHit ? { errorCode: 'PROVIDER_BUSY' } : {}), cacheable: false, gaps };
       }
       return { items: all, coverage: ['official'] };
     },

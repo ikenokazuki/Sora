@@ -2154,6 +2154,8 @@ export async function fetchTweetsForUrlOrUser(
     author: displayAuthor,
     publishedTime: latestPublished,
     siteName: 'X (Twitter)',
+    // 投稿の本文（FxTwitter）を取れず、アカウントの最近の投稿で代えた。頼んだ投稿を含まないことがあるので、警告を付ける（scrape は短くだけキャッシュする）
+    ...(upstreamFailed ? { warnings: ['X の投稿を取得できませんでした（FxTwitter の失敗）。このアカウントの最近の投稿を返します（頼んだ投稿を含まないことがあります）。時間をおいて再試行してください'] } : {}),
   };
 }
 

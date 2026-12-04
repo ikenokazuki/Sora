@@ -108,4 +108,30 @@ describe('scrape の X の投稿: 上流が失敗したときの、概要だけ�
     expect(r.warnings?.length).toBe(1);
     expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith('scrape:'))?.[3]).toBe(CACHE_TTL_EMPTY);
   });
+
+  // 以前は、FxTwitter が失敗してリアルタイム検索がアカウントの最近の投稿を返すと、頼んだ投稿を含まないかもしれない一覧を、警告なしで 30 分キャッシュしていた
+  for (const withSnippet of [false, true]) {
+    test(`FxTwitter が 503 でリアルタイム検索がアカウントの投稿を返したら、警告を付け、1 分だけキャッシュする（概要: ${withSnippet}）`, async () => {
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async () => { throw new Error('no network in tests'); }) as unknown as typeof fetch;
+      spies.push({ mockRestore: () => { globalThis.fetch = realFetch; } });
+      const hosts: string[] = [];
+      spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+        const host = new URL(url).hostname;
+        hosts.push(host);
+        if (host === 'search.yahoo.co.jp') {
+          return { response: Response.json({ timeline: { entry: [{ id: '999', screenName: 'someone', name: 'Someone', displayText: '別の古い投稿', createdAt: 1_700_000_000 }] } }) };
+        }
+        return { response: new Response('unavailable', { status: 503 }) };
+      }) as never));
+      const set = spyOn(tenantCache, 'setToTenantCache');
+      spies.push(set);
+      const id = withSnippet ? '1234567890456' : '1234567890457';
+      const r = await scrapeUrl({ url: `https://x.com/someone/status/${id}`, tenantId: 'legacy', ...(withSnippet ? { contextTitle: 'someone on X', snippet: 'short snippet' } : {}) });
+      expect(new Set(hosts)).toEqual(new Set(['api.fxtwitter.com', 'search.yahoo.co.jp']));
+      expect(r.content).toContain('別の古い投稿');
+      expect(r.warnings?.length).toBe(1);
+      expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith('scrape:'))?.[3]).toBe(CACHE_TTL_EMPTY);
+    });
+  }
 });
