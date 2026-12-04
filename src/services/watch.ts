@@ -188,6 +188,13 @@ async function checkAndStore(
   const currentHash = computeContentHash(cleanText);
   const checkedAt = new Date().toISOString();
 
+  /** 確認の結果を保存する。確認の最中に行が消された・置き換えられていたら、保存したと答えず「見つからない」にする（Webhook も送らない） */
+  const store = (hash: string, content?: string): boolean => {
+    const stored = dbUpdateWatchTargetCheck(target, tenantId, hash, content, claimedAt);
+    if (stored === false) throw new WatchNotFoundError(target.id);
+    return stored === true;
+  };
+
   const isFirstCheck = !target.last_hash;
   const isChanged = !isFirstCheck && target.last_hash !== currentHash;
 
@@ -196,16 +203,16 @@ async function checkAndStore(
 
   if (isFirstCheck) {
     diffSummary = `Initial baseline established (${cleanText.length} characters)`;
-    dbUpdateWatchTargetCheck(target, tenantId, currentHash, cleanText.slice(0, 1000), claimedAt);
+    store(currentHash, cleanText.slice(0, 1000));
   } else if (isChanged) {
     const prevLen = (target.last_content || '').length;
     diffSummary = `Content updated: length changed from ${prevLen} to ${cleanText.length} chars (hash: ${target.last_hash?.slice(0, 8)} -> ${currentHash.slice(0, 8)})`;
 
     // ターゲットの最新状態更新
-    dbUpdateWatchTargetCheck(target, tenantId, currentHash, cleanText.slice(0, 1000), claimedAt);
+    const stored = store(currentHash, cleanText.slice(0, 1000));
 
-    // Webhook 通知 (SSRF 保護済み)。呼んだ側が送り、2xx で受け取られたときだけ true
-    if (target.webhook_url) {
+    // Webhook 通知 (SSRF 保護済み)。保存できたときだけ。呼んだ側が送り、2xx で受け取られたときだけ true
+    if (stored && target.webhook_url) {
       const webhookUrl = target.webhook_url;
       const payload = {
         event: 'watch.diff_detected',
@@ -220,7 +227,7 @@ async function checkAndStore(
     }
   } else {
     // 差分なし: チェック時刻のみ更新
-    dbUpdateWatchTargetCheck(target, tenantId, currentHash, target.last_content, claimedAt);
+    store(currentHash, target.last_content);
   }
 
   return {
