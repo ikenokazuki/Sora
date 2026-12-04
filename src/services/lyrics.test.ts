@@ -348,6 +348,26 @@ describe('getLyrics: AWA before TuneCore', () => {
     expect(again).toMatchObject({ found: true, source: 'tunecore' });
   });
 
+  // 以前は、TuneCore のリリースのページが 1 枚も読めなくても no-match にして、30 分キャッシュしていた
+  test('no TuneCore release page could be read: the answer is not cached, and a readable TuneCore answers next time', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const ok = linkcoreFinding(title, artist, 'Zy000011', true);
+    const r = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: { search: ok.search, fetchPage: async () => { throw new Error('LinkCore HTTP 503'); } } });
+    expect(r.found).toBe(false);
+    const again = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: ok });
+    expect(again).toMatchObject({ found: true, source: 'tunecore' });
+  });
+
+  test('TuneCore pages were read and the song is not there: no-match is cached', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const r = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: linkcoreFinding(uniq('別曲'), artist, 'Zy000012', true) });
+    expect(r).toMatchObject({ found: false, reason: 'no-match' });
+    let asked = false;
+    const again = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: { search: async () => { asked = true; return { items: [] }; } } });
+    expect(again).toMatchObject({ found: false, reason: 'no-match' });
+    expect(asked).toBe(false);
+  });
+
   test('a failed AWA search (every route failed, not 429) is not cached as no-match', async () => {
     const artist = uniq('歌手'); const title = uniq('曲');
     const failed = async () => ({ items: [], failed: true });
