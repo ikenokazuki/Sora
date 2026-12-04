@@ -6,6 +6,7 @@ import { runAsCaller } from '../../security/caller.js';
 import * as yahoo from '../yahoo.js';
 import { ProviderHttpError, ProviderNetworkError, type ProviderCache } from './provider_registry.js';
 import { createYahooWebSearchAdapter, defaultCountryIntelProviderIds, researchCountryWithDefaults } from './runtime.js';
+import { createOfficialWebProvider } from './providers/official_web.js';
 
 /**
  * 国の情報の Web 検索（Yahoo）の順番・予算の断り（ResourceBusyError。設計 6。穴 25）は、握って空の結果にしない。
@@ -107,6 +108,40 @@ describe('official_web（既定の実行口）: 制限中・失敗の Web 検索
     expect(officialRun(second)).toMatchObject({ status: 'partial', errorCode: 'PROVIDER_PARTIAL' });
     expect(officialRun(second)?.itemCount).toBeGreaterThan(0);
     expect(sets.filter((key) => key.includes('official_web'))).toEqual([]);
+  });
+
+  // 以前は、あとの 1 つの検索語が制限・失敗すると、それまでの検索語で集めた項目を全部捨て、提供元ごと失敗にしていた
+  // （失敗のときは、提供元ごとやり直して、成功した検索語も取り直した）
+  for (const [label, status] of [['制限中（429）', 429], ['失敗（503）', 503]] as const) {
+    test(`2 段目の 2 つ目の検索語が${label}でも、集めた項目を返し、partial にして、キャッシュに入れない。提供元ごとのやり直しもしない`, async () => {
+      const sent: string[] = [];
+      spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+        fetched++;
+        const p = new URL(url).searchParams.get('p') ?? '';
+        sent.push(p);
+        if (sent.filter((q) => q.startsWith('site:')).length >= 2) return { response: new Response('x', { status }) };
+        return { response: new Response(`<a href="https://www.kantei.go.jp/jp/${sent.length}" class="sw-Card__titleInner"><h3><span>首相官邸の発表 ${sent.length}</span></h3></a><p class="sw-Card__summary">日本 政府 発表</p>`) };
+      }) as never));
+      const r = await report();
+      const run = officialRun(r);
+      expect(run).toMatchObject({ status: 'partial', itemCount: 2 });
+      expect(run?.gaps?.some((gap) => gap.area === 'official')).toBe(true);
+      expect(sets.filter((key) => key.includes('official_web') && key.includes('site:'))).toEqual([]);
+      expect(fetched).toBe(3); // 1 段目の 1 回と、2 段目の 2 回。失敗した検索語のあとは出さず、提供元ごとのやり直しもしない
+    });
+  }
+
+  test('あとの検索語が順番・予算で断られたら、集めた項目があっても、提供元ごと断る（PROVIDER_BUSY）', async () => {
+    const provider = createOfficialWebProvider({
+      searchWeb: async (query) => {
+        if (query.includes('q2')) throw new ResourceBusyError('Yahoo への問い合わせの、この利用者の予算を使い切りました', 'tenant_budget', 30, 'yahoo');
+        return [{ url: 'https://www.kantei.go.jp/jp/1', title: 'a', snippet: 's' }];
+      },
+      verifiedDomains: ['kantei.go.jp'],
+    });
+    const queries = ['q1', 'q2'].map((query) => ({ pass: 2 as const, providerId: 'official_web', query, topics: [], maxItems: 10 }));
+    const error = await provider.run({ request: { region: 'Japan' }, region: { name: '日本' }, queries } as never, new AbortController().signal).then(() => undefined, (e: unknown) => e);
+    expect(error).toBeInstanceOf(ResourceBusyError);
   });
 
   test('Web 検索が全部失敗したら、official_web は失敗で、キャッシュに入らない', async () => {
