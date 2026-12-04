@@ -3,6 +3,7 @@ import {
   browserSemaphore,
   getBrowser,
   pruneInvisibleElements,
+  renderedHtml,
   recordBrowserUsage,
   resolveChromiumPath,
   setupPageSecurity,
@@ -359,7 +360,7 @@ export async function fetchWithStealthBrowser(
   readiness?: StealthReadiness,
   /** 呼び出し側が指定した HTTP ヘッダー。取得先と同じオリジンへの要求にだけ付ける */
   headers?: Record<string, string>,
-): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number }> {
+): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number; contentType?: string }> {
   // ブラウザで開くのは http・https だけ。枠もブラウザも使う前に断る
   const target = toBrowserUrl(url);
   const render = (useStoredSession: boolean) =>
@@ -385,7 +386,7 @@ async function renderWithStealthBrowser(
   readiness: StealthReadiness | undefined,
   headers: Record<string, string> | undefined,
   useStoredSession: boolean,
-): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number; restoredSession: boolean; blocked: boolean }> {
+): Promise<{ html: string; title: string; screenshot?: string; finalUrl: string; status?: number; contentType?: string; restoredSession: boolean; blocked: boolean }> {
   const chromePath = resolveChromiumPath();
   if (!chromePath) {
     throw new Error('Chromium/Chrome が見つからないためブラウザレンダリングを実行できません');
@@ -447,14 +448,15 @@ async function renderWithStealthBrowser(
       }
 
       if (customCookies && customCookies.length > 0) {
-        // domain を省いた Cookie は、保存した Cookie と同じく、取得先のホストのものにする（静的な取得と同じ。省くと Chromium が受け付けない）
+        // domain を省いた Cookie は、保存した Cookie と同じく、取得先のホストのものにする（静的な取得と同じ。省くと Chromium が受け付けない）。
+        // __Secure-・__Host- で始まる名前（大文字小文字は区別しない）は、secure が要る（無いと Chromium が受け付けず、取得が失敗する）。secure の Cookie は、https の要求（と localhost）にだけ送られる
         const puppeteerCookies = customCookies.map((c) => ({
           name: c.name,
           value: c.value,
           domain: c.domain || domain,
           path: c.path || '/',
           httpOnly: c.httpOnly,
-          secure: c.secure,
+          secure: c.secure || /^__(?:secure|host)-/i.test(c.name),
           sameSite: c.sameSite,
         }));
         await page.setCookie(...(puppeteerCookies as any));
@@ -473,10 +475,14 @@ async function renderWithStealthBrowser(
         });
       }
 
-      // 本文のドキュメントの HTTP の状態（リダイレクトの後の最後のもの）。エラーの画面を本文と見分けるのに使う
+      // 本文のドキュメントの HTTP の状態と種類（リダイレクトの後の最後のもの）。エラーの画面を本文と見分ける・PDF を見分けるのに使う
       let status: number | undefined;
+      let contentType: string | undefined;
       page.on('response', (response) => {
-        if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) status = response.status();
+        if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
+          status = response.status();
+          contentType = response.headers()['content-type'];
+        }
       });
 
       // ページを開いてからの全体の時間は、timeoutMs に猶予を足すまで。超えたら、文脈ごと閉じて失敗にする（回り続けるページで、枠を握り続けない）
@@ -496,9 +502,9 @@ async function renderWithStealthBrowser(
           navigation.catch(() => {}); // 上限で先に進んだ後の goto 失敗は無視する
           await Promise.race([navigation, idleCapped]);
         } catch (gotoErr) {
-          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行
-          const currentHtml = await page.content().catch(() => '');
-          if (!currentHtml || currentHtml.length <= 500) {
+          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）
+          const currentLength = await page.evaluate(() => document.documentElement?.outerHTML.length ?? 0).catch(() => 0);
+          if (currentLength <= 500) {
             throw gotoErr;
           }
         } finally {
@@ -521,7 +527,7 @@ async function renderWithStealthBrowser(
         const captureHtml = async () => {
           await waitForTimeTreeResponses(timeTreePending, deadline);
           await inlineShadowDomContent(page);
-          const visibleHtml = await pruneInvisibleElements(page) ?? await page.content();
+          const visibleHtml = await pruneInvisibleElements(page) ?? await renderedHtml(page);
           await waitForTimeTreeResponses(timeTreePending, deadline);
           return enrichTimeTreeHtml(visibleHtml, timeTreeResponses);
         };
@@ -609,7 +615,7 @@ async function renderWithStealthBrowser(
           }
         }
 
-        return { html, title, screenshot, finalUrl, status, restoredSession, blocked };
+        return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });
     } finally {
       // 時間の上限で閉じた文脈を閉じ直すと失敗する。その失敗で、元の失敗を置き換えない

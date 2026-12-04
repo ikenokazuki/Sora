@@ -42,7 +42,7 @@ import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
 import { stripHighlightInternals } from './highlight_surface.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
-import { type ConvertWant, convertPage, rememberLast } from './html_convert.js';
+import { type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
 import { buildSearchDiagnostics } from './search_diagnostics.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 import { projectRequestedScrapeFormats } from './search_format_projection.js';
@@ -87,9 +87,12 @@ export * from './cache.js';
 /** 何も取れなかった統合検索（結果 0 件・no-usable-content）と、一部が欠けた統合検索（degraded）は、取り直せるように短くだけキャッシュする。 */
 const integratedSearchCacheTtl = (response: unknown) =>
   (isUnusableIntegratedSearch(response) || (response as { degraded?: unknown } | null)?.degraded ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT);
-/** 本文を読み取れなかった scrape（contentStatus が unavailable）と、警告の付いた scrape（画像を撮れなかったなど。一時的な失敗のことがある）も、短くだけキャッシュする。 */
+/**
+ * 本文を読み取れなかった scrape（contentStatus が unavailable）と、警告の付いた scrape（画像を撮れなかったなど。一時的な失敗のことがある）も、短くだけキャッシュする。
+ * 結果が欠けていないことを知らせるだけの警告（本体で変換し直した・PDF をブラウザを使わずに読んだ）は、数えない
+ */
 const scrapeCacheTtl = (result: { contentStatus?: string; warnings?: string[] } | null | undefined) =>
-  result?.contentStatus === 'unavailable' || (result?.warnings?.length ?? 0) > 0 ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT;
+  result?.contentStatus === 'unavailable' || (result?.warnings ?? []).some((w) => !COMPLETE_RESULT_WARNINGS.has(w)) ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT;
 export * from './db.js';
 export * from './enrichment.js';
 export * from './browser_engine.js';
@@ -115,7 +118,7 @@ import {
   defaultReferrerHeaders,
   fetchWithSafeRedirects,
 } from './http_fetcher.js';
-import { BodyTimeoutError, BodyTooLargeError, DEFAULT_MAX_BODY_BYTES, readBodyWithLimit, readTextWithLimit } from './net/safe_transport.js';
+import { BodyTimeoutError, BodyTooLargeError, DEFAULT_MAX_BODY_BYTES, peekBody, readBodyWithLimit, readTextWithLimit } from './net/safe_transport.js';
 import { extractQueryRequirements } from './retrieval/requirements.js';
 import { settleWithDeadline } from './scrape_deadline.js';
 import { isUnusableIntegratedSearch, summarizeContextSufficiency } from './context_sufficiency.js';
@@ -183,8 +186,10 @@ const MEDIA_CONTENT_TYPE = /^(?:image|audio|video)\//;
 
 /** URL のパスが .pdf で終わる（問い合わせ・断片は見ない） */
 const isPdfPath = (url: string): boolean => new URL(url).pathname.toLowerCase().endsWith('.pdf');
+/** 型が PDF でない .pdf の URL で、中身を確かめるために先に読む量（バイト）。looksLikePdf が見る範囲 */
+const PDF_SNIFF_BYTES = 1024;
 /** 中身が PDF か。PDF の頭（%PDF-）は、先頭の 1024 バイトの中にある（pdf.js と同じ許し方） */
-const looksLikePdf = (body: Uint8Array): boolean => Buffer.from(body.buffer, body.byteOffset, Math.min(body.byteLength, 1024)).includes('%PDF-');
+const looksLikePdf = (body: Uint8Array): boolean => Buffer.from(body.buffer, body.byteOffset, Math.min(body.byteLength, PDF_SNIFF_BYTES)).includes('%PDF-');
 
 /** 動画（YouTube・TikTok）を字幕と説明文で本文にした結果。 */
 function videoPageResult(
@@ -343,6 +348,10 @@ const unsendableHeaderWarning = (names: string[]) => `ブラウザが送れな�
 
 /** mode: "browser"・renderJs で PDF を読んだときの文（ブラウザでは本文が空になるので、ブラウザを使わずに読んだ） */
 const PDF_NOT_RENDERED_WARNING = 'PDF はブラウザで描画できない（本文が空になる）ので、ブラウザを使わずに PDF として読みました';
+/** パスが .pdf でない URL（.pdf へ転送する URL を含む）をブラウザで開いたら、PDF だったとき。PDF として読むのは、ブラウザを使わない取得 */
+const PDF_IN_BROWSER_WARNING = 'このページは PDF でした。ブラウザでは PDF の本文を読めない（空になる）ので、mode: "browser"・renderJs を外して取得してください（PDF として読みます）';
+/** 結果は欠けていない（キャッシュを短くしない）警告 */
+const COMPLETE_RESULT_WARNINGS: ReadonlySet<string> = new Set([PDF_NOT_RENDERED_WARNING, CONVERTED_IN_PROCESS_WARNING]);
 
 /** ブラウザで描画できず、静的な取得の結果を返したことを知らせる文（付いた結果は、短い時間だけキャッシュする） */
 const BROWSER_FALLBACK_WARNING = 'ブラウザで描画できなかった（時間切れなど）ので、静的な取得の結果を返しました。JavaScript で表示する内容が欠けていることがあります';
@@ -953,15 +962,17 @@ export async function scrapeUrl(options: {
 
       const contentType = (response.headers.get('Content-Type') || '').toLowerCase();
 
-      // PDF かは、型と中身で決める。型が PDF でない .pdf の URL（404 の画面・閲覧用のページ・型の無い PDF）は、本体を先に読み、先頭（%PDF-）で確かめる
-      const sniffed = !contentType.includes('application/pdf') && (isPdfPath(url) || isPdfPath(finalUrl)) ? await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }) : undefined;
-      if (contentType.includes('application/pdf') || (sniffed && looksLikePdf(sniffed))) {
+      // PDF かは、型と中身で決める。型が PDF でない .pdf の URL（404 の画面・閲覧用のページ・型の無い PDF）は、先頭（1KB）だけを読み、%PDF- で確かめる。
+      // 本文は、先頭から読み直せる body から読む（PDF なら解析の順番が来てから、ほかは下で）
+      const sniffed = !contentType.includes('application/pdf') && (isPdfPath(url) || isPdfPath(finalUrl)) ? await peekBody(response, PDF_SNIFF_BYTES, { timeoutMs }) : undefined;
+      const body = sniffed?.rest ?? response;
+      if (contentType.includes('application/pdf') || (sniffed && looksLikePdf(sniffed.head))) {
         // 解析の順番が来てから、本体（最大 30MB）を読む（待っている間に、本体をメモリに持たない）。断られたら、読まずに、接続を閉じる
         let parsed: Awaited<ReturnType<typeof parsePdfToMarkdown>>;
         try {
-          parsed = await parsePdfToMarkdown(sniffed ?? (() => readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs })), finalUrl, maxChars, { tenantId });
+          parsed = await parsePdfToMarkdown(() => readBodyWithLimit(body, DEFAULT_MAX_BODY_BYTES, { timeoutMs }), finalUrl, maxChars, { tenantId });
         } catch (e) {
-          await response.body?.cancel().catch(() => {});
+          await body.body?.cancel().catch(() => {});
           throw e;
         }
         const { fullContent, ...pdfResult } = parsed;
@@ -972,13 +983,13 @@ export async function scrapeUrl(options: {
       }
 
       if (MEDIA_CONTENT_TYPE.test(contentType)) {
-        await response.body?.cancel().catch(() => {});
+        await body.body?.cancel().catch(() => {});
         result = markHttpError(await finalizeScrapeResult(mediaFileResult(finalUrl, contentType, response.headers.get('Content-Length')), finalizeOpts), response.status);
         cacheResult(result);
         return result;
       }
 
-      const buf = sniffed ?? (await readBodyWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs }));
+      const buf = await readBodyWithLimit(body, DEFAULT_MAX_BODY_BYTES, { timeoutMs });
       const html = decodeHtmlBuffer(buf, contentType);
       // 変換（onlyMainContent なら本文の抽出も）。strict と要素の多いページは別プロセスで動かす（html_convert.ts）
       const { parsed, warnings: extractionWarnings } = await convertPage(
@@ -1165,7 +1176,7 @@ export async function scrapeUrl(options: {
       qualityReasons: parsed.qualityReasons,
       missingFields: parsed.missingFields,
       evidence: parsed.evidence,
-      ...withBrowserWarnings(extractionWarnings),
+      ...withBrowserWarnings(/application\/pdf/i.test(browserRes.contentType ?? '') ? [...extractionWarnings, PDF_IN_BROWSER_WARNING] : extractionWarnings),
     };
 
     onProgress?.({ stage: 'enrich', message: 'Enriching rendered content with metadata and summaries' });

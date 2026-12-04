@@ -112,7 +112,9 @@ describe.skipIf(!resolveChromiumPath())('保存した localStorage は、保存�
 describe('値を読んだ文書のオリジンも確かめる', () => {
   for (const [name, readFrom, saved] of [['同じオリジンの文書なら保存する', 'http://a.example.invalid', 1], ['別のオリジンの文書の値は保存しない', 'http://b.example.invalid', 0]] as const) {
     test(name, async () => {
-      const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'http://a.example.invalid/' : prop === 'evaluate' ? async () => ({ origin: readFrom, items: { token: 'x' } }) : async () => '') });
+      // HTML は、ページから切り離した世界で、大きさを測って読む（空のページ）
+      const mainFrame = () => ({ isolatedRealm: () => ({ evaluate: async () => ({ bytes: 0, html: '' }) }) });
+      const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'http://a.example.invalid/' : prop === 'evaluate' ? async () => ({ origin: readFrom, items: { token: 'x' } }) : prop === 'mainFrame' ? mainFrame : async () => '') });
       const spies = [
         spyOn(engine, 'resolveChromiumPath').mockReturnValue('/test/chromium'),
         spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => ({ newPage: async () => page, close: async () => {} }) } } as never),

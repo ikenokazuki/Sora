@@ -1,7 +1,8 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { toBrowserUrl } from './browser_engine.js';
+import { maybeRotateSharedBrowser, renderedHtml, toBrowserUrl } from './browser_engine.js';
+import { BodyTooLargeError } from './net/safe_transport.js';
 import {
   getBrowser,
   safeTruncateMarkdown,
@@ -158,6 +159,8 @@ export function assertSessionId(sessionId: string | undefined): void {
 /** 指定した sessionId のセッションが無くて、新しく作ったときの警告。無かった理由（期限・数の上限・閉じた・再起動）は、区別しない */
 /** extract.screenshot・clipSelector で、画像を撮れなかったときの文（scrape の formats の screenshot と同じく、成功のまま知らせる） */
 const SCREENSHOT_MISSED_WARNING = 'extract.screenshot・clipSelector を指定しましたが、画像を取れませんでした（clipSelector に合う要素が無い・撮影の失敗）';
+/** extract.screenshot と clipSelector を一緒に頼み、要素の画像を撮れず、ページ全体を撮ったときの文 */
+const CLIP_MISSED_WARNING = 'extract.clipSelector に合う要素が無かった（または撮影に失敗した）ので、ページ全体の画像を返しました';
 const sessionRecreatedWarning = (lim: Readonly<Limits>): string =>
   `指定した sessionId のセッションが無かったので、新しく作りました。前に同じ sessionId で操作していた場合、ログインの状態と開いていたページは引き継がれていません（セッションは、${SESSION_TTL_MS / 60_000} 分使わないとき・作ってから ${lim.browserSessionMaxMs / 3_600_000} 時間たったとき・数の上限を超えたときに閉じ、サーバーの再起動でも消えます）`;
 
@@ -202,7 +205,8 @@ function assertSessionsAllowed(tenantId: string): void {
 
 /**
  * セッションの資源（タイマー・文脈）を閉じる。登録簿からは外さない（外してから呼ぶ）。
- * ページは文脈と一緒に閉じる。先に page.close() を呼ばない（撮影が残っていると返らない。browser_deadline.ts）
+ * ページは文脈と一緒に閉じる。先に page.close() を呼ばない（撮影が残っていると返らない。browser_deadline.ts）。
+ * 閉じたら、使った回数が上限のブラウザの入れ替えを試す（セッションが開いている間は先送りしているので。枠が使われていれば、何もしない）
  */
 async function disposeSession(session: BrowserSession): Promise<void> {
   if (session.timer) {
@@ -213,6 +217,7 @@ async function disposeSession(session: BrowserSession): Promise<void> {
   } catch (err) {
     console.warn(`[Sora] Error closing session ${session.id}:`, err);
   }
+  maybeRotateSharedBrowser();
 }
 
 /** セッションのクローズ。tenant の空間の中の ID だけを引く（tenant を省くと legacy） */
@@ -331,8 +336,9 @@ export function assertBrowserActionInputs(
 ): void {
   const actions = options.actions ?? [];
   if (actions.length > lim.browserActionCount) throw new ScrapeInputError(`actions は ${lim.browserActionCount} 個までです（${actions.length} 個）`);
-  if (options.timeout !== undefined && outOfRange(options.timeout, lim.browserActionTimeoutMs)) {
-    throw new ScrapeInputError(`timeout は 0〜${lim.browserActionTimeoutMs} ミリ秒です（${options.timeout}）`);
+  // timeout は 1 から（0 を受けると、遷移の待ちが 1ms になり、最初の遷移がいつも時間切れになる）
+  if (options.timeout !== undefined && (outOfRange(options.timeout, lim.browserActionTimeoutMs) || options.timeout < 1)) {
+    throw new ScrapeInputError(`timeout は 1〜${lim.browserActionTimeoutMs} ミリ秒です（${options.timeout}）`);
   }
   const { maxChars, clipSelector } = options.extract ?? {};
   if (maxChars !== undefined && outOfRange(maxChars, lim.browserExtractChars)) throw new ScrapeInputError(`extract.maxChars は 0〜${lim.browserExtractChars} 文字です（${maxChars}）`);
@@ -359,6 +365,13 @@ function evaluateResult(value: unknown, maxChars: number): unknown {
   if (json === undefined) return undefined;
   return json.length <= maxChars ? JSON.parse(json) : json.slice(0, maxChars);
 }
+
+/** ページの HTML（読めなければ空）。大きさの上限を超えたときは、空にせず失敗にする（scrape・静的な取得と同じ） */
+const renderedHtmlOrEmpty = (page: Page): Promise<string> =>
+  renderedHtml(page).catch((error: unknown) => {
+    if (error instanceof BodyTooLargeError) throw error;
+    return '';
+  });
 
 /** 残りの時間がこれ以下（ミリ秒）なら、次のアクションを始めない（タイマーの誤差で、残りが少し残っても、始めないため） */
 const DEADLINE_SLACK_MS = 5;
@@ -759,7 +772,7 @@ export async function handleBrowserSessionAction(
         }
         // 比べるのは、正規化した URL（toBrowserUrl。page.url() と同じ形）。末尾の / などの違いだけで読み直して、ページの状態を失わない
         if (page.url() !== targetUrl) {
-          await throttleDomain(new URL(targetUrl).hostname);
+          await throttleDomain(targetUrl);
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, deadline - Date.now())) });
           await bypassCloudflareTurnstile(page);
           // SPA hydration 安定化
@@ -778,12 +791,12 @@ export async function handleBrowserSessionAction(
       let screenshot: string | undefined;
 
       if (extract.html) {
-        html = await page.content().catch(() => '');
+        html = await renderedHtmlOrEmpty(page);
       }
 
       if (extract.markdown !== false) {
         // 見えない要素は、写しから外す（セッションのページの DOM は変えない。hidden の input などを、次の操作が使う）
-        const rawHtml = (await pruneInvisibleElements(page)) || (await page.content().catch(() => ''));
+        const rawHtml = (await pruneInvisibleElements(page)) || (await renderedHtmlOrEmpty(page));
         if (rawHtml) {
           // strict と要素の多いページは、別プロセスで変換する（html_convert.ts）
           const { markdown } = (await convertPage({ html: rawHtml, url: finalUrl, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;
@@ -805,6 +818,7 @@ export async function handleBrowserSessionAction(
             }
           } catch {}
         }
+        const clipped = screenshot !== undefined;
         if (!screenshot && extract.screenshot) {
           try {
             const isFull = extract.screenshotFullPage ?? true;
@@ -836,6 +850,7 @@ export async function handleBrowserSessionAction(
           }
         }
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
+        else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
 
       // closeSession は、抽出まで済ませてから閉じる

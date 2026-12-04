@@ -158,7 +158,7 @@ function logKilled(outcome: Extract<PdfChildOutcome, { kind: 'killed' }>): void 
 
 /** PDF バッファからテキスト・メタデータを抽出し Markdown へ構造化。解析は別プロセスで動かす（options.inline で、このプロセスの中） */
 export async function parsePdfToMarkdown(
-  /** PDF のバイト列。関数で渡すと、順番が来てから呼ぶ（待っている間に、本体（最大 30MB）をメモリに持たない） */
+  /** PDF のバイト列。関数で渡すと、順番が来てから呼ぶ（待っている間に、本体（最大 30MB）をメモリに持たない。scrape はいつも関数で渡し、待つ前に読むのは、型が PDF でない .pdf の URL の先頭 1KB だけ） */
   buffer: ArrayBuffer | Uint8Array | (() => Promise<Uint8Array>),
   targetUrl: string,
   maxChars = DEFAULT_MAX_CHARS,

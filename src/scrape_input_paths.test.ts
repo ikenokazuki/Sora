@@ -5,11 +5,13 @@ import { ResourceBusyError } from './errors.js';
 import { pdfSlots } from './pdf.js';
 import * as browserStealth from './browser_stealth.js';
 import * as cache from './cache.js';
+import * as htmlConvert from './html_convert.js';
 import * as scraper from './scraper.js';
 import { scrapeBatchUrls, scrapeUrl } from './scraper.js';
 import { scrapeRoutes } from './routes/scrape.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 import { installFakePdfLauncher } from './test_fixtures/pdf_launcher.js';
+import { waitFor } from './test_fixtures/wait.js';
 
 // 手元のサーバーで、scrape（url・urls）の入力が取得の経路ごとにどう効くかを確かめる（外へは出ない）
 const filler = '静的に取れる、十分に長い本文の文です。'.repeat(20);
@@ -17,8 +19,8 @@ const mail = 'contact@example.com';
 const phone = '03-1234-5678';
 const pdfText = 'Sora PDF body text for screenshot test';
 
-/** 1 ページに英字を 1 行書いただけの、最小の PDF */
-function minimalPdf(text: string): string {
+/** 1 ページに英字を 1 行書いただけの、最小の PDF。pad は、頭の行のあとに足す注（% で始まる行。大きさを変える） */
+function minimalPdf(text: string, pad = ''): string {
   const stream = `BT /F1 18 Tf 20 80 Td (${text}) Tj ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
@@ -27,7 +29,7 @@ function minimalPdf(text: string): string {
     `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
-  let out = '%PDF-1.4\n';
+  let out = `%PDF-1.4\n${pad}`;
   const offsets = objects.map((body, i) => {
     const at = out.length;
     out += `${i + 1} 0 obj\n${body}\nendobj\n`;
@@ -44,6 +46,8 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
   let server: ReturnType<typeof Bun.serve>;
   let other: ReturnType<typeof Bun.serve>;
   const seen: Array<{ path: string; headers: Headers }> = [];
+  /** /held.pdf・/held-html.pdf の本体の残りを送るのを、これが終わるまで止める */
+  let heldGate: Promise<void> = Promise.resolve();
   const otherSeen: Array<{ path: string; headers: Headers }> = [];
   const prevAllow = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
   const html = (body: string) => new Response(`<!doctype html><html><head><title>${mail} の案内</title></head><body><main><h1>案内</h1><p>${body}</p></main></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -84,6 +88,25 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         if (path === '/missing.pdf') return new Response(`<!doctype html><html><head><title>見つかりません</title></head><body><main><h1>見つかりません</h1><p>${filler}</p></main></body></html>`, { status: 404, headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (path === '/viewer.pdf') return html(`${filler} 閲覧用のページです。`);
         if (path === '/octet.pdf') return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/octet-stream' } });
+        // 型が PDF でない .pdf の URL の本体を、先頭（1.5KB）だけ送り、残りは heldGate が終わってから送る
+        if (path === '/held.pdf' || path === '/held-html.pdf') {
+          const body = new TextEncoder().encode(path === '/held.pdf' ? minimalPdf(pdfText, `%${'x'.repeat(2048)}\n`) : `<!doctype html><html><head><title>閲覧</title></head><body><main><h1>閲覧</h1><!--${'x'.repeat(2048)}--><p>${filler} 末尾の文です。</p></main></body></html>`);
+          const gate = heldGate;
+          return new Response(
+            new ReadableStream({
+              start: (controller) => controller.enqueue(body.slice(0, 1500)),
+              pull: async (controller) => {
+                await gate;
+                controller.enqueue(body.slice(1500));
+                controller.close();
+              },
+            }),
+            { headers: { 'content-type': path === '/held.pdf' ? 'application/octet-stream' : 'text/html; charset=utf-8' } },
+          );
+        }
+        // パスが .pdf でない PDF と、.pdf へ転送する URL
+        if (path === '/pdf-doc') return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
+        if (path === '/to-pdf') return new Response(null, { status: 302, headers: { location: '/moved.pdf' } });
         if (path.endsWith('.pdf')) return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
         if (path.endsWith('.png')) return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/clip') {
@@ -179,6 +202,33 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
       expect(octet.content).toContain(pdfText);
     });
 
+    test('型が PDF でない .pdf の URL は、先頭だけを読んで決める。PDF なら、本体の残りは解析の順番が来てから読む（待っている間に、本体を読み切って持たない）', async () => {
+      const leases = [await pdfSlots.acquire('name:hold1'), await pdfSlots.acquire('name:hold2')];
+      let open!: () => void;
+      heldGate = new Promise<void>((resolve) => {
+        open = resolve;
+      });
+      const run = scrapeUrl({ tenantId: 'legacy', url: `${base()}/held.pdf`, mode: 'fast', noCache: true });
+      try {
+        // 本体の残りが届く前に、PDF の解析の順番を待ち始める
+        await waitFor(() => pdfSlots.pendingCount === 1, 3000);
+      } finally {
+        open();
+        for (const release of leases) release();
+      }
+      const pdf = await run;
+      expect(pdf.contentType).toBe('application/pdf');
+      expect(pdf.content).toContain(pdfText);
+    });
+
+    test('先頭を読んだ .pdf の URL が HTML なら、先頭と残りをつないで、ふつうのページとして読む', async () => {
+      heldGate = Promise.resolve();
+      const page = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/held-html.pdf`, mode: 'fast', noCache: true });
+      expect(page.contentType).toBe('text/html');
+      expect(page.title).toBe('閲覧');
+      expect(page.content).toContain('末尾の文です。');
+    });
+
     test('mode: "browser"・renderJs でも、PDF は PDF として読み、ブラウザを使わなかったことを warnings に書く（ブラウザでは本文が空になる）', async () => {
       const render = spyOn(browserStealth, 'fetchWithStealthBrowser');
       try {
@@ -195,6 +245,17 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
     });
 
     const browserTest = resolveChromiumPath() ? test : test.skip;
+    browserTest('mode: "browser" で、パスが .pdf でない URL・.pdf へ転送する URL が PDF だったら、本文が空なことを warnings で知らせる', async () => {
+      for (const path of ['/pdf-doc', '/to-pdf']) {
+        const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, mode: 'browser', noCache: true });
+        expect(result.renderedWithBrowser, path).toBe(true);
+        expect(result.warnings?.join('\n'), path).toContain('PDF でした');
+      }
+      // HTML のページには付けない
+      const page = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/plain-page`, mode: 'browser', noCache: true });
+      expect(page.warnings).toBeUndefined();
+    }, 60_000);
+
     browserTest('mode: "browser" で、.pdf の URL が HTML を返したら、ブラウザで描画する', async () => {
       const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/viewer.pdf`, mode: 'browser', noCache: true });
       expect(result.renderedWithBrowser).toBe(true);
@@ -214,6 +275,53 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         expect(seen.findLast((s) => s.path === path)?.headers.get('cookie'), mode).toContain('sid=abc');
       }
     }, 60_000);
+
+    browserTest('__Secure-・__Host- で始まる Cookie は、secure を省いても、ブラウザで送る（ブラウザは secure なしの名前を受け付けない）', async () => {
+      for (const name of ['__Secure-sid', '__Host-sid']) {
+        const path = `/cookie-prefixed-${name}`;
+        const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, mode: 'browser', cookies: [{ name, value: 'abc' }], noCache: true });
+        expect(result.content, name).toContain('静的に取れる');
+        expect(seen.findLast((s) => s.path === path)?.headers.get('cookie'), name).toContain(`${name}=abc`);
+      }
+    }, 60_000);
+  });
+
+  describe('結果が欠けていないことを知らせる警告は、キャッシュを短くしない', () => {
+    let setSpy: ReturnType<typeof spyOn<typeof cache, 'setToCache'>>;
+    let convertSpy: ReturnType<typeof spyOn<typeof htmlConvert, 'convertPage'>>;
+    beforeEach(() => {
+      setSpy = spyOn(cache, 'setToCache');
+      // 変換の子がメモリの上限で止められ、本体で変換し直したときの警告を足す（子の上限を本当に超えさせるのは重いので、変換は本物のまま、警告だけ足す）
+      const realConvert = htmlConvert.convertPage;
+      convertSpy = spyOn(htmlConvert, 'convertPage').mockImplementation(async (input, options) => {
+        const converted = await realConvert(input, options);
+        return { ...converted, warnings: [...converted.warnings, htmlConvert.CONVERTED_IN_PROCESS_WARNING] };
+      });
+    });
+    afterEach(() => {
+      setSpy.mockRestore();
+      convertSpy.mockRestore();
+    });
+    const ttlsFor = (url: string) => setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v11:${url}:`)).map(([, , ttl]) => ttl);
+
+    test('本体で変換し直した結果（結果は変わらない）と、PDF をブラウザを使わずに読んだ結果は、ふつうの時間（30 分）置く', async () => {
+      const pageUrl = `${base()}/ttl-converted-${Date.now()}`;
+      const page = await scrapeUrl({ tenantId: 'legacy', url: pageUrl, mode: 'fast' });
+      expect(page.warnings).toEqual([htmlConvert.CONVERTED_IN_PROCESS_WARNING]);
+      const pdfUrl = `${base()}/ttl-doc-${Date.now()}.pdf`;
+      const pdf = await scrapeUrl({ tenantId: 'legacy', url: pdfUrl, mode: 'browser' });
+      expect(pdf.warnings?.join('\n')).toContain('PDF はブラウザで描画できない');
+      expect([...ttlsFor(pageUrl), ...ttlsFor(pdfUrl)]).toEqual([cache.CACHE_TTL_DEFAULT, cache.CACHE_TTL_DEFAULT]);
+    });
+
+    test('ほかの警告も付いた結果は、これまでどおり短く（1 分）置く', async () => {
+      // fast では画像を撮れない（警告が付く）
+      const url = `${base()}/ttl-shot-${Date.now()}`;
+      const shot = await scrapeUrl({ tenantId: 'legacy', url, mode: 'fast', formats: ['markdown', 'screenshot'] });
+      expect(shot.contentStatus).not.toBe('unavailable');
+      expect(shot.warnings?.length).toBe(2);
+      expect(ttlsFor(url)).toEqual([cache.CACHE_TTL_EMPTY]);
+    });
   });
 
   describe('maskPii', () => {

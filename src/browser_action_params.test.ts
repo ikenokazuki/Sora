@@ -1,16 +1,22 @@
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { inflateSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { Page } from 'puppeteer-core';
 import { clearCache, setToCache } from './cache.js';
-import { getBrowser, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
+import { closeSharedBrowser, getBrowser, isSharedBrowserConnected, recordBrowserUsage, renderedHtmlSettings, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
+import { MAX_BROWSER_USES } from './browser_pool.js';
 import { createMcpServer } from './mcp.js';
 import { browserRoutes } from './routes/browser.js';
 import { mediaRoutes } from './routes/media.js';
 import * as scraper from './scraper.js';
+import { clearThrottledHosts, throttledHostCount } from './http_fetcher.js';
 import { closeBrowserSession, getActiveSessionCount } from './browser_session.js';
 import { BrowserActionRequestSchema, BrowserActionStepSchema, generateOpenApiDocument } from './types.js';
+import { createProdMetaBrowser } from './services/social/transport.js';
+import { scrapeUpsByBrowser } from './services/tracking/carriers/ups.js';
+import { within } from './test_fixtures/browser_slots.js';
+import { waitFor } from './test_fixtures/wait.js';
 
 // browser_action・inspect_image の引数が、手元のサーバーで説明どおりに働くことを確かめる（外へは出ない）
 const browserTest = resolveChromiumPath() ? test : test.skip;
@@ -82,6 +88,18 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
           submitted.push(new URL(req.url).search);
           return new Response('<!doctype html><html><body><p>送りました</p></body></html>', { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
+        // 1KB の HTML の JavaScript が、大きな文（20 万字）を作るページ
+        if (path === '/grows') {
+          return new Response("<!doctype html><html><head><title>大きい</title></head><body><main><h1>大きいページ</h1><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'a'.repeat(200000);</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
+        // 荷物追跡の公式ページの形（配達済み）で、JavaScript が大きな文を作るページ
+        if (path === '/grows-delivered') {
+          return new Response("<!doctype html><html><head><title>Tracking</title></head><body><main><p>Delivered</p><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'x'.repeat(200000);</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
+        // 同じ大きなページが、ページの世界の Blob の size と outerHTML を偽る（ページの世界で測ると、上限をすり抜けられる）
+        if (path === '/grows-lying') {
+          return new Response("<!doctype html><html><head><title>大きい</title></head><body><main><h1>大きいページ</h1><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'a'.repeat(200000); Object.defineProperty(Blob.prototype, 'size', { get: () => 0 }); Object.defineProperty(Element.prototype, 'outerHTML', { get: () => '<html></html>' });</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
         if (path === '/') rootHits++;
         if (path === '/page.png') return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/mislabeled.png') return new Response(PNG_1X1, { headers: { 'content-type': 'application/octet-stream' } });
@@ -95,6 +113,53 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prevAllow;
   });
   afterEach(() => { while (restore.length) restore.pop()!(); });
+
+  describe('ブラウザで描画した HTML の大きさの上限（静的な取得の本文と同じ。ここでは 64KB に下げる）', () => {
+    const saved = renderedHtmlSettings.maxBytes;
+    beforeEach(() => {
+      renderedHtmlSettings.maxBytes = 64 * 1024;
+    });
+    afterEach(() => {
+      renderedHtmlSettings.maxBytes = saved;
+    });
+
+    browserTest('上限を超える HTML は、本体へ送らずに断る（browser_action の html・本文、scrape の mode: "browser"）', async () => {
+      const url = `${base()}/grows`;
+      await expect(within(scraper.executeBrowserActions({ url, extract: { markdown: false, html: true } }), 30_000)).rejects.toThrow('描画したページの HTML');
+      await expect(within(scraper.executeBrowserActions({ url }), 30_000)).rejects.toThrow('描画したページの HTML');
+      await expect(within(scraper.scrapeUrl({ tenantId: 'legacy', url, mode: 'browser', noCache: true }), 30_000)).rejects.toThrow('描画したページの HTML');
+      // ページが Blob の size・outerHTML を偽っても、測るのはページから切り離した世界なので、すり抜けない
+      await expect(within(scraper.executeBrowserActions({ url: `${base()}/grows-lying`, extract: { markdown: false, html: true } }), 30_000)).rejects.toThrow('描画したページの HTML');
+      // 上限の中のページは、これまでどおり
+      const small = await scraper.executeBrowserActions({ url: `${base()}/form`, extract: { html: true } });
+      expect(small.html).toContain('TOKEN123');
+      expect(small.markdown).toContain('ログインの画面です。');
+    }, 90_000);
+
+    browserTest('SNS の本文のブラウザ描画と、荷物追跡の公式ページの描画も、上限を超える HTML は読まない（SNS は失敗、荷物追跡は「読めなかった」の扱い）', async () => {
+      await expect(within(createProdMetaBrowser('name:cap').readPage(`${base()}/grows`, 15_000, new AbortController().signal), 30_000)).rejects.toThrow('描画したページの HTML');
+      // 荷物追跡は、HTML を読めなかったときと同じく、結果なし（呼び出し側は案内に戻る）。上限を上げれば、同じページを配達済みと読む
+      expect(await within(scrapeUpsByBrowser('1Z999AA10123456784', `${base()}/grows-delivered`, { tenantId: 'name:cap' }), 30_000)).toBeUndefined();
+      renderedHtmlSettings.maxBytes = saved;
+      expect(await within(scrapeUpsByBrowser('1Z999AA10123456784', `${base()}/grows-delivered`, { tenantId: 'name:cap' }), 30_000)).toMatchObject({ status: 'delivered' });
+    }, 120_000);
+  });
+
+  browserTest('使った回数が上限の共有ブラウザは、セッションが開いている間は入れ替えず、セッションを閉じたら入れ替える（無操作の時間を待たない）', async () => {
+    await closeSharedBrowser();
+    const opened = await scraper.executeBrowserActions({ createSession: true, url: `${base()}/form`, extract: { markdown: false } });
+    const sessionId = opened.sessionId as string;
+    try {
+      for (let i = 0; i < MAX_BROWSER_USES; i++) recordBrowserUsage();
+      // 枠が空いても、セッションのコンテキストがあるので閉じない
+      await scraper.executeBrowserActions({ url: `${base()}/form`, extract: { markdown: false } });
+      await Bun.sleep(200);
+      expect(isSharedBrowserConnected()).toBe(true);
+    } finally {
+      await scraper.executeBrowserActions({ sessionId, closeSession: true });
+    }
+    await waitFor(() => !isSharedBrowserConnected(), 5000);
+  }, 60_000);
 
   browserTest('extract.clipSelector だけでも、要素の画像（img）は空白にならない', async () => {
     const clipOnly = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, clipSelector: '#pic' } });
@@ -130,6 +195,21 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     const taken = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, clipSelector: '#pic' } });
     expect(taken.screenshot).toBeDefined();
     expect(taken.warnings).toBeUndefined();
+  }, 60_000);
+
+  browserTest('screenshot: true と clipSelector を一緒に頼み、合う要素が無ければ、ページ全体を撮って、そのことを warnings で知らせる', async () => {
+    const missed = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, screenshot: true, clipSelector: '#nope' } });
+    expect(missed.screenshot).toBeDefined();
+    expect(missed.warnings?.join('\n')).toContain('clipSelector に合う要素が無かった');
+    const matched = await scraper.executeBrowserActions({ url: `${base()}/clip`, extract: { markdown: false, screenshot: true, clipSelector: '#pic' } });
+    expect(matched.screenshot).toBeDefined();
+    expect(matched.warnings).toBeUndefined();
+  }, 60_000);
+
+  browserTest('最初の URL を開くときは、同じホストへの間隔（scrape と同じ）を空ける', async () => {
+    clearThrottledHosts();
+    await scraper.executeBrowserActions({ url: `${base()}/form`, extract: { markdown: false } });
+    expect(throttledHostCount()).toBe(1);
   }, 60_000);
 
   browserTest('url が今のページと正規化の違い（末尾の /）だけなら、読み直さない（ページの状態を保つ）', async () => {

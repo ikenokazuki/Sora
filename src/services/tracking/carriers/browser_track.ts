@@ -53,9 +53,10 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
         if (Date.now() >= deadline) break;
         await new Promise((r) => setTimeout(r, 800));
       }
+      // HTML は、大きさの上限つきで読む。読めない・上限を超えたら空（呼び出し側は、読めなかったページとして案内に戻る）
       let html = '';
       try {
-        html = await page.content();
+        html = await engine.renderedHtml(page);
       } catch {
         html = '';
       }

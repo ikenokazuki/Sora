@@ -89,7 +89,7 @@ export function createProdSessionOpener(tenantId?: string): WeiboSessionOpener {
 export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
   return {
     async readPage(url, timeoutMs, signal) {
-      const { getBrowser, browserSemaphore, recordBrowserUsage, toBrowserUrl } = await import('../../browser_engine.js');
+      const { getBrowser, browserSemaphore, recordBrowserUsage, renderedHtml, toBrowserUrl } = await import('../../browser_engine.js');
       const target = toBrowserUrl(url); // ブラウザで開くのは http・https だけ。枠もブラウザも使う前に断る
       const { applyStealthEvasions } = await import('../../browser_stealth.js');
       const { setupPageSecurity } = await import('../../browser_engine.js');
@@ -105,7 +105,8 @@ export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
           await setupPageSecurity(page, true);
           await page.goto(target, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
           if (signal.aborted) throw signal.reason;
-          const html = await page.content();
+          // HTML は、大きさの上限つきで読む（超えたら BodyTooLargeError。呼び出し側は、ブラウザの描画の失敗として扱う）
+          const html = await renderedHtml(page);
           return { finalUrl: page.url(), html, title: await page.title() };
         } finally {
           await context.close().catch(() => undefined);

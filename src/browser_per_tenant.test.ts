@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { browserProcessUsage, browserSemaphore, closeSharedBrowser, getBrowser, isSharedBrowserConnected, maybeRotateSharedBrowser, perTenantBrowsersEnabled, recordBrowserUsage, resolveChromiumPath } from './browser_engine.js';
+import { MAX_BROWSER_USES } from './browser_pool.js';
 import { ResourceBusyError } from './errors.js';
+import { scrapeUrl } from './scraper.js';
 import { runAsCaller } from './security/caller.js';
 import { STRICT_LIMITS } from './security/limits.js';
 import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
 import { withEnv } from './test_fixtures/env.js';
+import { installFakePdfLauncher } from './test_fixtures/pdf_launcher.js';
 
 /**
  * tenant ごとのブラウザのプロセス（`strict`。設計 2。段階 6）を、実際の Chromium で確かめる。
@@ -173,6 +176,26 @@ describe.skipIf(!resolveChromiumPath())('tenant ごとのブラウザのプロ�
       expect(await waitUntilDead([a.process()?.pid])).toBe(true);
       expect(b.connected).toBe(true);
     });
+  }, 90000);
+
+  test('利用者の要求の中の public の取得（scrape）は、ブラウザを使った回数も、その利用者のプロセスに数える（上限で、そのプロセスが入れ替わる）', async () => {
+    const page = `<!doctype html><html><head><title>p</title></head><body><main><h1>h</h1><p>${'公開の取得のページです。'.repeat(20)}</p></main></body></html>`;
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response(page, { headers: { 'content-type': 'text/html; charset=utf-8' } }) });
+    // strict の変換の別プロセスは、別の uid に落とせないと失敗する。本番と同じ経路を、偽の起動用バイナリで通す（PDF と共通の起動用バイナリ）
+    const launcher = installFakePdfLauncher();
+    try {
+      await withEnv({ SORA_ISOLATION: 'strict', SORA_BROWSER_IDLE_TTL_MS: '0', SORA_FETCH_ALLOW_PRIVATE_NETWORK: 'true' }, async () => {
+        const a = (await getBrowser('name:A')).browser;
+        for (let i = 0; i < MAX_BROWSER_USES - 1; i++) recordBrowserUsage('name:A');
+        const result = await runAsCaller('name:A', () => scrapeUrl({ tenantId: PUBLIC_TENANT_ID, url: `http://127.0.0.1:${server.port}/`, mode: 'browser', noCache: true }));
+        expect(result.renderedWithBrowser).toBe(true);
+        // 200 回目は A のプロセスで数え、枠が空いたときに入れ替える
+        expect(await waitUntilDead([a.process()?.pid])).toBe(true);
+      });
+    } finally {
+      launcher.restore();
+      server.stop(true);
+    }
   }, 90000);
 
   test('運用者が見る数（browserProcessUsage。設計 8）: 番号を持っているプロセスの数が、起動で増え、閉じると 0 に戻る。上限は設定に従う', async () => {

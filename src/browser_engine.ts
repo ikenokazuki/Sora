@@ -20,6 +20,7 @@ import { type QueuePolicy, SimpleSemaphore } from './browser_semaphore.js';
 import { BrowserHandle, BrowserPool } from './browser_pool.js';
 import { reapUid } from './browser_reap.js';
 import { resourceTenant } from './security/caller.js';
+import { incrementSecurityCounter } from './security/metrics.js';
 import { childEnv } from './security/child_env.js';
 import { isSensitiveHeaderName } from './security/credential_scope.js';
 import { limits, strictBrowserProcessMax } from './security/limits.js';
@@ -28,6 +29,7 @@ import { blockedNonLoopbackCidrs } from './net/ip_policy.js';
 import { browserResolvesLocally, egressEndpointForSlot, getEgressGateway, isEgressGatewayEnabled } from './net/egress.js';
 import { getProxyConfig } from './net/proxy_config.js';
 import { HEADER_NAME, hasControlCharacter } from './net/egress_gateway.js';
+import { BodyTooLargeError, DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
 
 // 判定の本体は net/ip_policy.ts に移した。ここからも、これまでどおり import できるようにしておく
 export { isBlockedHostname, isPrivateIp, isPrivateIpUint32, parseIpv4ToUint32 } from './net/ip_policy.js';
@@ -530,9 +532,12 @@ export function browserIdleTtlMs(): number {
   return envInt('SORA_BROWSER_IDLE_TTL_MS');
 }
 
-/** 枠を取ったあとに数える（呼んだ tenant。tenant ごとのブラウザのとき、その tenant のブラウザの回数になる）。 */
+/**
+ * 枠を取ったあとに数える（呼んだ tenant。tenant ごとのブラウザのとき、その tenant のブラウザの回数になる）。
+ * public の取得は、getBrowser と同じく、呼んでいる利用者のプロセスに数える（resourceTenant）
+ */
 export function recordBrowserUsage(tenantId?: string): void {
-  if (perTenantBrowsersEnabled()) browserPool.recordUsage(tenantId ?? 'legacy');
+  if (perTenantBrowsersEnabled()) browserPool.recordUsage(resourceTenant(tenantId ?? 'legacy'));
   else sharedBrowser.recordUsage();
 }
 
@@ -760,16 +765,49 @@ export async function setupPageSecurity(
   }
 }
 
+/** ブラウザで描画した HTML の大きさ（UTF-8 のバイト数）の上限。静的な取得の本文の上限（DEFAULT_MAX_BODY_BYTES）と同じ。試験が小さくする */
+export const renderedHtmlSettings = { maxBytes: DEFAULT_MAX_BODY_BYTES };
+
+/** ページの中で作った HTML と、その大きさ。上限を超えたら、html は送らない */
+type MeasuredHtml = { bytes: number; html?: string };
+
+/** 上限を超えた HTML は、静的な取得で本文が上限を超えたときと同じく、失敗にする（CDP には大きさの上限が無く、本文の予算にも数えないので、本体へ送らない） */
+function takeMeasuredHtml(measured: MeasuredHtml): string {
+  if (measured.html !== undefined) return measured.html;
+  incrementSecurityCounter('sora_response_size_abort_total');
+  throw new BodyTooLargeError(`ブラウザで描画したページの HTML（${measured.bytes} バイト）が、本文の上限（${renderedHtmlSettings.maxBytes / (1024 * 1024)}MB）を超えています`);
+}
+
+/**
+ * ページの JavaScript から切り離された世界（puppeteer の isolatedRealm。page.title() と同じ）で、fn を動かす。DOM は同じで、Blob・outerHTML などは、
+ * ページが書き換えたものでなく本物を使う（ページの世界で測ると、ページが Blob の size や outerHTML を偽って、上限をすり抜けられる）
+ */
+type Realm = { evaluate<A, R>(fn: (arg: A) => R, arg: A): Promise<Awaited<R>> };
+const isolatedRealm = (page: Page): Realm => (page.mainFrame() as unknown as { isolatedRealm(): Realm }).isolatedRealm();
+
+/** page.content() と同じ HTML。大きさはページの中で測り、上限（renderedHtmlSettings）を超えたら、本体へ送らずに BodyTooLargeError */
+export async function renderedHtml(page: Page): Promise<string> {
+  const measured = await isolatedRealm(page).evaluate((max: number): MeasuredHtml => {
+    let html = '';
+    for (const node of Array.from(document.childNodes)) html += node === document.documentElement ? document.documentElement.outerHTML : new XMLSerializer().serializeToString(node);
+    const bytes = new Blob([html]).size;
+    return bytes > max ? { bytes } : { bytes, html };
+  }, renderedHtmlSettings.maxBytes);
+  return takeMeasuredHtml(measured);
+}
+
 /**
  * 画面上に非表示となっている不要ノード（CSS display:none, visibility:hidden, hidden属性, aria-hidden等）を
  * 剪定（Prune）した HTML を返し、LLM誤読・ハルシネーションを防ぐ。
- * 剪定するのは DOM の写しだけ。ページの DOM は変えない（browser_action のセッションでは、hidden の input や閉じたメニューを、次の操作が使う）
+ * 剪定するのは DOM の写しだけ。ページの DOM は変えない（browser_action のセッションでは、hidden の input や閉じたメニューを、次の操作が使う）。
+ * 剪定に失敗したら undefined。写しが上限（renderedHtmlSettings）を超えたら、本体へ送らずに BodyTooLargeError
  */
 export async function pruneInvisibleElements(page: Page): Promise<string | undefined> {
+  let measured: MeasuredHtml | undefined;
   try {
     if (page.isClosed()) return;
-    return await page
-      .evaluate(() => {
+    measured = await isolatedRealm(page)
+      .evaluate((max: number): MeasuredHtml | undefined => {
         try {
           const root = document.documentElement.cloneNode(true) as HTMLElement;
           const allElements = Array.from(document.body?.querySelectorAll('*') ?? []);
@@ -808,9 +846,12 @@ export async function pruneInvisibleElements(page: Page): Promise<string | undef
               }
             } catch {}
           }
-          return `<!DOCTYPE html>${root.outerHTML}`;
+          const html = `<!DOCTYPE html>${root.outerHTML}`;
+          const bytes = new Blob([html]).size;
+          return bytes > max ? { bytes } : { bytes, html };
         } catch {}
-      })
+      }, renderedHtmlSettings.maxBytes)
       .catch(() => undefined);
   } catch {}
+  return measured && takeMeasuredHtml(measured);
 }

@@ -239,10 +239,14 @@ export class BrowserHandle<B extends BrowserLike, A> {
         await launching;
       } catch {}
     }
-    // 閉じる前に外し、閉じかけのブラウザを get() が渡さないようにする
+    // 閉じる前に外し、閉じかけのブラウザを get() が渡さないようにする。使った回数は、閉じたブラウザの分なので、0 に戻す
+    // （入れ替えを先送りしたまま無操作で閉じたとき、次に起動した新しいブラウザを、1 回使っただけで入れ替えない）
     const browser = this.instance;
     this.instance = null;
-    if (browser) await this.closeBrowser(browser);
+    if (browser) {
+      this.usageCount = 0;
+      await this.closeBrowser(browser);
+    }
   }
 
   /**
