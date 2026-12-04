@@ -85,6 +85,22 @@ describe('本文が終わらない応答は、timeoutMs で打ち切る（手元
         if (path === '/never.html') return new Response(neverEnding('<!doctype html><html><body><p>start</p>'), { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (path === '/never.pdf') return new Response(neverEnding('%PDF-1.4\n'), { headers: { 'content-type': 'application/pdf' } });
         if (path === '/ok.pdf') return new Response(Buffer.from(makePdf([['Sora body timeout ok PDF']])), { headers: { 'content-type': 'application/pdf' } });
+        // .pdf の URL の HTML。先頭の 1KB が 0.6 秒、残りがさらに 0.6 秒かかる
+        if (path === '/slow-viewer.pdf') {
+          return new Response(new ReadableStream<Uint8Array>({
+            async start(controller) {
+              const encoder = new TextEncoder();
+              try {
+                controller.enqueue(encoder.encode(`<!doctype html><html><body><p>${'a'.repeat(500)}`));
+                await Bun.sleep(600);
+                controller.enqueue(encoder.encode('b'.repeat(600)));
+                await Bun.sleep(600);
+                controller.enqueue(encoder.encode('</p></body></html>'));
+                controller.close();
+              } catch {} // 読み手が打ち切ったあと
+            },
+          }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        }
         if (path === '/sitemap.xml' || path === '/never-sitemap.xml') return new Response(neverEnding('<?xml version="1.0"?><urlset>'), { headers: { 'content-type': 'application/xml' } });
         if (/robots\.txt|sitemap/.test(path)) return new Response('', { status: 404 });
         return new Response(`<!doctype html><html><head><title>map root</title></head><body><main>${'<p>map root body with enough text to read.</p>'.repeat(10)}<a href="/p1">p1</a> <a href="/p2">p2</a></main></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -110,6 +126,11 @@ describe('本文が終わらない応答は、timeoutMs で打ち切る（手元
 
   test('HTML の本文が終わらなければ、timeoutMs で失敗する', async () => {
     const error = await within(8000, failureOf(scrapeUrl({ tenantId: 'name:a', url: url('/never.html'), mode: 'fast', noCache: true, timeoutMs: 1000 })));
+    expect(error?.message).toContain('本文の読み込みがタイムアウト');
+  }, 20_000);
+
+  test('.pdf の URL が HTML のとき、先頭の先読みと残りの読み込みで、1 つの timeoutMs を分け合う', async () => {
+    const error = await within(8000, failureOf(scrapeUrl({ tenantId: 'name:a', url: url('/slow-viewer.pdf'), mode: 'fast', noCache: true, timeoutMs: 1000 })));
     expect(error?.message).toContain('本文の読み込みがタイムアウト');
   }, 20_000);
 
