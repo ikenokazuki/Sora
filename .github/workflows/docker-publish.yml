@@ -53,6 +53,10 @@ jobs:
             if [ -n "$label" ]; then label_args+=(--label "$label"); fi
           done <<<"$OCI_LABELS"
           docker build -f Containerfile "${label_args[@]}" -t "$CANDIDATE_TAG" .
+      # 押すイメージそのものを、Containerfile の PR（containerfile-check.yml）と同じ確認に通す。土台のイメージ（oven/bun:1・distroless・
+      # Debian の Chromium）は版を固定しないので、PR で確かめたイメージと、ここで作ったイメージは別のビルド。秘密は使わない（偽の値だけ）
+      - name: Verify inside the candidate image
+        run: bash scripts/verify-image.sh "$CANDIDATE_TAG"
       - name: Record candidate image id
         run: |
           docker inspect --format '{{.Id}}' "$CANDIDATE_TAG" | tee candidate-image-id.txt
@@ -115,19 +119,12 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha
-      - name: Retag tested candidate and push
-        run: |
-          echo "${{ steps.meta.outputs.tags }}" | while IFS= read -r tag; do
-            [ -n "$tag" ] || continue
-            docker tag "$CANDIDATE_TAG" "$tag"
-            docker push "$tag"
-          done
       - name: Set up Bun (release notes)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      # 本文は RELEASE_NOTES.md の最初の版の節。GitHub の上限（125,000 字）を超えるときは、項目の区切りで切り、続きを RELEASE_NOTES.md へのリンクにする
+      # 本文は、イメージを押す前に作る（失敗したら、何も押さずに止まる）。RELEASE_NOTES.md の最初の版の節。GitHub の上限（125,000 字）を超えるときは、項目の区切りで切り、続きを RELEASE_NOTES.md へのリンクにする
       - name: Prepare Japanese release notes
         if: startsWith(github.ref, 'refs/tags/v')
         id: release_notes
@@ -135,6 +132,13 @@ jobs:
           release_title="$(sed -n '1s/^# //p' RELEASE_NOTES.md)"
           printf 'title=%s\n' "$release_title" >> "$GITHUB_OUTPUT"
           bun scripts/release-body.ts "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/RELEASE_NOTES.md" > /tmp/sora-release-notes.md
+      - name: Retag tested candidate and push
+        run: |
+          echo "${{ steps.meta.outputs.tags }}" | while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker tag "$CANDIDATE_TAG" "$tag"
+            docker push "$tag"
+          done
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2

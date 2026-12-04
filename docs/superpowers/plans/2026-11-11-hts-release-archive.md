@@ -572,7 +572,7 @@ htsArchiveRoutes.get('/trade/hts/releases/:id', (c) => {
 - Modify: `README.md`（§2 の冒頭の段落 304 行、Module 14 の後に Module 15、§3.34 の後に §3.35、環境変数の表の `SORA_HTS_DIR` の行）、`docs/engines/hts-prediction.md`（「HTS の全件データ」の節の後）
 
 - [ ] **Step 1: README**
-  - 304 行の段落の末尾に「同じく **`hts-archive` モジュール（HTS の版の保存、REST だけ）** も `all` には含まれず、`ENABLED_MODULES=all,hts-archive` のように名前を挙げたときだけ有効になります（[Module 15](#-module-15-hts-release-archive-enabled_modulesallhts-archive)）。」を足す。
+  - 304 行の段落の末尾に「同じく **`hts-archive` モジュール（HTS の版の保存、REST だけ）** も `all` には含まれず、`ENABLED_MODULES=all,hts-archive` のように名前を挙げたときだけ有効になります（[Module 15](../../../README.md#-module-15-hts-release-archive-sora_modulesallhts-archive)）。」を足す。
   - Module 15 の節: 目的（改訂の前後を比べるための版ごとの全件）、有効にしたときの動き（起動から 1 分後と 24 時間ごと、中身の SHA-256 で判定、一覧は名前だけ、id の付け方）、通信量（1 日 gzip で約 640KB）、保存の量（1 版約 640KB、消さない）、無効なら何も起きないこと、`docker run -e ENABLED_MODULES="all,hts-archive"` と `curl --compressed http://localhost:3016/trade/hts/releases/2026HTSRev22 -o 2026HTSRev22.json` の例。
   - §3.35 `HTS の版の保存 (GET /trade/hts/releases, GET /trade/hts/releases/:id, v4.3.0, 明示オプトイン)`: 応答の項目（設計の「保存の形」と同じ）、400・404、gzip の扱い。
   - 環境変数の表の `SORA_HTS_DIR` の行に「`hts-archive` を有効にすると、保存した版も `releases/` に置きます」を足す。

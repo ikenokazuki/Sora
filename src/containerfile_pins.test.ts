@@ -114,6 +114,16 @@ describe('信頼できない入力を読む子プロセスの入口（server.js 
   });
 });
 
+describe('イメージに入るライセンスの表示', () => {
+  const finalStage = containerfile.split(/^FROM /m).at(-1) ?? '';
+
+  test('最後の段が、LICENSE・NOTICE と、NOTICE が挙げる Apache-2.0 の部品（wreq-js の native に静的に入る wreq・btls・BoringSSL など）のライセンスの本文を入れる', () => {
+    expect(finalStage).toMatch(/^COPY LICENSE NOTICE \/usr\/share\/licenses\/sora\/$/m);
+    expect(finalStage).toMatch(/^COPY --from=wreq-native \/usr\/share\/common-licenses\/Apache-2\.0 \/usr\/share\/licenses\/sora\/Apache-2\.0$/m);
+    expect(readFileSync(root('NOTICE'), 'utf8')).toContain('/usr/share/licenses/sora/');
+  });
+});
+
 describe('ビルドの文脈（Containerfile が読むリポジトリのファイル）', () => {
   /** イメージの材料: COPY の元・bun build と bun scripts/ の入口（と、その script が読む src）・builder から最後の段に写すリポジトリのファイル */
   const imageInputs = (): string[] => {
@@ -169,6 +179,25 @@ describe('公開のワークフロー（docker-publish.yml）', () => {
     expect(build).toBeGreaterThan(meta);
     expect(buildJob).toMatch(/: \$\{\{ steps\.meta\.outputs\.labels \}\}\n/);
     expect(buildJob.slice(build, buildJob.indexOf('\n', build))).toMatch(/ "\$\{label_args\[@\]\}" /);
+  });
+
+  test('押す候補のイメージにも、イメージの中の確認（scripts/verify-image.sh）を流す（ビルドのあと、押すイメージとして保存する前）', () => {
+    // 土台のイメージは版を固定しないので、Containerfile の PR で確かめたイメージと、押すイメージは別のビルド
+    const build = buildJob.indexOf('docker build ');
+    const verify = buildJob.indexOf('run: bash scripts/verify-image.sh "$CANDIDATE_TAG"\n');
+    expect(verify).toBeGreaterThan(build);
+    expect(buildJob.indexOf('docker save ')).toBeGreaterThan(verify);
+  });
+
+  test('押すジョブは、リリースの本文（scripts/release-body.ts）を、イメージを押す前に作る（失敗したら、何も押さずに止まる）', () => {
+    const pushJob = workflow.slice(workflow.indexOf('\n  build-and-push:'));
+    const push = pushJob.indexOf('- name: Retag tested candidate and push\n');
+    expect(push).toBeGreaterThan(-1);
+    expect(pushJob.indexOf('uses: oven-sh/setup-bun@')).toBeGreaterThan(-1);
+    expect(pushJob.indexOf('uses: oven-sh/setup-bun@')).toBeLessThan(push);
+    expect(pushJob.indexOf('bun scripts/release-body.ts ')).toBeGreaterThan(-1);
+    expect(pushJob.indexOf('bun scripts/release-body.ts ')).toBeLessThan(push);
+    expect(pushJob.indexOf('uses: softprops/action-gh-release@')).toBeGreaterThan(push);
   });
 
   test('タグのビルドは、タグの版と package.json の版が違えば止まる', () => {

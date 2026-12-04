@@ -6,6 +6,8 @@ on:
     paths:
       - Containerfile
       - .dockerignore
+      - LICENSE
+      - NOTICE
       - package.json
       - bun.lock
       - patches/**
