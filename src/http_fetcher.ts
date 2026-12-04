@@ -657,10 +657,11 @@ async function followSafeRedirects(
     } catch (error) {
       throw busyRefused?.() ? egressBusyError() : error;
     }
-    busyRefused?.();
+    const refused = busyRefused?.() ?? false;
     // ゲートウェイが混んでいて断った平文 http の応答（全体か、この利用者の接続の上限）は、ページとして返さない（その URL の性質ではないので、
-    // 結果を共有のキャッシュに入れると、ほかの利用者にも「読めない」と返る）
-    const denied = gatewayUrl ? res.headers.get('x-sora-egress-deny') : null;
+    // 結果を共有のキャッシュに入れると、ほかの利用者にも「読めない」と返る）。断りのヘッダーは取得先も付けられるので、信じるのは、
+    // この取得のあいだにゲートウェイが実際に断っていて、平文 http のとき（https の応答は、ゲートウェイが書けないトンネルの中）だけ
+    const denied = refused && parsed.protocol === 'http:' ? res.headers.get('x-sora-egress-deny') : null;
     if (denied === 'limit' || denied === 'tenant_limit') {
       await res.body?.cancel().catch(() => {});
       throw egressBusyError();

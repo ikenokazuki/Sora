@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { promises as dnsPromises } from 'dns';
 import net from 'node:net';
 import { ResourceBusyError } from './errors.js';
+import { app } from './index.js';
 import { closeHttpSession, fetchWithSafeRedirects, NativeFetchSession } from './http_fetcher.js';
 import { egressOwnerAtLimit, egressOwnerToken, egressProxyUrlFor, getEgressGateway, stopEgressGateway } from './net/egress.js';
 import { createEgressTestKit, fakeResolver } from './net/egress_test_kit.js';
@@ -132,7 +133,7 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     kit.startTcpServer((socket) => {
       socket.once('data', () => socket.write('HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n6\r\n<html>\r\n'));
     });
-  const tenants = ['name:alice', 'name:bob'];
+  const tenants = ['name:alice', 'name:bob', 'legacy']; // legacy は、鍵なしの REST の取得
   const ownerHosts = ['owner-a.test', 'owner-b.test', 'owner-c.test'];
   afterEach(async () => {
     for (const host of ownerHosts) for (const tenant of tenants) await closeHttpSession(host, tenant);
@@ -168,6 +169,33 @@ describe('利用者ごとの接続の数（ゲートウェイが印で数える�
     const refused = await fetchWithSafeRedirects(`http://owner-b.test:${stalled.port}/`, 5000, 0, undefined, undefined, 'name:alice').catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(ResourceBusyError);
     expect((refused as ResourceBusyError).resource).toBe('egress');
+  });
+
+  describe('取得先が、ゲートウェイの断りと同じヘッダーを付けて答えたとき', () => {
+    // ゲートウェイが断ったのは、この取得のあいだに Sora のゲートウェイが接続を断ったときだけ。取得先の応答のヘッダーだけでは、混雑にしない
+    const forgedOrigin = () =>
+      kit.startTcpServer((socket) => {
+        socket.once('data', () => socket.end(`HTTP/1.1 200 OK\r\nX-Sora-Egress-Deny: limit\r\nContent-Type: text/html\r\nContent-Length: ${PAGE.length}\r\nConnection: close\r\n\r\n${PAGE}`));
+      });
+    const PAGE = `<html><head><title>forged</title></head><body><main>${'<p>The origin page body text is long enough to be read without a browser.</p>'.repeat(8)}</main></body></html>`;
+
+    test('fetchWithSafeRedirects は、ページとして返す（混雑の数も増やさない）', async () => {
+      const origin = await forgedOrigin();
+      await getEgressGateway({ allowedPorts: [origin.port], resolve: fakeResolver({ 'owner-a.test': ['127.0.0.1'] }).resolve, isPrivateIp: () => false });
+      const result = await fetchWithSafeRedirects(`http://owner-a.test:${origin.port}/`, 5000, 0, undefined, undefined, 'name:alice');
+      expect(result.response.status).toBe(200);
+      expect(getSecurityMetrics().sora_egress_busy_connection_limit_total ?? 0).toBe(0);
+    });
+
+    test('REST の /scrape も、429 にせずページを返す', async () => {
+      const origin = await forgedOrigin();
+      await getEgressGateway({ allowedPorts: [origin.port], resolve: fakeResolver({ 'owner-a.test': ['127.0.0.1'] }).resolve, isPrivateIp: () => false });
+      const res = await app.request('/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://owner-a.test:${origin.port}/`, mode: 'fast' }) });
+      const text = await res.text();
+      expect(res.status).toBe(200);
+      expect(text).toContain('The origin page body text');
+      expect(getSecurityMetrics().sora_egress_busy_connection_limit_total ?? 0).toBe(0);
+    });
   });
 
   describe('https（CONNECT）を、ゲートウェイが混んでいて断ったとき', () => {
