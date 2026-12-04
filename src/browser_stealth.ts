@@ -361,6 +361,41 @@ function throwIfNetworkFailure(error: unknown, url: string): void {
   throw new Error(blocked ? `${blocked}: ${new URL(url).hostname}` : `ブラウザでページを開けませんでした（net::${code}）: ${url}`);
 }
 
+const SAME_SITE = { strict: 'Strict', lax: 'Lax', none: 'None' } as const;
+
+/**
+ * Chromium が受け付ける形の Cookie にする（保存した Cookie と、呼び出し側の Cookie）。domain を省いたものは、取得先のホスト（host）のもの（静的な取得と同じ）。
+ * __Secure-・__Host- で始まる名前（大文字小文字は区別しない）は secure が要り、__Host- は path が / で、domain を持てない（ホストだけの Cookie にする）。
+ * secure の無い SameSite=None は、Chromium が黙って捨てるので、SameSite を付けない。sameSite は、静的な取得の保存（小文字）も読む。
+ * 属性を保存していなかった前の行も、この形で戻る。secure の Cookie は、https の要求（と localhost）にだけ送られる
+ */
+function toBrowserCookie(c: { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string }, host: string): CookieParam {
+  const hostOnly = /^__host-/i.test(c.name);
+  const secure = Boolean(c.secure) || hostOnly || /^__secure-/i.test(c.name);
+  const sameSite = SAME_SITE[c.sameSite?.toLowerCase() as keyof typeof SAME_SITE];
+  return {
+    name: c.name,
+    value: c.value,
+    ...(hostOnly ? { url: `https://${(c.domain || host).replace(/^\.+/, '')}/` } : { domain: c.domain || host }),
+    path: hostOnly ? '/' : c.path || '/',
+    httpOnly: c.httpOnly,
+    secure,
+    ...(sameSite && (sameSite !== 'None' || secure) ? { sameSite } : {}),
+  };
+}
+
+/** Cookie をまとめて戻す。1 つでも受け付けられない形があると全部が失敗するので、そのときは 1 つずつ戻す。戻せなかった数を返す */
+async function setCookiesEach(page: Page, cookies: CookieParam[]): Promise<number> {
+  try {
+    await page.setCookie(...cookies);
+    return 0;
+  } catch {
+    let failed = 0;
+    for (const cookie of cookies) await page.setCookie(cookie).catch(() => failed++);
+    return failed;
+  }
+}
+
 /**
  * Stealth Chromium レンダリング
  */
@@ -434,18 +469,8 @@ async function renderWithStealthBrowser(
       if (persistedCookies && persistedCookies.length > 0) {
         markTenantStateUsed(); // その tenant の状態で見える内容かもしれない。結果を共有のキャッシュに置かない（設計 5）
         restoredSession = !carriesCredentials;
-        const restoredCookies = persistedCookies.map((c) => ({
-          name: c.name,
-          value: c.value,
-          domain: c.domain || domain,
-          path: c.path || '/',
-          httpOnly: c.httpOnly,
-          secure: c.secure,
-          sameSite: c.sameSite,
-        }));
-        try {
-          await page.setCookie(...(restoredCookies as any));
-        } catch {}
+        const skipped = await setCookiesEach(page, persistedCookies.map((c) => toBrowserCookie(c, domain)));
+        if (skipped > 0) console.warn(`[Sora] 保存した Cookie のうち ${skipped} 件は、ブラウザが受け付けない形なので戻しませんでした: ${domain}`);
       }
 
       // localStorage は、オリジン（http・https とホストとポート）ごとに保存して戻す。Cookie は、ブラウザがドメインの範囲で送る
@@ -466,18 +491,8 @@ async function renderWithStealthBrowser(
       }
 
       if (customCookies && customCookies.length > 0) {
-        // domain を省いた Cookie は、保存した Cookie と同じく、取得先のホストのものにする（静的な取得と同じ。省くと Chromium が受け付けない）。
-        // __Secure-・__Host- で始まる名前（大文字小文字は区別しない）は、secure が要る（無いと Chromium が受け付けず、取得が失敗する）。secure の Cookie は、https の要求（と localhost）にだけ送られる
-        const puppeteerCookies = customCookies.map((c) => ({
-          name: c.name,
-          value: c.value,
-          domain: c.domain || domain,
-          path: c.path || '/',
-          httpOnly: c.httpOnly,
-          secure: c.secure || /^__(?:secure|host)-/i.test(c.name),
-          sameSite: c.sameSite,
-        }));
-        await page.setCookie(...(puppeteerCookies as any));
+        // 保存した Cookie と同じ形にする（toBrowserCookie）。受け付けられない Cookie があれば、取得の失敗にする（黙って落とさない）
+        await page.setCookie(...customCookies.map((c) => toBrowserCookie(c, domain)));
       }
 
       const timeTreeResponses: unknown[] = [];
@@ -576,7 +591,7 @@ async function renderWithStealthBrowser(
           try {
             const currentCookies = await page.cookies();
             if (currentCookies.length > 0) {
-              const cookiesByDomain = groupCookiesByDomain(currentCookies as any, domain);
+              const cookiesByDomain = groupCookiesByDomain(currentCookies, domain);
               for (const [key, list] of cookiesByDomain) {
                 // 読み出し（dbGetTenantCookies）と同じテナントへ保存する。'legacy' 固定にすると他テナントへ漏れる
                 dbSaveTenantCookies(tenantId, key, list);

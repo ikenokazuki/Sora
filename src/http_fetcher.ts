@@ -464,9 +464,10 @@ async function createPooledHttpSession(
 
 /**
  * リクエスト後に取得したCookie一覧をドメインごとにグルーピングする。
+ * 戻すのに要る属性（secure・path・httpOnly・sameSite）も持つ（__Host-・__Secure- と SameSite=None は secure が無いと戻せない）
  */
 export function groupCookiesByDomain(
-  cookies: Array<{ name: string; value: string; domain?: string }>,
+  cookies: Array<{ name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string }>,
   fallbackDomain: string,
 ): Map<string, PersistedCookie[]> {
   const map = new Map<string, PersistedCookie[]>();
@@ -484,6 +485,10 @@ export function groupCookiesByDomain(
       name: c.name,
       value: c.value,
       domain: normalizedDomain,
+      path: c.path,
+      secure: c.secure,
+      httpOnly: c.httpOnly,
+      sameSite: c.sameSite?.toLowerCase() as PersistedCookie['sameSite'],
     });
   }
   return map;
