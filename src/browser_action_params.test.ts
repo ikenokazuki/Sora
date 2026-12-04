@@ -212,6 +212,14 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     expect(throttledHostCount()).toBe(1);
   }, 60_000);
 
+  browserTest('navigate のアクションも、同じホストへの間隔を空ける', async () => {
+    clearThrottledHosts();
+    // 別の名前（localhost）の同じサーバーへ移る。間隔の覚えは、ホスト名ごと
+    const result = await scraper.executeBrowserActions({ url: `${base()}/form`, actions: [{ type: 'navigate', url: `http://localhost:${server.port}/form` }], extract: { markdown: false } });
+    expect(result.success).toBe(true);
+    expect(throttledHostCount()).toBe(2);
+  }, 60_000);
+
   browserTest('url が今のページと正規化の違い（末尾の /）だけなら、読み直さない（ページの状態を保つ）', async () => {
     rootHits = 0;
     const opened = await scraper.executeBrowserActions({ createSession: true, url: base(), extract: { markdown: false } });

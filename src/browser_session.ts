@@ -534,6 +534,7 @@ export async function runActionsOnPage(
             const { hostname } = new URL(navigateTo);
             await validateHostIpDns(hostname, { failClosed: browserResolvesLocally(hostname) });
           }
+          await throttleDomain(navigateTo); // 最初の url と同じく、同じホストへの間隔を空ける
           await page.goto(navigateTo, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, remaining())) });
           await bypassCloudflareTurnstile(page);
           await new Promise((r) => setTimeout(r, 300));
