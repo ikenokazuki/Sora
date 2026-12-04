@@ -53,7 +53,7 @@ Sora は **MCP (Model Context Protocol)** サーバーとして動作し、Docke
 
 ### ① Docker / Podman での起動
 ```bash
-docker run -d -p 3016:8000 --name sora --restart unless-stopped ghcr.io/ikenokazuki/sora:latest
+docker run -d -p 3016:8000 --name sora --restart unless-stopped -v sora-data:/data ghcr.io/ikenokazuki/sora:latest
 ```
 
 ### ② MCP 接続 (Claude Desktop / Cursor / Cline / Antigravity)
@@ -253,11 +253,12 @@ docker run -d \
   --restart unless-stopped \
   --memory=2g --pids-limit=512 \
   -p 3016:8000 \
+  -v sora-data:/data \
   -e SORA_MODULES="all" \
   ghcr.io/ikenokazuki/sora:latest
 ```
 
-`--restart unless-stopped` は、Sora のプロセスが終了したときに、立ち上がり直すためです。受け止め忘れの失敗（unhandled rejection）では終了せず、記録して `sora_unhandled_rejection_total` を数えます（0 でなければ不具合です）。同期の例外では、状態が壊れているおそれがあるので終了します。`--memory` と `--pids-limit` は、PDF の解析などの別プロセスが、メモリやプロセスを使い切るのを止める最後の守りです（`--memory` は、機械のメモリに合わせて決めます。4.4）。
+`--restart unless-stopped` は、Sora のプロセスが終了したときに、立ち上がり直すためです。受け止め忘れの失敗（unhandled rejection）では終了せず、記録して `sora_unhandled_rejection_total` を数えます（0 でなければ不具合です）。同期の例外では、状態が壊れているおそれがあるので終了します。`--memory` と `--pids-limit` は、PDF の解析などの別プロセスが、メモリやプロセスを使い切るのを止める最後の守りです（`--memory` は、機械のメモリに合わせて決めます。4.4）。`-v sora-data:/data` は、DB（ウォッチ・保存した Cookie・日次の上限の数・キャッシュなど）と住所データ・HTS を、名前つきのボリュームに置きます。付けないと、コンテナを作り直す（更新する）たびに空で始まります。
 
 > [!IMPORTANT]
 > **v4 から更新するときは、先に [RELEASE_NOTES.md の「更新の手順」](RELEASE_NOTES.md#更新の手順)を読んでください。** 環境変数の名前が変わり（旧名だけだと起動しないものがあります）、公開イメージの DB の場所が `/app/data` から `/data` に移りました。
