@@ -394,6 +394,7 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
     for (const path of ['/browser/action', '/action']) {
       const schema = doc.paths[path].post.requestBody.content['application/json'].schema;
       expect(Object.keys(schema.properties)).not.toContain('ownerToken');
+      expect(schema.properties.timeout.minimum).toBe(1);
     }
     const spy = spyOn(scraper, 'executeBrowserActions').mockResolvedValue({ success: true, url: 'http://127.0.0.1/' } as any);
     restore.push(() => spy.mockRestore());
@@ -417,6 +418,7 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
       const props = (tools.find((t) => t.name === 'browser_action')!.inputSchema as any).properties;
       expect(props.ownerToken).toBeDefined();
       expect(props.timeout.description).toContain('navigate');
+      expect(props.timeout.minimum).toBe(1); // 0 は入力の誤り（assertBrowserActionInputs）。上限は水準で変わるので宣言しない
     } finally {
       await client.close();
       await mcp.close();
