@@ -1,4 +1,5 @@
 import { URL } from 'url';
+import { isIP } from 'node:net';
 import { createHash } from 'crypto';
 import type { CookieParam } from 'puppeteer-core';
 import type { PersistedCookie } from './db.js';
@@ -494,6 +495,21 @@ export function groupCookiesByDomain(
   return map;
 }
 
+/**
+ * 呼び出し側の Cookie を、この URL への要求に付けるか（ブラウザの経路と同じく、属性に従う）。
+ * secure と __Secure-・__Host- の名前は https だけ。domain は、そのホストかその下のホスト（IP は同じものだけ。__Host- は domain のホストだけ）。
+ * path は、そのパスかその下（__Host- は /）。domain の無い Cookie は、取得先のホストのもの（転送でホストが変わったら送らない。followSafeRedirects）
+ */
+export function cookieAppliesTo(cookie: { name: string; domain?: string; path?: string; secure?: boolean }, url: URL): boolean {
+  const hostOnly = /^__host-/i.test(cookie.name);
+  if ((cookie.secure || hostOnly || /^__secure-/i.test(cookie.name)) && url.protocol !== 'https:') return false;
+  const host = url.hostname.toLowerCase();
+  const domain = (cookie.domain ?? '').replace(/^\.+/, '').toLowerCase();
+  if (domain && host !== domain && (hostOnly || isIP(host) !== 0 || !host.endsWith(`.${domain}`))) return false;
+  const path = hostOnly ? '/' : cookie.path || '/';
+  return url.pathname === path || (url.pathname.startsWith(path) && (path.endsWith('/') || url.pathname[path.length] === '/'));
+}
+
 /** 1 つ先までの接続の向きだけのヘッダー（hop-by-hop。RFC 9110 の 7.6.1） */
 const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set(['connection', 'keep-alive', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 
@@ -564,9 +580,8 @@ async function followSafeRedirects(
   let currentUrl = initialUrl;
   let redirects = 0;
 
-  const cookieHeader = customCookies && customCookies.length > 0
-    ? customCookies.map((c) => `${c.name}=${c.value}`).join('; ')
-    : undefined;
+  // 呼び出し側の Cookie は、要求ごとに、属性に合うものだけを送る（cookieAppliesTo）
+  const cookieHeaderFor = (url: URL) => customCookies?.filter((c) => cookieAppliesTo(c, url)).map((c) => `${c.name}=${c.value}`).join('; ') || undefined;
 
   const initialDomain = new URL(initialUrl).hostname;
   // 出口のゲートウェイを使うときは、すべての通信が、ゲートウェイ（と、その上流の運用者のプロキシ）を通る
@@ -611,7 +626,7 @@ async function followSafeRedirects(
 
     // Security: redirect時の認証漏洩防止
     // - Authorization/Proxy-Authorization: origin変化(scheme/host/port)で除去
-    // - Cookie: ホスト変化で除去 (同一ホストのhttp->https等は維持)
+    // - Cookie: ホスト変化で除去 (同一ホストのhttp->https等は維持。secure の Cookie は http では送らない)
     let originChanged = false;
     let hostChanged = false;
     try {
@@ -633,10 +648,10 @@ async function followSafeRedirects(
         sanitizedCustomHeaders[k] = v;
       }
     }
-    const keepCookie = !hostChanged && cookieHeader;
-    if (strippedAuth || (hostChanged && cookieHeader)) incrementSecurityCounter('sora_credential_strip_total');
+    const cookieHeader = hostChanged ? undefined : cookieHeaderFor(parsed);
+    if (strippedAuth || (hostChanged && customCookies?.length)) incrementSecurityCounter('sora_credential_strip_total');
     const headers: Record<string, string> = {
-      ...(keepCookie ? { Cookie: cookieHeader } : {}),
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
       ...sanitizedCustomHeaders,
     };
 
