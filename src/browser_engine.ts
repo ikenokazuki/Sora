@@ -782,8 +782,18 @@ function takeMeasuredHtml(measured: MeasuredHtml): string {
  * ページの JavaScript から切り離された世界（puppeteer の isolatedRealm。page.title() と同じ）で、fn を動かす。DOM は同じで、Blob・outerHTML などは、
  * ページが書き換えたものでなく本物を使う（ページの世界で測ると、ページが Blob の size や outerHTML を偽って、上限をすり抜けられる）
  */
-type Realm = { evaluate<A, R>(fn: (arg: A) => R, arg: A): Promise<Awaited<R>> };
-const isolatedRealm = (page: Page): Realm => (page.mainFrame() as unknown as { isolatedRealm(): Realm }).isolatedRealm();
+export type Realm = { evaluate<A, R>(fn: (arg: A) => R, arg: A): Promise<Awaited<R>> };
+export const isolatedRealm = (page: Page): Realm => (page.mainFrame() as unknown as { isolatedRealm(): Realm }).isolatedRealm();
+
+/** 題名（title）か本文の文（body の innerText）。HTML と同じく、別の世界で大きさを測り、上限（renderedHtmlSettings）を超えたら、本体へ送らずに BodyTooLargeError */
+export async function pageText(page: Page, what: 'title' | 'bodyText'): Promise<string> {
+  const measured = await isolatedRealm(page).evaluate(([which, max]: [string, number]): MeasuredHtml => {
+    const html = which === 'title' ? document.title : (document.body?.innerText ?? '');
+    const bytes = new Blob([html]).size;
+    return bytes > max ? { bytes } : { bytes, html };
+  }, [what, renderedHtmlSettings.maxBytes] as [string, number]);
+  return takeMeasuredHtml(measured);
+}
 
 /** page.content() と同じ HTML。大きさはページの中で測り、上限（renderedHtmlSettings）を超えたら、本体へ送らずに BodyTooLargeError */
 export async function renderedHtml(page: Page): Promise<string> {

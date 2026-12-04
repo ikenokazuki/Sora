@@ -1,5 +1,6 @@
 import * as cheerio from 'cheerio';
 import type { TrackingEvent, TrackingStatus } from '../types.js';
+import { BodyTooLargeError } from '../../../net/safe_transport.js';
 
 export interface RenderedTrackPage {
   title: string;
@@ -45,9 +46,10 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
       for (;;) {
         if (signal?.aborted) throw signal.reason ?? new DOMException('aborted', 'AbortError');
         try {
-          bodyText = await page.evaluate(() => (document.body ? document.body.innerText : ''));
-        } catch {
+          bodyText = await engine.pageText(page, 'bodyText'); // ページから切り離した世界で、上限つきで読む
+        } catch (error) {
           bodyText = '';
+          if (error instanceof BodyTooLargeError) break; // 上限を超えるページは、待っても読めない（下の HTML も読めない）
         }
         if (readyMarkers.length === 0 || readyMarkers.some((re) => re.test(bodyText))) break;
         if (Date.now() >= deadline) break;
@@ -62,7 +64,7 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
       }
       let title = '';
       try {
-        title = await page.title();
+        title = await engine.pageText(page, 'title');
       } catch {
         title = '';
       }

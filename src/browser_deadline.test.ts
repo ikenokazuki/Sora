@@ -92,11 +92,15 @@ describe('打ち切ったあと', () => {
   test('あとから返った題名のあとで、Cookie を保存しない', async () => {
     // 指定の無いメソッドは、空の値を返すページ。then を返すと、Promise が待つ対象と取り違える
     const methods: Record<string, (...args: unknown[]) => unknown> = {
-      // 題名の返事が、打ち切りのあとに届く
-      title: async () => { await Bun.sleep(500); return 'late'; },
       cookies: async () => [{ name: 'late', value: '1', domain: 'late.example.invalid' }],
-      // HTML は、ページから切り離した世界で、大きさを測って読む（空のページ）
-      mainFrame: () => ({ isolatedRealm: () => ({ evaluate: async () => ({ bytes: 0, html: '' }) }) }),
+      // HTML と題名は、ページから切り離した世界で、大きさを測って読む（空のページ）。題名の返事が、打ち切りのあとに届く
+      mainFrame: () => ({ isolatedRealm: () => ({ evaluate: async (_fn: unknown, arg: unknown) => {
+        if (Array.isArray(arg) && arg[0] === 'title') {
+          await Bun.sleep(500);
+          return { bytes: 4, html: 'late' };
+        }
+        return { bytes: 0, html: '' };
+      } }) }),
     };
     const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'about:blank' : methods[prop as string] ?? (async () => '')) });
     const spies = [

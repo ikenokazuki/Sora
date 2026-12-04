@@ -2,6 +2,8 @@ import type { Page, CookieParam, Protocol } from 'puppeteer-core';
 import {
   browserSemaphore,
   getBrowser,
+  isolatedRealm,
+  pageText,
   pruneInvisibleElements,
   renderedHtml,
   recordBrowserUsage,
@@ -23,6 +25,7 @@ import { markTenantStateUsed } from './security/tenant_state.js';
 import { enrichTimeTreeHtml, waitForTimeTreeResponses } from './timetree.js';
 import { envInt } from './config.js';
 import { errorMessage } from './errors.js';
+import { limits } from './security/limits.js';
 
 export const PORT = envInt('PORT');
 export function getFallbackUserAgent(): string {
@@ -518,9 +521,10 @@ async function renderWithStealthBrowser(
           await Promise.race([navigation, idleCapped]);
         } catch (gotoErr) {
           throwIfNetworkFailure(gotoErr, url);
-          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）
-          const currentLength = await page.evaluate(() => document.documentElement?.outerHTML.length ?? 0).catch(() => 0);
-          if (currentLength <= 500) {
+          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）。
+          // 長さは、ページから切り離した世界で測る（ページは outerHTML を作り替えて、数の代わりに大きな文字列を返せる）
+          const currentLength = await isolatedRealm(page).evaluate(() => document.documentElement?.outerHTML.length ?? 0, undefined).catch(() => 0);
+          if (typeof currentLength !== 'number' || currentLength <= 500) {
             throw gotoErr;
           }
         } finally {
@@ -562,7 +566,7 @@ async function renderWithStealthBrowser(
         const finalUrl = page.url();
         // 待っても本文が出ず、確認の画面（ボット対策）のままか
         const blocked = Boolean(readiness && !(await readiness.isContentReady(html, finalUrl)));
-        const title = await page.title();
+        const title = await pageText(page, 'title');
 
         expired.throwIfAborted(); // 時間の上限を超えたあとの残りの処理では、保存分を書き換えない
         if (!carriesCredentials && ((status ?? 0) >= 400 || blocked)) {
@@ -582,15 +586,17 @@ async function renderWithStealthBrowser(
 
           try {
             // 指定した URL と同じオリジンのページの値だけを保存する（転送先の値で、元のオリジンの保存分を書き換えない）。
-            // location.origin は値を読むのと同じ文書のもの。返り値はページの側で作るので、ブラウザの知る URL でも確かめる
-            const current = await page.evaluate(() => {
+            // location.origin は値を読むのと同じ文書のもの。読む間にページが移ることがあるので、ブラウザの知る URL でも確かめる。
+            // ページから切り離した世界で読み（ページは localStorage を作り替えられる）、保存の上限（JSON の UTF-8 のバイト数）を超えたら本体へ送らない（null）
+            const current = await isolatedRealm(page).evaluate((max: number) => {
               try {
-                return { origin: location.origin, items: { ...localStorage } };
+                const items: Record<string, string> = { ...localStorage };
+                return { origin: location.origin, items: new Blob([JSON.stringify(items)]).size > max ? null : items };
               } catch {
                 return null;
               }
-            });
-            if (current && current.origin === storageOrigin && new URL(page.url()).origin === storageOrigin && Object.keys(current.items).length > 0) {
+            }, limits().savedStateMaxBytes);
+            if (current && current.origin === storageOrigin && new URL(page.url()).origin === storageOrigin && (current.items === null || Object.keys(current.items).length > 0)) {
               dbSaveTenantStorage(tenantId, storageOrigin, current.items);
             }
           } catch {}
