@@ -1,4 +1,5 @@
 import * as cheerio from 'cheerio';
+import { ResourceBusyError } from '../errors.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 import { matchesArtist, normalizeName } from './lyrics_linkcore.js';
@@ -91,7 +92,8 @@ async function findSeeds(artist: string, title: string, search: NonNullable<AwaD
     let res: Awaited<ReturnType<typeof search>>;
     try {
       res = await search(query);
-    } catch {
+    } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // Web 検索の順番・予算の断り（Sora の側）は、検索が使えないことにしない（REST は 429）
       return { seeds: [], unavailable: true };
     }
     if (res.throttled || res.failed) return { seeds: [], unavailable: true };

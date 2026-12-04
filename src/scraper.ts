@@ -2575,7 +2575,13 @@ async function integratedSearchTracked(options: {
         query,
         defaultXDetailProvider,
         { verbose: options.verbose === true },
-      );
+      ).catch((e: unknown) => {
+        if (!(e instanceof ResourceBusyError)) throw e;
+        // 投稿の全文の取得（FxTwitter）の順番・予算の断りは、補わない投稿のまま返すが、degraded で知らせ、キャッシュに入れない
+        busyHit = true;
+        degraded.add('realtime');
+        return { items: merged, fxCalls: 0 };
+      });
       merged = enriched.items.map((it: any) => cleanRealtimeItem(it, options.verbose === true));
       realtimeItems = merged;
       realtimeMeta = {

@@ -219,7 +219,7 @@ export function finalizeOpenApi<T extends { paths: object }>(doc: T): Omit<T, 'p
       if (!isOperationActive(method, path)) continue;
       const responses: Json = {};
       for (const [code, response] of Object.entries<Json>(op.responses ?? {})) {
-        responses[code] = code.startsWith('2') || response.content || other?.kind === 'page' ? response : { ...response, content: ERROR_CONTENT };
+        responses[code] = code.startsWith('2') || response.content ? response : { ...response, content: ERROR_CONTENT };
       }
       if (other?.kind !== 'page' && !responses.default) {
         responses.default = { description: 'エラー。本文は { error, code, status, retryable, details? }', content: ERROR_CONTENT };

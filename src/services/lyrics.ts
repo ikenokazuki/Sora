@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import { ResourceBusyError } from '../errors.js';
 import { currentCaller } from '../security/caller.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { cacheKeyDigest, getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
@@ -134,7 +135,8 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
       };
     }
     candidates = picked.candidates;
-  } catch {
+  } catch (err) {
+    if (err instanceof ResourceBusyError) throw err; // Sora の側の混み合い（本文の予算・Web 検索の予算など）は、取得元の失敗にしない（REST は 429）
     lrclibDown = true; // 2 回失敗しても TuneCore を試す
   }
 
@@ -151,7 +153,8 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
     let out: AwaOutcome | LinkcoreOutcome;
     try {
       out = await run();
-    } catch {
+    } catch (err) {
+      if (err instanceof ResourceBusyError) throw err;
       down = true; // ページを読めなかった取得元は飛ばして、次へ進む
       continue;
     }

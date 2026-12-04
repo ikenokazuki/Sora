@@ -1,6 +1,6 @@
 import { AreaInputError, TOWN_BY_CODE, officeCodeOf, prefectureCodeOf, prefectureOf, resolvePlace, wholeCityOf, type Municipality } from './jma_area.js';
 import { getFromCache, setToCache } from '../cache.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { geocodeAddress, geocodingAttribution, type GeocodingResult } from './geocoding.js';
 import { JMA_CLASS10, JMA_OFFICES } from '../jma_areas.js';
@@ -313,7 +313,8 @@ async function fetchQuakeDetail(file: string, noCache: boolean): Promise<QuakeDe
     const summary = summarizeQuakeDetail(await fetchJmaQuake(file));
     if (!noCache) setToCache(key, summary, CACHE_TTL_QUAKE_DETAIL);
     return summary;
-  } catch {
+  } catch (error) {
+    if (error instanceof ResourceBusyError) throw error; // Sora の側の混み合いは、詳細の無い地震にしない（津波「不明」の結果を共有のキャッシュに入れない）
     return null;
   }
 }
@@ -452,11 +453,13 @@ export async function fetchRecentEarthquakes(options?: {
   try {
     earthquakes = await fetchEarthquakesFromJma(limit, minScaleRaw, !!options?.noCache);
   } catch (jmaError) {
+    if (jmaError instanceof ResourceBusyError) throw jmaError; // Sora の側の混み合いは、気象庁の失敗にしない（P2P へ退避しても、同じ予算で断られる）
     const jmaMessage = errorMessage(jmaError) ?? String(jmaError);
     console.warn(`[Sora/Disaster] 気象庁の地震情報が使えないため、P2P地震情報から返します: ${jmaMessage}`);
     try {
       earthquakes = await fetchEarthquakesFromP2p(limit, minScaleRaw);
     } catch (p2pError) {
+      if (p2pError instanceof ResourceBusyError) throw p2pError;
       throw new Error(`地震情報を取得できませんでした（気象庁: ${jmaMessage} / P2P地震情報: ${errorMessage(p2pError) ?? String(p2pError)}）`);
     }
   }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY, cacheKeyDigest, getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { DEFAULT_MAX_BODY_BYTES, readBodyWithLimit, readJsonWithLimit } from '../net/safe_transport.js';
 import { AudioDecodeError, AudioTooLongError, UNPROBED_MAX_BYTES, decodeAudioWindows, type DecodedWindows } from './audio_decode.js';
@@ -125,6 +125,7 @@ export async function downloadAudio(
   try {
     ({ response } = await fetcher(url, DOWNLOAD_TIMEOUT_MS));
   } catch (e) {
+    if (e instanceof ResourceBusyError) throw e; // 外への接続の上限（Sora の側の混み合い）は、読めなかったことにしない（REST は 429）
     return { reason: 'download-failed', message: `音声の URL を読めませんでした（${errorMessage(e)}）。` };
   }
   if (!response.ok) {
@@ -139,6 +140,7 @@ export async function downloadAudio(
   try {
     return { bytes: await readBodyWithLimit(response, MAX_URL_BYTES, { timeoutMs: DOWNLOAD_TIMEOUT_MS }), contentType };
   } catch (e) {
+    if (e instanceof ResourceBusyError) throw e; // 読み込み中の本文の予算の断りも同じ
     if (/exceeds/.test(errorMessage(e) ?? '')) return { reason: 'too-large', message: TOO_LARGE };
     return { reason: 'download-failed', message: `音声の URL を読み切れませんでした（${errorMessage(e)}）。` };
   }
