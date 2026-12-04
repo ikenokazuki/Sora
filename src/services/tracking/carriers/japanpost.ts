@@ -13,7 +13,7 @@ import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_tra
 import { evaluateTrackingVerification } from '../verification.js';
 import { parseS10TrackingNumber } from '../postal.js';
 import { determineStatus } from './yamato.js';
-import { errorMessage } from '../../../errors.js';
+import { errorMessage, ResourceBusyError } from '../../../errors.js';
 
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -221,6 +221,7 @@ export const japanPostAdapter: TrackingCarrierAdapter = {
         },
       };
     } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // Sora の側の混み合いは、照会の失敗（200 の error）にしない
       return {
         carrier,
         carrierName: japanPostAdapter.name,

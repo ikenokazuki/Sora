@@ -51,6 +51,7 @@ function upstream(href: string): Response {
     return new Response(bigPart === 'page' ? BIG : '<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } });
   }
   if (url.pathname.startsWith('/2/status/')) return Response.json({ tweet: { id: url.pathname.split('/').at(-1), text: 'テストの投稿' } });
+  if (/(^|\.)(kuronekoyamato\.co\.jp|sagawa-exp\.co\.jp|japanpost\.jp|seino\.co\.jp|fukutsu\.co\.jp)$/.test(url.hostname)) return new Response('<html><body>tracking (test)</body></html>', { headers: { 'content-type': 'text/html' } });
   throw new Error(`unexpected upstream in test: ${href}`);
 }
 
@@ -141,6 +142,18 @@ describe('本文の予算が埋まっていたら、本物の経路でも 429・
   test('POST /lyrics（LRCLIB の本文）', async () => {
     holdBudget();
     await expectBusy('/lyrics', { title: 'テストの曲', noCache: true });
+  });
+
+  // 運送会社を指定した照会は、混み合いを status: 'error' の 200 にしない（自動判別は、候補ごとの誤りにする。README のとおり）
+  test.each([
+    ['yamato', '123456789012'],
+    ['sagawa', '123456789013'],
+    ['japanpost', '123456789014'],
+    ['seino', '1234567890'],
+    ['fukutsu', '1234567890'],
+  ])('POST /tracking（%s の本文）', async (carrier, trackingNumber) => {
+    holdBudget();
+    await expectBusy('/tracking', { trackingNumber, carrier, noCache: true });
   });
 
   test('POST /scrape の YouTube の動画（unavailable のページにして共有のキャッシュに入れない）', async () => {
