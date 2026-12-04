@@ -9,8 +9,10 @@
  */
 import { createHmac, randomBytes } from 'node:crypto';
 import { envBool, envError, envList, type Env } from '../config.js';
+import { ResourceBusyError } from '../errors.js';
 import { resourceTenant } from '../security/caller.js';
 import { limits } from '../security/limits.js';
+import { incrementSecurityCounter } from '../security/metrics.js';
 import { type EgressAllowedDestination, EgressGateway, type EgressGatewayOptions, parseUpstreamProxyUrl } from './egress_gateway.js';
 import { canonicalHost, ipLiteralVersion, isAllowableInternalIp, isMetadataHostname, isPrivateIp } from './ip_policy.js';
 import { isProxyBypassed } from './no_proxy.js';
@@ -179,6 +181,12 @@ export async function egressEndpointForSlot(slot: number, tenantId: string): Pro
 /** その利用者の接続が、ゲートウェイの上限（egressTenantSharePercent）に達しているか。ゲートウェイが動いていなければ false */
 export function egressOwnerAtLimit(tenantId: string): boolean {
   return running?.ownerAtLimit(egressOwnerToken(tenantId)) ?? false;
+}
+
+/** 出口のゲートウェイの接続が、上限（この利用者の分か、全体）に達していて、取得しなかったときの例外（REST では 429）。静的な取得と Bun の fetch の経路で同じ文と数え方 */
+export function egressBusyError(): ResourceBusyError {
+  incrementSecurityCounter('sora_egress_busy_connection_limit_total');
+  return new ResourceBusyError('外への接続が、この利用者の上限か、全体の上限に達しています。実行中の取得が終わってから、もう一度試してください', 'connection_limit', 5, 'egress');
 }
 
 /** その利用者の取得のあいだに、ゲートウェイが混んでいて接続を断ったかを見張る（EgressGateway.watchBusyRefusals）。ゲートウェイが動いていなければ、いつも false */

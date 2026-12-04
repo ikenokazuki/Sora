@@ -12,7 +12,7 @@ import { cleanTrackingNumber } from '../normalization.js';
 import { DEFAULT_MAX_BODY_BYTES, readBodyWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 import { determineStatus } from './yamato.js';
-import { errorMessage } from '../../../errors.js';
+import { errorMessage, ResourceBusyError } from '../../../errors.js';
 
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -143,6 +143,7 @@ export const fukutsuAdapter: TrackingCarrierAdapter = {
         },
       };
     } catch (err) {
+      if (err instanceof ResourceBusyError) throw err; // Sora の側の混み合いは、照会の失敗（200 の error）にしない
       return {
         carrier,
         carrierName: fukutsuAdapter.name,

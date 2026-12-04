@@ -1,14 +1,17 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as cache from './cache.js';
 import { closeHttpSession } from './http_fetcher.js';
 import { app } from './index.js';
-import { egressOwnerAtLimit, getEgressGateway, stopEgressGateway } from './net/egress.js';
+import { egressOwnerAtLimit, egressOwnerToken, getEgressGateway, stopEgressGateway } from './net/egress.js';
+import { installEgressFetch, uninstallEgressFetch } from './net/egress_fetch.js';
 import { createEgressTestKit, fakeResolver } from './net/egress_test_kit.js';
 import { resetApiKeyStoreCache } from './security/api_keys.js';
 import { tenantIdForName } from './security/tenant_context.js';
+import { withEnv } from './test_fixtures/env.js';
 
 /**
  * 出口のゲートウェイの接続を、利用者ごとに数える（監査 8）。以前は全体の 512 本だけで、1 人が止まるページを大量に取ると、
@@ -115,6 +118,55 @@ describe('出口のゲートウェイの接続は、利用者ごとに数える'
       expect(res.status).toBe(429);
       expect(((await res.json()) as { code: string }).code).toBe('RESOURCE_BUSY');
     } finally {
+      for (const socket of holders) socket.destroy();
+    }
+  });
+});
+
+describe('Bun の fetch の経路（天気・防災・荷物追跡などの固定の提供元）も、自分の上限で 429', () => {
+  test('strict の POST /disaster/earthquake: 一覧のあとで自分の接続が上限に達したら、報の詳細は 429。津波「不明」の地震を共有のキャッシュに入れない', async () => {
+    const echo = await kit.startEchoServer();
+    const { resolve } = fakeResolver({ 'hold.test': ['127.0.0.1'] });
+    const gateway = await getEgressGateway({ allowedPorts: [echo.port, 443], resolve, isPrivateIp: () => false, maxConnections: 40, ownerSharePercent: 5 }); // 1 人 2 本
+    const victimToken = egressOwnerToken(tenantIdForName('victim'));
+    const holders: net.Socket[] = [];
+    // 気象庁の一覧だけは作り物で答える。答える前に、victim のほかの取得が、自分の分の 2 本を握る。報の詳細は、本物の経路（ゲートウェイ）に渡す
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.endsWith('/bosai/quake/data/list.json')) return realFetch(input, init);
+      for (let i = 0; i < 2; i++) {
+        const socket = net.connect({ host: '127.0.0.1', port: gateway.port });
+        holders.push(socket);
+        await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+        socket.write(`CONNECT hold.test:${echo.port} HTTP/1.1\r\nHost: hold.test:${echo.port}\r\nProxy-Authorization: Basic ${Buffer.from(`${victimToken}:`).toString('base64')}\r\n\r\n`);
+        await new Promise<void>((resolve) => socket.once('data', () => resolve()));
+      }
+      return Response.json([{ eid: '20261203000000', ttl: '震源・震度情報', at: '2026-12-03T00:00:00+09:00', anm: 'テストの震源', cod: '+35.0+139.0-10000/', mag: '3.0', maxi: '3', json: 'detail.json' }]);
+    }) as typeof fetch;
+    installEgressFetch();
+    cache.clearCache();
+    const setToCache = spyOn(cache, 'setToCache');
+    try {
+      const res = await withEnv({ SORA_ISOLATION: 'strict' }, () =>
+        app.fetch(
+          new Request('http://localhost/disaster/earthquake', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${VICTIM}`, 'Content-Type': 'application/json' },
+            body: '{}',
+          }),
+          { remoteAddr: null },
+        ),
+      );
+      expect(egressOwnerAtLimit(tenantIdForName('victim'))).toBe(true);
+      expect(await res.json()).toMatchObject({ code: 'RESOURCE_BUSY', status: 429, retryable: true });
+      expect(res.status).toBe(429);
+      expect(res.headers.get('retry-after')).toBe('5');
+      expect(setToCache.mock.calls.map((call) => String(call[0])).filter((key) => key.startsWith('disaster:'))).toEqual([]);
+    } finally {
+      setToCache.mockRestore();
+      uninstallEgressFetch();
+      globalThis.fetch = realFetch;
       for (const socket of holders) socket.destroy();
     }
   });

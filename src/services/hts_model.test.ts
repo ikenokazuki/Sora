@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, test 
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { ResourceBusyError } from '../errors.js';
+import { bodyBudget } from '../net/body_budget.js';
 import { resetHtsDataForTest } from './hts_data.js';
 import { HTS_MODEL_FILES, classifyHts, ensureHtsModel, setHtsModelForTest } from './hts_model.js';
 
@@ -76,6 +78,28 @@ describe('HTS classification model (zeiban): fetch and load', () => {
       expect(again.message).toContain('SHA-256 が違います');
       expect(fetches.urls).toHaveLength(3);
     } finally {
+      fetches.restore();
+    }
+  });
+
+  it('does not remember a busy refusal (the body budget of Sora is full) for an hour: the next call fetches again', async () => {
+    setEnv('SORA_HTS_DIR', undefined); // 保存先が無い（DB がメモリ上）ときは、本文の予算の中で読む
+    setEnv('SORA_HTS_MODEL_URL', wrongFiles());
+    const fetches = countFetches();
+    const hold = bodyBudget['totalBytes']() - bodyBudget.used();
+    bodyBudget.reserve('name:filler', hold);
+    let held = true;
+    try {
+      expect(await classifyHts({ name: 'Ceramic Coffee Mug' }).catch((e) => e)).toBeInstanceOf(ResourceBusyError);
+      bodyBudget.release('name:filler', hold);
+      held = false;
+      // 次の呼び出しは、混み合いを覚えて断らず、取り直す（ここでは、中身の違うファイルなので SHA-256 の誤り）
+      const again = await classifyHts({ name: 'Ceramic Coffee Mug' }).catch((e) => e);
+      expect(again).not.toBeInstanceOf(ResourceBusyError);
+      expect(String(again.message)).toContain('SHA-256 が違います');
+      expect(fetches.urls).toHaveLength(6);
+    } finally {
+      if (held) bodyBudget.release('name:filler', hold);
       fetches.restore();
     }
   });

@@ -8,7 +8,15 @@
  */
 import { envForgetNoProxy } from '../config.js';
 import { currentCaller } from '../security/caller.js';
-import { type EgressEndpoint, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled } from './egress.js';
+import {
+  type EgressEndpoint,
+  egressBusyError,
+  egressOwnerAtLimit,
+  egressProxyUrlFor,
+  getEgressGateway,
+  isEgressGatewayEnabled,
+  watchEgressBusyRefusals,
+} from './egress.js';
 import type { EgressGatewayOptions } from './egress_gateway.js';
 
 let installed: { original: typeof fetch; wrapped: typeof fetch } | undefined;
@@ -41,8 +49,24 @@ async function throughGateway(original: typeof fetch, args: Parameters<typeof fe
     throw new Error('SORA_EGRESS_GATEWAY=on のときは、呼び出しごとのプロキシの指定は使えない（出口のゲートウェイを迂回してしまう）。運用者のプロキシは、SORA_PROXY_URL などで、ゲートウェイの上流にする');
   }
   // ゲートウェイは、利用者ごとに同時の接続を数える。指定が無ければ、いま呼んでいる利用者の印を付ける（呼び出し元が印つきの URL を渡したら、それを使う）
-  const proxy = requested ?? (await egressProxyUrlFor(currentCaller()));
-  return original(input, { ...(init as RequestInit | undefined), proxy });
+  const owner = currentCaller();
+  const proxy = requested ?? (await egressProxyUrlFor(owner));
+  // 上限に達した利用者は、試さずに断る（静的な取得と同じ）。ゲートウェイの混雑の断りは、この取得のあいだにゲートウェイが断ったと数えたときだけ混雑にする:
+  // https の CONNECT の断りは、Bun が理由のない誤りにする。平文 http の断りは、503 の応答で返る（その印は宛先も書けるので、印だけでは信じない。
+  // トンネルの中の https の応答は、ゲートウェイが書けないので、見ない）。ほかの誤りにすると、提供元の失敗として、欠けた結果を共有のキャッシュに入れる
+  if (egressOwnerAtLimit(owner)) throw egressBusyError();
+  const busyRefused = watchEgressBusyRefusals(owner);
+  let response: Response;
+  try {
+    response = await original(input, { ...(init as RequestInit | undefined), proxy });
+  } catch (error) {
+    throw busyRefused() ? egressBusyError() : error;
+  }
+  if (busyRefused() && response.status === 503 && response.url.startsWith('http:') && response.headers.has('x-sora-egress-deny')) {
+    await response.body?.cancel().catch(() => {});
+    throw egressBusyError();
+  }
+  return response;
 }
 
 /** 設定の誤りは、使わないことにせず、そのまま投げる（打ち間違いで、ゲートウェイが黙って外れない） */
