@@ -6,6 +6,8 @@ import { scrapeUrl } from './scraper.js';
 import * as yahoo from './services/yahoo.js';
 import { extractOfficialXHandleFromWebResults } from './services/yahoo.js';
 import { isXUrl, parseXDiscoverySeed } from './x_source_isolation.js';
+import { CACHE_TTL_EMPTY } from './cache.js';
+import * as tenantCache from './security/tenant_cache.js';
 
 describe('parseXDiscoverySeed', () => {
   test('supports profile, status, i/web/status, and i/status URL shapes', () => {
@@ -84,5 +86,26 @@ describe('scrape の X の近道', () => {
     expect(tweets).not.toHaveBeenCalled();
     expect(fetched).toHaveBeenCalledTimes(1);
     expect(r.html).toContain('普通のページの本文');
+  });
+});
+
+// 以前は、FxTwitter と Yahoo のリアルタイム検索がどちらも失敗すると、検索結果の概要だけの本文を、共有のキャッシュに 30 分入れていた（警告も無かった）
+describe('scrape の X の投稿: 上流が失敗したときの、概要だけの本文', () => {
+  const spies: Array<{ mockRestore: () => void }> = [];
+  afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
+
+  test('FxTwitter とリアルタイム検索がどちらも 503 なら、警告を付け、1 分だけキャッシュする', async () => {
+    const hosts: string[] = [];
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+      hosts.push(new URL(url).hostname);
+      return { response: new Response('unavailable', { status: 503 }) };
+    }) as never));
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    spies.push(set);
+    const r = await scrapeUrl({ url: 'https://x.com/someone/status/1234567890123', tenantId: 'legacy', contextTitle: 'someone on X', snippet: 'short snippet' });
+    expect(new Set(hosts)).toEqual(new Set(['api.fxtwitter.com', 'search.yahoo.co.jp']));
+    expect(r.content).toContain('short snippet');
+    expect(r.warnings?.length).toBe(1);
+    expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith('scrape:'))?.[3]).toBe(CACHE_TTL_EMPTY);
   });
 });

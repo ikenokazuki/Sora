@@ -51,11 +51,28 @@ describe('provider pressure controller', () => {
     c.onRateLimit(undefined, 1000);
     expect(c.snapshot(2000).recentRateLimits).toBe(2);
     expect(c.snapshot(2000).level).toBe('high');
-    // Window expiry drops the 429 count, but spacing only recovers via successes.
+    // 窓を過ぎると 429 の数は消え、間隔（1600ms）は 429 の無い窓ごとに半分へ戻る（30 秒で 800ms = medium）。成功でも戻る
     expect(c.snapshot(40_000).recentRateLimits).toBe(0);
-    expect(c.snapshot(40_000).level).toBe('high');
+    expect(c.snapshot(40_000).level).toBe('medium');
     for (let t = 40_010; t < 41_000; t += 10) c.onSuccess(t);
     expect(c.snapshot(41_000).level).toBe('low');
+  });
+
+  // 以前は、間隔が成功でしか戻らず、429 が 3 回続くと、1 日何も来なくても high（候補 1 つ）のまま、戻るには成功が 51 回要った
+  test('a quiet provider returns to the normal spacing without successes', () => {
+    const c = new ProviderPressureController(opts());
+    for (const t of [0, 100, 200]) c.onRateLimit(undefined, t); // 3200ms
+    expect(c.snapshot(30_100).spacingMs).toBe(3200); // まだ 1 つの窓も過ぎていない
+    expect(c.snapshot(30_200).spacingMs).toBe(1600);
+    expect(c.snapshot(60_200).spacingMs).toBe(800);
+    expect(c.snapshot(90_200).spacingMs).toBe(400); // 初めの間隔より下げない
+    expect(c.snapshot(24 * 3600_000).spacingMs).toBe(400);
+    expect(c.getLevel(24 * 3600_000)).toBe('high'); // 回路はまだ開いている（次の要求が試す）
+    expect(c.canRequest(24 * 3600_000)).toBe(true);
+    expect(c.getLevel(24 * 3600_000)).toBe('low');
+    // 429 が来れば、静かな時間を数え直す
+    c.onRateLimit(undefined, 24 * 3600_000);
+    expect(c.snapshot(24 * 3600_000 + 29_999).spacingMs).toBe(800);
   });
 
   test('circuit opens at threshold and half-opens after cooldown', () => {

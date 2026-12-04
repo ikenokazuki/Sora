@@ -5,6 +5,8 @@ import * as yahoo from './services/yahoo.js';
 import { getYoutubePage } from './services/youtube.js';
 import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
 import * as tenantCache from './security/tenant_cache.js';
+import * as cache from './cache.js';
+import { searchVideoCached } from './yahoo_search_cache.js';
 
 // YouTube の動画を scrape と search_deep で読む。字幕・題名・説明文はすべてテスト用の作り物。
 let seq = 0;
@@ -185,5 +187,33 @@ describe('scrapeUrl: YouTube の動画のキャッシュの時間', () => {
     const ok = await scrapeUrl({ tenantId: 'legacy', url: `https://www.youtube.com/watch?v=${vid()}` });
     expect(ok.contentStatus).toBe('body');
     expect(set.mock.calls.at(-1)?.[3]).toBe(CACHE_TTL_DEFAULT);
+  });
+});
+
+// 以前は、search_media の動画の字幕と search_deep の動画で、字幕の無い動画・配信中の動画（status: none）を 30 分キャッシュしていた（scrape は 1 分）
+describe('字幕の無い動画を含む検索の結果は、scrape と同じく 1 分だけキャッシュする', () => {
+  test('search_media の動画（transcripts）', async () => {
+    restore = stubYoutube({ tracks: false }).restore;
+    const id = vid();
+    spies.push(spyOn(yahoo, 'searchYahooVideo').mockResolvedValue({ source: 'video', items: [{ title: 'A', url: `https://www.youtube.com/watch?v=${id}`, platform: 'YouTube', source: 'video' }] } as never));
+    const set = spyOn(cache, 'setToCache');
+    spies.push(set);
+    const query = `字幕なし 動画の検索 ${id}`;
+    const r: any = await searchVideoCached({ query, transcripts: 1 });
+    expect(r.items[0].transcript.status).toBe('none');
+    expect((set.mock.calls as unknown[][]).find((c) => String(c[0]).startsWith(`search:video:${query}:`))?.[2]).toBe(CACHE_TTL_EMPTY);
+  });
+
+  test('search_deep の動画（videos）', async () => {
+    restore = stubYoutube({ tracks: false }).restore;
+    const id = vid();
+    spies.push(spyOn(yahoo, 'searchYahooWeb').mockResolvedValue({ items: [], count: 0 } as never));
+    spies.push(spyOn(yahoo, 'searchYahooVideo').mockResolvedValue({ source: 'video', items: [{ title: 'A', url: `https://www.youtube.com/watch?v=${id}`, platform: 'YouTube', source: 'video' }] } as never));
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    spies.push(set);
+    const query = `字幕なし 深い検索 ${id}`;
+    const r = await integratedSearch({ tenantId: 'legacy', query, videos: 1, includeRealtime: false }) as any;
+    expect(r.results.filter((x: any) => x.source === 'youtube')).toHaveLength(1);
+    expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v14:${query}:`))?.[3]).toBe(CACHE_TTL_EMPTY);
   });
 });

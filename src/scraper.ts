@@ -887,9 +887,10 @@ export async function scrapeUrl(options: {
           author: tweetRes.author,
           publishedTime: tweetRes.publishedTime,
           siteName: tweetRes.siteName,
+          ...(tweetRes.warnings ? { warnings: tweetRes.warnings } : {}),
         };
         result = await finalizeScrapeResult(baseResult, finalizeOpts);
-        cacheResult(result);
+        cacheResult(result); // 上流の失敗で概要だけになった結果（警告つき）は、短くだけ残す（scrapeCacheTtl）
         return result;
       }
     }
@@ -2136,7 +2137,7 @@ async function integratedSearchTracked(options: {
   });
   const cacheKey = `search:integrated:v14:${query}:${digest}`;
   /** 応答を置く。読んだページが tenant の状態を使ったなら tenant のキー、使わなければ共有のキー */
-  const cacheResponse = (response: unknown) => setToTenantCache(requestTenantId, cacheKey, response, integratedSearchCacheTtl(finalResponse));
+  const cacheResponse = (response: unknown) => setToTenantCache(requestTenantId, cacheKey, response, videoWithoutCaptions ? CACHE_TTL_EMPTY : integratedSearchCacheTtl(finalResponse));
   if (!noCache) {
     const cached = getFromTenantCache<any>(requestTenantId, cacheKey);
     if (cached) return cached;
@@ -2147,6 +2148,8 @@ async function integratedSearchTracked(options: {
   let busyHit = false;
   // 欠けた部分（X の検索の失敗・一部の失敗、古い・制限中・失敗した Web 検索、検索・読み取りに失敗した動画）。応答の degraded で知らせ、短くだけキャッシュする
   const degraded = new Set<'web' | 'realtime' | 'videos'>();
+  // 字幕の無い・配信中の動画（説明文だけ）を入れた応答は、scrape と同じく短くだけキャッシュする（あとで自動字幕が付く・配信が終わる）
+  let videoWithoutCaptions = false;
   const scrapeTracked: typeof scrapeUrl = async (...scrapeArgs) => {
     try {
       return await scrapeUrl(...scrapeArgs);
@@ -2181,6 +2184,7 @@ async function integratedSearchTracked(options: {
               degraded.add('videos');
               return null;
             }
+            if (scrape.contentStatus === 'metadata_only') videoWithoutCaptions = true;
             return {
               title: scrape.title, url: item.url, snippet: item.summary, source: 'youtube', media: scrape.media,
               description: scrape.description, publishedTime: scrape.publishedTime, author: scrape.author, siteName: scrape.siteName,
@@ -2204,7 +2208,10 @@ async function integratedSearchTracked(options: {
     let posts = officialPostsByHandle.get(handle);
     if (!posts) {
       posts = searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false })
-        .then((r) => r.items)
+        .then((r) => {
+          if (r.partial || r.throttled) degraded.add('realtime'); // 429 で止めた・一部が失敗した（投げずに返る）。主の X の検索と同じく、欠けた印を付ける
+          return r.items;
+        })
         .catch((e: unknown) => {
           if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、共有のキャッシュには入れない
           else degraded.add('realtime');

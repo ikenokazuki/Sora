@@ -34,9 +34,12 @@ export function searchImageCached({ noCache, ...o }: { query: string; limit?: nu
   return withCache(`search:image:${o.query}:${o.limit || ''}:${o.page || ''}`, noCache, () => searchYahooImage(o));
 }
 
-/** 字幕の取得に失敗した動画（transcript.status が unavailable）を含む結果は、取り直せるように短くだけ残す（字幕の記録も残さない） */
+/**
+ * 字幕の取得に失敗した動画（transcript.status が unavailable）と、字幕の無い・配信中の動画（none。あとで自動字幕が付く・配信が終わる）を含む結果は、
+ * scrape と同じく、取り直せるように短くだけ残す
+ */
 const videoSearchTtl = (result: { items?: Array<{ transcript?: { status?: string } }> }) =>
-  (result.items ?? []).some((item) => item.transcript?.status === 'unavailable') ? CACHE_TTL_EMPTY : searchCacheTtl(result);
+  (result.items ?? []).some((item) => item.transcript !== undefined && item.transcript.status !== 'ok') ? CACHE_TTL_EMPTY : searchCacheTtl(result);
 
 /** transcripts は呼び出し側で決めた本数（youtube モジュールが無効なら 0）。 */
 export function searchVideoCached({ noCache, transcripts = 0, transcriptChars = 2000, ...o }: YahooVideoSearchOptions & NoCache & { transcripts?: number; transcriptChars?: number }) {

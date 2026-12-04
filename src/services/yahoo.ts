@@ -646,6 +646,16 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       return countYahooBinaryResult(err) || directLimited ? 'limited' : null;
     }
   };
+  // 半開きの試しの 1 件が、Yahoo へ出す前に Sora の側で断られたら（予算・外への接続の上限・本文の予算）、試しの権利を返す
+  // （結果が来ないので、返さないと、冷却期間ずつ、ほかの全員の Web 検索が throttled になる）。admittedAt は canRequest に渡した時刻
+  const runAdmitted = async (q: string, admittedAt: number): Promise<any> => {
+    try {
+      return await runCandidate(q);
+    } catch (err) {
+      if (err instanceof ResourceBusyError) yahooWebPressure.releaseProbe(admittedAt);
+      throw err;
+    }
+  };
   // Pressure-aware query budget (spec sections 15-17): the more loaded the provider, the fewer queries.
   const queryBudget = () => getYahooQueryBudget(yahooWebPressure.getLevel());
 
@@ -655,13 +665,14 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
   for (let i = 0; i < candidateQueries.length; i++) {
     // 候補の数も、混み具合の問い合わせの数で絞る（失敗が続く語で、候補ごとに上流を呼び続けない）
     if (i >= queryBudget()) break;
-    if (!yahooWebPressure.canRequest()) {
+    const admittedAt = Date.now();
+    if (!yahooWebPressure.canRequest(admittedAt)) {
       webSequentialThrottled = true;
       break;
     }
     if (i > 0) await paceForYahooPressure();
     const q = candidateQueries[i];
-    const json = await runCandidate(q);
+    const json = await runAdmitted(q, admittedAt);
     if (json === 'limited') {
       webSequentialThrottled = true;
       break;
@@ -692,13 +703,14 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       }
       // P1-2: 初回ヒットが弱い場合のみ1回だけ追加検索 (adaptive)
       // 0件時フォールバックとは別に、件数・カバレッジ・ドメイン偏りで判定する
-      if (i === 0 && candidateQueries.length > 1 && queryBudget() >= 2 && yahooWebPressure.canRequest()) {
+      const rescueAt = Date.now();
+      if (i === 0 && candidateQueries.length > 1 && queryBudget() >= 2 && yahooWebPressure.canRequest(rescueAt)) {
         const conf = assessRetrievalConfidence(filtered, options.query);
         if (!conf.good) {
           const rescueQ = candidateQueries[1];
           // 順番・予算で断られたときは、初回の弱い結果を返さず、断る（弱い結果が共有キャッシュに入って、予算に余裕のある別の利用者に返らないように）。
           // ほかの失敗は、初回の結果をそのまま返す
-          const rescueJson = await runCandidate(rescueQ);
+          const rescueJson = await runAdmitted(rescueQ, rescueAt);
           if (rescueJson && rescueJson !== 'limited' && Array.isArray(rescueJson.items) && rescueJson.items.length > 0) {
             const merged = mergeYahooWebQueryBatches(
               [
@@ -1549,9 +1561,9 @@ function readRealtimeProviderList(res: any): any[] {
 }
 
 /** X のリアルタイム検索の 1 ページ（Yahoo の JSON の直取得）。Web 検索の直取得と同じく、順番は通らず、利用者ごとの予算を 1 回使う（使い切っていれば、提供元へ出さずに断る） */
-function searchYahooRealtimePageBudgeted(options: YahooRealtimePageOptions): ReturnType<typeof searchYahooRealtimePage> {
+export function searchYahooRealtimePageBudgeted(options: YahooRealtimePageOptions, deps?: Parameters<typeof searchYahooRealtimePage>[1]): ReturnType<typeof searchYahooRealtimePage> {
   yahooGate.spend();
-  return searchYahooRealtimePage(options);
+  return searchYahooRealtimePage(options, deps);
 }
 
 /** 既定の realtime 取得。Yahoo JSON を直接呼び、MCP互換形状で返す。バイナリ不使用。 */
@@ -1839,35 +1851,21 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     return { ...done, throttled: true, ...(retryAfterMs > 0 ? { retryAfterMs } : {}) };
   };
 
-  if (options.disableFallback === true) {
+  // 緩めない指定・複雑な式・2ページ目以降は、原式の単発取得に固定し、意味を変えるrelaxを行わない。429 は、ほかの波と同じく throttled で止める
+  const fallbackDisabled = options.disableFallback === true;
+  if (fallbackDisabled || requiresExactRealtimeQuery(builtQuery) || (page !== undefined && page > 1)) {
     const q = builtQuery;
     const batches = q ? await runRealtimeWave([q], 0, sort, limit, page, callMcp, 1, providerErrors) : [];
     if (batches.some((b) => b.throttled)) {
-      const dfCov = evaluateRealtimeRetrievalCoverage([], requirements);
-      const dfDone = await finish([], 0, 'throttled', dfCov, q ? [q] : []);
-      return throttledResult(dfDone, batches);
+      const exactCov = evaluateRealtimeRetrievalCoverage([], requirements);
+      const exactDone = await finish([], 0, 'throttled', exactCov, q ? [q] : []);
+      return throttledResult(exactDone, batches);
     }
     const merged = mergeRealtimeQueryBatches(batches);
     throwIfTotalFailure(merged.items);
     const coverage = evaluateRealtimeRetrievalCoverage(merged.items, requirements);
-    return finish(batches, batches.length > 0 ? 1 : 0, 'fallback_disabled', coverage, q ? [q] : []);
-  }
-
-  // 複雑な式・2ページ目以降は原式の単発取得に固定し、意味を変えるrelaxを行わない。
-  if (requiresExactRealtimeQuery(builtQuery) || (page !== undefined && page > 1)) {
-    const batches = builtQuery
-      ? await runRealtimeWave([builtQuery], 0, sort, limit, page, callMcp, 1, providerErrors)
-      : [];
-    const merged = mergeRealtimeQueryBatches(batches);
-    throwIfTotalFailure(merged.items);
-    const coverage = evaluateRealtimeRetrievalCoverage(merged.items, requirements);
-    return finish(
-      batches,
-      batches.length > 0 ? 1 : 0,
-      coverage.hasFullCoverage ? 'full_coverage' : 'no_next_candidate',
-      coverage,
-      builtQuery ? [builtQuery] : [],
-    );
+    const stopReason = fallbackDisabled ? 'fallback_disabled' : coverage.hasFullCoverage ? 'full_coverage' : 'no_next_candidate';
+    return finish(batches, batches.length > 0 ? 1 : 0, stopReason, coverage, q ? [q] : []);
   }
 
   const prefix = requirements.protectedModifiers.join(' ').trim();
@@ -2004,6 +2002,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
   for (const b of res3) {
     batches.push(b);
     executed.add(b.query);
+    if (b.throttled) sawThrottle = true;
   }
   executedWaves = 3;
   coverage = evaluate();
@@ -2025,7 +2024,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
 export async function fetchTweetsForUrlOrUser(
   urlOrHandle: string,
   options: { limit?: number; contextTitle?: string; snippet?: string; _searchPage?: typeof searchYahooRealtimePage } = {},
-): Promise<{ title: string; content: string; author?: string; publishedTime?: string; siteName: string } | null> {
+): Promise<{ title: string; content: string; author?: string; publishedTime?: string; siteName: string; warnings?: string[] } | null> {
   let handle = '';
   let statusId = '';
 
@@ -2051,6 +2050,8 @@ export async function fetchTweetsForUrlOrUser(
 
   if (!handle && !statusId && !options.contextTitle && !options.snippet) return null;
 
+  // FxTwitter・リアルタイム検索のどちらかが失敗したか。失敗して概要だけの本文になったら、警告を付ける（scrape は、警告つきの結果を短くだけキャッシュする）
+  let upstreamFailed = false;
   // statusId が判明している場合、まず FxTwitter detail を 1回直接試行 (Note Tweet 全文取得)
   if (statusId) {
     try {
@@ -2069,8 +2070,9 @@ export async function fetchTweetsForUrlOrUser(
           siteName: 'X (Twitter)',
         };
       }
-    } catch {
-      // fail-soft: 失敗時は既存の Yahoo リアルタイム検索・スニペットフォールバックへ
+    } catch (error) {
+      if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りで、欠けた結果を作らない（scrape の共有のキャッシュに入る）
+      upstreamFailed = true; // fail-soft: 既存の Yahoo リアルタイム検索・スニペットフォールバックへ
     }
   }
 
@@ -2106,6 +2108,7 @@ export async function fetchTweetsForUrlOrUser(
       }
     } catch (error) {
       if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りで、欠けた結果を作らない（scrape の共有のキャッシュに入る）
+      upstreamFailed = true;
     }
   }
 
@@ -2120,6 +2123,7 @@ export async function fetchTweetsForUrlOrUser(
         content: markdown.trim(),
         author: displayAuthor,
         siteName: 'X (Twitter)',
+        ...(upstreamFailed ? { warnings: ['X の投稿を取得できませんでした（FxTwitter・Yahoo のリアルタイム検索の失敗）。検索結果の題名と概要だけを返します。時間をおいて再試行してください'] } : {}),
       };
     }
     return null;

@@ -6,9 +6,11 @@ import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js
 import type { EvidenceDetail } from '../detail.js';
 
 export interface WebSearchItem { url: string; title?: string; snippet?: string; domain?: string; publishedAt?: string; }
+/** 検索器が、古い・欠けた結果（制限中の古い結果など）を返したときの形。degraded の結果は、報告には使うが、共有のキャッシュに入れない */
+export interface WebSearchResult { items: WebSearchItem[]; degraded?: boolean; }
 export interface ScrapedArticle { markdown?: string; content?: string; title?: string; }
 export interface OfficialWebDeps {
-  searchWeb?: (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[]>;
+  searchWeb?: (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[] | WebSearchResult>;
   searchYahooWeb?: (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[]>;
   scrapeArticle?: (url: string, signal: AbortSignal) => Promise<ScrapedArticle>;
   scrapeUrl?: (url: string, signal: AbortSignal) => Promise<ScrapedArticle>;
@@ -85,9 +87,12 @@ export function createOfficialWebProvider(deps: OfficialWebDeps): CountryIntelPr
     async run(input: ProviderInput, signal: AbortSignal) {
       const queries = input.queries.filter((q) => q.providerId === 'official_web').slice(0, 12);
       const all: AcquisitionItem[] = [];
+      let degradedSearch = false;
       try {
         for (const q of queries.length ? queries : [{ pass: 1 as const, providerId: 'official_web', query: input.region.name, topics: [], maxItems: 10 }]) {
-          const items = await searchWeb(q.query, Math.min(q.maxItems, 20), signal);
+          const found = await searchWeb(q.query, Math.min(q.maxItems, 20), signal);
+          const items = Array.isArray(found) ? found : found.items;
+          if (!Array.isArray(found) && found.degraded) degradedSearch = true;
           all.push(...webItemsToAcquisition(items, input, deps.verifiedDomains, new Date()));
           if (signal.aborted) throw signal.reason;
         }
@@ -105,6 +110,13 @@ export function createOfficialWebProvider(deps: OfficialWebDeps): CountryIntelPr
         return {
           items: all, coverage: ['official'], status: 'partial' as const, errorCode: 'PROVIDER_BUSY', cacheable: false,
           gaps: [{ area: 'official', reason: '記事本文の取得が、順番・予算で断られました（見出しと概要だけの項目があります。この結果は共有のキャッシュに入れません）' }],
+        };
+      }
+      // Web 検索が制限中の古い結果・欠けた結果を返した。報告には使うが、共有のキャッシュには入れない（入れると、古い結果が 1 時間ずつ延びる）
+      if (degradedSearch) {
+        return {
+          items: all, coverage: ['official'], status: 'partial' as const, cacheable: false,
+          gaps: [{ area: 'official', reason: 'Web 検索が制限中か一部失敗したため、古い結果か欠けた結果です（この結果は共有のキャッシュに入れません）' }],
         };
       }
       return { items: all, coverage: ['official'] };

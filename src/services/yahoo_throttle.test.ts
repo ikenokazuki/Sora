@@ -234,6 +234,16 @@ describe('Web 検索: 候補の数を、混み具合の問い合わせの数で�
     expect(counts).toEqual({ direct: 1, mcp: 1 });
   });
 
+  // 以前は、混み具合が成功でしか下がらず、静かになっても high（候補 1 つ）のままだった
+  test('high のあと 429 の無い時間が続けば、成功が無くても、候補は 3 つまでに戻る', async () => {
+    const tenMinutesAgo = Date.now() - 10 * 60_000;
+    yahooWebPressure.onRateLimit(undefined, tenMinutesAgo);
+    yahooWebPressure.onRateLimit(undefined, tenMinutesAgo);
+    const { counts, deps } = failing();
+    await searchYahooWeb({ query, noCache: true }, deps);
+    expect(counts).toEqual({ direct: 3, mcp: 3 });
+  });
+
   test('混み具合が low なら、候補は 3 つまで', async () => {
     const { counts, deps } = failing();
     await searchYahooWeb({ query, noCache: true }, deps);
@@ -261,6 +271,26 @@ describe('X のリアルタイム検索の 429', () => {
     expect(res.retryAfterMs).toBe(120_000);
     expect(providerCalls).toBeLessThanOrEqual(2);
     expect([termCalls, webTitleCalls]).toEqual([0, 0]);
+  });
+
+  // 以前は、3 つ目の波（wave 3）の 429 を数えず、throttled の印も Retry-After も付かなかった
+  test('3 つ目の波の 429 も、throttled で止め、Retry-After を残す', async () => {
+    const queries: string[] = [];
+    const res: any = await searchYahooRealtime({
+      query: 'りんご みかん ぶどう',
+      detailEnrichment: false,
+      // 1 つ目の波（1 語）と 2 つ目の波（2 語）は、りんごだけの投稿を返し、網羅できない。3 つ目の波は 429
+      _callMcp: (async (_tool: string, args: { query: string }) => {
+        queries.push(args.query);
+        if (queries.length > 3) throw rateLimited();
+        return { content: [{ type: 'text', text: JSON.stringify([{ id: String(queries.length), text: 'りんご が好き', author_handle: 'a', created_at: 1 }]) }] };
+      }) as never,
+    });
+    expect(queries.length).toBeGreaterThan(3);
+    expect(res.executedWaves).toBe(3);
+    expect(res.stopReason).toBe('throttled');
+    expect(res.throttled).toBe(true);
+    expect(res.retryAfterMs).toBe(120_000);
   });
 
   test('search_realtime（REST・MCP）は、429 で 1 件も取れなければ、空の成功にせず、Retry-After つきの失敗にする', async () => {
