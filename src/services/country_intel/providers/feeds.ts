@@ -167,7 +167,8 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
       for (const entry of feeds) {
         try {
           const res = await fetchProviderResponse(entry.url, { timeoutMs: 10000, signal, fetchFn: runFetch });
-          all.push(...feedEntriesToAcquisition(parseFeed(await res.text(), entry.id), entry, input, now));
+          const xml = await res.text();
+          all.push(...feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now));
         } catch (e) {
           rethrowIfBusy(e);
           if (signal.aborted) throw e;
