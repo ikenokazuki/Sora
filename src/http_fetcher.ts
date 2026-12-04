@@ -13,11 +13,11 @@ import { isolationLevel, limits } from './security/limits.js';
 import { trimMap } from './security/bounded_map.js';
 import { hasSensitiveRequestCredentials, isSensitiveHeaderName } from './security/credential_scope.js';
 import { markTenantStateUsed } from './security/tenant_state.js';
-import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled, watchEgressBusyRefusals } from './net/egress.js';
+import { egressBusyError, egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled, watchEgressBusyRefusals } from './net/egress.js';
 import { HEADER_NAME } from './net/egress_gateway.js';
 import { isProxyBypassed } from './net/no_proxy.js';
 import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
-import { errorMessage, ResourceBusyError } from './errors.js';
+import { errorMessage } from './errors.js';
 import { currentCaller } from './security/caller.js';
 import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
 
@@ -487,12 +487,6 @@ export function groupCookiesByDomain(
     });
   }
   return map;
-}
-
-/** 出口のゲートウェイの接続が、上限（この利用者の分か、全体）に達していて、取得しなかったときの例外（REST では 429） */
-function egressBusyError(): ResourceBusyError {
-  incrementSecurityCounter('sora_egress_busy_connection_limit_total');
-  return new ResourceBusyError('外への接続が、この利用者の上限か、全体の上限に達しています。実行中の取得が終わってから、もう一度試してください', 'connection_limit', 5, 'egress');
 }
 
 /** 1 つ先までの接続の向きだけのヘッダー（hop-by-hop。RFC 9110 の 7.6.1） */

@@ -7,11 +7,10 @@
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md の設計 1（E17）。
  */
 import { envForgetNoProxy } from '../config.js';
-import { ResourceBusyError } from '../errors.js';
 import { currentCaller } from '../security/caller.js';
-import { incrementSecurityCounter } from '../security/metrics.js';
 import {
   type EgressEndpoint,
+  egressBusyError,
   egressOwnerAtLimit,
   egressProxyUrlFor,
   getEgressGateway,
@@ -68,12 +67,6 @@ async function throughGateway(original: typeof fetch, args: Parameters<typeof fe
     throw egressBusyError();
   }
   return response;
-}
-
-/** 出口のゲートウェイの接続が、上限（この利用者の分か、全体）に達していて、取得しなかったときの例外（REST では 429。静的な取得と同じ文と数え方） */
-function egressBusyError(): ResourceBusyError {
-  incrementSecurityCounter('sora_egress_busy_connection_limit_total');
-  return new ResourceBusyError('外への接続が、この利用者の上限か、全体の上限に達しています。実行中の取得が終わってから、もう一度試してください', 'connection_limit', 5, 'egress');
 }
 
 /** 設定の誤りは、使わないことにせず、そのまま投げる（打ち間違いで、ゲートウェイが黙って外れない） */
