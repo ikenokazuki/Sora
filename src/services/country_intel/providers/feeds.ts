@@ -165,7 +165,8 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
       const feedSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.floor((input.timeoutMs ?? 10_000) * 0.8))]);
       const outcomes = await Promise.allSettled(feeds.map(async (entry) => {
         const res = await fetchProviderResponse(entry.url, { timeoutMs: 10_000, signal: feedSignal, fetchFn: runFetch });
-        return feedEntriesToAcquisition(parseFeed(await res.text(), entry.id), entry, input, now);
+        const xml = await res.text();
+        return feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now);
       }));
       if (signal.aborted) throw signal.reason;
       for (const outcome of outcomes) if (outcome.status === 'rejected') rethrowIfBusy(outcome.reason);
