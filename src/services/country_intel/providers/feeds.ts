@@ -152,35 +152,48 @@ export function selectFeedsForRegion(catalog: readonly SourceCatalogEntry[], cou
   return matched.slice(0, limit);
 }
 
+/**
+ * 同時に取る配信の数。1 回の報告は、国の情報の提供元の順番に、取得をほぼ同時に出す（中国・SNS ありで 27 件ほど）。
+ * 配信を全部（6 つ）同時に出すと 30 件になり、ほかの利用者が全体の枠を持っている間は、strict の 1 人の待ちの上限（30）ちょうどまで待つ
+ */
+const FEED_CONCURRENCY = 3;
+
 export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: readonly SourceCatalogEntry[] = GLOBAL_FEED_CATALOG): CountryIntelProvider {
   const runFetch: ProviderFetch = fetchFn ?? ((async (url: string, init?: RequestInit) => fetch(url, init)) as ProviderFetch);
   return {
     id: 'global_feeds', areas: ['media_activity', 'current_events', 'humanitarian', 'economy'], latencyClass: 'near_realtime', defaultTtlSeconds: 900,
     collectionWindowDays: 1,
     async run(input: ProviderInput, signal: AbortSignal) {
-      const all: AcquisitionItem[] = [];
       const now = new Date();
       const feeds = selectFeedsForRegion(catalog, input.region?.countryCode);
-      // 1 つの配信の失敗は、その配信だけを欠け（gaps）にして、ほかの配信を続ける。順番・予算の断りは、そのまま投げる
-      const gaps: { area: string; reason: string }[] = [];
-      let firstError: unknown;
-      for (const entry of feeds) {
-        try {
-          const res = await fetchProviderResponse(entry.url, { timeoutMs: 10000, signal, fetchFn: runFetch });
-          const xml = await res.text();
-          all.push(...feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now));
-        } catch (e) {
-          rethrowIfBusy(e);
-          if (signal.aborted) throw e;
-          firstError ??= e;
-          gaps.push({ area: 'media_activity', reason: `${entry.id}: ${String((e as Error)?.message ?? e).slice(0, 160)}` });
+      // 配信は並べて取り、実行の時間の上限（input.timeoutMs）より前に切り上げる。止まった配信を待って、届いた配信の項目まで落とさない（再監査 D-1）。
+      // 1 つの配信の失敗・時間切れは、その配信だけを欠け（gaps）にする。順番・予算の断りは、そのまま投げる
+      const feedSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.floor((input.timeoutMs ?? 10_000) * 0.8))]);
+      const outcomes: PromiseSettledResult<AcquisitionItem[]>[] = [];
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(FEED_CONCURRENCY, feeds.length) }, async () => {
+        for (let index = next++; index < feeds.length; index = next++) {
+          const entry = feeds[index];
+          try {
+            const res = await fetchProviderResponse(entry.url, { timeoutMs: 10_000, signal: feedSignal, fetchFn: runFetch });
+            const xml = await res.text();
+            outcomes[index] = { status: 'fulfilled', value: feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now) };
+          } catch (reason) {
+            outcomes[index] = { status: 'rejected', reason };
+          }
         }
-        if (signal.aborted) throw signal.reason;
-      }
+      }));
+      if (signal.aborted) throw signal.reason;
+      for (const outcome of outcomes) if (outcome.status === 'rejected') rethrowIfBusy(outcome.reason);
+      const gaps = outcomes.flatMap((outcome, index) => (outcome.status === 'rejected'
+        ? [{ area: 'media_activity', reason: `${feeds[index].id}: ${String((outcome.reason as Error)?.message ?? outcome.reason).slice(0, 160)}` }]
+        : []));
       if (feeds.length > 0 && gaps.length === feeds.length) {
+        const firstError = (outcomes[0] as PromiseRejectedResult).reason;
         if (firstError instanceof ProviderHttpError) throw firstError;
         throw new ProviderNetworkError(String(firstError));
       }
+      const all = outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? outcome.value : []));
       return { items: all, coverage: ['media_activity'], ...(gaps.length > 0 ? { gaps, status: 'partial' as const } : {}) };
     },
   };

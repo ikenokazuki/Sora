@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ResourceBusyError } from '../../errors.js';
 import { runAsCaller } from '../../security/caller.js';
+import { limits } from '../../security/limits.js';
 import { getSecurityMetrics, resetSecurityMetrics } from '../../security/metrics.js';
 import { providerHttpGate, resetProviderHttpState } from './provider_http.js';
 import { type CountryIntelProvider, type ProviderCache, type ProviderResult, runProviderPass } from './provider_registry.js';
@@ -11,7 +12,8 @@ import { createFediverseProvider } from './providers/fediverse.js';
 import { createGdacsProvider } from './providers/gdacs.js';
 import { createGdeltExportProvider } from './providers/gdelt_files.js';
 import { createGoogleNewsProvider } from './providers/google_news.js';
-import { createGlobalFeedsProvider } from './providers/feeds.js';
+import { createGlobalFeedsProvider, selectFeedsForRegion } from './providers/feeds.js';
+import { GLOBAL_FEED_CATALOG } from './source_catalog.js';
 import { createOfficialWebProvider } from './providers/official_web.js';
 import { planCountryResearch } from './query_planner.js';
 import { resolveRegion } from './region.js';
@@ -88,14 +90,14 @@ describe('全部の提供元: 断りは PROVIDER_BUSY（rate_limited）。再試
     expect(counter.calls).toBeGreaterThanOrEqual(GATED.length);
   });
 
-  test('断りは再試行しない: 順に取得する提供元（global_feeds）は、1 回の取得で断られたら、そこで終わる（入口を呼ぶのは 1 回）', async () => {
+  test('断りは再試行しない: 配信を並べて取る提供元（global_feeds）は、断られても、入口を呼ぶのは配信ごとに 1 回', async () => {
     noFetch();
     const counter = admitAfter(0);
     const providers = [createGlobalFeedsProvider()];
     const { plan } = planFor({ region: 'China', noCache: true }, providers);
     const result = await runProviderPass(plan, 1, providers, { cache: null });
     expect(result.runs[0]).toMatchObject({ status: 'rate_limited', errorCode: 'PROVIDER_BUSY' });
-    expect(counter.calls).toBe(1);
+    expect(counter.calls).toBe(selectFeedsForRegion(GLOBAL_FEED_CATALOG, 'CN').length);
   });
 
   test('キャッシュにある提供元は、入口を通らない（順番も予算も使わない）。断られている最中でも、その結果を返す', async () => {
@@ -282,5 +284,25 @@ describe('報告全体: 断られた提供元だけが欠ける。ほかの利�
     const [c1, c2, d] = await Promise.all([report('name:E'), report('name:E'), report('name:D')]);
     expect(busyRuns(d)).toEqual([]);
     void c1; void c2;
+  });
+
+  test('strict: 中国の報告（SNS あり。取得がいちばん多い）は、ほかの利用者が全体の枠を持っている間も、自分の待ちが 1 人の上限に届かない（配信は同時に 3 つまで）', async () => {
+    process.env.SORA_ISOLATION = 'strict';
+    globalThis.fetch = (async () => { await Bun.sleep(30); return new Response('not found', { status: 404 }); }) as unknown as typeof fetch;
+    const held = await Promise.all([0, 1, 2, 3].map(() => providerHttpGate.queue.acquire('name:other')));
+    setTimeout(() => { for (const release of held) release(); }, 300);
+    const admit = providerHttpGate.admit.bind(providerHttpGate);
+    let peak = 0;
+    spies.push(spyOn(providerHttpGate, 'admit').mockImplementation((signal?: AbortSignal) => {
+      const lease = admit(signal);
+      peak = Math.max(peak, providerHttpGate.queue.pendingCount);
+      return lease;
+    }));
+    const report = await runAsCaller('name:CN', () => researchCountryWithDefaults({ region: 'China', includeSocial: true, noCache: true }, { cache: null }, { disabledProviders: ['social_posts', 'yahoo_realtime'] }));
+    expect(report.providerCoverage.filter((run) => run.errorCode === 'PROVIDER_BUSY')).toEqual([]);
+    expect(getSecurityMetrics()['sora_country_intel_busy_tenant_queue_full_total'] ?? 0).toBe(0);
+    // 上限ちょうどまで待つと、同じ利用者のもう 1 件（次の段の取得・別の呼び出し）で断られる。上限より少なく収める
+    expect(peak).toBeGreaterThan(20);
+    expect(peak).toBeLessThan(limits().countryIntelQueuePerTenant);
   });
 });

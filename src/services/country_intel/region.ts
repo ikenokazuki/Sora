@@ -18,7 +18,8 @@ function identity(region: Omit<RegionIdentity, 'confidence'>): RegionRecord {
 const CATALOGUE_EXTRA: Readonly<Record<string, { nativeName?: string; aliases?: readonly string[]; languages?: readonly string[]; timezone?: string }>> = Object.freeze({
   KR: { nativeName: '대한민국', aliases: ['Korea, Republic of', 'Republic of Korea', 'Korea (South)'], languages: ['ko'], timezone: 'Asia/Seoul' },
   GE: { nativeName: 'საქართველო', languages: ['ka'], timezone: 'Asia/Tbilisi' },
-  US: { aliases: ['United States of America', 'USA'], languages: ['en'], timezone: 'America/New_York' },
+  // 2 文字の符号を本文の言及として照らすのは、別名に挙げた国だけ（region_link.ts。AI・IT などは、ふつうの略語と重なる）
+  US: { aliases: ['United States of America', 'USA', 'US', 'U.S.'], languages: ['en'], timezone: 'America/New_York' },
 });
 
 const REGION_IDENTITIES: readonly RegionRecord[] = Object.freeze([

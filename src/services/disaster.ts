@@ -381,17 +381,20 @@ async function fetchEarthquakesFromP2p(limit: number, minScaleRaw: number): Prom
 
   const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 6000 }) as any[];
   const items: EarthquakeItem[] = [];
-  /** まとめた地震（発生時刻・震源・規模）と、その発生時刻。一覧は新しい報が先なので、最初の報（いちばん新しく、詳しい）だけを使う */
+  /** まとめた地震（発生時刻・震源）と、その発生時刻。一覧は新しい報が先なので、最初の報（いちばん新しく、詳しい）だけを使う */
   const seen = new Set<string>();
   const seenTimes = new Set<string>();
 
   for (const d of data) {
     if (d.code !== 551 || !d.earthquake) continue;
     const eq = d.earthquake;
-    // 発生時刻は分までなので、同じ分の別の地震を震源と規模で分ける。震源の未定の報（震度速報）は、同じ時刻の報があればそちらにまとめる
+    // 発生時刻は分までなので、同じ分の別の地震を震源（名前と緯度・経度）で分ける。規模は続報で改定される（M7.4→M7.6）ので鍵に入れない。
+    // 緯度・経度の無い報（P2P の -200）だけは規模で分ける。震源の未定の報（震度速報）は、同じ時刻の報があればそちらにまとめる
     const time = String(eq.time ?? d.id ?? d._id);
     const hypocenterName = eq.hypocenter?.name || '';
-    const eventKey = hypocenterName ? `${time}|${hypocenterName}|${eq.hypocenter?.magnitude}` : time;
+    const { latitude, longitude } = eq.hypocenter ?? {};
+    const where = typeof latitude === 'number' && typeof longitude === 'number' && latitude > -200 && longitude > -200 ? `${latitude},${longitude}` : `M${eq.hypocenter?.magnitude}`;
+    const eventKey = hypocenterName ? `${time}|${hypocenterName}|${where}` : time;
     if (seen.has(eventKey) || (!hypocenterName && seenTimes.has(time))) continue;
     seen.add(eventKey);
     seenTimes.add(time);
