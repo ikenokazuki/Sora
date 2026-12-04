@@ -30,7 +30,7 @@
     },
     {
       "name": "get_weather",
-      "description": "Get real-time weather forecasts and rain radar for Japanese cities."
+      "description": "Get official JMA weather forecasts (temperatures, chance of rain, up to 8 days) for Japanese cities and prefectures."
     },
     {
       "name": "get_disaster_info",
