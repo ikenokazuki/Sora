@@ -413,34 +413,24 @@ export async function getLawData(options: {
     jsonAst = JSON.parse(rawText);
   } catch {}
 
-  let markdown = '';
-  let lawTitle = rawId;
-  let lawNum = '';
-  let articleCount = 0;
-  let era: string | undefined;
-  let lawType: string | undefined;
-
-  if (jsonAst?.law_full_text) {
-    const root = jsonAst.law_full_text;
-    era = root.attr?.Era;
-    lawType = root.attr?.LawType;
-    const parsed = convertLawJsonAstToMarkdown(root);
-    markdown = parsed.markdown;
-    if (parsed.title) lawTitle = parsed.title;
-    if (parsed.lawNum) lawNum = parsed.lawNum;
-    articleCount = parsed.articleCount;
-  } else {
-    markdown = `${rawId} (法令テキスト)`;
+  // 保守のページ（HTML）や law_full_text の無い JSON は、上流の失敗（偽の成功にしない。キャッシュもしない）
+  const root = jsonAst?.law_full_text;
+  if (!root || typeof root !== 'object') {
+    throw new Error(`e-Gov 法令本文の応答が想定の形ではありません（law_full_text がありません）: ${rawId}`);
   }
+  const parsed = convertLawJsonAstToMarkdown(root);
+  const lawTitle = parsed.title || rawId;
+  const enforcementDate = jsonAst.revision_info?.amendment_enforcement_date;
 
   const result: LawDataResult = {
     id: rawId,
     title: lawTitle,
-    lawNum,
-    era,
-    lawType,
-    markdown: markdown || `${lawTitle} (法令条文テキスト)`,
-    articleCount,
+    lawNum: parsed.lawNum || '',
+    era: root.attr?.Era,
+    lawType: root.attr?.LawType,
+    ...(typeof enforcementDate === 'string' && enforcementDate ? { enforcementDate } : {}),
+    markdown: parsed.markdown || `${lawTitle} (法令条文テキスト)`,
+    articleCount: parsed.articleCount,
     source: 'e-gov',
   };
 

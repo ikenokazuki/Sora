@@ -252,3 +252,28 @@ describe('wiki current bullets on one page (audit fork C #5)', () => {
     expect(run.items[0].detail?.sourceRecordUrl).toBe('https://en.wikipedia.org/wiki/Portal:Current_events/2026_December_1');
   });
 });
+
+describe('wiki_current は国の 2 文字の符号を、語の部分で照らさない（再監査 N2）', () => {
+  const wiki = [
+    '*Russian forces strike Kharkiv, Ukraine, killing five. ([https://www.reuters.com/a1 Reuters])',
+    '*The president of Brazil signs a trade deal with Argentina, the minister said. ([https://apnews.com/b2 AP])',
+    '*Floods kill 12 in Kenya. ([https://www.aljazeera.com/d4 Al Jazeera])',
+    '*South Korea and India hold talks on trade. ([https://www.bbc.com/e5 BBC])',
+    '*The US imposes new tariffs. ([https://www.cnn.com/f6 CNN])',
+  ].join('\n');
+  const urlsFor = async (region: string) => {
+    const { researchCountryContext } = await import('../report.js');
+    const { createWikiCurrentProvider } = await import('./wiki_current.js');
+    const provider = createWikiCurrentProvider((async () => new Response(JSON.stringify({ parse: { wikitext: { '*': wiki } } }), { status: 200 })) as never, new Date('2026-12-01T00:00:00Z'));
+    const report = await researchCountryContext({ region, noCache: true }, { providers: [provider], cache: null, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    return report.evidence.map((e) => e.url).sort();
+  };
+
+  test('KR は Ukraine、IN は語の中の in、US は Russian、DE・IT・ID は president・said に当たらない', async () => {
+    expect(await urlsFor('KR')).toEqual(['https://www.bbc.com/e5']);
+    expect(await urlsFor('IN')).toEqual(['https://www.bbc.com/e5']);
+    expect(await urlsFor('US')).toEqual(['https://www.cnn.com/f6']);
+    for (const code of ['DE', 'IT', 'ID']) expect(await urlsFor(code)).toEqual([]);
+    expect(await urlsFor('BR')).toEqual(['https://apnews.com/b2']);
+  });
+});

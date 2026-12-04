@@ -381,15 +381,20 @@ async function fetchEarthquakesFromP2p(limit: number, minScaleRaw: number): Prom
 
   const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 6000 }) as any[];
   const items: EarthquakeItem[] = [];
-  /** まとめた地震（発生時刻）。一覧は新しい報が先なので、最初の報（いちばん新しく、詳しい）だけを使う */
+  /** まとめた地震（発生時刻・震源・規模）と、その発生時刻。一覧は新しい報が先なので、最初の報（いちばん新しく、詳しい）だけを使う */
   const seen = new Set<string>();
+  const seenTimes = new Set<string>();
 
   for (const d of data) {
     if (d.code !== 551 || !d.earthquake) continue;
     const eq = d.earthquake;
-    const eventKey = String(eq.time ?? d.id ?? d._id);
-    if (seen.has(eventKey)) continue;
+    // 発生時刻は分までなので、同じ分の別の地震を震源と規模で分ける。震源の未定の報（震度速報）は、同じ時刻の報があればそちらにまとめる
+    const time = String(eq.time ?? d.id ?? d._id);
+    const hypocenterName = eq.hypocenter?.name || '';
+    const eventKey = hypocenterName ? `${time}|${hypocenterName}|${eq.hypocenter?.magnitude}` : time;
+    if (seen.has(eventKey) || (!hypocenterName && seenTimes.has(time))) continue;
     seen.add(eventKey);
+    seenTimes.add(time);
     const maxScaleNum = eq.maxScale || 0;
     if (maxScaleNum < minScaleRaw) continue;
 

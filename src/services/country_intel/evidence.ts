@@ -27,10 +27,22 @@ const ZONE_OFFSETS: Readonly<Record<string, string>> = {
   NZST: '+1200', NZDT: '+1300', WET: '+0000', WEST: '+0100', CET: '+0100', CEST: '+0200', EET: '+0200', EEST: '+0300', MSK: '+0300',
 };
 
-/** フィードの日付（RFC 822・ISO 8601 など）を ISO 8601（UTC）にする。読めなければ undefined（その日付は空にする） */
+// 国で意味の違う略号。Date.parse は CST を米国中部と読む（中国・キューバの CST もある）ので、読まずに空にする
+const AMBIGUOUS_ZONES: ReadonlySet<string> = new Set(['CST', 'IST', 'BST']);
+// 時差の書いてある日時（末尾の Z・±hh:mm・±hhmm・UT/UTC/GMT・米国の略号。後ろの「(JST)」などの注は許す）
+const HAS_ZONE = /(?:Z|[+-]\d{2}:?\d{2}|\b(?:UTC?|GMT|[ECMP][SD]T))(?:\s*\([^)]*\))?$/iu;
+
+/**
+ * フィードの日付（RFC 822・ISO 8601 など）を ISO 8601（UTC）にする。読めなければ undefined（その日付は空にする）。
+ * 時差の無い日時（"2026-12-01 10:00:00"）は、どこの時刻か分からず、Date.parse はサーバーの時間帯で読むので、空にする（日付だけは UTC の決まり）
+ */
 export function feedDateToIso(value: string | undefined): string | undefined {
-  const text = value?.trim().replace(/\b[A-Z]{3,4}$/u, (zone) => ZONE_OFFSETS[zone] ?? zone);
-  const ms = text ? Date.parse(text) : Number.NaN;
+  const trimmed = value?.trim();
+  const zone = trimmed?.match(/\b[A-Z]{3,4}$/u)?.[0];
+  if (!trimmed || (zone && AMBIGUOUS_ZONES.has(zone))) return undefined;
+  const text = zone && ZONE_OFFSETS[zone] ? trimmed.slice(0, -zone.length) + ZONE_OFFSETS[zone] : trimmed;
+  if (!HAS_ZONE.test(text) && !/^\d{4}-\d{2}-\d{2}$/u.test(text)) return undefined;
+  const ms = Date.parse(text);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
 }
 

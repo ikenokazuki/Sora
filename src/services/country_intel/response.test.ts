@@ -35,3 +35,20 @@ test('initial response samples every subject while preserving references to save
   expect(compact.limitations?.some((item) => item.code === 'response_sampled')).toBe(true);
   expect(report.evidence.length).toBe(51);
 });
+
+test('短い応答の SNS の根拠は、時差の違う時刻が混ざっても、新しい順に選ぶ（文字列の順でない。再監査 N5）', () => {
+  // 12 件の上限。いちばん新しいのは 14:30Z（-05:00 の 09:30）だが、文字列では最も小さい
+  const social = (id: string, publishedAt: string) => ({ id, sourceType: 'social', regionLink: 'related', acquisition: { providerId: `p-${id}` }, publishedAt });
+  const evidence = [
+    ...Array.from({ length: 12 }, (_, i) => social(`z${i}`, `2026-12-01T10:${String(i).padStart(2, '0')}:00.000Z`)),
+    social('newest', '2026-12-01T09:30:00-05:00'),
+  ];
+  const report = {
+    contextId: 'c', evidence, evidenceDetails: [], keyEvents: [], recentContext: { reports: [], topics: [] },
+    enrichment: { attempted: 0, upgraded: 0, failed: 0, skippedBudget: 0, unavailable: true, truncatedDetails: 0, omittedDetails: 0 }, limitations: [],
+  } as unknown as CountryContextReport;
+  const ids = compactCountryReport(report).evidence.map((item) => item.id);
+  expect(ids).toHaveLength(12);
+  expect(ids).toContain('newest');
+  expect(ids).not.toContain('z0');
+});

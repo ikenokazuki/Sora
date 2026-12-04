@@ -1778,7 +1778,7 @@ export const LawDataResultSchema = z.object({
   lawNum: z.string().describe('法令番号'),
   era: z.string().optional().describe('制定元号 (明治、大正、昭和、平成、令和)'),
   lawType: z.string().optional().describe('法令種別'),
-  enforcementDate: z.string().optional().describe('施行期日・施行年月日'),
+  enforcementDate: z.string().optional().describe('返した本文の版の施行日（YYYY-MM-DD。e-Gov の revision_info.amendment_enforcement_date。無ければ省く）'),
   markdown: z.string().describe('法令条文全文 Markdown (章・条・項・号階層化)'),
   articleCount: z.number().optional().describe('収録条文数'),
   source: z.literal('e-gov').describe('ソース ("e-gov")'),

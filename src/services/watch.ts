@@ -171,7 +171,12 @@ async function checkAndStore(
   // 誤りの画面などを中身として比べない（基準を変えず、Webhook も送らない。戻ったときの 2 回目の偽の変化も出ない）。
   // 画像などのファイルは、種類と大きさの文を、これまでどおり比べる（大きさの変化を見られる）
   const unreadable = unreadablePageReason(scraped);
-  if (unreadable) throw new WatchPageUnavailableError(target.url, unreadable);
+  if (unreadable) {
+    // まだ基準が無い（登録のときから読めない。公開前のページなど）なら、空の基準を置く。読めるようになった最初の確認が変化（Webhook）になる。
+    // 基準があるときは触らない（一時的な誤りの画面を変化と言わない）
+    if (!target.last_hash) dbUpdateWatchTargetCheck(target.id, computeContentHash(''), undefined, claimedAt);
+    throw new WatchPageUnavailableError(target.url, unreadable);
+  }
   if (target.selector && typeof scraped.extracted?.content !== 'string') {
     throw new WatchSelectorNotFoundError(target.selector, target.url);
   }
