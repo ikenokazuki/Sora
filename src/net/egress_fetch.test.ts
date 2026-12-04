@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import net from 'node:net';
+import { ResourceBusyError } from '../errors.js';
 import { runAsCaller } from '../security/caller.js';
 import { getSecurityMetrics, resetSecurityMetrics } from '../security/metrics.js';
-import { egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayStarted, stopEgressGateway } from './egress.js';
+import { egressOwnerAtLimit, egressOwnerToken, egressProxyUrlFor, getEgressGateway, isEgressGatewayStarted, stopEgressGateway } from './egress.js';
 import { installEgressFetch, uninstallEgressFetch } from './egress_fetch.js';
 import { createEgressTestKit, fakeResolver, waitUntil } from './egress_test_kit.js';
 
@@ -259,6 +261,66 @@ describe('installEgressFetch: on のとき、fetch は、出口のゲートウ�
     await new Promise((resolve) => setTimeout(resolve, 200));
 
     expect(origin.received).toHaveLength(0);
+  });
+});
+
+describe('installEgressFetch: ゲートウェイが混んでいて断った取得は、ResourceBusyError（REST は 429）', () => {
+  /** ゲートウェイの接続を、ほかの利用者の印で n 本握る（https のトンネルを張ったまま） */
+  async function holdConnections(gatewayPort: number, target: string, owners: string[]): Promise<void> {
+    for (const owner of owners) {
+      const socket = net.connect({ host: '127.0.0.1', port: gatewayPort });
+      await new Promise<void>((resolve) => socket.once('connect', () => resolve()));
+      socket.on('error', () => {});
+      socket.write(`CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\nProxy-Authorization: Basic ${Buffer.from(`${egressOwnerToken(owner)}:`).toString('base64')}\r\n\r\n`);
+      kit.addCleanup(() => void socket.destroy());
+    }
+    await waitUntil(() => owners.every((owner) => egressOwnerAtLimit(owner)), 3000);
+  }
+
+  test('全体の上限で断られた https（CONNECT）と平文 http（503 の応答）は、どちらも ResourceBusyError。数えて、宛先には何も届かない', async () => {
+    const echo = await kit.startEchoServer();
+    const origin = await kit.startOrigin('must-not-be-reached');
+    const { resolve } = fakeResolver({ 'web.test': ['127.0.0.1'] });
+    const gateway = await getEgressGateway({ allowedPorts: [echo.port, origin.port], resolve, isPrivateIp: () => false, maxConnections: 2, ownerSharePercent: 50 }); // 1 人 1 本
+    installEgressFetch();
+    await holdConnections(gateway.port, `web.test:${echo.port}`, ['name:other0', 'name:other1']);
+    expect(egressOwnerAtLimit('name:victim')).toBe(false); // 自分の分は空いている（事前の確かめは通る）
+
+    const https = await runAsCaller('name:victim', () => fetch(`https://web.test:${origin.port}/`)).catch((e) => e);
+    const http = await runAsCaller('name:victim', () => fetch(`http://web.test:${origin.port}/`)).catch((e) => e);
+
+    expect(https).toBeInstanceOf(ResourceBusyError);
+    expect(http).toBeInstanceOf(ResourceBusyError);
+    expect(http).toMatchObject({ reason: 'connection_limit', retryAfterSec: 5, resource: 'egress' });
+    expect(origin.requests).toHaveLength(0);
+    expect(getSecurityMetrics().sora_egress_busy_connection_limit_total).toBe(2);
+  });
+
+  test('自分の上限に達した利用者は、試さずに断る（ゲートウェイに新しい接続を開かない）', async () => {
+    const echo = await kit.startEchoServer();
+    const { resolve } = fakeResolver({ 'web.test': ['127.0.0.1'] });
+    const gateway = await getEgressGateway({ allowedPorts: [echo.port], resolve, isPrivateIp: () => false, maxConnections: 4, ownerSharePercent: 25 }); // 1 人 1 本
+    installEgressFetch();
+    await holdConnections(gateway.port, `web.test:${echo.port}`, ['name:victim']);
+
+    const refused = await runAsCaller('name:victim', () => fetch(`https://web.test:${echo.port}/`)).catch((e) => e);
+
+    expect(refused).toBeInstanceOf(ResourceBusyError);
+    expect(getSecurityMetrics().sora_egress_denied_tenant_limit_total ?? 0).toBe(0);
+  });
+
+  test('宛先が送った 503 と X-Sora-Egress-Deny（ゲートウェイは断っていない）は、混雑にせず、そのまま応答として返す', async () => {
+    const forging = await kit.startTcpServer((socket) => {
+      socket.once('data', () => socket.end('HTTP/1.1 503 Service Unavailable\r\nX-Sora-Egress-Deny: limit\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'));
+    });
+    const { resolve } = fakeResolver({ 'web.test': ['127.0.0.1'] });
+    await getEgressGateway({ allowedPorts: [forging.port], resolve, isPrivateIp: () => false });
+    installEgressFetch();
+
+    const response = await runAsCaller('name:victim', () => fetch(`http://web.test:${forging.port}/`));
+
+    expect(response.status).toBe(503);
+    expect(getSecurityMetrics().sora_egress_busy_connection_limit_total ?? 0).toBe(0);
   });
 });
 
