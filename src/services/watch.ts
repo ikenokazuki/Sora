@@ -174,7 +174,7 @@ async function checkAndStore(
   if (unreadable) {
     // まだ基準が無い（登録のときから読めない。公開前のページなど）なら、空の基準を置く。読めるようになった最初の確認が変化（Webhook）になる。
     // 基準があるときは触らない（一時的な誤りの画面を変化と言わない）
-    if (!target.last_hash) dbUpdateWatchTargetCheck(target.id, computeContentHash(''), undefined, claimedAt);
+    if (!target.last_hash) dbUpdateWatchTargetCheck(target, tenantId, computeContentHash(''), undefined, claimedAt);
     throw new WatchPageUnavailableError(target.url, unreadable);
   }
   if (target.selector && typeof scraped.extracted?.content !== 'string') {
@@ -196,13 +196,13 @@ async function checkAndStore(
 
   if (isFirstCheck) {
     diffSummary = `Initial baseline established (${cleanText.length} characters)`;
-    dbUpdateWatchTargetCheck(target.id, currentHash, cleanText.slice(0, 1000), claimedAt);
+    dbUpdateWatchTargetCheck(target, tenantId, currentHash, cleanText.slice(0, 1000), claimedAt);
   } else if (isChanged) {
     const prevLen = (target.last_content || '').length;
     diffSummary = `Content updated: length changed from ${prevLen} to ${cleanText.length} chars (hash: ${target.last_hash?.slice(0, 8)} -> ${currentHash.slice(0, 8)})`;
 
     // ターゲットの最新状態更新
-    dbUpdateWatchTargetCheck(target.id, currentHash, cleanText.slice(0, 1000), claimedAt);
+    dbUpdateWatchTargetCheck(target, tenantId, currentHash, cleanText.slice(0, 1000), claimedAt);
 
     // Webhook 通知 (SSRF 保護済み)。呼んだ側が送り、2xx で受け取られたときだけ true
     if (target.webhook_url) {
@@ -220,7 +220,7 @@ async function checkAndStore(
     }
   } else {
     // 差分なし: チェック時刻のみ更新
-    dbUpdateWatchTargetCheck(target.id, currentHash, target.last_content, claimedAt);
+    dbUpdateWatchTargetCheck(target, tenantId, currentHash, target.last_content, claimedAt);
   }
 
   return {

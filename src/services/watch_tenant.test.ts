@@ -169,3 +169,48 @@ describe('一覧と登録の応答（tenant で絞ったあとも、これまで
     expect(target.last_checked_at).toBeGreaterThan(0);
   });
 });
+
+describe('確認の最中に、行が消されたり置き換えられたりしたとき', () => {
+  // 確認は、取得の前に持ち主の行を読み、取得のあとで結果を保存する。そのあいだに、持ち主がウォッチを消し、
+  // 別の tenant が同じ id で登録すると、前の持ち主の取得した内容が、新しい行に書かれていた（id だけで書いていた）
+  const ALICE_TEXT = 'alice の取得した内容です。';
+  const cases: Array<{ name: string; baseline?: string; page: Record<string, unknown> }> = [
+    { name: '初回の基準', page: { content: ALICE_TEXT } },
+    { name: '変化あり', baseline: '前の内容です。', page: { content: ALICE_TEXT } },
+    { name: '変化なし', baseline: ALICE_TEXT, page: { content: ALICE_TEXT } },
+    { name: '読めないページの空の基準', page: { content: 'HTTP 503 が返ったため、本文として扱いません。', contentStatus: 'unavailable' } },
+  ];
+  for (const c of cases) {
+    test(`${c.name}: 別の tenant が同じ id で登録した行には、何も書かない`, async () => {
+      const a = await registerWatchTarget({ tenantId: ALICE, id: 'price', url: 'https://example.com/a', initialFetch: false });
+      if (c.baseline) await checkWatchTarget(a.target.id, ALICE, scrapeText(c.baseline) as never);
+      const scrape = async () => {
+        expect(deleteWatchTarget('price', ALICE)).toBe(true);
+        await registerWatchTarget({ tenantId: BOB, id: 'price', url: 'https://example.com/b', initialFetch: false });
+        return { url: 'https://example.com/a', ...c.page };
+      };
+      await checkWatchTarget('price', ALICE, scrape as never).catch(() => undefined);
+      const bob = dbGetWatchTarget('price', BOB);
+      expect(bob?.url).toBe('https://example.com/b');
+      expect(bob?.last_hash ?? null).toBeNull();
+      expect(bob?.last_content ?? null).toBeNull();
+      expect(bob?.last_checked_at ?? null).toBeNull();
+    });
+  }
+
+  test('持ち主が同じ id を別の URL で登録し直した行にも、前の URL の確認の結果を書かない（消してからの登録も、上書きの登録も）', async () => {
+    for (const replace of ['delete', 'overwrite'] as const) {
+      await registerWatchTarget({ tenantId: ALICE, id: `re-${replace}`, url: 'https://example.com/old', initialFetch: false });
+      const scrape = async () => {
+        if (replace === 'delete') deleteWatchTarget(`re-${replace}`, ALICE);
+        await registerWatchTarget({ tenantId: ALICE, id: `re-${replace}`, url: 'https://example.com/new', initialFetch: false });
+        return { url: 'https://example.com/old', content: ALICE_TEXT };
+      };
+      await checkWatchTarget(`re-${replace}`, ALICE, scrape as never);
+      const row = dbGetWatchTarget(`re-${replace}`, ALICE);
+      expect(row?.url).toBe('https://example.com/new');
+      expect(row?.last_hash ?? null).toBeNull();
+      expect(row?.last_content ?? null).toBeNull();
+    }
+  });
+});
