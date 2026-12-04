@@ -80,7 +80,7 @@
   - `check_product_compliance`（REST の `/trade/compliance`）で、空白だけの `htsCode` を、渡さなかったのと同じに扱います。これまでは、推測したコードで判定しながら、推測が返した質問（素材など）を落としていました。
   - CPSC の判定（`check_regulations` の `cpsc`・`lookup_hts` の推測・`check_product_compliance`）で、CPSC の一覧に無いコードの品は、`targetAge` が `unknown`（推測と総合判定で省いたときも）なら、年齢を聞きます（`missingInputs: ["targetAge"]`・`inputCompleteness: "partial"`）。12 歳以下向けなら CPC（CCC）と eFiling が要るのに、これまでは何も聞かずに `complete` と返していました（v4.2.0 にもある不具合）。
   - 国・地域の情報の Wikipedia の Current events（`wiki_current`）の項目が、どれも同じ頁の URL なので、重複の除去で 1 つにまとまっていたのを直しました（`providerCoverage` の件数と、報告の根拠の数が合いませんでした）。根拠の `url` は、項目が出典に挙げる記事の URL です（根拠の詳細の `sourceRecordUrl` は、これまでどおり Current events の頁です）。
-  - `wiki_current` は、国の 2 文字の符号を、本文・見出しと同じく大文字の語としてだけ照らします。これまでは小文字の部分文字列で照らし、KR が Ukraine に、IN が `in` を含むほぼ全部の項目に当たって、本物の項目が 10 件の上限から落ちていました（v4.2.0 にもある不具合）。
+  - `wiki_current` の項目と、根拠の地域との関係（`regionLink`）の判定は、国の名前を語の単位で照らします（`Russian`・`Japanese`・`Omani` のような、名前に続く形は当てます）。2 文字の符号は、別名に挙げた US（`US`・`U.S.`）だけを照らし、ほかの国の符号（`JP`・`AI` など）は言及に数えません。これまでは小文字の部分文字列や大文字の符号で照らし、KR が Ukraine に、IN が `in` を含むほぼ全部の項目に、Oman が woman・Romania に、Mali が Somalia に、India が Indiana に、Anguilla（AI）が「AI」に当たって、本物の項目が 10 件の上限から落ちていました（v4.2.0 にもある不具合）。
   - 国・地域の情報の短い応答（`verbose` なし）で、載せる SNS の根拠を、時刻の文字列の順でなく時刻の順で選びます（時差の書き方が違う時刻が混ざると、新しい投稿を落としていました）。
   - `get_country_context` の `part: "evidence"` の `evidenceIds: []`（REST の `GET /intelligence/context/{contextId}/evidence?ids=`）を、省いたのと同じに扱い、最初のページを返します。これまでは、`items: []` で `nextCursor` も無いページでした。
   - 国・地域の情報の GDACS の API の時刻（オフセットの無い UTC）を、サーバーの時間帯（`TZ`）によらず UTC として読みます。`TZ` を設定した運用では、出来事の時刻と期間の絞り込みが、その時差だけずれていました（公開イメージは `TZ` を設定しないので、ずれません）。

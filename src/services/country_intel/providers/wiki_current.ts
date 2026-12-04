@@ -23,7 +23,7 @@ function sourceLink(line: string): string | undefined {
 }
 /**
  * wikitext箇条書きから地域言及行だけ抽出。本文・辞書ハードコードなし。
- * 言及は本文・見出しと同じ照らし方（textMentionsRegion。2 文字の符号は大文字の語としてだけ。小文字の部分文字列では KR が Ukraine に当たる）
+ * 言及は本文・見出しと同じ照らし方（textMentionsRegion。国の名前は語の単位で、2 文字の符号は別名に挙げたものだけ。小文字の部分文字列では KR が Ukraine に、Oman が woman に当たる）
  */
 export function extractRegionBullets(wikitext: string, region: ProviderInput['region']): Array<{ text: string; sourceUrl?: string }> {
   const out: Array<{ text: string; sourceUrl?: string }> = [];

@@ -277,3 +277,26 @@ describe('wiki_current は国の 2 文字の符号を、語の部分で照らさ
     expect(await urlsFor('BR')).toEqual(['https://apnews.com/b2']);
   });
 });
+
+describe('wiki_current は国の名前を、ほかの語の中で照らさない（再監査 D-6）', () => {
+  const wiki = [
+    '*A woman is killed in a shark attack in Queensland. ([https://a.example/1 ABC])',
+    '*Roman artefacts are found in Romania. ([https://a.example/2 BBC])',
+    '*Floods hit Somalia. ([https://a.example/3 AJ])',
+    '*A tornado strikes Indiana. ([https://a.example/4 AP])',
+    '*The AI company releases a new model. ([https://a.example/5 X])',
+    '*Omani and Malian officials meet in New Delhi, India. ([https://a.example/6 Reuters])',
+  ].join('\n');
+  const urlsFor = async (region: string) => {
+    const { researchCountryContext } = await import('../report.js');
+    const { createWikiCurrentProvider } = await import('./wiki_current.js');
+    const provider = createWikiCurrentProvider((async () => new Response(JSON.stringify({ parse: { wikitext: { '*': wiki } } }), { status: 200 })) as never, new Date('2026-12-01T00:00:00Z'));
+    const report = await researchCountryContext({ region, noCache: true }, { providers: [provider], cache: null, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    return report.evidence.map((e) => e.url).sort();
+  };
+
+  test('Oman は woman・Romania に、Mali は Somalia に、India は Indiana に、Anguilla（AI）は AI に当たらない', async () => {
+    for (const region of ['Oman', 'Mali', 'India']) expect(await urlsFor(region)).toEqual(['https://a.example/6']);
+    expect(await urlsFor('Anguilla')).toEqual([]);
+  });
+});

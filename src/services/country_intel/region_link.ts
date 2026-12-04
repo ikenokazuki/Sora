@@ -61,20 +61,20 @@ export function regionMentionNeedles(region: RegionIdentity, extraLocales: reado
   return [...needles];
 }
 
-/** 本文・見出しの地域言及。ラテン文字は大小無視、CJKは部分一致。 */
+/**
+ * 本文・見出しの地域言及。ラテン文字は語の単位で大小無視（Oman が woman・Romania に、India が Indiana に当たらない）。
+ * 国の名前に続く形（Russian・Iranian・Japanese・Omani と、その複数形）は当てる。略語（小文字の無い別名。US・U.S.・USA）は大文字のまま照らす。
+ * 2 文字の符号は、地域の別名に挙げたもの（US）だけ: AI（Anguilla）・IT（Italy）・TV（Tuvalu）は、ふつうの略語と重なる。CJKは部分一致。
+ */
 export function textMentionsRegion(text: string | undefined, region: RegionIdentity, extraLocales: readonly string[] = []): boolean {
   if (!text) return false;
-  // ISO 2文字の大文字表記と U.S. のような点付き表記。小文字の通常語は一致させない。
-  if (region.countryCode && /^[A-Z]{2}$/.test(region.countryCode)) {
-    const [first, second] = region.countryCode;
-    const code = new RegExp(`(?<![\\p{L}\\p{N}])${first}\\.?${second}\\.?(?![\\p{L}\\p{N}])`, 'u');
-    if (code.test(text)) return true;
-  }
   const normalized = text.normalize('NFKC');
-  const lowered = normalized.toLocaleLowerCase('en-US');
   return regionMentionNeedles(region, extraLocales).some((needle) => {
-    if (/[\p{Script=Latin}]/u.test(needle)) return lowered.includes(needle.toLocaleLowerCase('en-US'));
-    return normalized.includes(needle);
+    if (!/[\p{Script=Latin}]/u.test(needle)) return normalized.includes(needle);
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const acronym = needle === needle.toLocaleUpperCase('en-US');
+    // ponytail: 名前に続く形は n・an・ian・ese・i（と s）だけを見る。Niger は Nigerian に当たる（Nigeria には当たらない）
+    return new RegExp(`(?<![\\p{Script=Latin}\\p{N}])${escaped}(?:a?n|ian|ese|i)?s?(?![\\p{Script=Latin}\\p{N}])`, acronym ? 'u' : 'iu').test(normalized);
   });
 }
 
