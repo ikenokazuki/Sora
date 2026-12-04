@@ -112,7 +112,7 @@ v4.2.0 から更新する運用者は、次の順に進めてください。詳�
 5. **`docker run` に `--restart unless-stopped`・`--memory`・`--pids-limit` を付けます**（[再起動](#v5-restart)・[メモリと PID の上限](#v5-pdf-child)。例は README の 1.1 と `docs/operations/strict.md` の 1 章）。
 6. **自分でイメージを作っているなら、v5.0.0 の `Containerfile` に合わせます。** `pdf-parse.js` と `html-convert.js` を `bun build` で作って server.js の隣に置きます（無いと `strict` は起動せず、`standard` は本体の中で処理して警告します。[PDF の解析](#v5-pdf-child)・[ページの変換](#v5-html-convert)）。依存を上げたので、`bun install --frozen-lockfile` で入れ直します（[依存](#v5-deps)）。公開イメージを使うなら、要りません。
 7. **鍵を設定しているなら、同じホストの道具にも鍵を渡します。** ループバックからの鍵なしの通過（`ALLOW_LOCAL_NO_AUTH`）をやめたので、`/health` のほかは鍵が要ります（[ループバック](#v5-loopback)）。
-8. **`SORA_API_KEY` を設定しているなら、v4 のウォッチを付け替えます。** v4 で登録したウォッチは、鍵なしの利用者（`legacy`）のものになり、鍵の利用者からは一覧・確認・削除ができません（行は DB に残ります）。付け替えの手順（Sora を止めて、同じイメージの bun で流します。v5 を起動する前でも後でも流せます）は、README の [3.12](README.md#watch-owner-migration) にあります（[ウォッチの持ち主](#v5-watch-owner)）。
+8. **`SORA_API_KEY` を設定しているなら、v4 のウォッチを付け替えます。** v4 で登録したウォッチは、鍵なしの利用者（`legacy`）のものになり、鍵の利用者からは一覧・確認・削除ができません（行は DB に残ります）。付け替えの手順（手順 4 のあとに、Sora を止めて、同じイメージの bun で流します。まだ v4 のコンテナで流すなら、DB のある `-e SORA_DB_PATH=/app/data/sora.db` を足します。DB が無い場所では、何も作らずに終わります）は、README の [3.12](README.md#watch-owner-migration) にあります（[ウォッチの持ち主](#v5-watch-owner)）。
 9. **`SORA_MODULES` を絞っているなら、REST の呼び出しを確かめます。** 絞ったモジュールの REST の経路は、404（`MODULE_DISABLED`）になりました（[REST の経路](#v5-modules-rest)）。
 10. **MCP のツール名を書いた設定を直します。** エージェントのツールの一覧など、旧いツール名（29 個）を書いた設定は、新しい名前にします（[ツール名](#v5-tools)・README の「v5.0.0 への移行」）。ほかの呼び出し側の変更は、「[先に気づく変更（呼び出し側）](#先に気づく変更呼び出し側)」です。
 11. **起動のログを読みます。** `[Sora/Config] エラー:` があれば、起動していません。`[Sora/Config] 警告:`（効かない旧名・廃止した名前・知らない `SORA_*` など）も直します。

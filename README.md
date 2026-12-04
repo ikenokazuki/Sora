@@ -1462,13 +1462,13 @@ URL またはピンポイント CSS セレクタの内容を、`POST /watch/chec
   UPDATE watch_targets SET tenant_id = '<key:… か name:…>' WHERE tenant_id = 'legacy';
   ```
 
-  公開イメージには `sqlite3` が無いので、同じイメージの bun で流します。この例は、イメージの `server.js` で DB を開き、持ち主の列を足す移行を当ててから書き換えるので、v5 を起動する前でも後でも流せます（上の SQL を `sqlite3` などで直に流すと、v5 がまだ DB を開いていないときは `no such column: tenant_id` で失敗します）。`--volumes-from` で、止めた Sora のボリュームを使います。`SORA_DB_PATH` を変えている運用は、同じ値を `-e SORA_DB_PATH=…` で渡します。
+  公開イメージには `sqlite3` が無いので、同じイメージの bun で流します。この例は、イメージの `server.js` で DB を開き、持ち主の列を足す移行を当ててから書き換えるので、v5 がまだ一度も開いていない DB でも流せます（上の SQL を `sqlite3` などで直に流すと、v5 がまだ DB を開いていないときは `no such column: tenant_id` で失敗します）。`--volumes-from` で、止めた Sora のボリュームを使います。v5 のイメージは DB を `SORA_DB_PATH`（既定は `/data/sora.db`）から開くので、DB のボリュームを `/data` に付けたあと（v5 のコンテナ）に流します。止めたのがまだ v4 のコンテナ（DB は `/app/data/sora.db`）なら `-e SORA_DB_PATH=/app/data/sora.db` を、`SORA_DB_PATH` を変えている運用は同じ値を `-e SORA_DB_PATH=…` で渡します。その場所に DB が無いときは、何も作らずに `DB がありません: <パス>` と出して終わります（ボリュームと `SORA_DB_PATH` を確かめます）。
 
   ```bash
   TENANT="key:$(printf '%s' "$SORA_API_KEY" | sha256sum | cut -c1-16)"   # 鍵ファイルの利用者なら TENANT=name:alice
   docker stop sora
   docker run --rm --volumes-from sora -e TENANT="$TENANT" --entrypoint /usr/local/bin/bun ghcr.io/ikenokazuki/sora:latest \
-    -e 'const db = (await import("/app/server.js")).getDb(); console.log(db.run("UPDATE watch_targets SET tenant_id = ? WHERE tenant_id = ?", [process.env.TENANT, "legacy"]).changes); db.close(); process.exit(0)'
+    -e 'const p = process.env.SORA_DB_PATH; if (!p || !(await import("node:fs")).existsSync(p)) { console.error("DB がありません: " + p); process.exit(1) } const db = (await import("/app/server.js")).getDb(); console.log(db.run("UPDATE watch_targets SET tenant_id = ? WHERE tenant_id = ?", [process.env.TENANT, "legacy"]).changes); db.close(); process.exit(0)'
   docker start sora
   ```
 
