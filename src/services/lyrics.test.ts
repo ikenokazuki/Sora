@@ -329,6 +329,25 @@ describe('getLyrics: AWA before TuneCore', () => {
     expect(again).toMatchObject({ found: true, source: 'awa' });
   });
 
+  // 以前は、LRCLIB か TuneCore が落ちていても、AWA の「歌詞なし」を全員に 30 分キャッシュしていた（戻った取得元を、その間は引かなかった）
+  test('LRCLIB was down and AWA has no text: "not registered" is not cached, and a recovered LRCLIB answers next time', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const r = await getLyrics({ title, artist }, { fetchFn: fakeLrclib(status(503)).fetchFn, sleep: noSleep, awa: awaWith(title, artist, '').deps, linkcore: linkcoreNone });
+    expect(r).toMatchObject({ found: false, reason: 'no-lyrics-registered' });
+    const again = await getLyrics({ title, artist }, { fetchFn: fakeLrclib([rec(1, title, artist, 'もどり')]).fetchFn, sleep: noSleep, awa: awaWith(title, artist, '').deps, linkcore: linkcoreNone });
+    expect(again).toMatchObject({ found: true, source: 'lrclib' });
+  });
+
+  test('TuneCore failed (lyrics page 503) after AWA had no text: "not registered" is not cached', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const ok = linkcoreFinding(title, artist, 'Zy000009', true);
+    const broken = { search: ok.search, fetchPage: async (u: string) => { if (u.includes('/songs/')) throw new Error('LinkCore HTTP 503'); return ok.fetchPage(u); } };
+    const r = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaWith(title, artist, '').deps, linkcore: broken });
+    expect(r).toMatchObject({ found: false, reason: 'no-lyrics-registered' });
+    const again = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaWith(title, artist, '').deps, linkcore: linkcoreFinding(title, artist, 'Zy000009', true) });
+    expect(again).toMatchObject({ found: true, source: 'tunecore' });
+  });
+
   test('a failed AWA search (every route failed, not 429) is not cached as no-match', async () => {
     const artist = uniq('歌手'); const title = uniq('曲');
     const failed = async () => ({ items: [], failed: true });
