@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,5 +57,23 @@ describe('README §3.12 のウォッチの付け替え', () => {
     const db = new Database(dbPath, { readonly: true });
     expect(db.query('SELECT tenant_id FROM watch_targets WHERE id = ?').get('wt_v4')).toEqual({ tenant_id: 'key:0123456789abcdef' });
     db.close();
+  });
+
+  test('SORA_DB_PATH に DB が無い（v4 のコンテナの DB は /app/data にある）ときは、空の DB を作らずに、パスを出して 1 で終わる', () => {
+    // v5 のイメージの SORA_DB_PATH=/data/sora.db を、v4 の DB の無い場所として、空のディレクトリの中に置く
+    const missing = join(dir, 'data', 'sora.db');
+    const script = documentedScript().replace('"/app/server.js"', JSON.stringify(fileURLToPath(new URL('./index.ts', import.meta.url))));
+    const run = Bun.spawnSync([process.execPath, '-e', script], {
+      env: { ...process.env, NODE_ENV: 'production', SORA_DB_PATH: missing, TENANT: 'key:0123456789abcdef' },
+      timeout: 30_000,
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr.toString()).toContain(`DB がありません: ${missing}`);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  test('止めたのがまだ v4 のコンテナのときの SORA_DB_PATH（/app/data/sora.db）を README に書く', () => {
+    const section = readme.slice(readme.indexOf('<a name="watch-owner-migration">'));
+    expect(section.slice(0, section.indexOf('---'))).toContain('-e SORA_DB_PATH=/app/data/sora.db');
   });
 });
