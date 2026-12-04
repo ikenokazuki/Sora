@@ -158,29 +158,26 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
     id: 'global_feeds', areas: ['media_activity', 'current_events', 'humanitarian', 'economy'], latencyClass: 'near_realtime', defaultTtlSeconds: 900,
     collectionWindowDays: 1,
     async run(input: ProviderInput, signal: AbortSignal) {
-      const all: AcquisitionItem[] = [];
       const now = new Date();
       const feeds = selectFeedsForRegion(catalog, input.region?.countryCode);
-      // 1 つの配信の失敗は、その配信だけを欠け（gaps）にして、ほかの配信を続ける。順番・予算の断りは、そのまま投げる
-      const gaps: { area: string; reason: string }[] = [];
-      let firstError: unknown;
-      for (const entry of feeds) {
-        try {
-          const res = await fetchProviderResponse(entry.url, { timeoutMs: 10000, signal, fetchFn: runFetch });
-          const xml = await res.text();
-          all.push(...feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now));
-        } catch (e) {
-          rethrowIfBusy(e);
-          if (signal.aborted) throw e;
-          firstError ??= e;
-          gaps.push({ area: 'media_activity', reason: `${entry.id}: ${String((e as Error)?.message ?? e).slice(0, 160)}` });
-        }
-        if (signal.aborted) throw signal.reason;
-      }
+      // 配信は並べて取り、実行の時間の上限（input.timeoutMs）より前に切り上げる。止まった配信を待って、届いた配信の項目まで落とさない（再監査 D-1）。
+      // 1 つの配信の失敗・時間切れは、その配信だけを欠け（gaps）にする。順番・予算の断りは、そのまま投げる
+      const feedSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.floor((input.timeoutMs ?? 10_000) * 0.8))]);
+      const outcomes = await Promise.allSettled(feeds.map(async (entry) => {
+        const res = await fetchProviderResponse(entry.url, { timeoutMs: 10_000, signal: feedSignal, fetchFn: runFetch });
+        return feedEntriesToAcquisition(parseFeed(await res.text(), entry.id), entry, input, now);
+      }));
+      if (signal.aborted) throw signal.reason;
+      for (const outcome of outcomes) if (outcome.status === 'rejected') rethrowIfBusy(outcome.reason);
+      const gaps = outcomes.flatMap((outcome, index) => (outcome.status === 'rejected'
+        ? [{ area: 'media_activity', reason: `${feeds[index].id}: ${String((outcome.reason as Error)?.message ?? outcome.reason).slice(0, 160)}` }]
+        : []));
       if (feeds.length > 0 && gaps.length === feeds.length) {
+        const firstError = (outcomes[0] as PromiseRejectedResult).reason;
         if (firstError instanceof ProviderHttpError) throw firstError;
         throw new ProviderNetworkError(String(firstError));
       }
+      const all = outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? outcome.value : []));
       return { items: all, coverage: ['media_activity'], ...(gaps.length > 0 ? { gaps, status: 'partial' as const } : {}) };
     },
   };

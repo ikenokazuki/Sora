@@ -156,6 +156,23 @@ describe('1 つの配信・1 つの項目の失敗で、ほかの配信の項目
     expect(feeds?.gaps?.[0].reason).toContain('bad-feed');
   });
 
+  test('止まった配信 1 つで、ほかの配信の項目を捨てない（配信は並べて取り、実行の時間の上限より前に切り上げる。再監査 D-1）', async () => {
+    const { researchCountryContext } = await import('../report.js');
+    const { createGlobalFeedsProvider } = await import('./feeds.js');
+    const feeds = [entry('fast-a', 'https://a.example/rss'), entry('fast-b', 'https://b.example/rss'), entry('hung-c', 'https://c.example/rss')];
+    const provider = createGlobalFeedsProvider((async (url: string, init?: RequestInit) => {
+      const host = new URL(url).hostname;
+      // 止まった配信は、取得が中止されるまで答えない
+      if (host === 'c.example') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+      return new Response(rss(item(`South Korea news from ${host}`, `https://${host}/n1`)), { status: 200 });
+    }) as never, feeds as never);
+    const report = await researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, timeoutMs: 1000, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    expect(report.evidence.map((e) => e.url).sort()).toEqual(['https://a.example/n1', 'https://b.example/n1']);
+    const run = report.providerCoverage.find((r) => r.provider === 'global_feeds');
+    expect(run).toMatchObject({ status: 'partial', errorCode: 'PROVIDER_PARTIAL', itemCount: 2 });
+    expect(run?.gaps?.map((gap) => gap.reason).join(' ')).toContain('hung-c');
+  });
+
   test('全部の配信が失敗したら、これまでどおり提供元の失敗（HTTP の誤りは HTTP の誤りとして）', async () => {
     const { createGlobalFeedsProvider } = await import('./feeds.js');
     const { researchCountryContext } = await import('../report.js');

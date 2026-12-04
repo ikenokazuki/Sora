@@ -36,6 +36,8 @@ export interface ProviderInput {
   request: ResearchPlan['request'];
   region: ResearchPlan['region'];
   queries: readonly ResearchQuery[];
+  /** この実行の時間の上限（ミリ秒）。run に渡す signal は、この時間で切れる（切れると、集めた項目も返らない） */
+  timeoutMs?: number;
 }
 
 export interface ProviderResult {
@@ -262,11 +264,13 @@ async function runOne(
     let result: ProviderResult | undefined;
     if (!options.noCache && cache) result = cache.get(key)?.value;
     if (!result) {
-      const signal = AbortSignal.timeout(provider.timeoutMs ?? options.timeoutMs ?? 10_000);
+      const timeoutMs = provider.timeoutMs ?? options.timeoutMs ?? 10_000;
+      const signal = AbortSignal.timeout(timeoutMs);
       result = await callProvider(provider, {
         request: plan.request,
         region: plan.region,
         queries: [...plan.pass1, ...plan.pass2].filter((query) => query.providerId === provider.id),
+        timeoutMs,
       }, signal, options);
       if (cache && result.cacheable !== false && (result.status === undefined || result.status === 'success' || result.status === 'partial')) {
         try { cache.set(key, result, provider.defaultTtlSeconds); } catch {}
