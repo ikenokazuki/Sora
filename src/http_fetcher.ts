@@ -1,5 +1,4 @@
 import { URL } from 'url';
-import { isIP } from 'node:net';
 import { createHash } from 'crypto';
 import type { CookieParam } from 'puppeteer-core';
 import type { PersistedCookie } from './db.js';
@@ -16,6 +15,7 @@ import { hasSensitiveRequestCredentials, isSensitiveHeaderName } from './securit
 import { markTenantStateUsed } from './security/tenant_state.js';
 import { egressBusyError, egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled, watchEgressBusyRefusals } from './net/egress.js';
 import { HEADER_NAME } from './net/egress_gateway.js';
+import { ipLiteralVersion } from './net/ip_policy.js';
 import { isProxyBypassed } from './net/no_proxy.js';
 import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
 import { errorMessage } from './errors.js';
@@ -528,7 +528,7 @@ export function cookieAppliesTo(cookie: { name: string; domain?: string; path?: 
   if (needsHttps(cookie) && url.protocol !== 'https:') return false;
   const host = url.hostname.toLowerCase();
   const domain = (cookie.domain ?? '').replace(/^\.+/, '').toLowerCase();
-  if (domain && host !== domain && (hostOnly || isIP(host) !== 0 || !host.endsWith(`.${domain}`))) return false;
+  if (domain && host !== domain && (hostOnly || ipLiteralVersion(host) !== 0 || !host.endsWith(`.${domain}`))) return false;
   const path = hostOnly ? '/' : cookie.path || '/';
   return url.pathname === path || (url.pathname.startsWith(path) && (path.endsWith('/') || url.pathname[path.length] === '/'));
 }
