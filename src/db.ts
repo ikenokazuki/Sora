@@ -522,17 +522,22 @@ export function dbReleaseWatchCheck(id: string, tenantId: string, at: number, pr
  * 確認の結果を保存する。確認の時刻は at（確認の権利を取った時刻。省くと、いま）。
  * 書くのは、確認の前に読んだ行（target）が、tenantId の行のまま残っているときだけ（作成の時刻・URL・セレクタも同じ）。
  * 確認の最中に消され、別の tenant が同じ id で登録した行や、別の URL で登録し直した行には、書かない。
- * onlyIfNoBaseline は、書くときにまだ基準が無いときだけ書く（空の基準。同時の確認が置いた本物の基準を上書きしない）。
- * 書いたら true、当てはまる行が無ければ false、DB に書けなければ undefined（失敗に数える）
+ * 前回値（last_hash）が、確認の前に読んだ値（target.last_hash）のままのときだけ書く。同時の確認が先に結果を保存していたら、
+ * 遅い確認の古いページで新しい基準を上書きしない（次の確認が、偽の 2 回目の変化になる。再監査 4 回目 N3）。
+ * 書いたら true、前回値が変わっていて書かなかったら 'stale'、当てはまる行が無ければ false、DB に書けなければ undefined（失敗に数える）
  */
-export function dbUpdateWatchTargetCheck(target: Pick<WatchTargetRecord, 'id' | 'created_at' | 'url' | 'selector'>, tenantId: string, hash: string, content?: string, at?: number, onlyIfNoBaseline = false): boolean | undefined {
+export function dbUpdateWatchTargetCheck(target: Pick<WatchTargetRecord, 'id' | 'created_at' | 'url' | 'selector' | 'last_hash'>, tenantId: string, hash: string, content?: string, at?: number): boolean | 'stale' | undefined {
   try {
     const db = getDb();
-    return db.query(`
+    const row = 'id = ? AND tenant_id = ? AND created_at = ? AND url = ? AND selector IS ?';
+    const identity = [target.id, tenantId, target.created_at, target.url, target.selector ?? null] as const;
+    const updated = db.query(`
       UPDATE watch_targets
       SET last_hash = ?, last_content = ?, last_checked_at = ?
-      WHERE id = ? AND tenant_id = ? AND created_at = ? AND url = ? AND selector IS ?${onlyIfNoBaseline ? ' AND last_hash IS NULL' : ''}
-    `).run(hash, content || null, at ?? Date.now(), target.id, tenantId, target.created_at, target.url, target.selector ?? null).changes > 0;
+      WHERE ${row} AND last_hash IS ?
+    `).run(hash, content || null, at ?? Date.now(), ...identity, target.last_hash ?? null).changes > 0;
+    if (updated) return true;
+    return db.query(`SELECT 1 FROM watch_targets WHERE ${row}`).get(...identity) ? 'stale' : false;
   } catch (err) {
     countWriteFailure();
     console.warn('[Sora/DB] Failed to update watch target check:', err);
