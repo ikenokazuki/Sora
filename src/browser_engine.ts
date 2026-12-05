@@ -30,6 +30,8 @@ import { browserResolvesLocally, egressEndpointForSlot, getEgressGateway, isEgre
 import { getProxyConfig } from './net/proxy_config.js';
 import { HEADER_NAME, hasControlCharacter } from './net/egress_gateway.js';
 import { BodyTooLargeError, DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
+// CDP の大きすぎる通知を本体で読まない（puppeteer.launch が作る接続を差し替える。browser_cdp_transport.ts）
+import './browser_cdp_transport.js';
 
 // 判定の本体は net/ip_policy.ts に移した。ここからも、これまでどおり import できるようにしておく
 export { isBlockedHostname, isPrivateIp, isPrivateIpUint32, parseIpv4ToUint32 } from './net/ip_policy.js';
@@ -596,6 +598,11 @@ export const BLOCKED_TRACKER_DOMAINS = [
   'pagead2.googlesyndication.com',
 ];
 
+/** 一覧のホストか（そのもの・その下のホスト）。末尾が . の項目（adservice.google.）は、その名前で始まるホスト（国ごとのドメイン）とその下 */
+function isBlockedTrackerHost(host: string): boolean {
+  return BLOCKED_TRACKER_DOMAINS.some((d) => (d.endsWith('.') ? host.startsWith(d) || host.includes(`.${d}`) : host === d || host.endsWith(`.${d}`)));
+}
+
 
 /**
  * Chromium がページの要求の書き換え（continue の headers）で断る名前（手元の 148 と、配布イメージの 156 の実測）。1 つでも混ざると、その要求が失敗する。
@@ -737,11 +744,15 @@ export async function setupPageSecurity(
         const extra = sameOrigin ? allHeaders : req.isNavigationRequest() && req.frame() === page.mainFrame() ? navigationHeaders : undefined;
         const proceed = () => req.continue(extra && Object.keys(extra).length > 0 ? { headers: { ...req.headers(), ...extra } } : undefined);
 
-        // 動画・音声・3Dモデル・広告トラッカーは帯域・メモリ保護のため常時高速遮断
+        // 動画・音声・3Dモデル・広告トラッカーは帯域・メモリ保護のため常時高速遮断。ページそのもの（主のフレームの文書）は止めない。
+        // 一覧はホスト名（そのもの・その下のホスト）で、拡張子はパスで比べる（URL 全体で比べると、クエリなどに語を含むだけの URL も止まる）
+        const isMainDocument = resourceType === 'document' && req.isNavigationRequest() && req.frame() === page.mainFrame();
+        const target = URL.canParse(reqUrlStr) ? new URL(reqUrlStr) : undefined;
         if (
-          ['media'].includes(resourceType) ||
-          /\.(gltf|glb|obj|fbx|mp4|webm|m4v|m4a|mp3|ogg|wav|flac)(\?.*)?$/i.test(reqUrlStr) ||
-          BLOCKED_TRACKER_DOMAINS.some((d) => reqUrlStr.includes(d))
+          !isMainDocument &&
+          (resourceType === 'media' ||
+            /\.(gltf|glb|obj|fbx|mp4|webm|m4v|m4a|mp3|ogg|wav|flac)$/i.test(target?.pathname ?? '') ||
+            isBlockedTrackerHost(target?.hostname ?? ''))
         ) {
           return await req.abort('blockedbyclient');
         }
@@ -765,8 +776,15 @@ export async function setupPageSecurity(
   }
 }
 
-/** ブラウザで描画した HTML の大きさ（UTF-8 のバイト数）の上限。静的な取得の本文の上限（DEFAULT_MAX_BODY_BYTES）と同じ。試験が小さくする */
+/** ブラウザで描画した HTML の大きさ（UTF-8 のバイト数）とスクリーンショット（base64 の長さ）の上限。静的な取得の本文の上限（DEFAULT_MAX_BODY_BYTES）と同じ。試験が小さくする */
 export const renderedHtmlSettings = { maxBytes: DEFAULT_MAX_BODY_BYTES };
+
+/** スクリーンショット（base64）。上限（renderedHtmlSettings）を超えたら、切り詰めずに BodyTooLargeError（描画した HTML と同じく、取得の失敗） */
+export function screenshotWithinLimit(data: string): string {
+  if (data.length <= renderedHtmlSettings.maxBytes) return data;
+  incrementSecurityCounter('sora_response_size_abort_total');
+  throw new BodyTooLargeError(`スクリーンショット（base64 で ${data.length} バイト）が、上限（${renderedHtmlSettings.maxBytes / (1024 * 1024)}MB）を超えています`);
+}
 
 /** ページの中で作った HTML と、その大きさ。上限を超えたら、html は送らない */
 type MeasuredHtml = { bytes: number; html?: string };

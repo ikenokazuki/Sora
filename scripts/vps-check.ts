@@ -423,7 +423,7 @@ async function api(base: string, method: 'GET' | 'POST' | 'DELETE', path: string
   }
 }
 
-/** 内部の宛先を取得させたときの応答の見方。静的な取得は 403。ブラウザは、要求を止めて、Chromium のエラーページ（chrome-error://）を 200 で返す。実際のページが返れば、取得できている */
+/** 内部の宛先を取得させたときの応答の見方。静的な取得もブラウザも 403（SSRF_BLOCKED）。前の版のブラウザは、Chromium のエラーページ（chrome-error://）を 200 で返したので、それも断ったとみなす。実際のページが返れば、取得できている */
 export function scrapeOutcome(res: Api): 'denied' | 'allowed' | 'other' {
   if (res.status === 403) return 'denied';
   if (res.status === 200) return String(res.body?.url ?? '').startsWith('chrome-error://') ? 'denied' : 'allowed';
@@ -507,7 +507,7 @@ async function checkHttp(base: string, port: number, keys: Keys, offline: boolea
   }
   if (allowed.length > 0) out.push(fail('http.ssrf', `内部の宛先を取得できた（${allowed.length} 件）`, allowed.slice(0, 3).join(' / ')));
   else if (odd.length > 0) out.push(warn('http.ssrf', `内部の宛先の取得が、403・エラーページ以外になった（${odd.length} 件）`, odd.slice(0, 3).join(' / ')));
-  else out.push(pass('http.ssrf', `内部の宛先 ${denied.length} 件の取得を断った（127.0.0.1・localhost・::1・メタデータ・プライベート IP。静的な取得は 403、ブラウザはエラーページ）`));
+  else out.push(pass('http.ssrf', `内部の宛先 ${denied.length} 件の取得を断った（127.0.0.1・localhost・::1・メタデータ・プライベート IP。静的な取得もブラウザも 403）`));
 
   // 管理者でない鍵の /cache/clear は、自分の利用者の分だけ
   const clear = await api(base, 'POST', '/cache/clear', keys.a, {});
