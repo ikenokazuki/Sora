@@ -4,9 +4,9 @@ import {
   SearchWebRequestSchema,
   type SearchWebRequest,
 } from './types.js';
-import { searchCacheTtl } from './cache.js';
+import { CACHE_TTL_EMPTY, searchCacheTtl } from './cache.js';
 import { ResourceBusyError } from './errors.js';
-import { normalizeDomainList, searchYahooWeb } from './services/yahoo.js';
+import { hasXFallbackPage, normalizeDomainList, searchYahooWeb } from './services/yahoo.js';
 import { scrapeUrl } from './scraper.js';
 import { projectRequestedScrapeFormats } from './search_format_projection.js';
 import { formatCompactWebSearchResponse } from './search_compact.js';
@@ -45,8 +45,8 @@ async function searchWebForRestTracked(body: SearchWebRequest, tenantId: string,
   if (!body.noCache) { const cached = getFromTenantCache<unknown>(tenantId, cacheKey); if (cached) return cached; }
   const data = await searchWebWithFormats(body, tenantId, deps);
   const response = { query: body.query, source: 'web', type: 'web', data, cached: false };
-  // 0 件の答えは一時的な不調かもしれないので、短くだけ残す
-  if (!body.noCache && !isTransientWebSearch(data)) setToTenantCache(tenantId, cacheKey, response, searchCacheTtl(data));
+  // 0 件の答えと、X の投稿の代わりのページ（警告つき。scrape と同じ）を含む答えは、一時的な不調かもしれないので、短くだけ残す
+  if (!body.noCache && !isTransientWebSearch(data)) setToTenantCache(tenantId, cacheKey, response, hasXFallbackPage(data?.items) ? CACHE_TTL_EMPTY : searchCacheTtl(data));
   return response;
 }
 

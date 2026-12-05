@@ -68,6 +68,7 @@ import {
   mergeRealtimeItemsWithDedup,
   extractRealtimeIntentRequirements,
   DEFAULT_REALTIME_ITEM_CAP,
+  hasXFallbackPage,
 } from './services/yahoo.js';
 import { isXUrl } from './x_source_isolation.js';
 import {
@@ -84,9 +85,11 @@ import {
 export * from './types.js';
 export * from './cache.js';
 
-/** 何も取れなかった統合検索（結果 0 件・no-usable-content）と、一部が欠けた統合検索（degraded）は、取り直せるように短くだけキャッシュする。 */
-const integratedSearchCacheTtl = (response: unknown) =>
-  (isUnusableIntegratedSearch(response) || (response as { degraded?: unknown } | null)?.degraded ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT);
+/** 何も取れなかった統合検索（結果 0 件・no-usable-content）と、一部が欠けた統合検索（degraded・X の投稿の代わりのページ）は、取り直せるように短くだけキャッシュする。 */
+const integratedSearchCacheTtl = (response: unknown) => {
+  const r = response as { degraded?: unknown; results?: unknown } | null;
+  return isUnusableIntegratedSearch(response) || r?.degraded || hasXFallbackPage(r?.results) ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT;
+};
 /**
  * 本文を読み取れなかった scrape（contentStatus が unavailable）と、警告の付いた scrape（画像を撮れなかったなど。一時的な失敗のことがある）も、短くだけキャッシュする。
  * 結果が欠けていないことを知らせるだけの警告（本体で変換し直した・PDF をブラウザを使わずに読んだ）は、数えない
