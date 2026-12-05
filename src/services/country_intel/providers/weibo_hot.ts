@@ -146,6 +146,7 @@ export function createWeiboHotProvider(fetchFn?: ProviderFetch): CountryIntelPro
           });
         } catch (e) {
           if (signal.aborted) throw e;
+          rethrowIfBusy(e); // 外への接続の上限（Sora の側の混み合い）は、通信の失敗に包まない（PROVIDER_BUSY。再試行しない）
           if (e instanceof ProviderHttpError) throw e;
           throw new ProviderNetworkError(String(e));
         }

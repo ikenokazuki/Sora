@@ -3,12 +3,16 @@ import { ResourceBusyError } from './errors.js';
 import * as httpFetcher from './http_fetcher.js';
 import { app } from './index.js';
 import { bodyBudget } from './net/body_budget.js';
+import { egressBusyError } from './net/egress.js';
 import { integratedSearch } from './scraper.js';
 import * as tenantCache from './security/tenant_cache.js';
 import { getLyrics } from './services/lyrics.js';
 import * as yahoo from './services/yahoo.js';
 import { searchYahooRealtime } from './services/yahoo.js';
+import * as browserTrack from './services/tracking/carriers/browser_track.js';
+import { DATA_URI_PREFIX, signatureUri } from './services/shazam_signature.js';
 import { searchYahooRealtimePage } from './services/yahoo_realtime_api.js';
+import { toneBursts } from './test_fixtures/audio.js';
 import { attachVideoTranscripts } from './services/youtube.js';
 import { busyOf, within } from './test_fixtures/browser_slots.js';
 
@@ -22,15 +26,21 @@ const BIG = 'x'.repeat(256 * 1024);
 let jmaDown = false;
 /** 気象庁の一覧は読めて、各報の詳細の本文が大きい */
 let jmaDetailBig = false;
-let bigPart: 'none' | 'page' | 'caption' = 'none';
+let bigPart: 'none' | 'page' | 'caption' | 'overview' = 'none';
 /** 出口のゲートウェイの接続の上限（fetchWithSafeRedirects が、取得の前に投げる） */
 let egressBusy: ResourceBusyError | undefined;
+/** Bun の fetch（固定の提供元への取得）が、ゲートウェイの混雑で断られる宛先（net/egress_fetch.ts と同じ egressBusyError） */
+let fetchBusy: RegExp | undefined;
+
+const law = (id: string, title: string) => ({ law_info: { law_id: id, law_num: 'x' }, revision_info: { law_title: title } });
+const SHAZAM_HIT = { matches: [{ id: '900001', offset: 61.25, timeskew: 0.0001, frequencyskew: 0 }], track: { key: '900001', title: 'テスト曲', subtitle: 'テスト歌手', trackadamid: '1700000001', sections: [] } };
 
 /** 上流の応答（中身は作り物）。予算が埋まっていれば、本文を読むところ（readBodyWithLimit）で断られる */
 function upstream(href: string): Response {
   const url = new URL(href);
   if (url.hostname === 'www.jma.go.jp') {
     if (jmaDown) return new Response('down', { status: 503 });
+    if (bigPart === 'overview' && url.pathname.includes('/overview_forecast/')) return new Response(BIG);
     if (!jmaDetailBig) return Response.json([]);
     return url.pathname.endsWith('/list.json')
       ? Response.json([{ eid: '20261203000000', ttl: '震源・震度情報', at: '2026-12-03T00:00:00+09:00', anm: 'テストの震源', cod: '+35.0+139.0-10000/', mag: '3.0', maxi: '3', json: 'detail.json' }])
@@ -51,6 +61,17 @@ function upstream(href: string): Response {
     return new Response(bigPart === 'page' ? BIG : '<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } });
   }
   if (url.pathname.startsWith('/2/status/')) return Response.json({ tweet: { id: url.pathname.split('/').at(-1), text: 'テストの投稿' } });
+  if (url.hostname === 'laws.e-gov.go.jp') return Response.json(url.pathname === '/api/2/keyword' ? { items: [law('KW1', '民法施行法')] } : { laws: [law('129AC0000000089', '民法')] });
+  if (url.hostname === 'msearch.gsi.go.jp') return Response.json([{ geometry: { coordinates: [139.7671, 35.6812] }, properties: { title: '東京都千代田区丸の内一丁目' } }]);
+  if (url.hostname === 'nominatim.openstreetmap.org') return Response.json([{ lat: '35.70', lon: '139.80', display_name: '丸の内, 千代田区, 東京都', address: {} }]);
+  if (url.hostname === 'cyberjapandata2.gsi.go.jp') return Response.json({ elevation: 3, hsrc: '5m' });
+  if (url.hostname === 'api.openpoiapi.com') return Response.json({ count: 0, results: [] });
+  if (url.hostname === 'amp.shazam.com') return Response.json(SHAZAM_HIT);
+  if (url.hostname === 'itunes.apple.com') return Response.json({ resultCount: 0, results: [] });
+  if (url.hostname === 'example.com') return new Response('<html><body><p>watched page (test)</p></body></html>', { headers: { 'content-type': 'text/html' } });
+  // UPS・FedEx・DHL の API（鍵を設定した運用）。DHL の 404 は、見つからない番号
+  if (url.hostname === 'onlinetools.ups.com' || url.hostname === 'apis.fedex.com') return Response.json({ access_token: 't', expires_in: 3600 });
+  if (url.hostname === 'api-eu.dhl.com') return Response.json({ detail: 'No shipment with given tracking number found.' }, { status: url.searchParams.get('trackingNumber') === '9999999999' ? 404 : 200 });
   if (/(^|\.)(kuronekoyamato\.co\.jp|sagawa-exp\.co\.jp|japanpost\.jp|seino\.co\.jp|fukutsu\.co\.jp)$/.test(url.hostname)) return new Response('<html><body>tracking (test)</body></html>', { headers: { 'content-type': 'text/html' } });
   throw new Error(`unexpected upstream in test: ${href}`);
 }
@@ -63,8 +84,12 @@ beforeEach(() => {
   jmaDetailBig = false;
   bigPart = 'none';
   egressBusy = undefined;
-  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request) =>
-    upstream(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)) as never);
+  fetchBusy = undefined;
+  const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request) => {
+    const href = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (fetchBusy?.test(href)) throw egressBusyError();
+    return upstream(href);
+  }) as never);
   const safeSpy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
     if (egressBusy) throw egressBusy;
     return { finalUrl: url, response: upstream(url) };
@@ -156,9 +181,78 @@ describe('本文の予算が埋まっていたら、本物の経路でも 429・
     await expectBusy('/tracking', { trackingNumber, carrier, noCache: true });
   });
 
+  // 鍵を設定した UPS・FedEx・DHL の API の混み合いを、ブラウザ・案内（番号ごとの共有キャッシュに 5 分）に退避しない
+  describe('運送会社の API（鍵を設定した運用）', () => {
+    const KEYS = { SORA_TRACKING_UPS_CLIENT_ID: 'id', SORA_TRACKING_UPS_CLIENT_SECRET: 'secret', SORA_TRACKING_FEDEX_CLIENT_ID: 'id', SORA_TRACKING_FEDEX_CLIENT_SECRET: 'secret', SORA_TRACKING_DHL_API_KEY: 'key' };
+    beforeEach(() => {
+      const previous = Object.fromEntries(Object.keys(KEYS).map((k) => [k, process.env[k]]));
+      Object.assign(process.env, KEYS);
+      // 公式ページはブラウザで読めなかったことにする（直す前は、ここから案内に退避していた）
+      const render = spyOn(browserTrack, 'renderTrackingPage').mockResolvedValue(undefined);
+      cleanups.push(() => render.mockRestore(), () => {
+        for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      });
+    });
+    test.each([
+      ['ups', '1Z999AA10123456784'],
+      ['fedex', '123456789012'],
+      ['dhl', '1234567890'],
+      ['dhl', '9999999999'], // 404 の本文（見つからない理由）を読むところ
+    ])('POST /tracking（%s の API の本文 %s）', async (carrier, trackingNumber) => {
+      holdBudget();
+      await expectBusy('/tracking', { trackingNumber, carrier });
+    });
+  });
+
   test('POST /scrape の YouTube の動画（unavailable のページにして共有のキャッシュに入れない）', async () => {
     holdBudget();
     await expectBusy('/scrape', { url: 'https://www.youtube.com/watch?v=busyTest003' });
+  });
+
+  test('POST /weather（予報は読めて、概況の本文で断られる。概況の欠けた予報にして共有のキャッシュに入れない）', async () => {
+    bigPart = 'overview';
+    holdBudget(64 * 1024);
+    await expectBusy('/weather', { city: '東京', noCache: true });
+  });
+
+  test('POST /watch/check（id なしの一括）は、全体を止めず、その対象に混み合いの errorCode と retryAfterSec を付ける', async () => {
+    const post = (path: string, body: unknown) => app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const { target } = (await (await post('/watch/register', { url: 'https://example.com/watch-busy' })).json()) as { target: { id: string } };
+    holdBudget();
+    const res = await within(Promise.resolve(post('/watch/check', {})), 10_000);
+    expect(res.status).toBe(200);
+    const { results } = (await res.json()) as { results: Array<Record<string, unknown>> };
+    expect(results.find((r) => r.targetId === target.id)).toMatchObject({ changed: false, errorCode: 'RESOURCE_BUSY', retryAfterSec: 5 });
+  });
+});
+
+describe('Bun の fetch（固定の提供元への取得）が外への接続の上限で断られても、本物の経路で 429・Retry-After・RESOURCE_BUSY', () => {
+  test('POST /gov/laws（法令名の補完検索。キーワードだけの結果にして 24 時間キャッシュしない）', async () => {
+    fetchBusy = /\/api\/2\/laws\?law_title=/;
+    await expectBusy('/gov/laws', { keyword: '民法', noCache: true });
+  });
+
+  test('POST /weather（概況。予報だけの結果にして共有のキャッシュに入れない）', async () => {
+    fetchBusy = /\/overview_forecast\//;
+    await expectBusy('/weather', { city: '東京', noCache: true });
+  });
+
+  test('POST /geo/elevation（番地まである住所の国土地理院。Nominatim の答えにして 24 時間キャッシュしない）', async () => {
+    fetchBusy = /^https:\/\/msearch\.gsi\.go\.jp\//;
+    await expectBusy('/geo/elevation', { address: '東京都千代田区丸の内1-9-1', noCache: true });
+  });
+
+  test('POST /geo/poi（OpenPOI。500 GEO_ERROR に包まない）', async () => {
+    fetchBusy = /^https:\/\/api\.openpoiapi\.com\//;
+    await expectBusy('/geo/poi', { query: 'ラーメン', lat: 35.68, lon: 139.76 });
+  });
+
+  describe('POST /music/recognize/signature（502 に包まない）', () => {
+    const { uri, sampleMs } = signatureUri(toneBursts(1000, 5));
+    test.each([['Shazam', /^https:\/\/amp\.shazam\.com\//], ['iTunes（Shazam は当たった）', /^https:\/\/itunes\.apple\.com\//]])('%s', async (_, busyAt) => {
+      fetchBusy = busyAt;
+      await expectBusy('/music/recognize/signature', { signature: uri.slice(DATA_URI_PREFIX.length), sampleMs });
+    });
   });
 });
 

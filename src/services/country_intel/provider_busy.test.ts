@@ -2,16 +2,21 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ResourceBusyError } from '../../errors.js';
+import { egressBusyError } from '../../net/egress.js';
 import { runAsCaller } from '../../security/caller.js';
 import { limits } from '../../security/limits.js';
 import { getSecurityMetrics, resetSecurityMetrics } from '../../security/metrics.js';
 import { providerHttpGate, resetProviderHttpState } from './provider_http.js';
 import { type CountryIntelProvider, type ProviderCache, type ProviderResult, runProviderPass } from './provider_registry.js';
 import { createBingNewsProvider } from './providers/bing_news.js';
+import { createCctvNewsProvider } from './providers/cctv_news.js';
 import { createFediverseProvider } from './providers/fediverse.js';
 import { createGdacsProvider } from './providers/gdacs.js';
 import { createGdeltExportProvider } from './providers/gdelt_files.js';
 import { createGoogleNewsProvider } from './providers/google_news.js';
+import { createNagerProvider } from './providers/nager.js';
+import { createSo360SearchProvider } from './providers/so360_search.js';
+import { createWeiboHotProvider } from './providers/weibo_hot.js';
 import { createGlobalFeedsProvider, selectFeedsForRegion } from './providers/feeds.js';
 import { GLOBAL_FEED_CATALOG } from './source_catalog.js';
 import { createOfficialWebProvider } from './providers/official_web.js';
@@ -243,6 +248,27 @@ describe('提供元の追加で断りを握らないための検査', () => {
       const text = readFileSync(join(dir, name), 'utf8');
       expect(count(text, 'rethrowIfBusy('), name).toBeGreaterThanOrEqual(count(text, 'fetchProviderResponse('));
     }
+  });
+});
+
+describe('自前の fetch で取る提供元も、外への接続の上限の断りを通信の失敗に包まない', () => {
+  test.each([
+    ['cctv_news', createCctvNewsProvider, 'China'],
+    ['weibo_hot', createWeiboHotProvider, 'China'],
+    ['so360_search', createSo360SearchProvider, 'China'],
+    ['nager', createNagerProvider, 'Japan'],
+  ] as const)('%s: PROVIDER_BUSY（rate_limited）。再試行も写しへの切り替えもせず、キャッシュに入れない', async (_, create, region) => {
+    let calls = 0;
+    const provider = create((async () => {
+      calls++;
+      throw egressBusyError();
+    }) as never);
+    const { plan } = planFor({ region, query: 'chip export', topics: ['economy', 'politics', 'society'], includeSocial: true, noCache: true }, [provider]);
+    const cache = recordingCache();
+    const result = await runProviderPass(plan, 1, [provider], { cache });
+    expect(result.runs[0]).toMatchObject({ provider: provider.id, status: 'rate_limited', errorCode: 'PROVIDER_BUSY' });
+    expect(calls).toBe(1);
+    expect(cache.sets).toEqual([]);
   });
 });
 

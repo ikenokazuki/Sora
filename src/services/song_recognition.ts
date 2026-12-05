@@ -154,6 +154,7 @@ async function sendSignature(sig: { uri: string; sampleMs: number }, country: st
   try {
     res = await fetchFn(url, { method: 'POST', headers: SHAZAM_HEADERS, body, redirect: 'error', signal: AbortSignal.timeout(SHAZAM_TIMEOUT_MS) });
   } catch (e) {
+    if (e instanceof ResourceBusyError) throw e; // 外への接続の上限（Sora の側の混み合い）は、Shazam の失敗（502）に包まない
     const timedOut = e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError');
     throw new Error(timedOut ? 'Shazam timed out' : `Shazam request failed: ${errorMessage(e)}`);
   }
@@ -239,7 +240,9 @@ async function linkItunes(track: ShazamTrack, country: string, fetchFn: typeof f
     const same = results.find((r) => typeof r?.trackName === 'string' && typeof r?.artistName === 'string'
       && normalize(r.trackName) === normalize(track.title) && normalize(r.artistName) === normalize(track.artist));
     return same ? { item: toMusicItem(same, 'song'), by: 'title-artist' } : { item: null, by: null };
-  } catch {
+  } catch (e) {
+    // Sora の側の混み合いは、iTunes の失敗（指紋は 502、音声は itunes: null を共有のキャッシュへ）にしない
+    if (e instanceof ResourceBusyError) throw e;
     return { item: null, by: null, failed: true };
   }
 }

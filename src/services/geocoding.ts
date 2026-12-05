@@ -1,5 +1,6 @@
 import { ADDRESS_ATTRIBUTION } from './address_attribution.js';
 import { getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
+import { ResourceBusyError } from '../errors.js';
 import { currentCaller } from '../security/caller.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { type QueuePolicy, SimpleSemaphore } from '../security/fair_queue.js';
@@ -179,7 +180,9 @@ export function createGeocoder(options: GeocoderOptions = {}) {
       try {
         const found = await viaGsi(query);
         if (found) return found;
-      } catch {
+      } catch (error) {
+        // Sora の側の混み合いは、Nominatim の答えにしない（24 時間、共有のキャッシュに入れない）
+        if (error instanceof ResourceBusyError) throw error;
         // 国土地理院の不調は、Nominatim の答えがあれば隠す
       }
       const found = await viaNominatim(query);

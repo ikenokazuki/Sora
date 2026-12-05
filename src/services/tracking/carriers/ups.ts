@@ -155,6 +155,8 @@ export const upsAdapter: TrackingCarrierAdapter = {
           apiFailure = `token HTTP ${tokenRes.status}`;
         }
       } catch (err) {
+        // Sora の側の混み合い（本文の予算・外への接続の上限）は、ブラウザ・案内（番号ごとの共有キャッシュに入る）に退避しない
+        if (err instanceof ResourceBusyError) throw err;
         apiFailure = errorMessage(err) || String(err);
         console.warn('UPS API call failed, falling back to direct URL guidance:', apiFailure);
       }

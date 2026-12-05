@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { clearCache } from '../cache.js';
 import { ResourceBusyError } from '../errors.js';
+import { egressBusyError } from '../net/egress.js';
 import { toneBursts } from '../test_fixtures/audio.js';
 import { AudioDecodeError, AudioTooLongError } from './audio_decode.js';
 import { DATA_URI_PREFIX, signatureUri } from './shazam_signature.js';
@@ -130,6 +131,18 @@ describe('recognizeSong', () => {
   test('an iTunes failure keeps the match', async () => {
     const { fn } = fakeFetch({ shazam: () => Response.json(HIT), lookup: () => new Response('down', { status: 503 }) });
     expect(await recognizeSong({ audio: audio(4) }, { fetchFn: fn, decode: decodeOk() })).toMatchObject({ found: true, itunes: null, itunesMatch: null });
+  });
+
+  test('iTunes が Sora の側の混み合いで断られたら、itunes: null の当たりにせず投げ、共有のキャッシュに入れない', async () => {
+    let busy = true;
+    const lookup = () => {
+      if (busy) throw egressBusyError();
+      return Response.json({ resultCount: 1, results: [ITUNES_TRACK] });
+    };
+    const { fn } = fakeFetch({ shazam: () => Response.json(HIT), lookup });
+    expect(await recognizeSong({ audio: audio(6), tenantId: 'name:a' }, { fetchFn: fn, decode: decodeOk() }).catch((e: unknown) => e)).toBeInstanceOf(ResourceBusyError);
+    busy = false;
+    expect(await recognizeSong({ audio: audio(6), tenantId: 'name:b' }, { fetchFn: fn, decode: decodeOk() })).toMatchObject({ found: true, itunes: { id: '1700000001' } });
   });
 
   test('caches by the audio bytes, offset and country; noCache skips it', async () => {

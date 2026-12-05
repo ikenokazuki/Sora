@@ -1,7 +1,7 @@
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
-import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
+import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import type { CalendarEvent } from '../types.js';
@@ -54,7 +54,11 @@ export function createNagerProvider(fetchFn?: ProviderFetch): CountryIntelProvid
       for (const year of years) {
         let res: Response;
         try { res = await runFetch(buildNagerUrl(year, cc), { signal }); }
-        catch (e) { if (signal.aborted) throw e; throw new ProviderNetworkError(String(e)); }
+        catch (e) {
+          if (signal.aborted) throw e;
+          rethrowIfBusy(e); // 外への接続の上限（Sora の側の混み合い）は、通信の失敗に包まない（PROVIDER_BUSY。再試行しない）
+          throw new ProviderNetworkError(String(e));
+        }
         if (!res.ok) throw new ProviderHttpError(res.status);
         if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Nager unexpected content type');
         const holidays = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as NagerHoliday[];

@@ -2,7 +2,7 @@ import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
-import { PROVIDER_BODY_TIMEOUT_MS } from '../provider_http.js';
+import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
@@ -97,6 +97,7 @@ export function createCctvNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
           });
         } catch (e) {
           if (signal.aborted) throw e;
+          rethrowIfBusy(e); // 外への接続の上限（Sora の側の混み合い）は、通信の失敗に包まない（PROVIDER_BUSY。再試行しない）
           if (e instanceof ProviderHttpError) throw e;
           throw new ProviderNetworkError(String(e));
         }
