@@ -30,6 +30,8 @@ import { browserResolvesLocally, egressEndpointForSlot, getEgressGateway, isEgre
 import { getProxyConfig } from './net/proxy_config.js';
 import { HEADER_NAME, hasControlCharacter } from './net/egress_gateway.js';
 import { BodyTooLargeError, DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
+// CDP の大きすぎる通知を本体で読まない（puppeteer.launch が作る接続を差し替える。browser_cdp_transport.ts）
+import './browser_cdp_transport.js';
 
 // 判定の本体は net/ip_policy.ts に移した。ここからも、これまでどおり import できるようにしておく
 export { isBlockedHostname, isPrivateIp, isPrivateIpUint32, parseIpv4ToUint32 } from './net/ip_policy.js';
