@@ -2,6 +2,7 @@ import * as cheerio from 'cheerio';
 import { JMA_CLASS10, JMA_OFFICES } from '../jma_areas.js';
 import { getFromCache, setToCache, CACHE_TTL_EMPTY, CACHE_TTL_WEATHER } from '../cache.js';
 import type { TransitSearchOptions, WeatherForecastOptions } from '../types.js';
+import { ResourceBusyError } from '../errors.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit, readTextWithLimit } from '../net/safe_transport.js';
 import { AreaInputError, resolveCityId } from './jma_area.js';
 
@@ -295,6 +296,11 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
     if (cached) return withCity(cached);
   }
 
+  // 概況の失敗は null（下で warnings）。Sora の側の混み合いは、概況の欠けた予報にせず投げる（共有のキャッシュに入れない）
+  const nullUnlessBusy = (error: unknown): null => {
+    if (error instanceof ResourceBusyError) throw error;
+    return null;
+  };
   // 気象庁（JMA）公式 API 直接通信（一次ソース一本化）
   const [forecastRes, overviewRes] = await Promise.all([
     fetch(`https://www.jma.go.jp/bosai/forecast/data/forecast/${officeCode}.json`, {
@@ -304,7 +310,7 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
     fetch(`https://www.jma.go.jp/bosai/forecast/data/overview_forecast/${officeCode}.json`, {
       headers: { 'User-Agent': 'Sora/2.0' },
       signal: AbortSignal.timeout(JMA_TIMEOUT_MS),
-    }).catch(() => null),
+    }).catch(nullUnlessBusy),
   ]);
 
   if (!forecastRes.ok) {
@@ -314,7 +320,7 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
   const forecastData: any = await readJsonWithLimit(forecastRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS });
   // 概況は添え物。取れない（つながらない・HTTP の誤り・JSON でない）ときは、どれも予報だけを返して warnings で知らせる
   const overviewData: any = overviewRes?.ok
-    ? await readJsonWithLimit(overviewRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS }).catch(() => null)
+    ? await readJsonWithLimit(overviewRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS }).catch(nullUnlessBusy)
     : null;
 
   const shortForecast = forecastData[0];

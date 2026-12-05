@@ -1,5 +1,6 @@
 import { getFromCache, setToCache } from '../cache.js';
 import { rerankSearchResults } from '../enrichment.js';
+import { ResourceBusyError } from '../errors.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
 
 export const CACHE_TTL_LAW = 24 * 60 * 60 * 1000; // 法令データは24時間キャッシュ
@@ -174,7 +175,9 @@ export async function searchLaws(options: {
         const otherTitleItems = newTitleItems.filter((it) => it.title !== firstWord);
         rawItems = [...exactMatch, ...rawItems, ...otherTitleItems];
       }
-    } catch {
+    } catch (error) {
+      // Sora の側の混み合いは、法令名の一致の欠けた結果にしない（24 時間、共有のキャッシュに入れない）
+      if (error instanceof ResourceBusyError) throw error;
       // フォールバックのエラーは無視
     }
   }

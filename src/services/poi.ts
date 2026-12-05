@@ -153,6 +153,7 @@ export async function searchOpenPoi(
   try {
     res = await fetchFn(url, { signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
+    if (e instanceof ResourceBusyError) throw e; // 外への接続の上限（Sora の側の混み合い）は、包まずに 429
     throw new Error('OpenPOI request failed: ' + String((e as Error)?.message ?? e).slice(0, 160));
   }
   if (!res.ok) throw new Error(`OpenPOI HTTP ${res.status}`);
