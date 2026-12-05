@@ -1,7 +1,7 @@
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
-import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
+import { cutoffGap, PROVIDER_BODY_TIMEOUT_MS, providerCutoff, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import type { CalendarEvent } from '../types.js';
@@ -51,19 +51,28 @@ export function createNagerProvider(fetchFn?: ProviderFetch): CountryIntelProvid
       const periodDays = input.request.period === '7d' ? 7 : input.request.period === '90d' ? 90 : 30;
       const years = [...new Set([new Date(now - periodDays * 86_400_000).getUTCFullYear(), new Date(now).getUTCFullYear()])];
       const data: NagerHoliday[] = [];
+      // 年は順に取るので、実行の時間の上限より前に切り上げ、止まった年を待って、取れた年の祝日まで捨てない
+      const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
       for (const year of years) {
-        let res: Response;
-        try { res = await runFetch(buildNagerUrl(year, cc), { signal }); }
-        catch (e) {
-          if (signal.aborted) throw e;
-          rethrowIfBusy(e); // 外への接続の上限（Sora の側の混み合い）は、通信の失敗に包まない（PROVIDER_BUSY。再試行しない）
-          throw new ProviderNetworkError(String(e));
+        try {
+          let res: Response;
+          try { res = await runFetch(buildNagerUrl(year, cc), { signal: fetchSignal }); }
+          catch (e) {
+            if (fetchSignal.aborted) throw e;
+            rethrowIfBusy(e); // 外への接続の上限（Sora の側の混み合い）は、通信の失敗に包まない（PROVIDER_BUSY。再試行しない）
+            throw new ProviderNetworkError(String(e));
+          }
+          if (!res.ok) throw new ProviderHttpError(res.status);
+          if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Nager unexpected content type');
+          const holidays = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal: fetchSignal })) as NagerHoliday[];
+          if (!Array.isArray(holidays)) throw new ProviderHttpError(502, undefined, 'Nager envelope missing holidays');
+          data.push(...holidays);
+        } catch (e) {
+          rethrowIfBusy(e); // 切り上げと重なっても、Sora の側の混み合いは欠けた結果にしない
+          if (signal.aborted || !cutoff.aborted) throw e;
+          if (data.length === 0) throw cutoff.reason;
+          return { items: parseNagerResponse(data, input), coverage: ['calendar'], status: 'partial' as const, gaps: [cutoffGap('calendar', String(year))], cacheable: false };
         }
-        if (!res.ok) throw new ProviderHttpError(res.status);
-        if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Nager unexpected content type');
-        const holidays = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as NagerHoliday[];
-        if (!Array.isArray(holidays)) throw new ProviderHttpError(502, undefined, 'Nager envelope missing holidays');
-        data.push(...holidays);
       }
       return { items: parseNagerResponse(data, input), coverage: ['calendar'] };
     },

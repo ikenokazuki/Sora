@@ -440,3 +440,50 @@ describe('README のとおりの誤りの形', () => {
     expect(String((error as Error).message)).toBe('Watch target not found: wt_nothing');
   });
 });
+
+describe('同時の確認: 確認を始めたあとに、ほかの確認が結果を保存していたら、上書きしない（再監査 4 回目 N3）', () => {
+  const OLD = 'Old page text. '.repeat(5);
+  const NEW = 'New page text, tickets on sale. '.repeat(5);
+  const page = (text: string) => async () => ({ url: 'https://example.com/p', content: text, contentStatus: 'ok' });
+  let deliver: ReturnType<typeof spyOn<typeof enrichment, 'deliverWebhook'>>;
+  beforeEach(() => {
+    deliver = spyOn(enrichment, 'deliverWebhook').mockImplementation(async () => true);
+  });
+  afterEach(() => {
+    deliver.mockRestore();
+  });
+
+  /** 基準が OLD のウォッチで、遅い確認（取得は確認の始めに、返るのは release のあと）と、その間の確認 B（NEW）を走らせる */
+  const race = async (slowText: string) => {
+    const { target } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/p', webhookUrl: 'https://hooks.example.com/x', initialFetch: false });
+    await checkWatchTarget(target.id, TENANT, page(OLD) as never);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const slow = async () => { const r = await page(slowText)(); await gate; return r; };
+    const pending = checkWatchTarget(target.id, TENANT, slow as never);
+    const b = await checkWatchTarget(target.id, TENANT, page(NEW) as never);
+    release();
+    return { target, b, a: await pending };
+  };
+
+  test('古いページを読んだ遅い「変化なし」の確認は、新しい基準を古いページで上書きしない（次の確認が偽の 2 回目の変化にならない）', async () => {
+    const { target, b, a } = await race(OLD);
+    expect(b.changed).toBe(true);
+    expect(a.changed).toBe(false);
+    expect(a.diffSummary).toContain('Not saved');
+    expect(dbGetWatchTarget(target.id, TENANT)?.last_hash).toBe(b.currentHash);
+    const c = await checkWatchTarget(target.id, TENANT, page(NEW) as never);
+    expect(c.changed).toBe(false);
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+
+  test('同じ変化を見た遅い「変化あり」の確認は、保存も Webhook もしない（Webhook は 1 回だけ）', async () => {
+    const { target, b, a } = await race(NEW);
+    expect(b.webhookSent).toBe(true);
+    expect(a.changed).toBe(true);
+    expect(a.webhookSent).toBeUndefined();
+    expect(a.diffSummary).toContain('Not saved');
+    expect(dbGetWatchTarget(target.id, TENANT)?.last_hash).toBe(b.currentHash);
+    expect(deliver).toHaveBeenCalledTimes(1);
+  });
+});

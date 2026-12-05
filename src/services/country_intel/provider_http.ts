@@ -88,6 +88,22 @@ export function rethrowIfBusy(error: unknown): void {
 }
 
 /**
+ * 実行の時間の上限（input.timeoutMs。やり直しでは残りの時間）の 80% で切れる signal。取得を順に・並べて出す提供元が、止まった取得を
+ * 実行の時間切れまで待って、先に集めた項目まで捨てないように使う（再監査 D-1）。切れたら（cutoff.aborted）、集めた項目を partial で返し、
+ * 欠けに cutoffGap を書き、共有のキャッシュに入れない（Sora の取得の順番を待っていた取得も切れるので、上流のせいにせず、
+ * 欠けた結果をほかの利用者に返さない。再監査 4 回目 N1）。何も集めないうちに切れたら、cutoff.reason（時間切れ）を投げる
+ */
+export function providerCutoff(input: { timeoutMs?: number }, signal: AbortSignal): { cutoff: AbortSignal; signal: AbortSignal } {
+  const cutoff = AbortSignal.timeout(Math.floor((input.timeoutMs ?? 10_000) * 0.8));
+  return { cutoff, signal: AbortSignal.any([signal, cutoff]) };
+}
+
+/** providerCutoff で切れた取得の欠け */
+export function cutoffGap(area: string, what: string): { area: string; reason: string } {
+  return { area, reason: `${what}: 実行の時間内に取れませんでした（Sora の取得の順番を待っていたか、上流の応答が遅かったため。この結果は共有のキャッシュに入れません）` };
+}
+
+/**
  * 共通の取得（fetchProviderResponse）を通らない取得（POST・自前の fetch）の本文を読むときの、時間の上限（ミリ秒）。
  * 報告の実行ごとの時間切れ（provider_registry.ts。最大 15 秒）と同じ。取得に渡した signal が先に切れれば、そちらで止まる
  */

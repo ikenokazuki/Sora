@@ -3,7 +3,7 @@ import * as cheerio from 'cheerio';
 import { feedDateToIso, normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
-import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
+import { cutoffGap, fetchProviderResponse, providerCutoff, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import { GLOBAL_FEED_CATALOG, type SourceCatalogEntry } from '../source_catalog.js';
@@ -168,8 +168,10 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
       const feeds = selectFeedsForRegion(catalog, input.region?.countryCode);
       // 配信は並べて取り、実行の時間の上限（input.timeoutMs）より前に切り上げる。止まった配信を待って、届いた配信の項目まで落とさない（再監査 D-1）。
       // 1 つの配信の失敗・時間切れは、その配信だけを欠け（gaps）にする。順番・予算の断りは、そのまま投げる
-      const feedSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.floor((input.timeoutMs ?? 10_000) * 0.8))]);
+      const { cutoff, signal: feedSignal } = providerCutoff(input, signal);
       const outcomes: PromiseSettledResult<AcquisitionItem[]>[] = [];
+      // この切り上げで切れた配信（Sora の取得の順番を待っていた配信も含む。再監査 4 回目 N1）
+      const cut = new Set<number>();
       let next = 0;
       await Promise.all(Array.from({ length: Math.min(FEED_CONCURRENCY, feeds.length) }, async () => {
         for (let index = next++; index < feeds.length; index = next++) {
@@ -180,21 +182,24 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
             outcomes[index] = { status: 'fulfilled', value: feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now) };
           } catch (reason) {
             outcomes[index] = { status: 'rejected', reason };
+            if (cutoff.aborted) cut.add(index);
           }
         }
       }));
       if (signal.aborted) throw signal.reason;
       for (const outcome of outcomes) if (outcome.status === 'rejected') rethrowIfBusy(outcome.reason);
       const gaps = outcomes.flatMap((outcome, index) => (outcome.status === 'rejected'
-        ? [{ area: 'media_activity', reason: `${feeds[index].id}: ${String((outcome.reason as Error)?.message ?? outcome.reason).slice(0, 160)}` }]
+        ? [cut.has(index) ? cutoffGap('media_activity', feeds[index].id) : { area: 'media_activity', reason: `${feeds[index].id}: ${String((outcome.reason as Error)?.message ?? outcome.reason).slice(0, 160)}` }]
         : []));
       if (feeds.length > 0 && gaps.length === feeds.length) {
+        // 全部の配信が切り上げで切れた: 時間切れのまま投げる（通信の失敗に包むと、残りの時間でやり直して、同じ結果になる）
+        if (cut.size === feeds.length) throw cutoff.reason;
         const firstError = (outcomes[0] as PromiseRejectedResult).reason;
         if (firstError instanceof ProviderHttpError) throw firstError;
         throw new ProviderNetworkError(String(firstError));
       }
       const all = outcomes.flatMap((outcome) => (outcome.status === 'fulfilled' ? outcome.value : []));
-      return { items: all, coverage: ['media_activity'], ...(gaps.length > 0 ? { gaps, status: 'partial' as const } : {}) };
+      return { items: all, coverage: ['media_activity'], ...(gaps.length > 0 ? { gaps, status: 'partial' as const } : {}), ...(cut.size > 0 ? { cacheable: false } : {}) };
     },
   };
 }

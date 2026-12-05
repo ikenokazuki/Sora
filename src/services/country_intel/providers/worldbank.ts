@@ -2,7 +2,7 @@ import { iso2ToIso3 } from '../geo_codes.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
-import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
+import { cutoffGap, PROVIDER_BODY_TIMEOUT_MS, providerCutoff, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 import type { TemporalMetric } from '../types.js';
@@ -73,20 +73,28 @@ export function createWorldBankProvider(fetchFn?: ProviderFetch, indicators: rea
       const items: AcquisitionItem[] = [];
       let failures = 0;
       let lastError: unknown;
+      // 取得は順に出すので、実行の時間の上限より前に切り上げ、止まった指標を待って、取れた指標まで捨てない
+      const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
+      let cutAt: string | undefined;
       for (const indicator of indicators) {
         if (signal.aborted) throw signal.reason;
         const url = buildWorldBankUrl(iso3, indicator.id);
         try {
-          const res = await runFetch(url, { signal });
+          const res = await runFetch(url, { signal: fetchSignal });
           if (!res.ok) throw new ProviderHttpError(res.status);
           if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'WorldBank unexpected content type');
-          const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal })) as WorldBankFixture;
+          const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal: fetchSignal })) as WorldBankFixture;
           if (!Array.isArray(data) || !Array.isArray(data[1])) throw new ProviderHttpError(502, undefined, 'WorldBank envelope missing observations');
           const parsed = parseWorldBankIndicator(data, indicator, url, input, new Date());
           if (parsed) items.push({ metric: parsed.metric, detail: parsed.detail });
         } catch (e) {
           if (signal.aborted) throw e;
           rethrowIfBusy(e); // 本文の予算の断りは、失敗に数えずに投げる（部分的な結果を、共有のキャッシュに入れない）
+          if (cutoff.aborted) {
+            if (items.length === 0) throw cutoff.reason;
+            cutAt = indicator.id;
+            break;
+          }
           failures += 1;
           lastError = e;
         }
@@ -95,6 +103,7 @@ export function createWorldBankProvider(fetchFn?: ProviderFetch, indicators: rea
         if (lastError instanceof ProviderHttpError || lastError instanceof ProviderNetworkError) throw lastError;
         throw new ProviderNetworkError(String(lastError));
       }
+      if (cutAt) return { items, coverage: ['economy'], status: 'partial' as const, gaps: [cutoffGap('economy', cutAt + ' 以降')], cacheable: false };
       return { items, coverage: ['economy'], ...(failures > 0 ? { status: 'partial' as const } : {}) };
     },
   };
