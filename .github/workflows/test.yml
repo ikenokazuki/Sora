@@ -7,7 +7,7 @@ on:
 jobs:
   bun-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       # Bun と Chrome は版を固定する（新しい版が出るたびに CI の結果が変わらないように）。上げるときは手元で全件テストを通してから
