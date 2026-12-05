@@ -2020,6 +2020,14 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
   return finish(batches, executedWaves, 'waves_complete', coverage, exactVariants);
 }
 
+const X_SNIPPET_FALLBACK_WARNING = 'X の投稿を取得できませんでした（FxTwitter・Yahoo のリアルタイム検索の失敗）。検索結果の題名と概要だけを返します。時間をおいて再試行してください';
+const X_TIMELINE_FALLBACK_WARNING = 'X の投稿を取得できませんでした（FxTwitter の失敗）。このアカウントの最近の投稿を返します（頼んだ投稿を含まないことがあります）。時間をおいて再試行してください';
+/** X の投稿の代わりのページ（警告つき）を含む検索の結果。scrape と同じく、search_deep・search_web（formats）の応答も短くだけキャッシュする（再監査 4 回目 C N2） */
+export function hasXFallbackPage(items: unknown): boolean {
+  return Array.isArray(items) && items.some((item) => Array.isArray(item?.warnings)
+    && item.warnings.some((w: unknown) => w === X_SNIPPET_FALLBACK_WARNING || w === X_TIMELINE_FALLBACK_WARNING));
+}
+
 /** X (Twitter) アカウントページやポストURLからリアルタイム検索・スニペットを用いてコンテンツを抽出（未ログイン遮断バイパス） */
 export async function fetchTweetsForUrlOrUser(
   urlOrHandle: string,
@@ -2123,7 +2131,7 @@ export async function fetchTweetsForUrlOrUser(
         content: markdown.trim(),
         author: displayAuthor,
         siteName: 'X (Twitter)',
-        ...(upstreamFailed ? { warnings: ['X の投稿を取得できませんでした（FxTwitter・Yahoo のリアルタイム検索の失敗）。検索結果の題名と概要だけを返します。時間をおいて再試行してください'] } : {}),
+        ...(upstreamFailed ? { warnings: [X_SNIPPET_FALLBACK_WARNING] } : {}),
       };
     }
     return null;
@@ -2155,7 +2163,7 @@ export async function fetchTweetsForUrlOrUser(
     publishedTime: latestPublished,
     siteName: 'X (Twitter)',
     // 投稿の本文（FxTwitter）を取れず、アカウントの最近の投稿で代えた。頼んだ投稿を含まないことがあるので、警告を付ける（scrape は短くだけキャッシュする）
-    ...(upstreamFailed ? { warnings: ['X の投稿を取得できませんでした（FxTwitter の失敗）。このアカウントの最近の投稿を返します（頼んだ投稿を含まないことがあります）。時間をおいて再試行してください'] } : {}),
+    ...(upstreamFailed ? { warnings: [X_TIMELINE_FALLBACK_WARNING] } : {}),
   };
 }
 

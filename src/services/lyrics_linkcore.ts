@@ -143,7 +143,8 @@ export async function findLinkcoreLyrics(artist: string, title: string, deps: Li
   const visited = new Set<string>();
   const queue = [...seeds];
   const deadline = Date.now() + BUDGET_MS;
-  let readable = 0;
+  // 読めなかったリリース（無いリリースの 404・410 は、曲を持たないので数えない）
+  let unreadable = 0;
   // ponytail: 曲名が合った最初のトラックで打ち切る。別のリリースに歌詞付きの同名曲があっても探さない（探すと未登録の曲ごとに全リリースを巡回する）
   while (queue.length > 0 && visited.size < MAX_RELEASES && Date.now() < deadline) {
     const id = queue.shift() as string;
@@ -154,9 +155,9 @@ export async function findLinkcoreLyrics(artist: string, title: string, deps: Li
       page = await loadRelease(id, fetchPage);
     } catch (err) {
       if (err instanceof ResourceBusyError) throw err;
+      if (!/\bHTTP 4(?:04|10)\b/.test(String((err as Error)?.message ?? err))) unreadable += 1;
       continue; // 読めないリリースは飛ばして続ける
     }
-    readable += 1;
     for (const track of page.tracks) {
       if (!matchesArtist(artist, track.artist)) continue;
       titles.add(track.name);
@@ -169,7 +170,7 @@ export async function findLinkcoreLyrics(artist: string, title: string, deps: Li
     }
     for (const next of page.siblings) if (!visited.has(next) && !queue.includes(next)) queue.push(next);
   }
-  // リリースのページを 1 枚も読めなかったのは、見つからないのではなく、取得元が使えなかった（呼んだ側は、この答えをキャッシュしない）
-  if (readable === 0 && visited.size > 0) throw new Error('LinkCore release pages unreadable');
+  // 曲を持っていたかもしれないリリースのページを読めなかったのは、見つからないのではなく、取得元が使えなかった（呼んだ側は、この答えをキャッシュしない）
+  if (unreadable > 0) throw new Error('LinkCore release pages unreadable');
   return { status: 'no-match', candidates: [...titles].slice(0, MAX_CANDIDATES) };
 }

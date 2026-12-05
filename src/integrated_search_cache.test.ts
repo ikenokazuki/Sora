@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import * as yahoo from './services/yahoo.js';
 import * as scraper from './scraper.js';
 import * as youtube from './services/youtube.js';
@@ -8,6 +8,7 @@ import { CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY } from './cache.js';
 import * as tenantCache from './security/tenant_cache.js';
 import * as httpFetcher from './http_fetcher.js';
 import { clearYahooSearchCache } from './retrieval/yahoo_cache.js';
+import { searchWebForRest } from './search_web_formats.js';
 
 // search_deep（integratedSearch）のキャッシュ。以前はキーに maxChars が無く、maxChars: 300 で呼んだ直後に
 // maxChars: 30000 で呼んでも、300 文字の結果が `cached: true` で返っていた（逆なら、節約のために小さくした値が無視される）。
@@ -351,6 +352,62 @@ describe('欠けた結果（X の失敗・古い Web・読めなかった動画�
       const first = await search(query);
       expect(first.degraded).toBeUndefined();
       expect(ttlOf(set, query)).toBe(CACHE_TTL_DEFAULT);
+    } finally {
+      set.mockRestore();
+    }
+  });
+});
+
+// 以前は、scrape は X の投稿の代わりのページ（FxTwitter の失敗で、アカウントの最近の投稿・概要だけ。警告つき）を 1 分にしていたが、
+// そのページを含む search_deep・search_web（formats）の応答は、警告を見ずに 30 分キャッシュしていた（FxTwitter が戻っても全員に返った）
+describe('X の投稿の代わりのページ（警告つき）を含む応答は、search_deep も search_web（formats）も短くだけキャッシュする', () => {
+  const statusUrl = 'https://x.com/someone/status/1234567890777';
+  let upstream: ReturnType<typeof spyOn> | undefined;
+  beforeEach(() => {
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooCallGate();
+    yahoo.resetYahooWebPressure();
+    clearYahooSearchCache();
+    yahoo.tripYahooBreaker(); // 同梱バイナリは起動しない
+    // 上流（Yahoo の Web 検索・リアルタイム検索、FxTwitter）だけを作り物にする
+    upstream = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+      const u = new URL(url);
+      if (u.hostname === 'api.fxtwitter.com') return { response: new Response('unavailable', { status: 503 }) };
+      if (u.hostname === 'search.yahoo.co.jp' && u.pathname.startsWith('/realtime/')) {
+        return { response: Response.json({ timeline: { entry: [{ id: '999', screenName: 'someone', name: 'Someone', displayText: 'an older unrelated post', createdAt: 1_700_000_000 }] } }) };
+      }
+      if (u.hostname === 'search.yahoo.co.jp') {
+        return { response: new Response(`<a href="${statusUrl}" class="sw-Card__titleInner"><h3><span>someone on X: requested post</span></h3></a><p class="sw-Card__summary">requested post snippet</p>`) };
+      }
+      throw new Error(`unexpected host in test: ${u.hostname}`);
+    }) as never);
+  });
+  afterEach(() => {
+    upstream?.mockRestore();
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooWebPressure();
+  });
+
+  test('search_deep', async () => {
+    const query = 'integrated x fallback page';
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const r = await search(query);
+      expect(r.results[0].warnings?.some((w: string) => w.includes('FxTwitter'))).toBe(true);
+      const ttl = (set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v14:${query}:`))?.[3];
+      expect(ttl).toBe(CACHE_TTL_EMPTY);
+    } finally {
+      set.mockRestore();
+    }
+  });
+
+  test('search_web（REST、formats: markdown）', async () => {
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    try {
+      const r = await searchWebForRest({ query: 'web x fallback page', formats: ['markdown'], limit: 1 } as never, 'legacy');
+      expect(r.data.items[0].warnings?.some((w: string) => w.includes('FxTwitter'))).toBe(true);
+      const ttl = (set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith('search:web:'))?.[3];
+      expect(ttl).toBe(CACHE_TTL_EMPTY);
     } finally {
       set.mockRestore();
     }
