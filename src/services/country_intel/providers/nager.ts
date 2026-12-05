@@ -68,6 +68,7 @@ export function createNagerProvider(fetchFn?: ProviderFetch): CountryIntelProvid
           if (!Array.isArray(holidays)) throw new ProviderHttpError(502, undefined, 'Nager envelope missing holidays');
           data.push(...holidays);
         } catch (e) {
+          rethrowIfBusy(e); // 切り上げと重なっても、Sora の側の混み合いは欠けた結果にしない
           if (signal.aborted || !cutoff.aborted) throw e;
           if (data.length === 0) throw cutoff.reason;
           return { items: parseNagerResponse(data, input), coverage: ['calendar'], status: 'partial' as const, gaps: [cutoffGap('calendar', String(year))], cacheable: false };

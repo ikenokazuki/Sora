@@ -106,6 +106,7 @@ export function createCctvNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
           if (!res.ok) throw new ProviderHttpError(res.status, res.headers.get('retry-after') ?? undefined, 'Provider HTTP ' + res.status);
           entries = parseCctvNewsJsonp(await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal: fetchSignal }), category);
         } catch (e) {
+          rethrowIfBusy(e); // 切り上げと重なっても、Sora の側の混み合いは欠けた結果にしない
           if (signal.aborted || !cutoff.aborted) throw e;
           if (items.length === 0) throw cutoff.reason;
           return { items, coverage: ['media_activity'], status: 'partial' as const, gaps: [cutoffGap('media_activity', 'cctv ' + category)], cacheable: false };
