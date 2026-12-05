@@ -262,9 +262,46 @@ export function credentialScopeFor(
   return 'cred-' + createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16);
 }
 
+/** 代わりのセッションのジャーの Cookie（ホストだけのもの。domain は受けたホスト） */
+type NativeCookie = Required<Pick<PersistedCookie, 'name' | 'value' | 'domain' | 'path' | 'secure' | 'httpOnly'>> & Pick<PersistedCookie, 'sameSite' | 'expiresAtMs'>;
+
+/**
+ * Set-Cookie を、受けた URL のホストだけの Cookie にする（Domain の属性は使わない。公開の接尾辞〔co.jp など〕を確かめられないので、別のサイトへ送らない）。
+ * Path が無ければ要求のパスの親（RFC 6265 5.1.4）。Secure と __Secure-・__Host- は https で受けたものだけ、__Host- は Domain なし・Path=/ だけ。受けないものは undefined
+ */
+function parseSetCookie(header: string, url: URL): NativeCookie | undefined {
+  const [pair, ...attrs] = header.split(';');
+  const eq = pair.indexOf('=');
+  const name = eq < 0 ? '' : pair.slice(0, eq).trim();
+  if (!name) return undefined;
+  const dir = url.pathname.slice(0, url.pathname.lastIndexOf('/'));
+  const c: NativeCookie = { name, value: pair.slice(eq + 1).trim(), domain: url.hostname.toLowerCase(), path: dir || '/', secure: false, httpOnly: false };
+  let maxAge: number | undefined;
+  let hasDomain = false;
+  for (const attr of attrs) {
+    const i = attr.indexOf('=');
+    const key = (i < 0 ? attr : attr.slice(0, i)).trim().toLowerCase();
+    const value = i < 0 ? '' : attr.slice(i + 1).trim();
+    if (key === 'secure') c.secure = true;
+    else if (key === 'httponly') c.httpOnly = true;
+    else if (key === 'domain') hasDomain = value !== '';
+    else if (key === 'path' && value.startsWith('/')) c.path = value;
+    else if (key === 'samesite' && /^(lax|strict|none)$/i.test(value)) c.sameSite = value.toLowerCase() as NativeCookie['sameSite'];
+    else if (key === 'max-age' && /^-?\d+$/.test(value)) maxAge = Number(value);
+    else if (key === 'expires' && maxAge === undefined && !Number.isNaN(Date.parse(value))) c.expiresAtMs = Date.parse(value);
+  }
+  if (maxAge !== undefined) c.expiresAtMs = Date.now() + maxAge * 1000;
+  if (needsHttps(c) && (!c.secure || url.protocol !== 'https:')) return undefined;
+  if (/^__host-/i.test(name) && (hasDomain || c.path !== '/')) return undefined;
+  return c;
+}
+
+/**
+ * wreq-js を読めないときの、標準の fetch の代わりのセッション。ジャーは、wreq-js の経路と同じく、secure・path・期限に従って送る（cookieAppliesTo）。
+ * Cookie は受けたホストだけに送り、別のホストへの転送には付けない
+ */
 export class NativeFetchSession implements UniversalHttpSession {
-  // Domain-scoped jar: cookies must never cross origins on redirect.
-  private cookies = new Map<string, Map<string, string>>();
+  private cookies: NativeCookie[] = [];
 
   /** gatewayProxyUrl: 出口のゲートウェイを使うときの、利用者の印を付けた URL（egressProxyUrlFor。作る側が渡す。渡さなければ印なし） */
   constructor(private readonly gatewayProxyUrl?: string) {}
@@ -280,27 +317,25 @@ export class NativeFetchSession implements UniversalHttpSession {
     }
   }
 
+  /** 同じ名前・ホスト・パスの Cookie を置き換える。期限の過ぎたもの（Max-Age=0 など）は、消すだけ */
+  private store(cookie: NativeCookie): void {
+    this.cookies = this.cookies.filter((c) => !(c.name === cookie.name && c.domain === cookie.domain && c.path === cookie.path));
+    if (cookie.expiresAtMs === undefined || cookie.expiresAtMs > Date.now()) this.cookies.push(cookie);
+  }
+
+  /** 保存した Cookie を戻す（wreq-js の setCookie と同じく、属性なしのホストだけの Cookie。パスは /） */
   setCookie(name: string, value: string, urlOrDomain?: string | URL) {
     const domain = NativeFetchSession.domainOf(urlOrDomain);
-    if (!domain) return;
-    let jar = this.cookies.get(domain);
-    if (!jar) {
-      jar = new Map<string, string>();
-      this.cookies.set(domain, jar);
-    }
-    jar.set(name, value);
+    if (domain) this.store({ name, value, domain, path: '/', secure: false, httpOnly: false });
   }
 
   getAllCookies() {
-    const out: Array<{ name: string; value: string; domain?: string }> = [];
-    for (const [domain, jar] of this.cookies.entries()) {
-      for (const [name, value] of jar.entries()) out.push({ name, value, domain });
-    }
-    return out;
+    const now = Date.now();
+    return this.cookies.filter((c) => c.expiresAtMs === undefined || c.expiresAtMs > now).map((c) => ({ ...c }));
   }
 
   async close() {
-    this.cookies.clear();
+    this.cookies = [];
   }
 
   async fetch(url: string, init: any = {}) {
@@ -310,12 +345,10 @@ export class NativeFetchSession implements UniversalHttpSession {
     }
     // wreq-js のセッションは emulation に持つ。要求ごとに渡すと Chrome の順序が崩れるので、こちらだけが既定を足す
     if (!headers.has('Accept-Language')) headers.set('Accept-Language', ACCEPT_LANGUAGE);
-    const host = NativeFetchSession.domainOf(url);
-    const jar = this.cookies.get(host);
-    if (jar && jar.size > 0 && !headers.has('Cookie')) {
-      const cookieStr = Array.from(jar.entries()).map(([k, v]) => `${k}=${v}`).join('; ');
-      headers.set('Cookie', cookieStr);
-    }
+    const target = new URL(url);
+    const host = target.hostname.toLowerCase();
+    const cookieStr = this.getAllCookies().filter((c) => c.domain === host && cookieAppliesTo(c, target)).map((c) => `${c.name}=${c.value}`).join('; ');
+    if (cookieStr && !headers.has('Cookie')) headers.set('Cookie', cookieStr);
     // 出口のゲートウェイを使うときは、これも通す（wreq が使えないときの代わりが、ゲートウェイを迂回する穴にならないように）
     const gateway = isEgressGatewayEnabled() ? await getEgressGateway() : undefined;
     const res = await fetch(url, {
@@ -325,12 +358,9 @@ export class NativeFetchSession implements UniversalHttpSession {
     });
 
     // Set-Cookie ヘッダーの収集 (response origin scope only)
-    const setCookieHeaders = (res.headers as any).getSetCookie?.() || [];
-    for (const sc of setCookieHeaders) {
-      const parts = sc.split(';')[0].split('=');
-      if (parts.length >= 2) {
-        this.setCookie(parts[0].trim(), parts.slice(1).join('=').trim(), url);
-      }
+    for (const sc of (res.headers as any).getSetCookie?.() || []) {
+      const cookie = parseSetCookie(sc, target);
+      if (cookie) this.store(cookie);
     }
 
     return res;

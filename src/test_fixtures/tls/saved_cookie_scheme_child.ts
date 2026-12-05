@@ -2,7 +2,7 @@
 // 保存した Cookie を、静的な取得が平文の http と https でどう送るかと、セッションを閉じたあとの保存の中身を出す。
 // 引数 --no-wreq では、wreq-js を読めなくして、標準の fetch の代わりのセッション（NativeFetchSession）で同じことをする
 if (process.argv.includes('--no-wreq')) {
-  Bun.plugin({ name: 'no-wreq', setup: (build) => build.onLoad({ filter: /node_modules\/wreq-js\// }, () => { throw new Error('wreq-js は使えない（テスト）'); }) });
+  Bun.plugin({ name: 'no-wreq', setup: (build) => { build.onLoad({ filter: /node_modules\/wreq-js\// }, () => { throw new Error('wreq-js は使えない（テスト）'); }); } });
 }
 const { dbGetTenantCookies, dbSaveTenantCookies } = await import('../../db.js');
 const { closeHttpSession } = await import('../../http_fetcher.js');

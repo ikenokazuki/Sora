@@ -49,6 +49,36 @@ describe('NativeFetchSession domain-scoped jar', () => {
       sB.close();
     }
   });
+
+  test('Path・Secure・Max-Age に従う（平文の http で受けた Secure は受けない）', async () => {
+    const { NativeFetchSession } = await import('./http_fetcher.js');
+    const seen: Record<string, string> = {};
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname;
+        seen[path] = req.headers.get('cookie') ?? '';
+        const headers = new Headers();
+        if (path === '/set/page') {
+          for (const sc of ['scoped=1; Path=/set', 'dir=2', 'sec=3; Secure; Path=/', 'gone=4; Path=/']) headers.append('set-cookie', sc);
+        }
+        if (path === '/set/del') headers.append('set-cookie', 'gone=4; Max-Age=0; Path=/');
+        return new Response('ok', { headers });
+      },
+    });
+    try {
+      const session = new NativeFetchSession();
+      const base = `http://127.0.0.1:${server.port}`;
+      for (const path of ['/set/page', '/set/a', '/other', '/set/del', '/set/b']) await (await session.fetch(base + path)).text();
+      expect(seen['/set/a'].split('; ').sort()).toEqual(['dir=2', 'gone=4', 'scoped=1']);
+      expect(seen['/other']).toBe('gone=4');
+      expect(seen['/set/b'].split('; ').sort()).toEqual(['dir=2', 'scoped=1']);
+      expect(session.getAllCookies().map((c) => `${c.name}:${c.path}`).sort()).toEqual(['dir:/set', 'scoped:/set']);
+    } finally {
+      server.stop(true);
+    }
+  });
 });
 describe('redirect validation block metric', () => {
   test('blocked redirect target throws and counts', async () => {

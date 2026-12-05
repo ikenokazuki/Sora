@@ -24,7 +24,7 @@ async function runChild(args: string[]) {
   return JSON.parse(line!.slice('RESULT '.length));
 }
 
-for (const [label, args] of [['wreq-js', []]] as const) {
+for (const [label, args] of [['wreq-js', []], ['wreq-js が無いときの代わりのセッション', ['--no-wreq']]] as const) {
   test(`${label}: 保存した secure の Cookie は、平文の http（https からの転送のあとも）では送らず、https では送る。保存からは落とさない。付け直した属性を保存する`, async () => {
     const result = await runChild([...args]);
     expect(result.errors).toEqual([]);
