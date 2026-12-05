@@ -596,6 +596,11 @@ export const BLOCKED_TRACKER_DOMAINS = [
   'pagead2.googlesyndication.com',
 ];
 
+/** 一覧のホストか（そのもの・その下のホスト）。末尾が . の項目（adservice.google.）は、その名前で始まるホスト（国ごとのドメイン）とその下 */
+function isBlockedTrackerHost(host: string): boolean {
+  return BLOCKED_TRACKER_DOMAINS.some((d) => (d.endsWith('.') ? host.startsWith(d) || host.includes(`.${d}`) : host === d || host.endsWith(`.${d}`)));
+}
+
 
 /**
  * Chromium がページの要求の書き換え（continue の headers）で断る名前（手元の 148 と、配布イメージの 156 の実測）。1 つでも混ざると、その要求が失敗する。
@@ -737,11 +742,15 @@ export async function setupPageSecurity(
         const extra = sameOrigin ? allHeaders : req.isNavigationRequest() && req.frame() === page.mainFrame() ? navigationHeaders : undefined;
         const proceed = () => req.continue(extra && Object.keys(extra).length > 0 ? { headers: { ...req.headers(), ...extra } } : undefined);
 
-        // 動画・音声・3Dモデル・広告トラッカーは帯域・メモリ保護のため常時高速遮断
+        // 動画・音声・3Dモデル・広告トラッカーは帯域・メモリ保護のため常時高速遮断。ページそのもの（主のフレームの文書）は止めない。
+        // 一覧はホスト名（そのもの・その下のホスト）で、拡張子はパスで比べる（URL 全体で比べると、クエリなどに語を含むだけの URL も止まる）
+        const isMainDocument = resourceType === 'document' && req.isNavigationRequest() && req.frame() === page.mainFrame();
+        const target = URL.canParse(reqUrlStr) ? new URL(reqUrlStr) : undefined;
         if (
-          ['media'].includes(resourceType) ||
-          /\.(gltf|glb|obj|fbx|mp4|webm|m4v|m4a|mp3|ogg|wav|flac)(\?.*)?$/i.test(reqUrlStr) ||
-          BLOCKED_TRACKER_DOMAINS.some((d) => reqUrlStr.includes(d))
+          !isMainDocument &&
+          (resourceType === 'media' ||
+            /\.(gltf|glb|obj|fbx|mp4|webm|m4v|m4a|mp3|ogg|wav|flac)$/i.test(target?.pathname ?? '') ||
+            isBlockedTrackerHost(target?.hostname ?? ''))
         ) {
           return await req.abort('blockedbyclient');
         }
