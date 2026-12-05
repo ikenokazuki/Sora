@@ -1,4 +1,4 @@
-import type { Page, CookieParam, Protocol } from 'puppeteer-core';
+import type { Page, CookieParam, HTTPRequest, Protocol } from 'puppeteer-core';
 import {
   browserSemaphore,
   getBrowser,
@@ -8,6 +8,7 @@ import {
   renderedHtml,
   recordBrowserUsage,
   resolveChromiumPath,
+  screenshotWithinLimit,
   setupPageSecurity,
   toBrowserUrl,
 } from './browser_engine.js';
@@ -354,11 +355,32 @@ const BLOCKED_NAVIGATION: Record<string, string> = {
 };
 
 /** 移動が通信の段階で失敗した（net::ERR_*。Sora の守りが断った要求も）なら、失敗にする。Chrome の誤りの画面（約 185KB）を本文として返さない */
-function throwIfNetworkFailure(error: unknown, url: string): void {
-  const code = /net::(ERR_[A-Z0-9_]+)/.exec(errorMessage(error) ?? '')?.[1];
+export function throwIfNetworkFailure(error: unknown, url: string): void {
+  const code = /net::(ERR_[A-Z0-9_]+)/.exec(typeof error === 'string' ? error : (errorMessage(error) ?? ''))?.[1];
   if (!code) return;
   const blocked = BLOCKED_NAVIGATION[code];
   throw new Error(blocked ? `${blocked}: ${new URL(url).hostname}` : `ブラウザでページを開けませんでした（net::${code}）: ${url}`);
+}
+
+/**
+ * goto のあとの主のフレームの移動（JavaScript の location・meta refresh・クリック）の失敗を覚える。check は、主のフレームが Chrome の誤りの画面
+ * （chrome-error://）なら、goto の失敗と同じ誤りを投げる（誤りの画面を本文として返さない）。stop で覚えるのをやめる（続けて使うセッションのページ）
+ */
+export function watchMainFrameFailure(page: Page): { check: (url: string) => void; stop: () => void } {
+  let failed: { url: string; error: string } | undefined;
+  const listener = (request: HTTPRequest) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) failed = { url: request.url(), error: request.failure()?.errorText ?? '' };
+  };
+  page.on('requestfailed', listener);
+  return {
+    check: (url) => {
+      if (!page.url().startsWith('chrome-error:')) return;
+      // 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 403」の画面を出す）は、応答が届いている。通信の失敗にせず、呼び出し側の HTTP の状態の扱い（unavailable）に任せる
+      if (failed?.error === 'net::ERR_HTTP_RESPONSE_CODE_FAILURE') return;
+      throwIfNetworkFailure(failed?.error.startsWith('net::ERR_') ? failed.error : 'net::ERR_FAILED', failed?.url ?? url);
+    },
+    stop: () => page.off('requestfailed', listener),
+  };
 }
 
 const SAME_SITE = { strict: 'Strict', lax: 'Lax', none: 'None' } as const;
@@ -518,6 +540,9 @@ async function renderWithStealthBrowser(
         }
       });
 
+      // goto のあとの移動（JavaScript・meta refresh）の失敗も、goto の失敗と同じに扱う（Chrome の誤りの画面を本文にしない）
+      const mainFrameFailure = watchMainFrameFailure(page);
+
       // ページを開いてからの全体の時間は、timeoutMs に猶予を足すまで。超えたら、文脈ごと閉じて失敗にする（回り続けるページで、枠を握り続けない）
       return await runWithBrowserDeadline(timeoutMs + browserDeadlineSettings.graceMs, () => context.close(), async (expired) => {
         const deadline = Date.now() + timeoutMs;
@@ -578,6 +603,7 @@ async function renderWithStealthBrowser(
           await waitForDomStable(page, 200, Math.max(0, Math.min(1000, contentDeadline - Date.now())));
           html = await captureHtml();
         }
+        mainFrameFailure.check(url);
         const finalUrl = page.url();
         // 待っても本文が出ず、確認の画面（ボット対策）のままか
         const blocked = Boolean(readiness && !(await readiness.isContentReady(html, finalUrl)));
@@ -651,6 +677,8 @@ async function renderWithStealthBrowser(
             }
           }
         }
+
+        if (screenshot !== undefined) screenshot = screenshotWithinLimit(screenshot);
 
         return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });

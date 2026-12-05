@@ -1,8 +1,9 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, toBrowserUrl } from './browser_engine.js';
+import { isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, screenshotWithinLimit, toBrowserUrl } from './browser_engine.js';
 import { BodyTooLargeError } from './net/safe_transport.js';
+import { throwIfNetworkFailure, watchMainFrameFailure } from './browser_stealth.js';
 import {
   getBrowser,
   safeTruncateMarkdown,
@@ -763,6 +764,8 @@ export async function handleBrowserSessionAction(
     else await disposeSession(session);
   };
 
+  // 移動が通信の段階で失敗したら（最初の url・goto のあとの移動・アクションの移動）、Chrome の誤りの画面を本文にせず、scrape と同じ誤りにする
+  const mainFrameFailure = watchMainFrameFailure(page);
   try {
     // 操作の途中で呼び出しが返らないときも、全体の時間に猶予を足した時点で打ち切る（回り続けるページで、枠を握り続けない）
     return await runWithBrowserDeadline(lim.browserActionTotalMs + browserDeadlineSettings.graceMs, closeHung, async () => {
@@ -776,7 +779,10 @@ export async function handleBrowserSessionAction(
         // 比べるのは、正規化した URL（toBrowserUrl。page.url() と同じ形）。末尾の / などの違いだけで読み直して、ページの状態を失わない
         if (page.url() !== targetUrl) {
           await throttleDomain(targetUrl);
-          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, deadline - Date.now())) });
+          await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, deadline - Date.now())) }).catch((error: unknown) => {
+            throwIfNetworkFailure(error, targetUrl); // Sora の守りが断った宛先は、/scrape と同じ文（REST は 403 SSRF_BLOCKED）
+            throw error;
+          });
           await bypassCloudflareTurnstile(page);
           // SPA hydration 安定化
           await new Promise((r) => setTimeout(r, 400));
@@ -785,6 +791,7 @@ export async function handleBrowserSessionAction(
 
       // アクションの実行
       const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
+      mainFrameFailure.check(targetUrl ?? finalUrl);
 
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
 
@@ -852,6 +859,7 @@ export async function handleBrowserSessionAction(
             } catch {}
           }
         }
+        if (screenshot) screenshot = screenshotWithinLimit(screenshot);
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
         else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
@@ -874,6 +882,7 @@ export async function handleBrowserSessionAction(
       };
     }, session ? '。セッションは閉じました' : '');
   } finally {
+    mainFrameFailure.stop();
     // ワンショット実行の場合は必ずクリーンアップ & セマフォ解放
     if (!isStateful) {
       try {

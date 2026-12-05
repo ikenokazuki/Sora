@@ -547,7 +547,7 @@ describe('scrapeOutcome（内部の宛先を取得させたときの応答の見
     expect(scrapeOutcome({ status: 403, body: { code: 'SSRF_BLOCKED' } })).toBe('denied');
   });
 
-  test('200 でも、Chromium のエラーページ（chrome-error://）なら denied（ブラウザは、要求を止めて、エラーページを返す）', () => {
+  test('200 でも、Chromium のエラーページ（chrome-error://）なら denied（前の版のブラウザは、要求を止めて、エラーページを 200 で返した）', () => {
     expect(scrapeOutcome({ status: 200, body: { url: 'chrome-error://chromewebdata/', content: 'The webpage might be temporarily down' } })).toBe('denied');
   });
 
