@@ -368,6 +368,49 @@ describe('getLyrics: AWA before TuneCore', () => {
     expect(asked).toBe(false);
   });
 
+  // 以前は、曲を持つリリースが 503 でも、別のリリースが読めれば no-match にして 30 分キャッシュしていた（戻ったリリースを、その間は引かなかった）
+  test('one TuneCore release page failed (503) while another was read: the answer is not cached', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const ok = linkcoreFinding(title, artist, 'Zy000021', true);
+    const other = linkcoreFinding(uniq('別曲'), artist, 'Zy000022', false);
+    const search = async () => ({ items: [...(await ok.search()).items, ...(await other.search()).items] });
+    let down = true;
+    const fetchPage = async (u: string) => {
+      if (u.includes('Zy000022')) return other.fetchPage(u);
+      if (down) throw new Error('LinkCore HTTP 503');
+      return ok.fetchPage(u);
+    };
+    const r = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: { search, fetchPage } });
+    expect(r.found).toBe(false);
+    down = false;
+    const again = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: { search, fetchPage } });
+    expect(again).toMatchObject({ found: true, source: 'tunecore' });
+  });
+
+  test('a TuneCore release page that is gone (404) does not hold the song: no-match is still cached', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const gone = linkcoreFinding(uniq('消えた曲'), artist, 'Zy000023', false);
+    const other = linkcoreFinding(uniq('別曲'), artist, 'Zy000024', false);
+    const search = async () => ({ items: [...(await gone.search()).items, ...(await other.search()).items] });
+    const fetchPage = async (u: string) => { if (u.includes('Zy000023')) throw new Error('LinkCore HTTP 404'); return other.fetchPage(u); };
+    const r = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: { search, fetchPage } });
+    expect(r).toMatchObject({ found: false, reason: 'no-match' });
+    let asked = false;
+    await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: awaNone, linkcore: { search: async () => { asked = true; return { items: [] }; } } });
+    expect(asked).toBe(false);
+  });
+
+  // 以前は、AWA の入口のページが 200 で曲のデータが無い（保守の画面など）と、no-match にして 30 分キャッシュしていた（曲のページの同じ状態は、読めなかったことにしていた）
+  test('an AWA seed page without track data (200) is a source problem: the answer is not cached', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const seed = awaWith(uniq('別曲'), artist, 'x');
+    const r = await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: { search: seed.deps.search, fetchPage: async () => '<html><body>maintenance</body></html>' }, linkcore: linkcoreNone });
+    expect(r).toMatchObject({ found: false, reason: 'search-unavailable' });
+    let asked = false;
+    await getLyrics({ title, artist }, { fetchFn: lrclibEmpty(), sleep: noSleep, awa: { search: async () => { asked = true; return { items: [] }; } }, linkcore: linkcoreNone });
+    expect(asked).toBe(true);
+  });
+
   test('a failed AWA search (every route failed, not 429) is not cached as no-match', async () => {
     const artist = uniq('歌手'); const title = uniq('曲');
     const failed = async () => ({ items: [], failed: true });

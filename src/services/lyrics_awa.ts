@@ -121,8 +121,10 @@ export async function findAwaLyrics(artist: string, title: string, deps: AwaDeps
   if (!targetId) {
     // 検索結果に曲そのものが無い。見つけた曲のページが載せる、同じ歌手の曲の一覧から探す
     const seedPage = parseAwaTrackPage(await fetchPage(trackUrl(seeds[0].id)));
-    for (const t of seedPage?.artistTracks ?? []) titles.add(t.name);
-    targetId = seedPage?.artistTracks.find((t) => normalizeName(t.name) === want)?.id;
+    // 曲のデータの無いページ（保守の画面など）は、曲のページと同じく、読めなかったことにする（見つからない答えをキャッシュしない）
+    if (!seedPage) throw new Error('AWA page has no readable track data');
+    for (const t of seedPage.artistTracks) titles.add(t.name);
+    targetId = seedPage.artistTracks.find((t) => normalizeName(t.name) === want)?.id;
   }
   if (!targetId) return { status: 'no-match', candidates: [...titles].slice(0, MAX_CANDIDATES) };
 
