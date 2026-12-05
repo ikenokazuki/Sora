@@ -121,9 +121,23 @@ export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
 export function createProdWebSearch(): DiscoveryWebSearch {
   return {
     async search(query: string, maxItems: number, opts: { updated?: 'day' | 'week' | 'year' }, signal: AbortSignal): Promise<DiscoveryHit[]> {
-      const { fetchYahooWebDirect } = await import('../yahoo.js');
+      const { fetchYahooWebDirect, recordYahooWebResult, recordYahooWebSuccess, yahooWebPressure, YahooProviderError } = await import('../yahoo.js');
+      const { ResourceBusyError } = await import('../../errors.js');
       const updated = opts.updated === 'day' ? 'day' : opts.updated === 'week' ? 'week' : 'year';
-      const items = await fetchYahooWebDirect(query, maxItems, signal, { updated });
+      // Yahoo Web の回路（開いている間・冷却・Retry-After）を通し、結果（429 を含む）を混み具合に記録する（searchYahooWeb の直取得と同じ。再監査 4 回目 C N3）。
+      // 利用者ごとの予算は、これまでどおり直取得が 1 回使う
+      const admittedAt = Date.now();
+      if (!yahooWebPressure.canRequest(admittedAt)) throw new YahooProviderError('Yahoo web search is paused after rate limiting', 429);
+      let items: Awaited<ReturnType<typeof fetchYahooWebDirect>>;
+      try {
+        items = await fetchYahooWebDirect(query, maxItems, signal, { updated });
+      } catch (err) {
+        // Sora の側で断った（予算）なら、半開きの試しの権利を返す（Yahoo へ出していない）
+        if (err instanceof ResourceBusyError) yahooWebPressure.releaseProbe(admittedAt);
+        else recordYahooWebResult(err);
+        throw err;
+      }
+      recordYahooWebSuccess();
       return items.map((item) => ({ url: item.url, ...(item.title ? { title: item.title } : {}), ...(item.snippet ? { snippet: item.snippet } : {}) }));
     },
   };
