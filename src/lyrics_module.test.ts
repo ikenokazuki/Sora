@@ -137,6 +137,40 @@ describe('REST /lyrics', () => {
   });
 });
 
+// 以前は、空白だけの title が入力の検査を通り、取得の失敗（REST は 502 LYRICS_UPSTREAM_ERROR・retryable）になっていた（文書は 400）
+describe('a blank title is an input error', () => {
+  test('REST is 400 INVALID_INPUT, and nothing is looked up', async () => {
+    process.env.SORA_MODULES = 'all,lyrics';
+    const saved = globalThis.fetch;
+    let fetched = 0;
+    globalThis.fetch = (async () => { fetched++; return new Response('[]'); }) as unknown as typeof fetch;
+    try {
+      const res = await post(new Hono().route('/', createLyricsRoutes()), { title: ' \u3000\t ', artist: 'テスト歌手' });
+      expect(res.status).toBe(400);
+      expect(await res.json()).toMatchObject({ code: 'INVALID_INPUT', retryable: false });
+      expect(fetched).toBe(0);
+    } finally {
+      globalThis.fetch = saved;
+    }
+  });
+
+  test('MCP rejects it as invalid arguments', async () => {
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const server = createMcpServer({ modules: ['lyrics'], deferTools: false });
+    const client = new Client({ name: 'lyrics-blank-test', version: '1.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
+    try {
+      const res = await client.callTool({ name: 'get_lyrics', arguments: { title: '   ' } }).then((r) => r as any, (e: unknown) => ({ isError: true, content: [{ text: String(e) }] }));
+      expect(res.isError).toBe(true);
+      expect(res.content[0].text).toMatch(/Input validation error|Invalid arguments/);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+});
+
 describe('documentation follows the module', () => {
   test('OpenAPI and the endpoint list include /lyrics only when it is enabled', async () => {
     delete process.env.SORA_MODULES;

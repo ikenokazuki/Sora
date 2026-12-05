@@ -54,7 +54,7 @@
        "notice": "歌詞は著作物です。個人利用の範囲で使い、再配布・公開はしないでください。…"}
 ```
 
-`title` が空なら入力の誤りで、REST は 400 です。想定外の失敗は REST が 502 `LYRICS_UPSTREAM_ERROR`（`retryable: true`）、MCP がエラー応答です。
+`title` が空か空白だけなら入力の誤りで、REST は 400 `INVALID_INPUT`、MCP は入力の誤りのエラーです。想定外の失敗は REST が 502 `LYRICS_UPSTREAM_ERROR`（`retryable: true`）、MCP がエラー応答です。
 
 ## 限界
 

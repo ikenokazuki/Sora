@@ -1859,7 +1859,7 @@ export const MusicSearchResultSchema = z.object({
 });
 
 export const LyricsRequestSchema = z.object({
-  title: z.string().min(1, 'title は必須です').describe('曲名 (例: "夜に駆ける")'),
+  title: z.string().trim().min(1, 'title は必須です').describe('曲名 (例: "夜に駆ける")'),
   artist: z.string().optional().describe('歌手・グループ名。省略できるが、LRCLIB に無い曲（地下アイドル・インディーズ）を AWA や TuneCore で探すときは必須'),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
