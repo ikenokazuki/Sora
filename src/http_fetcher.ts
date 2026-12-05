@@ -229,6 +229,8 @@ interface PooledHttpSession {
   plainHttp: boolean;
   /** 作ったときに読んだ保存済みの Cookie（閉じるときに、属性と、戻さなかった secure の Cookie を保存し直す） */
   restored: PersistedCookie[];
+  /** 戻した直後のジャーの Cookie（JSON）。閉じるときに、これと同じもの（サーバーが付け直していないもの）だけを、保存していた属性で保存し直す */
+  restoredJar: ReadonlySet<string>;
   lastUsed: number;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -368,10 +370,12 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
   if (!pooled.scope) {
     try {
       const jar = pooled.session.getAllCookies();
-      // 戻した Cookie（値が同じもの）は、保存していた属性のまま保存し直す（ジャーには secure などを戻せないので、ジャーの値のままだと secure が外れる）。
+      // 戻したままの Cookie は、保存していた属性のまま保存し直す（ジャーには secure などを戻せないので、ジャーの値のままだと secure が外れる）。
+      // サーバーが付け直した Cookie（期限・Secure など。値が同じでも）は、ジャーの最新の属性で保存する。
+      // ponytail: 戻したときと同じ属性（Path=/ だけ）で付け直されたものは見分けられず、保存していた属性のまま
       // 平文の http のセッションに戻さなかった secure の Cookie も、保存から落とさない
       const allCookies = [
-        ...jar.map((c) => pooled.restored.find((r) => r.name === c.name && r.value === c.value) ?? (c as PersistedCookie)),
+        ...jar.map((c) => (pooled.restoredJar.has(JSON.stringify(c)) && pooled.restored.find((r) => r.name === c.name && r.value === c.value)) || (c as PersistedCookie)),
         ...(pooled.plainHttp ? pooled.restored.filter((r) => needsHttps(r) && !jar.some((c) => c.name === r.name)) : []),
       ];
       const byDomain = new Map<string, PersistedCookie[]>();
@@ -474,7 +478,12 @@ async function createPooledHttpSession(
     } catch {}
   }
 
-  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored: savedCookies, lastUsed: Date.now(), timer: setTimeout(() => {}, 0) };
+  let restoredJar = new Set<string>();
+  try {
+    restoredJar = new Set(session.getAllCookies().map((c) => JSON.stringify(c)));
+  } catch {}
+
+  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored: savedCookies, restoredJar, lastUsed: Date.now(), timer: setTimeout(() => {}, 0) };
   clearTimeout(pooled.timer);
   httpSessionPool.set(key, pooled);
   refreshHttpSessionTimer(pooled);
