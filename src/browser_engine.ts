@@ -776,8 +776,15 @@ export async function setupPageSecurity(
   }
 }
 
-/** ブラウザで描画した HTML の大きさ（UTF-8 のバイト数）の上限。静的な取得の本文の上限（DEFAULT_MAX_BODY_BYTES）と同じ。試験が小さくする */
+/** ブラウザで描画した HTML の大きさ（UTF-8 のバイト数）とスクリーンショット（base64 の長さ）の上限。静的な取得の本文の上限（DEFAULT_MAX_BODY_BYTES）と同じ。試験が小さくする */
 export const renderedHtmlSettings = { maxBytes: DEFAULT_MAX_BODY_BYTES };
+
+/** スクリーンショット（base64）。上限（renderedHtmlSettings）を超えたら、切り詰めずに BodyTooLargeError（描画した HTML と同じく、取得の失敗） */
+export function screenshotWithinLimit(data: string): string {
+  if (data.length <= renderedHtmlSettings.maxBytes) return data;
+  incrementSecurityCounter('sora_response_size_abort_total');
+  throw new BodyTooLargeError(`スクリーンショット（base64 で ${data.length} バイト）が、上限（${renderedHtmlSettings.maxBytes / (1024 * 1024)}MB）を超えています`);
+}
 
 /** ページの中で作った HTML と、その大きさ。上限を超えたら、html は送らない */
 type MeasuredHtml = { bytes: number; html?: string };

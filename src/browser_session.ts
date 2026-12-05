@@ -1,7 +1,7 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, toBrowserUrl } from './browser_engine.js';
+import { isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, screenshotWithinLimit, toBrowserUrl } from './browser_engine.js';
 import { BodyTooLargeError } from './net/safe_transport.js';
 import { throwIfNetworkFailure, watchMainFrameFailure } from './browser_stealth.js';
 import {
@@ -859,6 +859,7 @@ export async function handleBrowserSessionAction(
             } catch {}
           }
         }
+        if (screenshot) screenshot = screenshotWithinLimit(screenshot);
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
         else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }

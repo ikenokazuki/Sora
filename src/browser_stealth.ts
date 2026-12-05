@@ -8,6 +8,7 @@ import {
   renderedHtml,
   recordBrowserUsage,
   resolveChromiumPath,
+  screenshotWithinLimit,
   setupPageSecurity,
   toBrowserUrl,
 } from './browser_engine.js';
@@ -674,6 +675,8 @@ async function renderWithStealthBrowser(
             }
           }
         }
+
+        if (screenshot !== undefined) screenshot = screenshotWithinLimit(screenshot);
 
         return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });
