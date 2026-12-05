@@ -214,6 +214,16 @@ describe('本文の予算が埋まっていたら、本物の経路でも 429・
     holdBudget(64 * 1024);
     await expectBusy('/weather', { city: '東京', noCache: true });
   });
+
+  test('POST /watch/check（id なしの一括）は、全体を止めず、その対象に混み合いの errorCode と retryAfterSec を付ける', async () => {
+    const post = (path: string, body: unknown) => app.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const { target } = (await (await post('/watch/register', { url: 'https://example.com/watch-busy' })).json()) as { target: { id: string } };
+    holdBudget();
+    const res = await within(Promise.resolve(post('/watch/check', {})), 10_000);
+    expect(res.status).toBe(200);
+    const { results } = (await res.json()) as { results: Array<Record<string, unknown>> };
+    expect(results.find((r) => r.targetId === target.id)).toMatchObject({ changed: false, errorCode: 'RESOURCE_BUSY', retryAfterSec: 5 });
+  });
 });
 
 describe('Bun の fetch（固定の提供元への取得）が外への接続の上限で断られても、本物の経路で 429・Retry-After・RESOURCE_BUSY', () => {

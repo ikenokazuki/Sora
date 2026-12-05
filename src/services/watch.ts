@@ -13,6 +13,7 @@ import {
   type WatchTargetRecord,
 } from '../db.js';
 import { errorCode, errorKind, errorMessage, ResourceBusyError, WatchLimitError } from '../errors.js';
+import { busyEventFields } from '../routes/utils.js';
 import { limits as currentLimits, type Limits } from '../security/limits.js';
 import { incrementSecurityCounter } from '../security/metrics.js';
 
@@ -54,7 +55,7 @@ export interface WatchCheckResult {
   errorCode?: string;
   /** 最小の間隔（確認できる間隔の下限）の中なので、取得せずに見送った（一括の確認だけ） */
   skipped?: boolean;
-  /** 見送ったとき、もう一度確認できるまでの秒 */
+  /** 見送ったとき・混み合いで断られたとき（一括の確認だけ）、もう一度確認できるまでの秒 */
   retryAfterSec?: number;
 }
 
@@ -296,6 +297,8 @@ export async function checkAllWatchTargets(tenantId: string, scrapeImpl: typeof 
         });
         continue;
       }
+      // Sora の側の混み合いは、一括の全体を止めず、その対象に 429 と同じ code（RESOURCE_BUSY・BROWSER_BUSY）と再試行までの秒を付ける
+      const busy = busyEventFields(err);
       results.push({
         targetId: t.id,
         url: t.url,
@@ -303,7 +306,7 @@ export async function checkAllWatchTargets(tenantId: string, scrapeImpl: typeof 
         currentHash: t.last_hash || '',
         diffSummary: `Check failed: ${errorMessage(err) || err}`,
         checkedAt: new Date().toISOString(),
-        ...(errorCode(err) ? { errorCode: errorCode(err) } : {}),
+        ...(busy ? { errorCode: busy.code, retryAfterSec: busy.retryAfterSec } : errorCode(err) ? { errorCode: errorCode(err) } : {}),
       });
     }
   }
