@@ -375,6 +375,8 @@ export function watchMainFrameFailure(page: Page): { check: (url: string) => voi
   return {
     check: (url) => {
       if (!page.url().startsWith('chrome-error:')) return;
+      // 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 403」の画面を出す）は、応答が届いている。通信の失敗にせず、呼び出し側の HTTP の状態の扱い（unavailable）に任せる
+      if (failed?.error === 'net::ERR_HTTP_RESPONSE_CODE_FAILURE') return;
       throwIfNetworkFailure(failed?.error.startsWith('net::ERR_') ? failed.error : 'net::ERR_FAILED', failed?.url ?? url);
     },
     stop: () => page.off('requestfailed', listener),
