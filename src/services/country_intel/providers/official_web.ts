@@ -90,9 +90,17 @@ export function createOfficialWebProvider(deps: OfficialWebDeps): CountryIntelPr
       let degradedSearch = false;
       let answered = 0;
       let failedAt: number | undefined;
+      // 検索語は順に流し、実行の時間の上限（input.timeoutMs）の 8 割で切り上げる（global_feeds と同じ）。止まった検索語を待って、
+      // 答えた検索語の項目まで落とさない（再監査 4 回目 N1）。検索器は signal で止まらないことがあるので、待つのをやめる
+      const cutoff = AbortSignal.timeout(Math.floor((input.timeoutMs ?? 10_000) * 0.8));
+      const searchSignal = AbortSignal.any([signal, cutoff]);
+      const stopped = new Promise<never>((_, reject) => searchSignal.addEventListener('abort', () => reject(searchSignal.reason), { once: true }));
+      stopped.catch(() => {});
+      let cut = false;
       for (const q of queries.length ? queries : [{ pass: 1 as const, providerId: 'official_web', query: input.region.name, topics: [], maxItems: 10 }]) {
+        if (cutoff.aborted) { cut = true; failedAt = answered + 1; break; }
         try {
-          const found = await searchWeb(q.query, Math.min(q.maxItems, 20), signal);
+          const found = await Promise.race([searchWeb(q.query, Math.min(q.maxItems, 20), searchSignal), stopped]);
           const items = Array.isArray(found) ? found : found.items;
           if (!Array.isArray(found) && found.degraded) degradedSearch = true;
           all.push(...webItemsToAcquisition(items, input, deps.verifiedDomains, new Date()));
@@ -102,6 +110,13 @@ export function createOfficialWebProvider(deps: OfficialWebDeps): CountryIntelPr
           // Yahoo の順番・予算の断りは、提供元の失敗に包まず（再試行されて、予算をもう 1 回使う）、集めた項目があっても、提供元ごと断る
           rethrowIfBusy(e);
           if (signal.aborted) throw e;
+          // 切り上げた。最初の検索語なら、時間切れの失敗（やり直さない）。あとの検索語なら、それまでの項目を返す
+          if (cutoff.aborted) {
+            if (answered === 0) throw cutoff.reason;
+            cut = true;
+            failedAt = answered + 1;
+            break;
+          }
           // 最初の検索語の失敗は、提供元の失敗（1 回だけ再試行される）。あとの検索語の失敗は、それまでの項目を捨てず、
           // 制限中・失敗の上流へ続きの検索語を出さずにやめる（投げると、提供元ごとやり直して、成功した検索語も取り直す）
           if (answered === 0) {
@@ -118,7 +133,10 @@ export function createOfficialWebProvider(deps: OfficialWebDeps): CountryIntelPr
       // （入れると、余裕のある別の利用者にも、1 時間、本文なしの結果が返る）
       if (busyHit) gaps.push({ area: 'official', reason: '記事本文の取得が、順番・予算で断られました（見出しと概要だけの項目があります。この結果は共有のキャッシュに入れません）' });
       // あとの検索語が制限中・失敗だった。集めた項目は返すが、共有のキャッシュには入れない（入れると、欠けた結果が 1 時間、全員に返る）
-      if (failedAt !== undefined) gaps.push({ area: 'official', reason: `Web 検索の ${failedAt} 語目が制限中か失敗したため、そこから先の検索語の結果がありません（この結果は共有のキャッシュに入れません）` });
+      if (failedAt !== undefined) {
+        const why = cut ? '実行の時間内に終わらなかった（Sora の順番を待っていたか、検索の応答が遅かった）' : '制限中か失敗した';
+        gaps.push({ area: 'official', reason: `Web 検索の ${failedAt} 語目が${why}ため、そこから先の検索語の結果がありません（この結果は共有のキャッシュに入れません）` });
+      }
       // Web 検索が制限中の古い結果・欠けた結果を返した。報告には使うが、共有のキャッシュには入れない（入れると、古い結果が 1 時間ずつ延びる）
       if (degradedSearch) gaps.push({ area: 'official', reason: 'Web 検索が制限中か一部失敗したため、古い結果か欠けた結果です（この結果は共有のキャッシュに入れません）' });
       if (gaps.length > 0) {

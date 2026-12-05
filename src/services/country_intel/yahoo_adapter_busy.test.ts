@@ -7,6 +7,7 @@ import * as yahoo from '../yahoo.js';
 import { ProviderHttpError, ProviderNetworkError, type ProviderCache } from './provider_registry.js';
 import { createYahooWebSearchAdapter, defaultCountryIntelProviderIds, researchCountryWithDefaults } from './runtime.js';
 import { createOfficialWebProvider } from './providers/official_web.js';
+import { within } from '../../test_fixtures/browser_slots.js';
 
 /**
  * 国の情報の Web 検索（Yahoo）の順番・予算の断り（ResourceBusyError。設計 6。穴 25）は、握って空の結果にしない。
@@ -130,6 +131,34 @@ describe('official_web（既定の実行口）: 制限中・失敗の Web 検索
       expect(fetched).toBe(3); // 1 段目の 1 回と、2 段目の 2 回。失敗した検索語のあとは出さず、提供元ごとのやり直しもしない
     });
   }
+
+  // 以前は、あとの検索語の 1 つが遅いと、実行の時間の上限で提供元ごと切れ、答えた検索語の項目まで捨てていた（PROVIDER_TIMEOUT、欠けなし）
+  test('2 段目の 2 つ目の検索語が実行の時間を超えても、集めた項目を返し、partial にして、キャッシュに入れない', async () => {
+    const sent: string[] = [];
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+      const p = new URL(url).searchParams.get('p') ?? '';
+      sent.push(p);
+      if (p.startsWith('site:') && sent.filter((q) => q.startsWith('site:')).length >= 2) await Bun.sleep(2500);
+      return { response: new Response(`<a href="https://www.kantei.go.jp/jp/${sent.length}" class="sw-Card__titleInner"><h3><span>首相官邸の発表 ${sent.length}</span></h3></a><p class="sw-Card__summary">日本 政府 発表</p>`) };
+    }) as never));
+    const r = await researchCountryWithDefaults(
+      { region: 'Japan' },
+      { cache, timeoutMs: 1500 },
+      { disabledProviders: defaultCountryIntelProviderIds.filter((id) => id !== 'official_web'), scrapeArticle: async () => ({}) },
+    );
+    const run = officialRun(r);
+    expect(run).toMatchObject({ status: 'partial', errorCode: 'PROVIDER_PARTIAL', itemCount: 2 });
+    expect(run?.gaps?.some((gap) => gap.area === 'official')).toBe(true);
+    expect(sets.filter((key) => key.includes('official_web') && key.includes('site:'))).toEqual([]);
+    expect(sent.filter((q) => q.startsWith('site:')).length).toBe(2); // 切り上げたあとの検索語は出さない
+  });
+
+  test('最初の検索語が実行の時間の 8 割を超えたら、時間切れ（やり直さない失敗）にする', async () => {
+    const provider = createOfficialWebProvider({ searchWeb: () => new Promise(() => {}) });
+    const queries = [{ pass: 2 as const, providerId: 'official_web', query: 'q1', topics: [], maxItems: 10 }];
+    const error = await within(provider.run({ request: { region: 'Japan' }, region: { name: '日本' }, queries, timeoutMs: 200 } as never, new AbortController().signal).then(() => undefined, (e: unknown) => e), 3000);
+    expect((error as Error).name).toBe('TimeoutError');
+  });
 
   test('あとの検索語が順番・予算で断られたら、集めた項目があっても、提供元ごと断る（PROVIDER_BUSY）', async () => {
     const provider = createOfficialWebProvider({
