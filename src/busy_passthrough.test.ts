@@ -8,6 +8,7 @@ import * as tenantCache from './security/tenant_cache.js';
 import { getLyrics } from './services/lyrics.js';
 import * as yahoo from './services/yahoo.js';
 import { searchYahooRealtime } from './services/yahoo.js';
+import * as browserTrack from './services/tracking/carriers/browser_track.js';
 import { searchYahooRealtimePage } from './services/yahoo_realtime_api.js';
 import { attachVideoTranscripts } from './services/youtube.js';
 import { busyOf, within } from './test_fixtures/browser_slots.js';
@@ -51,6 +52,9 @@ function upstream(href: string): Response {
     return new Response(bigPart === 'page' ? BIG : '<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } });
   }
   if (url.pathname.startsWith('/2/status/')) return Response.json({ tweet: { id: url.pathname.split('/').at(-1), text: 'テストの投稿' } });
+  // UPS・FedEx・DHL の API（鍵を設定した運用）。DHL の 404 は、見つからない番号
+  if (url.hostname === 'onlinetools.ups.com' || url.hostname === 'apis.fedex.com') return Response.json({ access_token: 't', expires_in: 3600 });
+  if (url.hostname === 'api-eu.dhl.com') return Response.json({ detail: 'No shipment with given tracking number found.' }, { status: url.searchParams.get('trackingNumber') === '9999999999' ? 404 : 200 });
   if (/(^|\.)(kuronekoyamato\.co\.jp|sagawa-exp\.co\.jp|japanpost\.jp|seino\.co\.jp|fukutsu\.co\.jp)$/.test(url.hostname)) return new Response('<html><body>tracking (test)</body></html>', { headers: { 'content-type': 'text/html' } });
   throw new Error(`unexpected upstream in test: ${href}`);
 }
@@ -154,6 +158,29 @@ describe('本文の予算が埋まっていたら、本物の経路でも 429・
   ])('POST /tracking（%s の本文）', async (carrier, trackingNumber) => {
     holdBudget();
     await expectBusy('/tracking', { trackingNumber, carrier, noCache: true });
+  });
+
+  // 鍵を設定した UPS・FedEx・DHL の API の混み合いを、ブラウザ・案内（番号ごとの共有キャッシュに 5 分）に退避しない
+  describe('運送会社の API（鍵を設定した運用）', () => {
+    const KEYS = { SORA_TRACKING_UPS_CLIENT_ID: 'id', SORA_TRACKING_UPS_CLIENT_SECRET: 'secret', SORA_TRACKING_FEDEX_CLIENT_ID: 'id', SORA_TRACKING_FEDEX_CLIENT_SECRET: 'secret', SORA_TRACKING_DHL_API_KEY: 'key' };
+    beforeEach(() => {
+      const previous = Object.fromEntries(Object.keys(KEYS).map((k) => [k, process.env[k]]));
+      Object.assign(process.env, KEYS);
+      // 公式ページはブラウザで読めなかったことにする（直す前は、ここから案内に退避していた）
+      const render = spyOn(browserTrack, 'renderTrackingPage').mockResolvedValue(undefined);
+      cleanups.push(() => render.mockRestore(), () => {
+        for (const [k, v] of Object.entries(previous)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      });
+    });
+    test.each([
+      ['ups', '1Z999AA10123456784'],
+      ['fedex', '123456789012'],
+      ['dhl', '1234567890'],
+      ['dhl', '9999999999'], // 404 の本文（見つからない理由）を読むところ
+    ])('POST /tracking（%s の API の本文 %s）', async (carrier, trackingNumber) => {
+      holdBudget();
+      await expectBusy('/tracking', { trackingNumber, carrier });
+    });
   });
 
   test('POST /scrape の YouTube の動画（unavailable のページにして共有のキャッシュに入れない）', async () => {

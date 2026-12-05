@@ -86,7 +86,10 @@ export const dhlAdapter: TrackingCarrierAdapter = {
 
         // 見つからない番号は 404（本文の detail は "No shipment with given tracking number found."）
         if (res.status === 404) {
-          const body = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal }).catch(() => undefined);
+          const body = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal }).catch((error: unknown) => {
+            if (error instanceof ResourceBusyError) throw error; // 混み合いは、理由の無い not_found にしない
+            return undefined;
+          });
           return {
             carrier,
             carrierName: dhlAdapter.name,
@@ -131,6 +134,8 @@ export const dhlAdapter: TrackingCarrierAdapter = {
           apiFailure = `HTTP ${res.status}`;
         }
       } catch (err) {
+        // Sora の側の混み合い（本文の予算・外への接続の上限）は、ブラウザ・案内（番号ごとの共有キャッシュに入る）に退避しない
+        if (err instanceof ResourceBusyError) throw err;
         apiFailure = errorMessage(err) || String(err);
         console.warn('DHL Express API call failed, falling back to direct URL guidance:', apiFailure);
       }
