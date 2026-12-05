@@ -8,6 +8,7 @@ import * as cache from './cache.js';
 import * as htmlConvert from './html_convert.js';
 import * as scraper from './scraper.js';
 import { scrapeBatchUrls, scrapeUrl } from './scraper.js';
+import { cookieAppliesTo } from './http_fetcher.js';
 import { scrapeRoutes } from './routes/scrape.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 import { installFakePdfLauncher } from './test_fixtures/pdf_launcher.js';
@@ -266,6 +267,32 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
 
   describe('cookies', () => {
     const browserTest = resolveChromiumPath() ? test : test.skip;
+
+    test('静的な取得も、Cookie の属性に従って送る（secure は https だけ、domain が覆わないホストと path の外には送らない）', async () => {
+      const path = '/cookie-attrs/page';
+      await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, mode: 'fast', noCache: true, cookies: [
+        { name: 'plain', value: '1' },
+        { name: 'sec', value: '2', secure: true },
+        { name: '__Secure-p', value: '3' },
+        { name: '__Host-p', value: '4' },
+        { name: 'other', value: '5', domain: 'other.example' },
+        { name: 'ip-suffix', value: '6', domain: '0.0.1' },
+        { name: 'mine', value: '7', domain: '.127.0.0.1' },
+        { name: 'in-path', value: '8', path: '/cookie-attrs' },
+        { name: 'out-path', value: '9', path: '/cookie-at' },
+      ] });
+      const header = seen.findLast((s) => s.path === path)?.headers.get('cookie') ?? '';
+      expect(header.split('; ').sort()).toEqual(['in-path=8', 'mine=7', 'plain=1']);
+    });
+
+    test('https なら secure の Cookie も送る。__Host- は domain のホストと path / だけ', () => {
+      const at = (url: string) => new URL(url);
+      expect(cookieAppliesTo({ name: 'sec', secure: true }, at('https://example.com/a'))).toBe(true);
+      expect(cookieAppliesTo({ name: '__Secure-p', domain: 'example.com' }, at('https://www.example.com/'))).toBe(true);
+      expect(cookieAppliesTo({ name: '__Host-p', path: '/x' }, at('https://example.com/'))).toBe(true);
+      expect(cookieAppliesTo({ name: '__Host-p', domain: 'example.com' }, at('https://www.example.com/'))).toBe(false);
+      expect(cookieAppliesTo({ name: 'sec', secure: true }, at('http://example.com/a'))).toBe(false);
+    });
 
     browserTest('domain を省いた cookies は、取得先のホストに送る（ブラウザでも。静的な取得と同じ）', async () => {
       for (const mode of ['fast', 'browser'] as const) {

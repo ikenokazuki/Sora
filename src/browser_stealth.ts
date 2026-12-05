@@ -2,6 +2,8 @@ import type { Page, CookieParam, Protocol } from 'puppeteer-core';
 import {
   browserSemaphore,
   getBrowser,
+  isolatedRealm,
+  pageText,
   pruneInvisibleElements,
   renderedHtml,
   recordBrowserUsage,
@@ -22,6 +24,8 @@ import { hasSensitiveRequestCredentials } from './security/credential_scope.js';
 import { markTenantStateUsed } from './security/tenant_state.js';
 import { enrichTimeTreeHtml, waitForTimeTreeResponses } from './timetree.js';
 import { envInt } from './config.js';
+import { errorMessage } from './errors.js';
+import { limits } from './security/limits.js';
 
 export const PORT = envInt('PORT');
 export function getFallbackUserAgent(): string {
@@ -343,6 +347,55 @@ export async function inlineShadowDomContent(page: Page): Promise<void> {
 /** 通信静止（networkidle）を待つ上限。超えたら現在の DOM で本文取得へ進む。 */
 const NETWORK_IDLE_CAP_MS = 5000;
 
+/** Sora の守り（ページの要求の割り込み）が断った移動の誤りと、mode: "fast" の事前検査と同じ文（REST では 403 SSRF_BLOCKED） */
+const BLOCKED_NAVIGATION: Record<string, string> = {
+  ERR_ACCESS_DENIED: 'プライベートネットワークまたは安全でないホストへのアクセスは遮断されています（転送先を含む）',
+  ERR_NAME_NOT_RESOLVED: '名前を解決できないため、宛先の IP を確かめられず、遮断されました',
+};
+
+/** 移動が通信の段階で失敗した（net::ERR_*。Sora の守りが断った要求も）なら、失敗にする。Chrome の誤りの画面（約 185KB）を本文として返さない */
+function throwIfNetworkFailure(error: unknown, url: string): void {
+  const code = /net::(ERR_[A-Z0-9_]+)/.exec(errorMessage(error) ?? '')?.[1];
+  if (!code) return;
+  const blocked = BLOCKED_NAVIGATION[code];
+  throw new Error(blocked ? `${blocked}: ${new URL(url).hostname}` : `ブラウザでページを開けませんでした（net::${code}）: ${url}`);
+}
+
+const SAME_SITE = { strict: 'Strict', lax: 'Lax', none: 'None' } as const;
+
+/**
+ * Chromium が受け付ける形の Cookie にする（保存した Cookie と、呼び出し側の Cookie）。domain を省いたものは、取得先のホスト（host）のもの（静的な取得と同じ）。
+ * __Secure-・__Host- で始まる名前（大文字小文字は区別しない）は secure が要り、__Host- は path が / で、domain を持てない（ホストだけの Cookie にする）。
+ * secure の無い SameSite=None は、Chromium が黙って捨てるので、SameSite を付けない。sameSite は、静的な取得の保存（小文字）も読む。
+ * 属性を保存していなかった前の行も、この形で戻る。secure の Cookie は、https の要求（と localhost）にだけ送られる
+ */
+function toBrowserCookie(c: { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string }, host: string): CookieParam {
+  const hostOnly = /^__host-/i.test(c.name);
+  const secure = Boolean(c.secure) || hostOnly || /^__secure-/i.test(c.name);
+  const sameSite = SAME_SITE[c.sameSite?.toLowerCase() as keyof typeof SAME_SITE];
+  return {
+    name: c.name,
+    value: c.value,
+    ...(hostOnly ? { url: `https://${(c.domain || host).replace(/^\.+/, '')}/` } : { domain: c.domain || host }),
+    path: hostOnly ? '/' : c.path || '/',
+    httpOnly: c.httpOnly,
+    secure,
+    ...(sameSite && (sameSite !== 'None' || secure) ? { sameSite } : {}),
+  };
+}
+
+/** Cookie をまとめて戻す。1 つでも受け付けられない形があると全部が失敗するので、そのときは 1 つずつ戻す。戻せなかった数を返す */
+async function setCookiesEach(page: Page, cookies: CookieParam[]): Promise<number> {
+  try {
+    await page.setCookie(...cookies);
+    return 0;
+  } catch {
+    let failed = 0;
+    for (const cookie of cookies) await page.setCookie(cookie).catch(() => failed++);
+    return failed;
+  }
+}
+
 /**
  * Stealth Chromium レンダリング
  */
@@ -416,18 +469,8 @@ async function renderWithStealthBrowser(
       if (persistedCookies && persistedCookies.length > 0) {
         markTenantStateUsed(); // その tenant の状態で見える内容かもしれない。結果を共有のキャッシュに置かない（設計 5）
         restoredSession = !carriesCredentials;
-        const restoredCookies = persistedCookies.map((c) => ({
-          name: c.name,
-          value: c.value,
-          domain: c.domain || domain,
-          path: c.path || '/',
-          httpOnly: c.httpOnly,
-          secure: c.secure,
-          sameSite: c.sameSite,
-        }));
-        try {
-          await page.setCookie(...(restoredCookies as any));
-        } catch {}
+        const skipped = await setCookiesEach(page, persistedCookies.map((c) => toBrowserCookie(c, domain)));
+        if (skipped > 0) console.warn(`[Sora] 保存した Cookie のうち ${skipped} 件は、ブラウザが受け付けない形なので戻しませんでした: ${domain}`);
       }
 
       // localStorage は、オリジン（http・https とホストとポート）ごとに保存して戻す。Cookie は、ブラウザがドメインの範囲で送る
@@ -448,18 +491,8 @@ async function renderWithStealthBrowser(
       }
 
       if (customCookies && customCookies.length > 0) {
-        // domain を省いた Cookie は、保存した Cookie と同じく、取得先のホストのものにする（静的な取得と同じ。省くと Chromium が受け付けない）。
-        // __Secure-・__Host- で始まる名前（大文字小文字は区別しない）は、secure が要る（無いと Chromium が受け付けず、取得が失敗する）。secure の Cookie は、https の要求（と localhost）にだけ送られる
-        const puppeteerCookies = customCookies.map((c) => ({
-          name: c.name,
-          value: c.value,
-          domain: c.domain || domain,
-          path: c.path || '/',
-          httpOnly: c.httpOnly,
-          secure: c.secure || /^__(?:secure|host)-/i.test(c.name),
-          sameSite: c.sameSite,
-        }));
-        await page.setCookie(...(puppeteerCookies as any));
+        // 保存した Cookie と同じ形にする（toBrowserCookie）。受け付けられない Cookie があれば、取得の失敗にする（黙って落とさない）
+        await page.setCookie(...customCookies.map((c) => toBrowserCookie(c, domain)));
       }
 
       const timeTreeResponses: unknown[] = [];
@@ -502,9 +535,11 @@ async function renderWithStealthBrowser(
           navigation.catch(() => {}); // 上限で先に進んだ後の goto 失敗は無視する
           await Promise.race([navigation, idleCapped]);
         } catch (gotoErr) {
-          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）
-          const currentLength = await page.evaluate(() => document.documentElement?.outerHTML.length ?? 0).catch(() => 0);
-          if (currentLength <= 500) {
+          throwIfNetworkFailure(gotoErr, url);
+          // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）。
+          // 長さは、ページから切り離した世界で測る（ページは outerHTML を作り替えて、数の代わりに大きな文字列を返せる）
+          const currentLength = await isolatedRealm(page).evaluate(() => document.documentElement?.outerHTML.length ?? 0, undefined).catch(() => 0);
+          if (typeof currentLength !== 'number' || currentLength <= 500) {
             throw gotoErr;
           }
         } finally {
@@ -546,7 +581,7 @@ async function renderWithStealthBrowser(
         const finalUrl = page.url();
         // 待っても本文が出ず、確認の画面（ボット対策）のままか
         const blocked = Boolean(readiness && !(await readiness.isContentReady(html, finalUrl)));
-        const title = await page.title();
+        const title = await pageText(page, 'title');
 
         expired.throwIfAborted(); // 時間の上限を超えたあとの残りの処理では、保存分を書き換えない
         if (!carriesCredentials && ((status ?? 0) >= 400 || blocked)) {
@@ -556,7 +591,7 @@ async function renderWithStealthBrowser(
           try {
             const currentCookies = await page.cookies();
             if (currentCookies.length > 0) {
-              const cookiesByDomain = groupCookiesByDomain(currentCookies as any, domain);
+              const cookiesByDomain = groupCookiesByDomain(currentCookies, domain);
               for (const [key, list] of cookiesByDomain) {
                 // 読み出し（dbGetTenantCookies）と同じテナントへ保存する。'legacy' 固定にすると他テナントへ漏れる
                 dbSaveTenantCookies(tenantId, key, list);
@@ -566,15 +601,17 @@ async function renderWithStealthBrowser(
 
           try {
             // 指定した URL と同じオリジンのページの値だけを保存する（転送先の値で、元のオリジンの保存分を書き換えない）。
-            // location.origin は値を読むのと同じ文書のもの。返り値はページの側で作るので、ブラウザの知る URL でも確かめる
-            const current = await page.evaluate(() => {
+            // location.origin は値を読むのと同じ文書のもの。読む間にページが移ることがあるので、ブラウザの知る URL でも確かめる。
+            // ページから切り離した世界で読み（ページは localStorage を作り替えられる）、保存の上限（JSON の UTF-8 のバイト数）を超えたら本体へ送らない（null）
+            const current = await isolatedRealm(page).evaluate((max: number) => {
               try {
-                return { origin: location.origin, items: { ...localStorage } };
+                const items: Record<string, string> = { ...localStorage };
+                return { origin: location.origin, items: new Blob([JSON.stringify(items)]).size > max ? null : items };
               } catch {
                 return null;
               }
-            });
-            if (current && current.origin === storageOrigin && new URL(page.url()).origin === storageOrigin && Object.keys(current.items).length > 0) {
+            }, limits().savedStateMaxBytes);
+            if (current && current.origin === storageOrigin && new URL(page.url()).origin === storageOrigin && (current.items === null || Object.keys(current.items).length > 0)) {
               dbSaveTenantStorage(tenantId, storageOrigin, current.items);
             }
           } catch {}

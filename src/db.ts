@@ -643,7 +643,8 @@ function saveSavedState(table: SavedStateTable, tenantId: string, domain: string
     const db = getDb();
     const column = SAVED_STATE_COLUMN[table];
     const json = JSON.stringify(value);
-    if (Buffer.byteLength(json) > lim.savedStateMaxBytes) {
+    // null は、呼び出し側が測って上限を超えていた値（ページから送らせなかった localStorage）
+    if (value === null || Buffer.byteLength(json) > lim.savedStateMaxBytes) {
       db.query(`DELETE FROM ${table} WHERE tenant_id = ? AND domain = ? AND scope = ?`).run(tenantId, domain, scope);
       countWriteDropped();
       return;
@@ -732,7 +733,8 @@ export function dbGetDomainCookies(domain: string): PersistedCookie[] | undefine
 
 // localStorage の鍵（表の domain の列）は、オリジン（例 https://example.com・http://127.0.0.1:8080）。localStorage は、オリジンごとのもの。
 // 以前のホスト名だけの鍵の行は読まない（期限が来たら、定期の掃除が消す）
-export function dbSaveTenantStorage(tenantId: string, origin: string, storage: Record<string, string>, scope = 'default', lim: Limits = limits()): void {
+/** storage が null なら、上限を超えた値として扱う（保存せず、同じ場所の前の保存も消す） */
+export function dbSaveTenantStorage(tenantId: string, origin: string, storage: Record<string, string> | null, scope = 'default', lim: Limits = limits()): void {
   saveSavedState('domain_storage_v2', tenantId, origin, scope, storage, lim);
 }
 

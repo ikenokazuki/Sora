@@ -1,7 +1,7 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { maybeRotateSharedBrowser, renderedHtml, toBrowserUrl } from './browser_engine.js';
+import { isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, toBrowserUrl } from './browser_engine.js';
 import { BodyTooLargeError } from './net/safe_transport.js';
 import {
   getBrowser,
@@ -416,16 +416,16 @@ export async function runActionsOnPage(
     try {
       switch (action.type) {
         case 'click': {
-          let box: { x: number; y: number } | null = null;
+          // クリックする点は、ページから切り離した世界で測る（ページは getBoundingClientRect を作り替えて、数の代わりに大きな文字列を返せる）
+          let box: { x: unknown; y: unknown } | null | undefined;
           if (action.selector) {
-            await page.waitForSelector(action.selector, { timeout: selectorTimeout() });
-            box = await page.$eval(action.selector, (el: any) => {
-              el.scrollIntoView?.({ behavior: 'instant', block: 'center' });
-              const r = el.getBoundingClientRect();
-              return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-            });
+            const element = await page.waitForSelector(action.selector, { timeout: selectorTimeout() });
+            await element?.scrollIntoView();
+            const rect = await element?.boundingBox();
+            box = rect && { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+            if (!box) throw new Error(`Element "${action.selector}" has no visible box to click`);
           } else if (action.text) {
-            box = await page.evaluate((btnText: string) => {
+            box = await isolatedRealm(page).evaluate((btnText: string) => {
               // 1. インタラクティブ要素を最優先
               const interactiveSelectors =
                 'button, a, input[type="submit"], input[type="button"], input[type="reset"], [role="button"]';
@@ -461,9 +461,11 @@ export async function runActionsOnPage(
           } else {
             throw new Error('Click action requires selector or text');
           }
-          await humanMouseMove(page, mouseX, mouseY, box.x, box.y);
-          mouseX = box.x;
-          mouseY = box.y;
+          const { x, y } = box;
+          if (typeof x !== 'number' || typeof y !== 'number' || !Number.isFinite(x) || !Number.isFinite(y)) throw new Error('The element to click has no numeric position');
+          await humanMouseMove(page, mouseX, mouseY, x, y);
+          mouseX = x;
+          mouseY = y;
           await page.mouse.down();
           await new Promise((r) => setTimeout(r, 30 + Math.random() * 50));
           await page.mouse.up();
@@ -532,6 +534,7 @@ export async function runActionsOnPage(
             const { hostname } = new URL(navigateTo);
             await validateHostIpDns(hostname, { failClosed: browserResolvesLocally(hostname) });
           }
+          await throttleDomain(navigateTo); // 最初の url と同じく、同じホストへの間隔を空ける
           await page.goto(navigateTo, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, remaining())) });
           await bypassCloudflareTurnstile(page);
           await new Promise((r) => setTimeout(r, 300));
@@ -568,7 +571,7 @@ export async function runActionsOnPage(
   }
 
   const finalUrl = page.url();
-  const title = await page.title().catch(() => '');
+  const title = await pageText(page, 'title').catch(() => '');
   return { actionLogs, finalUrl, title };
 }
 

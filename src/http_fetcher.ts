@@ -15,6 +15,7 @@ import { hasSensitiveRequestCredentials, isSensitiveHeaderName } from './securit
 import { markTenantStateUsed } from './security/tenant_state.js';
 import { egressBusyError, egressOwnerAtLimit, egressProxyUrlFor, getEgressGateway, isEgressGatewayEnabled, watchEgressBusyRefusals } from './net/egress.js';
 import { HEADER_NAME } from './net/egress_gateway.js';
+import { ipLiteralVersion } from './net/ip_policy.js';
 import { isProxyBypassed } from './net/no_proxy.js';
 import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
 import { errorMessage } from './errors.js';
@@ -224,6 +225,10 @@ interface PooledHttpSession {
    * 資格情報で得た Set-Cookie が、資格情報なしのリクエストへ流れないようにジャーを分ける。
    */
   scope?: string;
+  /** 平文の http の要求用のセッション（https と別の池のキー。secure の保存した Cookie を戻していない） */
+  plainHttp: boolean;
+  /** 作ったときに読んだ保存済みの Cookie（閉じるときに、属性と、戻さなかった secure の Cookie を保存し直す） */
+  restored: PersistedCookie[];
   lastUsed: number;
   timer: ReturnType<typeof setTimeout>;
 }
@@ -362,12 +367,18 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
   if (httpSessionPool.get(pooled.key) === pooled) httpSessionPool.delete(pooled.key);
   if (!pooled.scope) {
     try {
-      const allCookies = pooled.session.getAllCookies();
+      const jar = pooled.session.getAllCookies();
+      // 戻した Cookie（値が同じもの）は、保存していた属性のまま保存し直す（ジャーには secure などを戻せないので、ジャーの値のままだと secure が外れる）。
+      // 平文の http のセッションに戻さなかった secure の Cookie も、保存から落とさない
+      const allCookies = [
+        ...jar.map((c) => pooled.restored.find((r) => r.name === c.name && r.value === c.value) ?? (c as PersistedCookie)),
+        ...(pooled.plainHttp ? pooled.restored.filter((r) => needsHttps(r) && !jar.some((c) => c.name === r.name)) : []),
+      ];
       const byDomain = new Map<string, PersistedCookie[]>();
       for (const c of allCookies) {
         const d = (c.domain || pooled.domain).toLowerCase();
         if (!byDomain.has(d)) byDomain.set(d, []);
-        byDomain.get(d)!.push(c as PersistedCookie);
+        byDomain.get(d)!.push(c);
       }
       for (const [d, list] of byDomain) {
         if (list.length > 0) dbSaveTenantCookies(pooled.tenantId, d, list);
@@ -379,12 +390,16 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
   } catch {}
 }
 
-/** セッションをクローズし、Cookieを永続化してからプールから除去する（scope は資格情報付き専用セッション用） */
+/** セッション（https と平文の http の両方）をクローズし、Cookieを永続化してからプールから除去する（scope は資格情報付き専用セッション用） */
 export async function closeHttpSession(domain: string, tenantId = 'legacy', scope?: string): Promise<void> {
-  const pooled = httpSessionPool.get(sessionKey(tenantId, domain, scope));
-  if (!pooled) return;
-  await closePooledHttpSession(pooled);
+  const key = sessionKey(tenantId, domain, scope);
+  for (const pooled of [httpSessionPool.get(key), httpSessionPool.get(`${key}${PLAIN_HTTP_KEY}`)]) {
+    if (pooled) await closePooledHttpSession(pooled);
+  }
 }
+
+/** 平文の http の要求用のセッションの、池のキーの後ろに付ける印（ホスト名には | を使えない） */
+const PLAIN_HTTP_KEY = '|http';
 
 /** 新しいセッションを作る（wreq が使えなければ、標準の fetch で代える）。プールには入れない */
 async function createHttpSession(browser: BrowserProfile, proxyUrl?: string): Promise<UniversalHttpSession> {
@@ -404,6 +419,7 @@ async function createHttpSession(browser: BrowserProfile, proxyUrl?: string): Pr
 /**
  * ドメインに対応するセッションをプールから取得、無ければ作成（保存済みCookieを復元）。
  * scope を渡すと資格情報付きリクエスト専用の分離セッションになり、保存済み Cookie は復元せず、終了時も永続化しない。
+ * plainHttp（平文の http の要求）は、https と別のセッションで、保存済みの secure の Cookie を戻さない（scope のセッションは分けない。保存済み Cookie を戻さないので）。
  * 同じキーの取得が同時に来ても、作るのは 1 つ（全員が同じセッションを受ける）。
  */
 export async function getOrCreateHttpSession(
@@ -412,8 +428,10 @@ export async function getOrCreateHttpSession(
   proxyUrl?: string,
   tenantId = 'legacy',
   scope?: string,
+  plainHttp = false,
 ): Promise<UniversalHttpSession> {
-  const key = sessionKey(tenantId, domain, scope);
+  const split = plainHttp && !scope;
+  const key = `${sessionKey(tenantId, domain, scope)}${split ? PLAIN_HTTP_KEY : ''}`;
   const existing = httpSessionPool.get(key);
   if (existing) {
     refreshHttpSessionTimer(existing);
@@ -423,7 +441,7 @@ export async function getOrCreateHttpSession(
   // 同じキーの作成が途中なら、それを待つ（2 つ作ると、片方は池に入らず、そのセッションに付いた Cookie が取り残される）
   const creating = httpSessionCreating.get(key);
   if (creating) return creating;
-  const created = createPooledHttpSession(key, domain, browser, proxyUrl, tenantId, scope);
+  const created = createPooledHttpSession(key, domain, browser, proxyUrl, tenantId, scope, split);
   httpSessionCreating.set(key, created);
   try {
     return await created;
@@ -440,22 +458,23 @@ async function createPooledHttpSession(
   proxyUrl: string | undefined,
   tenantId: string,
   scope: string | undefined,
+  plainHttp: boolean,
 ): Promise<UniversalHttpSession> {
   await evictOldestHttpSessionIfNeeded();
 
   const session = await createHttpSession(browser, proxyUrl);
 
-  // 資格情報付きの分離セッションは、保存済み Cookie を引き継がず空のジャーで始める
-  const savedCookies = scope ? undefined : dbGetTenantCookies(tenantId, domain);
-  if (savedCookies && savedCookies.length > 0) {
-    for (const c of savedCookies) {
-      try {
-        session.setCookie(c.name, c.value, `https://${c.domain || domain}`);
-      } catch {}
-    }
+  // 資格情報付きの分離セッションは、保存済み Cookie を引き継がず空のジャーで始める。
+  // ジャーには属性を戻せない（戻した Cookie は、どのスキームにも送られる）ので、平文の http のセッションには、secure の Cookie を戻さない
+  const savedCookies = (scope ? undefined : dbGetTenantCookies(tenantId, domain)) ?? [];
+  for (const c of savedCookies) {
+    if (plainHttp && needsHttps(c)) continue;
+    try {
+      session.setCookie(c.name, c.value, `https://${c.domain || domain}`);
+    } catch {}
   }
 
-  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, lastUsed: Date.now(), timer: setTimeout(() => {}, 0) };
+  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored: savedCookies, lastUsed: Date.now(), timer: setTimeout(() => {}, 0) };
   clearTimeout(pooled.timer);
   httpSessionPool.set(key, pooled);
   refreshHttpSessionTimer(pooled);
@@ -464,9 +483,10 @@ async function createPooledHttpSession(
 
 /**
  * リクエスト後に取得したCookie一覧をドメインごとにグルーピングする。
+ * 戻すのに要る属性（secure・path・httpOnly・sameSite）も持つ（__Host-・__Secure- と SameSite=None は secure が無いと戻せない）
  */
 export function groupCookiesByDomain(
-  cookies: Array<{ name: string; value: string; domain?: string }>,
+  cookies: Array<{ name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string }>,
   fallbackDomain: string,
 ): Map<string, PersistedCookie[]> {
   const map = new Map<string, PersistedCookie[]>();
@@ -484,9 +504,33 @@ export function groupCookiesByDomain(
       name: c.name,
       value: c.value,
       domain: normalizedDomain,
+      path: c.path,
+      secure: c.secure,
+      httpOnly: c.httpOnly,
+      sameSite: c.sameSite?.toLowerCase() as PersistedCookie['sameSite'],
     });
   }
   return map;
+}
+
+/** https の要求にだけ送る Cookie か（secure か、__Secure-・__Host- で始まる名前。属性を保存していなかった前の行は、名前だけで決まる） */
+function needsHttps(cookie: { name: string; secure?: boolean }): boolean {
+  return Boolean(cookie.secure) || /^__(?:secure|host)-/i.test(cookie.name);
+}
+
+/**
+ * 呼び出し側の Cookie を、この URL への要求に付けるか（ブラウザの経路と同じく、属性に従う）。
+ * secure と __Secure-・__Host- の名前は https だけ。domain は、そのホストかその下のホスト（IP は同じものだけ。__Host- は domain のホストだけ）。
+ * path は、そのパスかその下（__Host- は /）。domain の無い Cookie は、取得先のホストのもの（転送でホストが変わったら送らない。followSafeRedirects）
+ */
+export function cookieAppliesTo(cookie: { name: string; domain?: string; path?: string; secure?: boolean }, url: URL): boolean {
+  const hostOnly = /^__host-/i.test(cookie.name);
+  if (needsHttps(cookie) && url.protocol !== 'https:') return false;
+  const host = url.hostname.toLowerCase();
+  const domain = (cookie.domain ?? '').replace(/^\.+/, '').toLowerCase();
+  if (domain && host !== domain && (hostOnly || ipLiteralVersion(host) !== 0 || !host.endsWith(`.${domain}`))) return false;
+  const path = hostOnly ? '/' : cookie.path || '/';
+  return url.pathname === path || (url.pathname.startsWith(path) && (path.endsWith('/') || url.pathname[path.length] === '/'));
 }
 
 /** 1 つ先までの接続の向きだけのヘッダー（hop-by-hop。RFC 9110 の 7.6.1） */
@@ -500,8 +544,8 @@ function isUnforwardedHeader(lowerName: string): boolean {
   return lowerName.startsWith('proxy-') || HOP_BY_HOP_HEADERS.has(lowerName);
 }
 
-/** 取得に使うセッションを開く（1 回の取得の中で、1 回だけ呼ばれる） */
-type SessionOpener = (domain: string, browser: BrowserProfile, proxyUrl: string | undefined, credentialScope: string | undefined) => Promise<UniversalHttpSession>;
+/** 取得に使うセッションを開く（1 回の取得の中で、最初と、転送でスキーム〔http・https〕が変わったときに呼ばれる） */
+type SessionOpener = (domain: string, browser: BrowserProfile, proxyUrl: string | undefined, credentialScope: string | undefined, plainHttp: boolean) => Promise<UniversalHttpSession>;
 
 /**
  * 安全な HTTP リダイレクト追跡フェッチ
@@ -528,14 +572,17 @@ export async function fetchWithSafeRedirects(
   if ((tenantId !== undefined && tenantId !== PUBLIC_TENANT_ID) || isolationLevel() !== 'strict') {
     const tenant = tenantId ?? 'legacy';
     return followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
-      (domain, browser, proxy, scope) => getOrCreateHttpSession(domain, browser, proxy, tenant, scope));
+      (domain, browser, proxy, scope, plainHttp) => getOrCreateHttpSession(domain, browser, proxy, tenant, scope, plainHttp));
   }
   let throwaway: UniversalHttpSession | undefined;
   try {
     return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
       async (_domain, browser, proxy) => {
-        throwaway = await createHttpSession(browser, proxy);
-        incrementSecurityCounter('sora_fetch_throwaway_session_opened_total');
+        // 使い捨てのセッションは、保存した Cookie を戻さないので、スキームが変わっても同じものを使う
+        if (!throwaway) {
+          throwaway = await createHttpSession(browser, proxy);
+          incrementSecurityCounter('sora_fetch_throwaway_session_opened_total');
+        }
         return throwaway;
       });
   } finally {
@@ -559,9 +606,8 @@ async function followSafeRedirects(
   let currentUrl = initialUrl;
   let redirects = 0;
 
-  const cookieHeader = customCookies && customCookies.length > 0
-    ? customCookies.map((c) => `${c.name}=${c.value}`).join('; ')
-    : undefined;
+  // 呼び出し側の Cookie は、要求ごとに、属性に合うものだけを送る（cookieAppliesTo）
+  const cookieHeaderFor = (url: URL) => customCookies?.filter((c) => cookieAppliesTo(c, url)).map((c) => `${c.name}=${c.value}`).join('; ') || undefined;
 
   const initialDomain = new URL(initialUrl).hostname;
   // 出口のゲートウェイを使うときは、すべての通信が、ゲートウェイ（と、その上流の運用者のプロキシ）を通る
@@ -576,12 +622,17 @@ async function followSafeRedirects(
   // 資格情報付きリクエストは専用のジャーで動かす。通常セッションと共有すると、認証で得た Set-Cookie が
   // 後続の「資格情報なし」リクエストに流れ、ログイン済みの内容が共有キャッシュに入ってしまう。
   const credentialScope = credentialScopeFor(customHeaders, customCookies);
-  const session = await openSession(initialDomain, browser, effectiveProxyUrl, credentialScope);
   // この取得が、Cookie を持つセッション（保存済みの Cookie を戻したもの、前の取得で受け取ったもの）で始まるなら、結果は、その tenant の状態で見える内容かもしれない。
   // 結果を置く側（scrapeUrl など）が、共有のキャッシュに置かないよう、印を立てる。この取得の途中で受け取る Cookie は、数えない（この取得の結果を変えない）
-  try {
-    if (session.getAllCookies().length > 0) markTenantStateUsed();
-  } catch {}
+  const open = async (plainHttp: boolean) => {
+    const opened = await openSession(initialDomain, browser, effectiveProxyUrl, credentialScope, plainHttp);
+    try {
+      if (opened.getAllCookies().length > 0) markTenantStateUsed();
+    } catch {}
+    return opened;
+  };
+  let sessionPlainHttp = new URL(initialUrl).protocol === 'http:';
+  let session = await open(sessionPlainHttp);
 
   while (redirects <= maxRedirects) {
     let parsed: URL;
@@ -593,6 +644,11 @@ async function followSafeRedirects(
 
     if (!['http:', 'https:'].includes(parsed.protocol)) {
       throw new Error(`許可されていないプロトコルです: ${parsed.protocol}`);
+    }
+    // 転送でスキームが変わったら、そのスキームのセッションに替える（https のジャーには、保存した secure の Cookie が、属性なしで入っている）
+    if ((parsed.protocol === 'http:') !== sessionPlainHttp) {
+      sessionPlainHttp = !sessionPlainHttp;
+      session = await open(sessionPlainHttp);
     }
 
     try {
@@ -606,7 +662,7 @@ async function followSafeRedirects(
 
     // Security: redirect時の認証漏洩防止
     // - Authorization/Proxy-Authorization: origin変化(scheme/host/port)で除去
-    // - Cookie: ホスト変化で除去 (同一ホストのhttp->https等は維持)
+    // - Cookie: ホスト変化で除去 (同一ホストのhttp->https等は維持。secure の Cookie は http では送らない)
     let originChanged = false;
     let hostChanged = false;
     try {
@@ -628,10 +684,10 @@ async function followSafeRedirects(
         sanitizedCustomHeaders[k] = v;
       }
     }
-    const keepCookie = !hostChanged && cookieHeader;
-    if (strippedAuth || (hostChanged && cookieHeader)) incrementSecurityCounter('sora_credential_strip_total');
+    const cookieHeader = hostChanged ? undefined : cookieHeaderFor(parsed);
+    if (strippedAuth || (hostChanged && customCookies?.length)) incrementSecurityCounter('sora_credential_strip_total');
     const headers: Record<string, string> = {
-      ...(keepCookie ? { Cookie: cookieHeader } : {}),
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
       ...sanitizedCustomHeaders,
     };
 
