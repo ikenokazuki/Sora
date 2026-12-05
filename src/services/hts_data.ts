@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { envPath } from '../config.js';
 import { getDatabasePath } from '../db.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { readJsonWithLimit } from '../net/safe_transport.js';
 
 export const HTS_EXPORT_URL = 'https://hts.usitc.gov/reststop/exportList?from=0101&to=9999&format=JSON&styles=false';
@@ -246,7 +246,8 @@ function refreshInBackground(dir: string | undefined): void {
       if (old) setTimeout(() => old.close(), 30_000).unref?.();
     })
     .catch((err) => {
-      nextRefreshAllowedAt = Date.now() + REFRESH_RETRY_MS;
+      // 呼んだ利用者の側の混み合い（外への接続の上限・本文の予算）は覚えない。全員の更新を 1 時間遅らせない（cross_index.ts と同じ）
+      if (!(err instanceof ResourceBusyError)) nextRefreshAllowedAt = Date.now() + REFRESH_RETRY_MS;
       console.warn('[HtsData] refresh failed, keep serving the existing copy:', errorMessage(err));
     })
     .finally(() => {

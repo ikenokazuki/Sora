@@ -1,18 +1,25 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { buildHtsDatabase, getHtsLine, hasEnglishWords, htsDataInfo, htsLinesUnder, queryTerms, resetHtsDataForTest } from './hts_data.js';
+import { egressBusyError } from '../net/egress.js';
 import { installExternalApiFixtures } from '../test_fixtures/external_apis.js';
 
 // 取得・保存・検索のロジックを調べるテスト。USITC の応答は固定データ（実際の関税率表の抜粋）で、実 API との突き合わせは tool-health で行う。
 describe('HTS local data (hts_data)', () => {
   let restoreFetch: (() => void) | undefined;
   let exportFetches = 0;
+  /** USITC の取得の失敗（busy: Sora の側の混み合い。down: 上流の 503） */
+  let exportFailure: 'busy' | 'down' | undefined;
   beforeAll(() => {
     const restoreFixtures = installExternalApiFixtures();
     const wrapped = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-      if (raw.includes('hts.usitc.gov/reststop/exportList')) exportFetches++;
+      if (raw.includes('hts.usitc.gov/reststop/exportList')) {
+        exportFetches++;
+        if (exportFailure === 'busy') throw egressBusyError();
+        if (exportFailure === 'down') return new Response('down', { status: 503 });
+      }
       return wrapped(input as never, init);
     }) as typeof fetch;
     restoreFetch = () => {
@@ -172,6 +179,33 @@ describe('HTS local data (hts_data)', () => {
     it('treats unknown codes as missing', async () => {
       expect(await getHtsLine('9999.99.99.99')).toBeUndefined();
       expect(await getHtsLine('12')).toBeUndefined();
+    });
+  });
+
+  describe('裏の更新（7 日を過ぎたデータ）', () => {
+    afterEach(() => {
+      exportFailure = undefined;
+      setSystemTime();
+    });
+    /** 古いデータで答えさせ（裏の更新が始まる）、更新が終わるまで待つ。取得した回数を返す */
+    async function lookupWhileStale(failure?: 'busy' | 'down'): Promise<number> {
+      exportFailure = failure;
+      const before = exportFetches;
+      const { fetchedAt } = await htsDataInfo();
+      for (let i = 0; i < 200 && !failure && (await htsDataInfo()).fetchedAt === fetchedAt; i++) await Bun.sleep(5);
+      await Bun.sleep(20);
+      exportFailure = undefined;
+      return exportFetches - before;
+    }
+
+    it('Sora の側の混み合いで断られても、次の更新を 1 時間待たせない（上流の失敗は、これまでどおり 1 時間待つ）', async () => {
+      await htsDataInfo();
+      setSystemTime(new Date(Date.now() + 8 * 86_400_000));
+      expect(await lookupWhileStale('busy')).toBe(1);
+      expect(await lookupWhileStale()).toBe(1); // 混み合いは覚えない。次の呼び出しで取り直す
+      setSystemTime(new Date(Date.now() + 8 * 86_400_000));
+      expect(await lookupWhileStale('down')).toBe(1);
+      expect(await lookupWhileStale()).toBe(0);
     });
   });
 
