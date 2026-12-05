@@ -2,7 +2,7 @@ import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../../../net/safe_transport.js';
-import { PROVIDER_BODY_TIMEOUT_MS, rethrowIfBusy } from '../provider_http.js';
+import { cutoffGap, PROVIDER_BODY_TIMEOUT_MS, providerCutoff, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import type { EvidenceDetail } from '../detail.js';
 
@@ -82,27 +82,34 @@ export function createCctvNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
       const at = new Date().toISOString();
       const now = new Date();
       const items: AcquisitionItem[] = [];
+      // 分類は順に取るので、実行の時間の上限より前に切り上げ、止まった分類を待って、取れた分類の記事まで捨てない
+      const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
       for (const category of CCTV_NEWS_CATEGORIES) {
-        let res: Response;
+        let entries: ReturnType<typeof parseCctvNewsJsonp>;
         try {
-          const timeout = AbortSignal.timeout(8000);
-          const combined = signal.aborted ? signal : (typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout);
-          res = await runFetch(CCTV_JSONP_BASE + category + '_1.jsonp', {
-            signal: combined,
-            headers: {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
-              Referer: 'https://news.cctv.com/' + category,
-              Accept: 'application/javascript, text/plain, */*',
-            },
-          });
+          let res: Response;
+          try {
+            res = await runFetch(CCTV_JSONP_BASE + category + '_1.jsonp', {
+              signal: AbortSignal.any([fetchSignal, AbortSignal.timeout(8000)]),
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+                Referer: 'https://news.cctv.com/' + category,
+                Accept: 'application/javascript, text/plain, */*',
+              },
+            });
+          } catch (e) {
+            if (fetchSignal.aborted) throw e;
+            rethrowIfBusy(e); // 外への接続の上限（Sora の側の混み合い）は、通信の失敗に包まない（PROVIDER_BUSY。再試行しない）
+            if (e instanceof ProviderHttpError) throw e;
+            throw new ProviderNetworkError(String(e));
+          }
+          if (!res.ok) throw new ProviderHttpError(res.status, res.headers.get('retry-after') ?? undefined, 'Provider HTTP ' + res.status);
+          entries = parseCctvNewsJsonp(await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal: fetchSignal }), category);
         } catch (e) {
-          if (signal.aborted) throw e;
-          rethrowIfBusy(e); // 外への接続の上限（Sora の側の混み合い）は、通信の失敗に包まない（PROVIDER_BUSY。再試行しない）
-          if (e instanceof ProviderHttpError) throw e;
-          throw new ProviderNetworkError(String(e));
+          if (signal.aborted || !cutoff.aborted) throw e;
+          if (items.length === 0) throw cutoff.reason;
+          return { items, coverage: ['media_activity'], status: 'partial' as const, gaps: [cutoffGap('media_activity', 'cctv ' + category)], cacheable: false };
         }
-        if (!res.ok) throw new ProviderHttpError(res.status, res.headers.get('retry-after') ?? undefined, 'Provider HTTP ' + res.status);
-        const entries = parseCctvNewsJsonp(await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal }), category);
         for (const entry of entries) {
           const evidence = normalizeEvidence({ url: entry.url, title: entry.title, excerpt: entry.excerpt.slice(0, 2000) || undefined, publisher: 'CCTV News', language: 'zh', publishedAt: entry.publishedAt, sourceType: 'major_local_media', primarySource: false, latencyClass: 'near_realtime' }, input.region, now);
           const detail: EvidenceDetail = { evidenceId: evidence.id, providerId: 'cctv_news', providerItemId: 'cctv:' + entry.id, sourceRecordUrl: entry.url, contentKind: 'excerpt', language: 'zh', blocks: entry.excerpt ? [{ index: items.length, text: entry.excerpt.slice(0, 2000) }] : [], structuredData: { articleId: entry.id, category: entry.category }, publishedAt: entry.publishedAt, retrievedAt: at, timeBasis: 'provider_publication', geographyBasis: 'unknown', sourceStatus: 'unverified', contentTruncated: entry.excerpt.length > 2000 };

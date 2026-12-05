@@ -1,8 +1,8 @@
-import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
+import type { ProviderInput, AcquisitionItem, CountryIntelProvider, ProviderResult } from '../provider_registry.js';
 import type { EvidenceDetail } from '../detail.js';
 import { normalizeEvidence } from '../evidence.js';
 import { ProviderHttpError } from '../provider_registry.js';
-import { fetchProviderResponse, PROVIDER_BODY_TIMEOUT_MS, providerHttpGate, rethrowIfBusy } from '../provider_http.js';
+import { cutoffGap, fetchProviderResponse, PROVIDER_BODY_TIMEOUT_MS, providerCutoff, providerHttpGate, rethrowIfBusy } from '../provider_http.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import type { ProviderFetch } from '../provider_http.js';
 import { stripTags } from '../../../strip_tags.js';
@@ -116,36 +116,45 @@ export function createFediverseProvider(fetchFn?: ProviderFetch, sources: readon
   return {
     id: 'fediverse', areas: ['social_observations'], latencyClass: 'near_realtime', defaultTtlSeconds: 300,
     collectionWindowDays: 1,
-    async run(input: ProviderInput, signal: AbortSignal): Promise<{ items: AcquisitionItem[]; coverage?: string[]; gaps?: { area: string; reason: string }[] }> {
+    async run(input: ProviderInput, signal: AbortSignal): Promise<ProviderResult> {
       if (!input.request.includeSocial) return { items: [], coverage: ['social_observations'] };
       const tags = extractFediverseTags(input);
       if (tags.length === 0) return { items: [], coverage: ['social_observations'], gaps: [{ area: 'social_observations', reason: 'no usable tag from query' }] };
       const now = new Date();
       const items: AcquisitionItem[] = [];
       const gaps: { area: string; reason: string }[] = [];
+      // 取得は順に出すので、実行の時間の上限より前に切り上げ、止まったインスタンスを待って、集めた投稿まで捨てない
+      const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
+      let cut = false;
       for (const source of sources) {
-        if (signal.aborted) break;
+        if (signal.aborted || cut) break;
         for (const tag of tags) {
-          if (signal.aborted) break;
+          if (signal.aborted || cut) break;
           try {
             if (source.kind === 'misskey') {
-              const data = await postJson(runFetch, source.host + '/api/notes/search-by-tag', { tag, limit: 10 }, signal);
+              const data = await postJson(runFetch, source.host + '/api/notes/search-by-tag', { tag, limit: 10 }, fetchSignal);
               items.push(...toItems(parseMisskeyNotes(data, source.host), 'fediverse', input, now));
             } else {
-              const res = await fetchProviderResponse(source.host + '/api/v1/timelines/tag/' + encodeURIComponent(tag) + '?limit=10', { timeoutMs: 8000, signal, fetchFn: runFetch });
+              const res = await fetchProviderResponse(source.host + '/api/v1/timelines/tag/' + encodeURIComponent(tag) + '?limit=10', { timeoutMs: 8000, signal: fetchSignal, fetchFn: runFetch });
               items.push(...toItems(parseMastodonStatuses(await res.json()), 'fediverse', input, now));
             }
           } catch (error) {
             if (signal.aborted) break;
             // 順番・予算の断りは、gaps に書いて続けず、そのまま投げる（gaps つきの成功は、共有キャッシュに入って、別の利用者にも返る）
             rethrowIfBusy(error);
+            if (cutoff.aborted) {
+              if (items.length === 0) throw cutoff.reason;
+              gaps.push(cutoffGap('social_observations', source.host + ' tag ' + tag + ' 以降'));
+              cut = true;
+              break;
+            }
             gaps.push({ area: 'social_observations', reason: source.host + ' tag ' + tag + ': ' + String((error as Error)?.message ?? error).slice(0, 160) });
           }
           if (items.length >= 30) break;
         }
         if (items.length >= 30) break;
       }
-      return { items: items.slice(0, 30), coverage: ['social_observations'], ...(gaps.length > 0 ? { gaps } : {}) };
+      return { items: items.slice(0, 30), coverage: ['social_observations'], ...(gaps.length > 0 ? { gaps } : {}), ...(cut ? { status: 'partial' as const, cacheable: false } : {}) };
     },
   };
 }
