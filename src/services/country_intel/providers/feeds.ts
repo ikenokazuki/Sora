@@ -192,6 +192,8 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
         ? [cut.has(index) ? cutoffGap('media_activity', feeds[index].id) : { area: 'media_activity', reason: `${feeds[index].id}: ${String((outcome.reason as Error)?.message ?? outcome.reason).slice(0, 160)}` }]
         : []));
       if (feeds.length > 0 && gaps.length === feeds.length) {
+        // 全部の配信が切り上げで切れた: 時間切れのまま投げる（通信の失敗に包むと、残りの時間でやり直して、同じ結果になる）
+        if (cut.size === feeds.length) throw cutoff.reason;
         const firstError = (outcomes[0] as PromiseRejectedResult).reason;
         if (firstError instanceof ProviderHttpError) throw firstError;
         throw new ProviderNetworkError(String(firstError));

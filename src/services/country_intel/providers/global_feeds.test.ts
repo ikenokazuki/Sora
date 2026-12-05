@@ -234,6 +234,21 @@ describe('実行の内部の締め切り（再監査 4 回目 N1・N2）', () =>
     expect(c.providerCoverage.find((r) => r.provider === 'global_feeds')?.status).toBe('success');
   });
 
+  test('全部の配信が切り上げで切れたら、時間切れ（PROVIDER_TIMEOUT）にし、残りの時間でやり直さない', async () => {
+    const { researchCountryContext } = await import('../report.js');
+    const { createGlobalFeedsProvider } = await import('./feeds.js');
+    const feeds = [entry('hung-a', 'https://a.example/rss'), entry('hung-b', 'https://b.example/rss')];
+    const calls: Record<string, number> = {};
+    const provider = createGlobalFeedsProvider((async (url: string, init?: RequestInit) => {
+      const host = new URL(url).hostname;
+      calls[host] = (calls[host] ?? 0) + 1;
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+    }) as never, feeds as never);
+    const report = await researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, timeoutMs: 1000, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    expect(calls).toEqual({ 'a.example': 1, 'b.example': 1 });
+    expect(report.providerCoverage.find((r) => r.provider === 'global_feeds')).toMatchObject({ status: 'unavailable', errorCode: 'PROVIDER_TIMEOUT', itemCount: 0 });
+  });
+
   test('登録簿のやり直しでも、締め切りは実行の残りの時間から数え、答えた配信を捨てない（N2）', async () => {
     const { researchCountryContext } = await import('../report.js');
     const { createGlobalFeedsProvider } = await import('./feeds.js');
