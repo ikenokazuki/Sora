@@ -36,7 +36,7 @@ export interface ProviderInput {
   request: ResearchPlan['request'];
   region: ResearchPlan['region'];
   queries: readonly ResearchQuery[];
-  /** この実行の時間の上限（ミリ秒）。run に渡す signal は、この時間で切れる（切れると、集めた項目も返らない） */
+  /** この実行の時間の上限（ミリ秒）。run に渡す signal は、この時間で切れる（切れると、集めた項目も返らない）。やり直しのときは、締め切りまでの残り */
   timeoutMs?: number;
 }
 
@@ -229,9 +229,12 @@ async function callProvider(
   signal: AbortSignal,
   options: RunProviderOptions,
 ): Promise<ProviderResult> {
+  // やり直しも同じ signal（同じ締め切り）で走るので、run に渡す時間の上限は、実行の締め切りまでの残り（再監査 4 回目 N2）
+  const deadlineAt = Date.now() + (input.timeoutMs ?? 0);
   for (let attempt = 0; ; attempt++) {
     try {
-      return await raceAbort(provider.run(input, signal), signal);
+      const attemptInput = input.timeoutMs === undefined ? input : { ...input, timeoutMs: Math.max(0, deadlineAt - Date.now()) };
+      return await raceAbort(provider.run(attemptInput, signal), signal);
     } catch (error) {
       if (signal.aborted) throw signal.reason;
       const retryTransient = attempt === 0

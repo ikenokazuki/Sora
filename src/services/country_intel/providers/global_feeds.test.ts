@@ -1,11 +1,11 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { feedEntriesToAcquisition, parseFeed, selectFeedsForRegion } from './feeds.js';
 import { parseUsgsResponse } from './usgs.js';
 import { parseEonetResponse } from './eonet.js';
 import { GLOBAL_FEED_CATALOG } from '../source_catalog.js';
-import type { ProviderInput } from '../provider_registry.js';
+import type { ProviderInput, ProviderResult } from '../provider_registry.js';
 
 const fixtureDir = join(import.meta.dir, '..', 'fixtures');
 const input: ProviderInput = { request: { region: 'CN' } as never, region: { id: 'country:CN', name: 'China', countryCode: 'CN', languages: [], aliases: [], confidence: 'high' }, queries: [] };
@@ -179,5 +179,77 @@ describe('1 つの配信・1 つの項目の失敗で、ほかの配信の項目
     const provider = createGlobalFeedsProvider((async () => new Response('x', { status: 503 })) as never, catalog as never);
     const report = await researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
     expect(report.providerCoverage.find((run) => run.provider === 'global_feeds')).toMatchObject({ status: 'unavailable', errorCode: 'PROVIDER_HTTP_5XX' });
+  });
+});
+
+describe('実行の内部の締め切り（再監査 4 回目 N1・N2）', () => {
+  const rss = (host: string) => `<rss><channel><language>en</language><item><title>South Korea news from ${host}</title><link>https://${host}/n1</link></item></channel></rss>`;
+  const entry = (id: string, url: string) => ({ id, url, publisher: id, languages: ['en'], areas: ['media_activity'], sourceType: 'international_media' as const, verificationBasis: 'x', pollIntervalMs: 1, contentPolicy: 'excerpt_only' as const });
+  const releases: Array<() => void> = [];
+  beforeEach(async () => {
+    const { resetProviderHttpState } = await import('../provider_http.js');
+    resetProviderHttpState();
+  });
+  afterEach(async () => {
+    for (const release of releases.splice(0)) release();
+    const { resetProviderHttpState } = await import('../provider_http.js');
+    resetProviderHttpState();
+  });
+
+  test('Sora の順番を待つ間に締め切りで切れた配信は、上流のせいにせず、欠けた結果を共有のキャッシュに入れない（N1）', async () => {
+    const { runAsCaller } = await import('../../../security/caller.js');
+    const { providerHttpGate } = await import('../provider_http.js');
+    const { researchCountryContext } = await import('../report.js');
+    const { createGlobalFeedsProvider } = await import('./feeds.js');
+    const feeds = [entry('feed-a', 'https://a.example/rss'), entry('feed-b', 'https://b.example/rss'), entry('feed-c', 'https://c.example/rss')];
+    const provider = createGlobalFeedsProvider((async (url: string) => {
+      await new Promise((r) => setTimeout(r, 30));
+      return new Response(rss(new URL(url).hostname), { status: 200 });
+    }) as never, feeds as never);
+    const store = new Map<string, { value: ProviderResult; expiresAt: number }>();
+    const sets: ProviderResult[] = [];
+    const cache = {
+      get: (key: string) => store.get(key),
+      set: (key: string, value: ProviderResult, ttl: number) => { sets.push(value); store.set(key, { value, expiresAt: Date.now() + ttl * 1000 }); },
+    };
+    const deps = { providers: [provider], cache, timeoutMs: 1000, now: () => new Date('2026-12-01T12:00:00Z') };
+    // 別の利用者が、全体の 4 枠のうち 3 つを持ち、A の実行中にも順番を待つ
+    releases.push(...await runAsCaller('tenant-b', () => Promise.all([0, 1, 2].map(() => providerHttpGate.queue.acquire('tenant-b')))));
+    const reportA = runAsCaller('tenant-a', () => researchCountryContext({ region: 'South Korea' }, deps));
+    await new Promise((r) => setTimeout(r, 5));
+    const more = runAsCaller('tenant-b', () => [0, 1].map(() => providerHttpGate.queue.acquire('tenant-b')));
+    const a = await reportA;
+    for (const release of releases.splice(0)) release();
+    for (const lease of more) (await lease)();
+    const runA = a.providerCoverage.find((r) => r.provider === 'global_feeds');
+    expect(runA).toMatchObject({ status: 'partial' });
+    const reasons = runA?.gaps?.map((gap) => gap.reason).join(' ') ?? '';
+    expect(reasons).toContain('feed-c');
+    expect(reasons).not.toContain('The operation timed out');
+    expect(reasons).toContain('共有のキャッシュに入れません');
+    expect(sets).toEqual([]);
+    // 順番が空いたあとの別の利用者は、欠けた結果ではなく、全部の配信を受け取る
+    const c = await runAsCaller('tenant-c', () => researchCountryContext({ region: 'South Korea' }, deps));
+    expect(c.evidence.map((e) => e.url).sort()).toEqual(['https://a.example/n1', 'https://b.example/n1', 'https://c.example/n1']);
+    expect(c.providerCoverage.find((r) => r.provider === 'global_feeds')?.status).toBe('success');
+  });
+
+  test('登録簿のやり直しでも、締め切りは実行の残りの時間から数え、答えた配信を捨てない（N2）', async () => {
+    const { researchCountryContext } = await import('../report.js');
+    const { createGlobalFeedsProvider } = await import('./feeds.js');
+    const feeds = [entry('feed-a', 'https://a.example/rss'), entry('feed-b', 'https://b.example/rss'), entry('hung-c', 'https://c.example/rss')];
+    const calls: Record<string, number> = {};
+    const provider = createGlobalFeedsProvider((async (url: string, init?: RequestInit) => {
+      const host = new URL(url).hostname;
+      calls[host] = (calls[host] ?? 0) + 1;
+      if (host === 'c.example') return new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+      // 1 回目は一時的な失敗（全部の配信が失敗し、登録簿が 1 回やり直す）
+      if (calls[host] === 1) return new Response('x', { status: 503 });
+      return new Response(rss(host), { status: 200 });
+    }) as never, feeds as never);
+    const report = await researchCountryContext({ region: 'South Korea', noCache: true }, { providers: [provider], cache: null, timeoutMs: 2000, now: () => new Date('2026-12-01T12:00:00Z'), tenantId: 'legacy' });
+    expect(calls['a.example']).toBe(2);
+    expect(report.evidence.map((e) => e.url).sort()).toEqual(['https://a.example/n1', 'https://b.example/n1']);
+    expect(report.providerCoverage.find((r) => r.provider === 'global_feeds')).toMatchObject({ status: 'partial', itemCount: 2 });
   });
 });
