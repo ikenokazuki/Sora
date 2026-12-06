@@ -2639,7 +2639,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 | 環境変数名 | デフォルト値 | 説明 |
 |---|---|---|
 | `SORA_MCP_DEFER_TOOLS` | `true` | 包括ツール初期公開ハイブリッドモード（12 コアツール＋`search_tools` 常時露出＋特殊ツール遅延発見）を有効化するか。`false` で全 33 ツール静的一括ロード。stdio では常に無効です |
-| `SORA_MCP_MAX_SESSIONS` | `100` | 同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていないセッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません）。セッションなしの単発の要求（1 回ごとに同じ大きさのサーバーを作ります）も、`strict` では、1 人が同時に動かせるのは同じ数までで、超えた要求は `429`（`Retry-After: 5`）で断ります。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total`・`sora_mcp_stateless_tenant_limit_total` で確認できます |
+| `SORA_MCP_MAX_SESSIONS` | `100` | 同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていない（要求の処理の終わりから数えます。処理中のものは閉じません）セッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません）。セッションなしの単発の要求（1 回ごとに同じ大きさのサーバーを作ります）も、`strict` では、1 人が同時に動かせるのは同じ数までで、超えた要求は `429`（`Retry-After: 5`）で断ります。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total`・`sora_mcp_stateless_tenant_limit_total` で確認できます |
 | `SORA_MCP_OUTPUT_SCHEMA` | `false` | `true` で `tools/list` に各ツールの `outputSchema` を含めます。既定では省略してツール定義のサイズを抑えます（`tools/call` の `structuredContent` 検証は変わりません） |
 
 **ブラウザ**

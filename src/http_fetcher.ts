@@ -18,7 +18,7 @@ import { HEADER_NAME } from './net/egress_gateway.js';
 import { ipLiteralVersion } from './net/ip_policy.js';
 import { isProxyBypassed } from './net/no_proxy.js';
 import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
-import { errorMessage } from './errors.js';
+import { errorMessage, ResourceBusyError } from './errors.js';
 import { currentCaller } from './security/caller.js';
 import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
 
@@ -232,6 +232,10 @@ interface PooledHttpSession {
   /** 戻した直後のジャーの Cookie（JSON）。閉じるときに、これと同じもの（サーバーが付け直していないもの）だけを、保存していた属性で保存し直す */
   restoredJar: ReadonlySet<string>;
   lastUsed: number;
+  /** いまこのセッションを使っている取得の数（acquireHttpSession）。1 以上のものは、池の上限でも、期限でも閉じない */
+  inUse: number;
+  /** 閉じた（closePooledHttpSession を 2 回目に呼んでも、何もしない） */
+  closed: boolean;
   timer: ReturnType<typeof setTimeout>;
 }
 
@@ -375,18 +379,31 @@ function refreshHttpSessionTimer(pooled: PooledHttpSession): void {
   clearTimeout(pooled.timer);
   pooled.lastUsed = Date.now();
   pooled.timer = setTimeout(() => {
-    void closePooledHttpSession(pooled);
+    // 使っている最中なら閉じない（使い終えたときに、数え直す）
+    if (pooled.inUse === 0) void closePooledHttpSession(pooled);
   }, HTTP_SESSION_TTL_MS);
   if (pooled.timer.unref) pooled.timer.unref();
 }
 
+/** 池の全部が使っている最中で、新しいセッションを作れないときの例外（REST では 429）。数え方は、出口のゲートウェイの接続の上限と同じ */
+function httpSessionPoolBusyError(): ResourceBusyError {
+  incrementSecurityCounter('sora_egress_busy_connection_limit_total');
+  return new ResourceBusyError(`静的な取得のセッションが、全体の上限（${MAX_HTTP_SESSIONS} 個）に達していて、すべて使っている最中です。実行中の取得が終わってから、もう一度試してください`, 'connection_limit', 5, 'egress');
+}
+
+/**
+ * 池が上限なら、使っていないセッションのうち、一番長く使われていないものを閉じる（Cookie は保存する）。
+ * 使っている最中のセッション（ほかの利用者の転送の途中のものも）は閉じない。全部が使っている最中なら、閉じずに断る（ブラウザセッションの登録簿と同じ）
+ */
 async function evictOldestHttpSessionIfNeeded(): Promise<void> {
-  if (httpSessionPool.size < MAX_HTTP_SESSIONS) return;
+  // 作成の途中のもの（ほかのキー）も数える（同時に作ると、全員が「まだ空きがある」と読んで、上限を超える）
+  if (httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS) return;
   let oldest: PooledHttpSession | null = null;
   for (const p of httpSessionPool.values()) {
-    if (!oldest || p.lastUsed < oldest.lastUsed) oldest = p;
+    if (p.inUse === 0 && (!oldest || p.lastUsed < oldest.lastUsed)) oldest = p;
   }
-  if (oldest) await closePooledHttpSession(oldest);
+  if (!oldest) throw httpSessionPoolBusyError();
+  await closePooledHttpSession(oldest);
 }
 
 /**
@@ -395,6 +412,8 @@ async function evictOldestHttpSessionIfNeeded(): Promise<void> {
  */
 async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> {
   clearTimeout(pooled.timer);
+  if (pooled.closed) return;
+  pooled.closed = true;
   // 同じキーに別のセッションが入り直していたら、そちらは触らない
   if (httpSessionPool.get(pooled.key) === pooled) httpSessionPool.delete(pooled.key);
   if (!pooled.scope) {
@@ -435,6 +454,11 @@ export async function closeHttpSession(domain: string, tenantId = 'legacy', scop
 /** 平文の http の要求用のセッションの、池のキーの後ろに付ける印（ホスト名には | を使えない） */
 const PLAIN_HTTP_KEY = '|http';
 
+/** 池のキー（scope のセッションは、http と https を分けない） */
+function poolKeyFor(tenantId: string, domain: string, scope: string | undefined, plainHttp: boolean): string {
+  return `${sessionKey(tenantId, domain, scope)}${plainHttp && !scope ? PLAIN_HTTP_KEY : ''}`;
+}
+
 /** 新しいセッションを作る（wreq が使えなければ、標準の fetch で代える）。プールには入れない */
 async function createHttpSession(browser: BrowserProfile, proxyUrl?: string): Promise<UniversalHttpSession> {
   const mod = await getWreqModule();
@@ -465,7 +489,7 @@ export async function getOrCreateHttpSession(
   plainHttp = false,
 ): Promise<UniversalHttpSession> {
   const split = plainHttp && !scope;
-  const key = `${sessionKey(tenantId, domain, scope)}${split ? PLAIN_HTTP_KEY : ''}`;
+  const key = poolKeyFor(tenantId, domain, scope, plainHttp);
   const existing = httpSessionPool.get(key);
   if (existing) {
     refreshHttpSessionTimer(existing);
@@ -482,6 +506,29 @@ export async function getOrCreateHttpSession(
   } finally {
     httpSessionCreating.delete(key);
   }
+}
+
+/**
+ * 池のセッションを、使っている印を付けて受け取る（release で外す。外すまで、池の上限でも期限でも閉じない）。
+ * 受け取ってから印を付けるまでの間に、ほかの取得の追い出しで閉じられていたら、取り直す（続けば、池が使っている最中のもので埋まっているので断る）
+ */
+async function acquireHttpSession(domain: string, browser: BrowserProfile, proxyUrl: string | undefined, tenantId: string, scope: string | undefined, plainHttp: boolean): Promise<{ session: UniversalHttpSession; release: () => void }> {
+  const key = poolKeyFor(tenantId, domain, scope, plainHttp);
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await getOrCreateHttpSession(domain, browser, proxyUrl, tenantId, scope, plainHttp);
+    const pooled = httpSessionPool.get(key);
+    if (!pooled) continue;
+    pooled.inUse++;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      pooled.inUse--;
+      if (httpSessionPool.get(key) === pooled) refreshHttpSessionTimer(pooled);
+    };
+    return { session: pooled.session, release };
+  }
+  throw httpSessionPoolBusyError();
 }
 
 /** 新しいセッションを作り、保存済み Cookie を戻して、プールに入れる。呼ぶのは getOrCreateHttpSession だけ（同じキーでは同時に 2 回呼ばない） */
@@ -513,7 +560,7 @@ async function createPooledHttpSession(
     restoredJar = new Set(session.getAllCookies().map((c) => JSON.stringify(c)));
   } catch {}
 
-  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored: savedCookies, restoredJar, lastUsed: Date.now(), timer: setTimeout(() => {}, 0) };
+  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored: savedCookies, restoredJar, lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0) };
   clearTimeout(pooled.timer);
   httpSessionPool.set(key, pooled);
   refreshHttpSessionTimer(pooled);
@@ -610,8 +657,18 @@ export async function fetchWithSafeRedirects(
   const owner = tenantId ?? currentCaller();
   if ((tenantId !== undefined && tenantId !== PUBLIC_TENANT_ID) || isolationLevel() !== 'strict') {
     const tenant = tenantId ?? 'legacy';
-    return followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
-      (domain, browser, proxy, scope, plainHttp) => getOrCreateHttpSession(domain, browser, proxy, tenant, scope, plainHttp));
+    // 取得の間（転送のすべての段）、使ったセッションに使っている印を付ける（ほかの取得の追い出しで、途中で閉じられない）
+    const releases: Array<() => void> = [];
+    try {
+      return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
+        async (domain, browser, proxy, scope, plainHttp) => {
+          const { session, release } = await acquireHttpSession(domain, browser, proxy, tenant, scope, plainHttp);
+          releases.push(release);
+          return session;
+        });
+    } finally {
+      for (const release of releases) release();
+    }
   }
   let throwaway: UniversalHttpSession | undefined;
   try {
