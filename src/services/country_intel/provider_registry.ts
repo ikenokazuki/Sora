@@ -1,3 +1,4 @@
+import { CACHE_TTL_EMPTY } from '../../cache.js';
 import { dbGetCache, dbSetCache } from '../../db.js';
 import { ResourceBusyError } from '../../errors.js';
 import type {
@@ -276,7 +277,9 @@ async function runOne(
         timeoutMs,
       }, signal, options);
       if (cache && result.cacheable !== false && (result.status === undefined || result.status === 'success' || result.status === 'partial')) {
-        try { cache.set(key, result, provider.defaultTtlSeconds); } catch {}
+        // 欠けた結果（partial: 一部の取得の失敗・退避先の答え）は、直ったあとに取り直せるよう、短くだけ残す（全員に 15 分〜1 日返さない）
+        const ttlSeconds = result.status === 'partial' ? Math.min(provider.defaultTtlSeconds, CACHE_TTL_EMPTY / 1000) : provider.defaultTtlSeconds;
+        try { cache.set(key, result, ttlSeconds); } catch {}
       }
     }
     const finished = now();

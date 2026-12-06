@@ -170,13 +170,15 @@ function feedField(entry: Record<string, unknown>, name: string): string | undef
 
 export function parseGdacsFeed(xml: string, input: ProviderInput, now = new Date()): AcquisitionItem[] {
   const parser = new XMLParser({ ignoreAttributes: false, trimValues: true });
-  let parsed: { rss?: { channel?: { item?: GdacsFeedItem | GdacsFeedItem[] } } };
+  let parsed: { rss?: { channel?: '' | { item?: GdacsFeedItem | GdacsFeedItem[] } } } | undefined;
   try {
     parsed = parser.parse(xml);
   } catch {
-    return [];
+    parsed = undefined;
   }
-  const raw = parsed?.rss?.channel?.item;
+  // RSS の channel の無い本文（保守の HTML・空の本文）は、取得の失敗（災害が無いという答えにしない）。項目の無い channel は 0 件
+  if (parsed?.rss?.channel === undefined) throw new ProviderHttpError(502, undefined, 'GDACS RSS: the body is not an RSS feed');
+  const raw = parsed.rss.channel === '' ? undefined : parsed.rss.channel.item;
   const items = Array.isArray(raw) ? raw : raw ? [raw] : [];
   return items.flatMap((entry) => {
     const url = typeof entry.link === 'string' ? entry.link : undefined;
