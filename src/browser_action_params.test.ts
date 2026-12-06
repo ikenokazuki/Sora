@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, te
 import { inflateSync } from 'node:zlib';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { Page } from 'puppeteer-core';
+import { IsolatedWorld } from 'puppeteer-core/internal/cdp/IsolatedWorld.js';
 import { clearCache, setToCache } from './cache.js';
 import { closeSharedBrowser, getBrowser, isSharedBrowserConnected, recordBrowserUsage, renderedHtmlSettings, resolveChromiumPath, setupPageSecurity } from './browser_engine.js';
 import { MAX_BROWSER_USES } from './browser_pool.js';
@@ -283,10 +283,10 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
   browserTest('開いたままのページの画像の読み直しが失敗したら、次の呼び出しでもう一度読み直して撮る', async () => {
     const opened = await scraper.executeBrowserActions({ createSession: true, url: `${base()}/clip`, extract: { markdown: false } });
     const sessionId = opened.sessionId as string;
-    // 読み直し（読み込めていない img を探すページ内の処理）を 1 回だけ失敗させる
+    // 読み直し（読み込めていない img を探すページ内の処理。ページから切り離した世界で動く）を 1 回だけ失敗させる
     let failed = 0;
-    const evaluate = Page.prototype.evaluate;
-    const spy = spyOn(Page.prototype, 'evaluate').mockImplementation(function (this: Page, fn: unknown, ...args: unknown[]) {
+    const evaluate = IsolatedWorld.prototype.evaluate;
+    const spy = spyOn(IsolatedWorld.prototype, 'evaluate').mockImplementation(function (this: IsolatedWorld, fn: unknown, ...args: unknown[]) {
       if (failed === 0 && String(fn).includes('naturalWidth')) {
         failed++;
         return Promise.reject(new Error('evaluate failed'));

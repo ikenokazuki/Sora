@@ -1,6 +1,7 @@
 import type { Page, CookieParam, HTTPRequest, Protocol } from 'puppeteer-core';
 import {
   browserSemaphore,
+  captureScreenshot,
   getBrowser,
   isolatedRealm,
   pageText,
@@ -8,7 +9,6 @@ import {
   renderedHtml,
   recordBrowserUsage,
   resolveChromiumPath,
-  screenshotWithinLimit,
   setupPageSecurity,
   toBrowserUrl,
 } from './browser_engine.js';
@@ -669,41 +669,24 @@ async function renderWithStealthBrowser(
         }
 
         let screenshot: string | undefined = undefined;
-        if (needScreenshot || clipSelector) {
-          if (clipSelector) {
+        if (clipSelector) {
+          screenshot = await captureScreenshot(page, { selector: clipSelector });
+        } else if (needScreenshot) {
+          if (fullPage) {
             try {
-              const el = await page.$(clipSelector);
-              if (el) {
-                const buf = await el.screenshot({ encoding: 'base64' });
-                screenshot = buf as string;
-              }
+              await isolatedRealm(page).evaluate(async () => {
+                const scrollH = Math.min(document.body?.scrollHeight || document.documentElement?.scrollHeight || 0, 15000);
+                if (scrollH > 1000) {
+                  window.scrollTo(0, scrollH);
+                  await new Promise((r) => setTimeout(r, 60));
+                  window.scrollTo(0, 0);
+                }
+              }, undefined);
             } catch {}
-          } else {
-            try {
-              if (fullPage) {
-                try {
-                  await isolatedRealm(page).evaluate(async () => {
-                    const scrollH = Math.min(document.body?.scrollHeight || document.documentElement?.scrollHeight || 0, 15000);
-                    if (scrollH > 1000) {
-                      window.scrollTo(0, scrollH);
-                      await new Promise((r) => setTimeout(r, 60));
-                      window.scrollTo(0, 0);
-                    }
-                  }, undefined);
-                } catch {}
-              }
-              const buf = await page.screenshot({ encoding: 'base64', fullPage });
-              screenshot = buf as string;
-            } catch {
-              try {
-                const buf = await page.screenshot({ encoding: 'base64', fullPage: false });
-                screenshot = buf as string;
-              } catch {}
-            }
           }
+          // 全体を撮れなければ、いまの画面を撮る（大きすぎるときは、失敗のまま）
+          screenshot = (await captureScreenshot(page, { fullPage })) ?? (fullPage ? await captureScreenshot(page, { fullPage: false }) : undefined);
         }
-
-        if (screenshot !== undefined) screenshot = screenshotWithinLimit(screenshot);
 
         return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });
