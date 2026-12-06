@@ -142,6 +142,7 @@ import {
   fetchWithStealthBrowser,
 } from './browser_stealth.js';
 import { errorMessage, ResourceBusyError, ScrapeInputError } from './errors.js';
+import { busyEventFields } from './routes/utils.js';
 import { ATTRIBUTE_SELECTOR, findCostlySelector } from './css_selector_cost.js';
 import { chargeQuota, quotaDay, refundQuota } from './security/quota.js';
 
@@ -1243,7 +1244,7 @@ export async function scrapeBatchUrls(options: {
   const limitWorkers = Math.min(Math.max(concurrency, 1), 5);
 
   const results: ScrapeResult[] = [];
-  const errors: Array<{ url: string; error: string }> = [];
+  const errors: BatchScrapeResult['errors'] = [];
 
   let index = 0;
   async function worker() {
@@ -1257,7 +1258,7 @@ export async function scrapeBatchUrls(options: {
         });
         results.push(res);
       } catch (e) {
-        errors.push({ url: targetUrl, error: errorMessage(e) || 'Unknown error' });
+        errors.push(failedItem(targetUrl, e));
       }
     }
   }
@@ -1632,6 +1633,12 @@ const CRAWL_ATTEMPT_WARNING = `取得を試みる回数の上限（最大ペー�
 /** 取得できなかった（例外になった）ページの知らせに、URL と理由を書く件数。理由は、それぞれ短く切る */
 const CRAWL_FAILED_SHOWN = 3;
 const CRAWL_FAILED_REASON_MAX = 200;
+/** 一括・crawl の、取得できなかった 1 件。Sora の側の混み合いで断られたなら、機械で見分けられる印（errorCode・retryAfterSec）を付ける */
+function failedItem(url: string, error: unknown): BatchScrapeResult['errors'][number] {
+  const busy = busyEventFields(error);
+  return { url, error: errorMessage(error) || 'Unknown error', ...(busy ? { errorCode: busy.code, retryAfterSec: busy.retryAfterSec } : {}) };
+}
+
 const crawlFailedWarning = (failed: Array<{ url: string; error: unknown }>): string => {
   const shown = failed.slice(0, CRAWL_FAILED_SHOWN).map(({ url, error }) => `${url}（${(errorMessage(error) || '不明な誤り').slice(0, CRAWL_FAILED_REASON_MAX)}）`);
   const rest = failed.length - shown.length;
@@ -1671,6 +1678,8 @@ async function crawlSiteUrlCore(options: {
   pages: CrawledPage[];
   /** 取得できなかったページ（件数と理由）と、上限で打ち切って、取得できていないページがありうるときの知らせ */
   warnings?: string[];
+  /** 起点のほかの、取得できなかったページ（一括の errors と同じ形） */
+  errors?: BatchScrapeResult['errors'];
 }> {
   assertCrawlInputs(options);
   const {
@@ -1820,6 +1829,7 @@ async function crawlSiteUrlCore(options: {
     totalPages: pages.length,
     pages: pages.map(shape),
     ...(warnings.length > 0 ? { warnings } : {}),
+    ...(failed.length > 0 ? { errors: failed.map(({ url, error }) => failedItem(url, error)) } : {}),
   };
 
   if (webhookUrl) {
@@ -2201,9 +2211,9 @@ async function integratedSearchTracked(options: {
           return read.filter((r): r is NonNullable<typeof r> => r !== null);
         })
         .catch((e: unknown) => {
-          // 動画の検索（Yahoo）の順番・予算の断りは、動画なしの結果にして握るが、共有のキャッシュには入れない（busyHit）
+          // 動画の検索（Yahoo）の順番・予算の断りは、動画なしの結果にして握るが、degraded で知らせ、共有のキャッシュには入れない（busyHit）
           if (e instanceof ResourceBusyError) busyHit = true;
-          else degraded.add('videos');
+          degraded.add('videos');
           return [];
         })
     : Promise.resolve([]);
@@ -2218,8 +2228,8 @@ async function integratedSearchTracked(options: {
           return r.items;
         })
         .catch((e: unknown) => {
-          if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、共有のキャッシュには入れない
-          else degraded.add('realtime');
+          if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、degraded で知らせ、共有のキャッシュには入れない
+          degraded.add('realtime');
           return [];
         });
       officialPostsByHandle.set(handle, posts);
@@ -2248,9 +2258,9 @@ async function integratedSearchTracked(options: {
           },
         },
       }).catch((e: unknown) => {
-        // X の検索（アンカー判定の Web 検索・公式アカウントの探索を含む）の順番・予算の断りは、X なしの結果にして握るが、共有のキャッシュには入れない
+        // X の検索（アンカー判定の Web 検索・公式アカウントの探索を含む）の順番・予算の断りは、X なしの結果にして握るが、degraded で知らせ、共有のキャッシュには入れない
         if (e instanceof ResourceBusyError) busyHit = true;
-        else degraded.add('realtime');
+        degraded.add('realtime');
         return null;
       })
     : Promise.resolve(null);
@@ -2457,12 +2467,15 @@ async function integratedSearchTracked(options: {
             enrichedSpare.selectionReason = 'scrape_refill';
             enrichedResults.push(enrichedSpare);
             if (isUsableScrape(enrichedSpare)) successCount++;
-          } catch {
+          } catch (e) {
+            // 補充の 1 件の失敗。その項目は足さない。混み合いの断りは degraded の web で知らせる（scrapeTracked が覚え、応答を共有のキャッシュに入れない）
+            if (e instanceof ResourceBusyError) degraded.add('web');
           }
         }
       }
-    } catch {
-      // 補充失敗時は初回結果をそのまま返す
+    } catch (e) {
+      // 補充失敗時は初回結果をそのまま返す（混み合いの断りは degraded の web で知らせる）
+      if (e instanceof ResourceBusyError) degraded.add('web');
     }
 
     // P1-3: adaptive evidence 不足時の追加取得 (opt-in, 最大8件)
@@ -2487,11 +2500,17 @@ async function integratedSearchTracked(options: {
               enrichedResults.push(enrichedSpare);
               ev = assessEvidenceSufficiency(enrichedResults, query);
               if (ev.sufficient) break;
-            } catch { }
+            } catch (e) {
+              // 追加取得の 1 件の失敗。その項目は足さない。混み合いの断りは degraded の web で知らせる（scrapeTracked が覚える）
+              if (e instanceof ResourceBusyError) degraded.add('web');
+            }
           }
         }
       }
-    } catch { }
+    } catch (e) {
+      // 追加取得の失敗。それまでの結果を返す（混み合いの断りは degraded の web で知らせる）
+      if (e instanceof ResourceBusyError) degraded.add('web');
+    }
 
     // 動画は Web のページの後に足す（補充の計算を崩さない）。同じ動画が Web の結果にあれば足さない
     const webVideoIds = new Set(enrichedResults.map((r: any) => parseYouTubeUrl(String(r?.url || r?.link || ''))?.videoId).filter(Boolean));
@@ -2547,7 +2566,8 @@ async function integratedSearchTracked(options: {
       ?? (targetOfficialHandle
         ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults).catch((e: unknown) => {
           if (!(e instanceof ResourceBusyError)) throw e;
-          busyHit = true; // 公式の探索の断りは、見つからない扱いにして握るが、共有のキャッシュには入れない
+          busyHit = true; // 公式の探索の断りは、見つからない扱いにして握るが、degraded で知らせ、共有のキャッシュには入れない
+          degraded.add('realtime');
           return undefined;
         })
         : undefined);

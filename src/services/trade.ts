@@ -1,5 +1,5 @@
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
-import { errorMessage } from '../errors.js';
+import { errorMessage, ResourceBusyError } from '../errors.js';
 import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
 import { type CrossLookup, type CrossRuling, type CrossStatus, lookupCrossRulings } from './cbp_cross.js';
 import { CROSS_INDEX_ATTRIBUTION } from './cross_index.js';
@@ -1775,6 +1775,8 @@ export async function checkProductCompliance(
       hasBattery: options.hasBattery,
     });
   } catch (e) {
+    // Sora の側の混み合い（モデル・関税率表の取得の、外への接続・本文の予算）は、htsCode があっても投げる（推測と食い違いの警告の無い結果にしない）
+    if (e instanceof ResourceBusyError) throw e;
     // モデル・関税率表を用意できないのはサーバー側の失敗。コードが無ければ判定できないので、利用者への質問にせず失敗で返す
     if (!htsCode && !(e instanceof TradeInputError)) throw e;
     if (!(e instanceof TradeInputError)) console.warn('[TradeCompliance] predictHtsCode failed:', errorMessage(e));

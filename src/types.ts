@@ -228,7 +228,8 @@ export interface BatchScrapeResult {
   successful: number;
   failed: number;
   results: ScrapeResult[];
-  errors: Array<{ url: string; error: string }>;
+  /** errorCode・retryAfterSec は、Sora の側の混み合いで断られた URL だけ */
+  errors: Array<{ url: string; error: string; errorCode?: string; retryAfterSec?: number }>;
 }
 
 export interface SitemapEntry {
@@ -1280,15 +1281,20 @@ export const ScrapeResponseSchema = z.object({
   ...CACHE_META_SHAPE,
 });
 
+/** 一括・crawl の、取得できなかった URL */
+const FailedUrlSchema = z.object({
+  url: z.string().describe('失敗した URL'),
+  error: z.string().describe('エラー原因説明'),
+  errorCode: z.string().optional().describe('Sora の側の混み合いで断られたときだけ (RESOURCE_BUSY・BROWSER_BUSY)。retryAfterSec 秒あとに、もう一度試せる'),
+  retryAfterSec: z.number().optional().describe('混み合いで断られたとき、もう一度試せるまでの秒'),
+});
+
 export const BatchScrapeResponseSchema = z.object({
   total: z.number().describe('一括リクエスト URL 総数'),
   successful: z.number().describe('スクレイピング成功件数'),
   failed: z.number().describe('失敗件数'),
   results: z.array(ScrapeResponseSchema).describe('成功したページのスクレイピング結果一覧。入力の順ではなく、取得が終わった順'),
-  errors: z.array(z.object({
-    url: z.string().describe('失敗した URL'),
-    error: z.string().describe('エラー原因説明'),
-  })).describe('失敗した URL とエラー内容一覧'),
+  errors: z.array(FailedUrlSchema).describe('失敗した URL とエラー内容一覧'),
 });
 
 export const MapResponseSchema = z.object({
@@ -1307,6 +1313,7 @@ export const CrawlResponseSchema = z.object({
   totalPages: z.number().describe('探索対象総ページ数'),
   pages: z.array(ScrapeResponseSchema).describe('クロールされた各ページのスクレイプ結果配列'),
   warnings: z.array(z.string()).optional().describe('取得できなかったページ (件数と理由) と、上限で打ち切って、取得できていないページがありうる知らせ'),
+  errors: z.array(FailedUrlSchema).optional().describe('起点のほかの、取得できなかったページの一覧'),
 });
 
 // --- 3. ブラウザ自動操作 レスポンススキーマ ---
@@ -1447,7 +1454,7 @@ export const IntegratedSearchResponseSchema = z.object({
   count: z.number().describe('重複統合後の results 件数。同一X投稿は realtime.items 側に集約する'),
   schedule: z.array(ScheduleItemSchema).optional().describe('上位ページの構造化データ（Event）の予定を、日付と名称が同じものにまとめた一覧。開催中・今後は近い順、過去はその後ろ。通常応答では results[].events の代わりにここに入る（verbose では results[].events のまま）。maxTotalChars の対象外'),
   results: z.array(IntegratedSearchItemSchema).describe('本文取得・整形済みの深層検索結果'),
-  degraded: z.array(z.enum(['web', 'realtime', 'videos'])).optional().describe('欠けた部分（web: Web 検索が制限中か失敗で、古い結果か空。realtime: X の検索の失敗・一部の失敗。videos: 動画の検索か読み取りの失敗）。この応答は 1 分だけキャッシュする'),
+  degraded: z.array(z.enum(['web', 'realtime', 'videos'])).optional().describe('欠けた部分（web: Web 検索が制限中か失敗で、古い結果か空。結果のページの補い（予備の候補・追加取得）が混み合いで断られたときも。realtime: X の検索の失敗・一部の失敗。videos: 動画の検索か読み取りの失敗。Sora の順番・予算で断られたときも）。この応答は 1 分だけキャッシュする（断られたときは、キャッシュしない）'),
   realtime: z.object({
     source: z.literal('x'),
     sort: z.enum(['recent', 'popular']),
