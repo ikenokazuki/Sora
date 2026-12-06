@@ -6,7 +6,7 @@ import * as httpFetcher from './http_fetcher.js';
 import { app } from './index.js';
 import { createMcpServer, toolCatalogOf } from './mcp.js';
 import { EXPLICIT_ONLY_MODULES } from './mcp/registry.js';
-import { bodyBudget } from './net/body_budget.js';
+import { BodyBudget } from './net/body_budget.js';
 import * as yahooCache from './retrieval/yahoo_cache.js';
 import { SimpleSemaphore } from './security/fair_queue.js';
 import { TenantBudget } from './security/tenant_budget.js';
@@ -87,7 +87,7 @@ function step(kind: string, make: () => ResourceBusyError): ResourceBusyError | 
 const hrefOf = (input: unknown) => (typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url);
 const realDbSetCache = db.dbSetCache;
 const realSetYahooSearchCache = yahooCache.setYahooSearchCache;
-const realReserve = bodyBudget.reserve.bind(bodyBudget);
+const realReserve = BodyBudget.prototype.reserve;
 const realAcquire = SimpleSemaphore.prototype.acquire;
 const realSpend = TenantBudget.prototype.spend;
 const restore: Array<() => void> = [];
@@ -122,10 +122,11 @@ beforeEach(() => {
       if (error) throw error;
       return { content: [{ type: 'text', text: JSON.stringify({ items: [] }) }] };
     }) as never),
-    spyOn(bodyBudget, 'reserve').mockImplementation((owner: string, n: number) => {
+    // 持ち主の型で差し替える（実例に持たせると、戻したあとも残り、ほかの試験の差し替えを隠す）
+    spyOn(BodyBudget.prototype, 'reserve').mockImplementation(function (this: BodyBudget, owner: string, n: number) {
       const error = step('body', () => busy('memory_limit', 'body', 'body'));
       if (error) throw error;
-      realReserve(owner, n);
+      realReserve.call(this, owner, n);
     }),
     spyOn(SimpleSemaphore.prototype, 'acquire').mockImplementation(function (this: SimpleSemaphore, ...args: Parameters<SimpleSemaphore['acquire']>) {
       const resource = (this as unknown as { resource: BusyResource }).resource;
@@ -189,8 +190,8 @@ interface Case {
 const sig = signatureUri(toneBursts(1000, 5));
 /** 一括・crawl の、混み合いで断られた URL の印 */
 const ITEM_BUSY = /"errorCode":"(?:RESOURCE|BROWSER)_BUSY","retryAfterSec":\d+/;
-/** search_deep の X の検索・公式アカウント・動画の検索が断られた印 */
-const DEEP_PARTS = { doc: '`search_deep` の X の検索・公式アカウント・動画の検索（`degraded` の `realtime`・`videos`）', marker: /"degraded":\[[^\]]*"(?:realtime|videos)"/ };
+/** search_deep の X の検索・公式アカウント・動画の検索・結果のページの補いが断られた印 */
+const DEEP_PARTS = { doc: '`search_deep` の X の検索・公式アカウント・動画の検索と、結果のページの補い（`degraded` の `realtime`・`videos`・`web`）', marker: /"degraded":\[[^\]]*"(?:realtime|videos|web)"/ };
 /** ウォッチの確認の前に、対象を 1 つ登録しておく */
 const registerWatch = async () => app.request('/watch/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'https://example.com/pre' }) });
 const REST: Record<string, Case> = {
