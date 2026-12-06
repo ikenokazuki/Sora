@@ -1,5 +1,6 @@
 import type { SimpleCookie } from './weibo_session.js';
 import type { SocialComment } from './types.js';
+import { ResourceBusyError } from '../../errors.js';
 import { stripTags } from '../../strip_tags.js';
 
 export const WEIBO_PWA_HEADERS: Record<string, string> = {
@@ -101,7 +102,8 @@ export async function searchWeibo(http: WeiboHttp, session: SimpleCookie[], quer
       }
       if (empty || added === 0 || posts.length >= limit) break;
     } catch (e) {
-      if (e instanceof WeiboAuthError || e instanceof WeiboRateLimitedError) throw e;
+      // Sora の側の混み合い（順番・予算・外への接続）は、ページの失敗にせず投げる（呼んだ側が noteBusy し、共有のキャッシュに入れない）
+      if (e instanceof WeiboAuthError || e instanceof WeiboRateLimitedError || e instanceof ResourceBusyError) throw e;
       failures.push('page ' + page + ': ' + String((e as Error)?.message ?? e).slice(0, 160));
       break;
     }
@@ -120,7 +122,10 @@ export async function fetchWeiboExtend(http: WeiboHttp, bid: string, signal: Abo
   try {
     const { data } = await http.getJson('https://m.weibo.cn/statuses/extend?id=' + encodeURIComponent(bid), WEIBO_PWA_HEADERS, [], 10000, signal);
     if (data?.ok === 1 && typeof data?.data?.longTextContent === 'string') return data.data.longTextContent;
-  } catch { /* 短文を残す */ }
+  } catch (e) {
+    if (e instanceof ResourceBusyError) throw e;
+    /* 短文を残す */
+  }
   return '';
 }
 
@@ -143,7 +148,7 @@ export async function fetchWeiboHotComments(http: WeiboHttp, numericId: string, 
     })).filter((c: SocialComment) => c.id && c.text);
     return comments.length ? { comments, state: 'fetched' } : { comments: [], state: 'empty' };
   } catch (e) {
-    if (e instanceof WeiboRateLimitedError) throw e;
+    if (e instanceof WeiboRateLimitedError || e instanceof ResourceBusyError) throw e;
     return { comments: [], state: 'failed', reason: String((e as Error)?.message ?? e).slice(0, 160) };
   }
 }

@@ -95,6 +95,7 @@ async function enrichWeiboPost(deps: SocialDeps, post: SocialPost, bid: string, 
       if (!full && status.isLongText === true) out.warnings.push('long text extend unavailable; short body kept');
     }
   } catch (e) {
+    noteBusy(ctx, e);
     out.warnings.push('detail fetch failed: ' + String((e as Error)?.message ?? e).slice(0, 120));
   }
   if (commentLimit > 0) {
@@ -103,6 +104,7 @@ async function enrichWeiboPost(deps: SocialDeps, post: SocialPost, bid: string, 
       const r = await fetchWeiboHotComments(deps.weiboHttp, numericId, commentLimit, ctx.signal);
       out.comments = { state: r.state === 'fetched' ? 'fetched' : r.state, order: 'hotflow_sample', items: r.comments, ...(r.reason ? { reason: r.reason } : {}) };
     } catch (e) {
+      noteBusy(ctx, e);
       out.comments = { state: 'failed', order: 'hotflow_sample', items: [], reason: String((e as Error)?.message ?? e).slice(0, 120) };
     }
   }
@@ -178,7 +180,8 @@ function metaPageToPost(platform: SocialPlatform, requestedUrl: string, finalUrl
   };
 }
 
-async function fetchOembedText(deps: SocialDeps, platform: SocialPlatform, canonicalUrl: string, ctx: SocialContext): Promise<string | undefined> {
+/** 混み合いで断られたら、failures に書く（結果に「断られた」が残り、/social/* の呼び出し側が見分けられる） */
+async function fetchOembedText(deps: SocialDeps, platform: SocialPlatform, canonicalUrl: string, ctx: SocialContext, failures: string[]): Promise<string | undefined> {
   const endpoint = META_OEMBED_ENDPOINTS[platform];
   if (!endpoint) return undefined;
   try {
@@ -186,7 +189,9 @@ async function fetchOembedText(deps: SocialDeps, platform: SocialPlatform, canon
     const html = typeof data?.html === 'string' ? data.html : '';
     const text = stripTags(html.replace(/<script[\s\S]*?<\/script>/gi, ''), ' ').replace(/\s+/g, ' ').trim();
     return text || undefined;
-  } catch {
+  } catch (e) {
+    noteBusy(ctx, e);
+    if (e instanceof ResourceBusyError) failures.push('oembed: ' + e.message.slice(0, 140));
     return undefined;
   }
 }
@@ -204,11 +209,12 @@ async function fetchMetaPost(deps: SocialDeps, platform: SocialPlatform, url: st
     finalUrl = page.finalUrl;
     if (page.status === 429) return { failures: ['rate limited (429)'], warnings };
   } catch (e) {
+    noteBusy(ctx, e);
     failures.push('static fetch: ' + String((e as Error)?.message ?? e).slice(0, 140));
   }
   let oembedText: string | undefined;
   if (!parseMetaPage(html).ogDescription) {
-    oembedText = await fetchOembedText(deps, platform, finalUrl, ctx);
+    oembedText = await fetchOembedText(deps, platform, finalUrl, ctx, failures);
     if (!oembedText) warnings.push('tokenless oembed added no readable body');
   }
   let post = html ? metaPageToPost(platform, url, finalUrl, retrievedAt, lookbackHours, now(), html, oembedText) : null;
@@ -269,6 +275,10 @@ export function createSocialService(deps: SocialDeps) {
         }
         if (e instanceof WeiboRateLimitedError) return unavailable('rate limited (429)');
         if (e instanceof WeiboAuthError) return unavailable('session rejected repeatedly (ok:-100)');
+        if (e instanceof ResourceBusyError) {
+          noteBusy(ctx, e);
+          return unavailable('search: ' + e.message.slice(0, 160));
+        }
         throw e;
       }
     }
@@ -321,7 +331,7 @@ export function createSocialService(deps: SocialDeps) {
       return { status, platform: input.platform, query: input.query, searchMode: 'web_index', items, matchedInWindow, unknownTime, excluded, failures, warnings };
     }
     // 件数保証なし: discovery 失敗は unavailable、保存可能な取得失敗も unavailable、正常 0 件のみ empty。
-    const transportFailed = failures.some((f) => /rate limited|static fetch|browser/.test(f));
+    const transportFailed = failures.some((f) => /rate limited|static fetch|oembed|browser/.test(f));
     const status = disco.status === 'unavailable' || transportFailed ? 'unavailable' as const : 'empty' as const;
     return { status, platform: input.platform, query: input.query, searchMode: 'web_index', items, matchedInWindow, unknownTime, excluded, failures, warnings };
   }
@@ -350,6 +360,7 @@ export function createSocialService(deps: SocialDeps) {
           const result = { status: 'ok' as const, post, failures, warnings: [...warnings, ...post.warnings] };
           return SocialFetchResultSchema.parse({ ...result, post: { ...post, warnings: [] } });
         } catch (e) {
+          noteBusy(ctx, e);
           if (e instanceof WeiboRateLimitedError) return { status: 'unavailable', failures: ['rate limited (429)'], warnings };
           return { status: 'unavailable', failures: ['weibo fetch: ' + String((e as Error)?.message ?? e).slice(0, 160)], warnings };
         }
