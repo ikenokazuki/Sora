@@ -369,9 +369,19 @@ function dbRestore(saved: DbRows): void {
     }
   })();
 }
+/**
+ * 比べない列。ウォッチの確認は、上流を呼ぶ前に確認の番号（check_seq）を取る（遅い確認が新しい基準を上書きしないため）。
+ * 番号は試みの数で、結果の中身ではない。結果を保存したかは stored_seq と last_hash で見る（こちらは比べる）
+ */
+const BOOKKEEPING_COLUMNS: Readonly<Record<string, readonly string[]>> = { watch_targets: ['check_seq'] };
+const withoutBookkeeping = (name: string, row: Record<string, unknown>): Record<string, unknown> => {
+  const drop = BOOKKEEPING_COLUMNS[name];
+  if (!drop) return row;
+  return Object.fromEntries(Object.entries(row).filter(([col]) => !drop.includes(col)));
+};
 /** 混み合いの回に比べる表の行（キャッシュは書き込みの値で、国の情報の報告は結果の中の印で見る。数え方の表は除く） */
 const dbRows = () => new Set(dbSave().filter(([name]) => !/^(cache_entries|api_usage|intel_|country_)/.test(name))
-  .flatMap(([name, rows]) => rows.map((row) => `${name} ${stable(row)}`)));
+  .flatMap(([name, rows]) => rows.map((row) => `${name} ${stable(withoutBookkeeping(name, row))}`)));
 let dbBaseline: DbRows = [];
 
 async function once(run: () => Promise<Outcome>, k: number, setup?: () => Promise<unknown>): Promise<{ out: Outcome; events: string[]; fired: boolean; writes: Map<string, string>; dbBefore: Set<string>; dbAfter: Set<string> }> {
