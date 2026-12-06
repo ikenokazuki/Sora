@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { ResourceBusyError } from '../../errors.js';
 import { resolveRegion } from './region.js';
 import { deduplicateEvidenceWithRemap } from './evidence.js';
 import { extractEvent, type IntelEventDraft } from './event_extract.js';
@@ -224,7 +225,7 @@ export async function enrichDetailsWithArticles(
   scrape: ((url: string, signal: AbortSignal) => Promise<ScrapedArticle>) | undefined,
   budget: EnrichBudget,
   remainingMs: () => number,
-): Promise<{ details: EvidenceDetail[]; outcome: EnrichmentOutcome }> {
+): Promise<{ details: EvidenceDetail[]; outcome: EnrichmentOutcome; busy?: ResourceBusyError }> {
   const maxItems = budget.maxItems ?? DEFAULT_ENRICH_BUDGET.maxItems;
   const concurrency = Math.max(1, budget.concurrency ?? DEFAULT_ENRICH_BUDGET.concurrency);
   const perItemMs = budget.perItemMs ?? DEFAULT_ENRICH_BUDGET.perItemMs;
@@ -260,6 +261,8 @@ export async function enrichDetailsWithArticles(
   }
   const upgraded = new Map(details.map((detail) => [detail.evidenceId, detail]));
   let usedChars = 0;
+  /** 本文の取得が、Sora の側の混み合いで断られた（失敗に数えるが、報告の limitations で知らせる） */
+  let busy: ResourceBusyError | undefined;
   let cursor = 0;
   const fetchOne = async (): Promise<void> => {
     while (cursor < candidates.length) {
@@ -292,13 +295,14 @@ export async function enrichDetailsWithArticles(
           ...(target.contentKind === 'title_only' && scraped.title ? { resolvedTitle: scraped.title } : {}),
         });
         outcome.upgraded += 1;
-      } catch {
+      } catch (e) {
+        if (e instanceof ResourceBusyError) busy ??= e;
         outcome.failed += 1;
       }
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, candidates.length) }, () => fetchOne()));
-  return { details: [...upgraded.values()], outcome };
+  return { details: [...upgraded.values()], outcome, ...(busy ? { busy } : {}) };
 }
 
 export async function researchCountryContext(
@@ -639,6 +643,13 @@ export async function researchCountryContext(
     limitations.push({
       code: 'headline_only_source', area: 'media_activity', providerId: 'google_news',
       message: 'Google News RSS supplies headlines and publisher links, not original article text; headline-only evidence requires corroboration', evidenceIds: [],
+    });
+  }
+  if (enriched.busy) {
+    limitations.push({
+      code: 'article_enrichment_busy', area: 'general',
+      message: `記事の本文の取得が、Sora の順番・予算で断られました（見出し・抜粋のままの項目があります。${enriched.busy.retryAfterSec} 秒たってから、もう一度試してください）: ${enriched.busy.message}`,
+      evidenceIds: [],
     });
   }
   if (enriched.outcome.unavailable && enriched.outcome.skippedBudget > 0) {
