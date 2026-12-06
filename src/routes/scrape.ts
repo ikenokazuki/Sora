@@ -263,7 +263,7 @@ scrapeRoutes.post('/crawl/stream', async (c) => {
 
       await stream.writeSSE({
         event: 'done',
-        data: JSON.stringify({ count: result.count, url: result.url, ...(result.warnings ? { warnings: result.warnings } : {}) }),
+        data: JSON.stringify({ count: result.count, url: result.url, ...(result.warnings ? { warnings: result.warnings } : {}), ...(result.errors ? { errors: result.errors } : {}) }),
       });
     } catch (err) {
       // 失敗してもストリームを黙って閉じない。/scrape/stream と同じく error イベントで知らせる

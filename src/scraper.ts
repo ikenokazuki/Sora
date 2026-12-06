@@ -142,6 +142,7 @@ import {
   fetchWithStealthBrowser,
 } from './browser_stealth.js';
 import { errorMessage, ResourceBusyError, ScrapeInputError } from './errors.js';
+import { busyEventFields } from './routes/utils.js';
 import { ATTRIBUTE_SELECTOR, findCostlySelector } from './css_selector_cost.js';
 import { chargeQuota, quotaDay, refundQuota } from './security/quota.js';
 
@@ -1243,7 +1244,7 @@ export async function scrapeBatchUrls(options: {
   const limitWorkers = Math.min(Math.max(concurrency, 1), 5);
 
   const results: ScrapeResult[] = [];
-  const errors: Array<{ url: string; error: string }> = [];
+  const errors: BatchScrapeResult['errors'] = [];
 
   let index = 0;
   async function worker() {
@@ -1257,7 +1258,7 @@ export async function scrapeBatchUrls(options: {
         });
         results.push(res);
       } catch (e) {
-        errors.push({ url: targetUrl, error: errorMessage(e) || 'Unknown error' });
+        errors.push(failedItem(targetUrl, e));
       }
     }
   }
@@ -1632,6 +1633,12 @@ const CRAWL_ATTEMPT_WARNING = `取得を試みる回数の上限（最大ペー�
 /** 取得できなかった（例外になった）ページの知らせに、URL と理由を書く件数。理由は、それぞれ短く切る */
 const CRAWL_FAILED_SHOWN = 3;
 const CRAWL_FAILED_REASON_MAX = 200;
+/** 一括・crawl の、取得できなかった 1 件。Sora の側の混み合いで断られたなら、機械で見分けられる印（errorCode・retryAfterSec）を付ける */
+function failedItem(url: string, error: unknown): BatchScrapeResult['errors'][number] {
+  const busy = busyEventFields(error);
+  return { url, error: errorMessage(error) || 'Unknown error', ...(busy ? { errorCode: busy.code, retryAfterSec: busy.retryAfterSec } : {}) };
+}
+
 const crawlFailedWarning = (failed: Array<{ url: string; error: unknown }>): string => {
   const shown = failed.slice(0, CRAWL_FAILED_SHOWN).map(({ url, error }) => `${url}（${(errorMessage(error) || '不明な誤り').slice(0, CRAWL_FAILED_REASON_MAX)}）`);
   const rest = failed.length - shown.length;
@@ -1671,6 +1678,8 @@ async function crawlSiteUrlCore(options: {
   pages: CrawledPage[];
   /** 取得できなかったページ（件数と理由）と、上限で打ち切って、取得できていないページがありうるときの知らせ */
   warnings?: string[];
+  /** 起点のほかの、取得できなかったページ（一括の errors と同じ形） */
+  errors?: BatchScrapeResult['errors'];
 }> {
   assertCrawlInputs(options);
   const {
@@ -1820,6 +1829,7 @@ async function crawlSiteUrlCore(options: {
     totalPages: pages.length,
     pages: pages.map(shape),
     ...(warnings.length > 0 ? { warnings } : {}),
+    ...(failed.length > 0 ? { errors: failed.map(({ url, error }) => failedItem(url, error)) } : {}),
   };
 
   if (webhookUrl) {

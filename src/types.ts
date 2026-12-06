@@ -228,7 +228,8 @@ export interface BatchScrapeResult {
   successful: number;
   failed: number;
   results: ScrapeResult[];
-  errors: Array<{ url: string; error: string }>;
+  /** errorCode・retryAfterSec は、Sora の側の混み合いで断られた URL だけ */
+  errors: Array<{ url: string; error: string; errorCode?: string; retryAfterSec?: number }>;
 }
 
 export interface SitemapEntry {
@@ -1280,15 +1281,20 @@ export const ScrapeResponseSchema = z.object({
   ...CACHE_META_SHAPE,
 });
 
+/** 一括・crawl の、取得できなかった URL */
+const FailedUrlSchema = z.object({
+  url: z.string().describe('失敗した URL'),
+  error: z.string().describe('エラー原因説明'),
+  errorCode: z.string().optional().describe('Sora の側の混み合いで断られたときだけ (RESOURCE_BUSY・BROWSER_BUSY)。retryAfterSec 秒あとに、もう一度試せる'),
+  retryAfterSec: z.number().optional().describe('混み合いで断られたとき、もう一度試せるまでの秒'),
+});
+
 export const BatchScrapeResponseSchema = z.object({
   total: z.number().describe('一括リクエスト URL 総数'),
   successful: z.number().describe('スクレイピング成功件数'),
   failed: z.number().describe('失敗件数'),
   results: z.array(ScrapeResponseSchema).describe('成功したページのスクレイピング結果一覧。入力の順ではなく、取得が終わった順'),
-  errors: z.array(z.object({
-    url: z.string().describe('失敗した URL'),
-    error: z.string().describe('エラー原因説明'),
-  })).describe('失敗した URL とエラー内容一覧'),
+  errors: z.array(FailedUrlSchema).describe('失敗した URL とエラー内容一覧'),
 });
 
 export const MapResponseSchema = z.object({
@@ -1307,6 +1313,7 @@ export const CrawlResponseSchema = z.object({
   totalPages: z.number().describe('探索対象総ページ数'),
   pages: z.array(ScrapeResponseSchema).describe('クロールされた各ページのスクレイプ結果配列'),
   warnings: z.array(z.string()).optional().describe('取得できなかったページ (件数と理由) と、上限で打ち切って、取得できていないページがありうる知らせ'),
+  errors: z.array(FailedUrlSchema).optional().describe('起点のほかの、取得できなかったページの一覧'),
 });
 
 // --- 3. ブラウザ自動操作 レスポンススキーマ ---
