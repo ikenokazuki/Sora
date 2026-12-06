@@ -226,7 +226,8 @@ export async function humanMouseMove(
 
 export async function autoScrollPage(page: Page, maxScrolls = 8): Promise<void> {
   try {
-    await page.evaluate(async (limit: number) => {
+    // ページから切り離した世界で動かす（ページは scrollBy などを作り替えて、大きな値を投げられる。その値は、CDP の返事で本体に届く）
+    await isolatedRealm(page).evaluate(async (limit: number) => {
       const step = window.innerHeight;
       let lastHeight = 0;
       for (let i = 0; i < limit; i++) {
@@ -243,8 +244,8 @@ export async function autoScrollPage(page: Page, maxScrolls = 8): Promise<void> 
 
 export async function waitForDomStable(page: Page, quietMs = 800, timeoutMs = 5000): Promise<void> {
   try {
-    await page.evaluate(
-      async (quiet: number, limit: number) => {
+    await isolatedRealm(page).evaluate(
+      async ([quiet, limit]: [number, number]) => {
         const start = Date.now();
         const doc = (globalThis as any).document;
         const win = (globalThis as any).window;
@@ -319,15 +320,14 @@ export async function waitForDomStable(page: Page, quietMs = 800, timeoutMs = 50
           await new Promise((r) => setTimeout(r, 50));
         }
       },
-      quietMs,
-      timeoutMs,
+      [quietMs, timeoutMs] as [number, number],
     );
   } catch {}
 }
 
 export async function inlineShadowDomContent(page: Page): Promise<void> {
   try {
-    await page.evaluate(() => {
+    await isolatedRealm(page).evaluate(() => {
       const MARKER = 'data-sora-shadow-copy';
       const walk = (root: Document | ShadowRoot) => {
         for (const el of Array.from(root.querySelectorAll('*'))) {
@@ -341,7 +341,7 @@ export async function inlineShadowDomContent(page: Page): Promise<void> {
         }
       };
       walk(document);
-    });
+    }, undefined);
   } catch {}
 }
 
@@ -682,14 +682,14 @@ async function renderWithStealthBrowser(
             try {
               if (fullPage) {
                 try {
-                  await page.evaluate(async () => {
+                  await isolatedRealm(page).evaluate(async () => {
                     const scrollH = Math.min(document.body?.scrollHeight || document.documentElement?.scrollHeight || 0, 15000);
                     if (scrollH > 1000) {
                       window.scrollTo(0, scrollH);
                       await new Promise((r) => setTimeout(r, 60));
                       window.scrollTo(0, 0);
                     }
-                  });
+                  }, undefined);
                 } catch {}
               }
               const buf = await page.screenshot({ encoding: 'base64', fullPage });

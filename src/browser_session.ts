@@ -63,12 +63,12 @@ export function verifySessionAccess(
  * 読み直せたら true（ページ内の処理が失敗したら false。呼び出し側は次の呼び出しでもう一度読み直す）
  */
 async function reloadBlockedImages(page: Page): Promise<boolean> {
-  return page
+  return isolatedRealm(page)
     .evaluate(async () => {
       const broken = [...document.images].filter((img) => img.src && img.complete && img.naturalWidth === 0);
       for (const img of broken) img.setAttribute('src', img.src);
       await Promise.race([Promise.all(broken.map((img) => img.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 3000))]);
-    })
+    }, undefined)
     .then(
       () => true,
       () => false,
@@ -504,7 +504,7 @@ export async function runActionsOnPage(
         case 'scroll': {
           const distance = action.distance ?? 800;
           const direction = action.direction === 'up' ? -distance : distance;
-          await page.evaluate((d: number) => {
+          await isolatedRealm(page).evaluate((d: number) => {
             window.scrollBy({ top: d, behavior: 'smooth' });
           }, direction);
           await new Promise((r) => setTimeout(r, 500));
@@ -834,7 +834,7 @@ export async function handleBrowserSessionAction(
           try {
             const isFull = extract.screenshotFullPage ?? true;
             if (isFull) {
-              await page.evaluate(async () => {
+              await isolatedRealm(page).evaluate(async () => {
                 const maxScroll = Math.min(document.body.scrollHeight, 15000);
                 const step = 800;
                 for (let y = 0; y < maxScroll; y += step) {
@@ -842,7 +842,7 @@ export async function handleBrowserSessionAction(
                   await new Promise((r) => setTimeout(r, 40));
                 }
                 window.scrollTo(0, 0);
-              });
+              }, undefined);
               await new Promise((r) => setTimeout(r, 150));
             }
             screenshot = (await page.screenshot({
