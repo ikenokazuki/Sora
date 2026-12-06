@@ -36,6 +36,8 @@ const SHAZAM_HEADERS: Record<string, string> = {
 const NO_MATCH = 'Shazam で曲を特定できませんでした。別の位置（offsetSec）や、はっきり録れた音で試してください。曲名を推測で答えないでください。';
 const NOT_AUDIO = '音声・動画として読めませんでした。動画のページ（YouTube など）ではなく、音声・動画ファイル（mp3・m4a・wav・ogg・webm・flac・mp4 など）の URL を渡してください。';
 const TOO_SHORT = '音が短すぎるか静かすぎます（3 秒以上の音が要ります）。offsetSec が音の長さを超えていないかも確かめてください。';
+/** iTunes の照会の失敗（itunes: null が、iTunes に無い曲と見分けられるように。この結果は 1 分だけ残す） */
+const ITUNES_FAILED = 'iTunes の照会に失敗したので itunes は null です（iTunes に無い曲とは限りません）。時間をおいて再試行してください。';
 const UNCERTAIN = '音の高さ・速さのずれが大きい当たりです（別の曲のことがあります）。別の位置（offsetSec）でも確かめてください。';
 /** 音の長さが上限を超える（デコードの前に断った）。上限は水準で決まる（limits.ts の audioMaxDurationSec） */
 const tooLong = (e: AudioTooLongError): string =>
@@ -264,8 +266,9 @@ async function queryWindows(windows: Iterable<Window>, country: string, fetchFn:
   const found = async (m: ShazamMatch, clipOffsetSec: number, uncertain: boolean): Promise<Hit> => {
     const linked = await linkItunes(m.track, country, fetchFn);
     const match = { songOffsetSec: m.songOffsetSec, clipOffsetSec, timeSkew: m.timeSkew, frequencySkew: m.frequencySkew, ...(uncertain ? { uncertain: true as const } : {}) };
+    const message = `${uncertain ? UNCERTAIN : ''}${linked.failed ? ITUNES_FAILED : ''}`;
     return {
-      result: { found: true, ...(uncertain ? { message: UNCERTAIN } : {}), itunes: linked.item, itunesMatch: linked.by, shazam: m.track, match, attempts },
+      result: { found: true, ...(message ? { message } : {}), itunes: linked.item, itunesMatch: linked.by, shazam: m.track, match, attempts },
       ttlMs: linked.failed || uncertain ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT,
       linkFailed: linked.failed,
     };
