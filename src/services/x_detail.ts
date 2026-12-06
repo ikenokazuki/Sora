@@ -105,8 +105,9 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
         const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: this.timeoutMs })) as any;
         // Support both FxTwitter v2 { tweet: ... } and { status: ... } envelopes
         const tweetObj = data?.tweet || data?.status || data;
-        if (!tweetObj) {
-          return null;
+        // 投稿（id のある欄）の無い応答（保守・エラーの知らせ）は、見つからない投稿にせず、提供元の失敗にする（再監査 5 回目）
+        if (!tweetObj || typeof tweetObj !== 'object' || (tweetObj.id === undefined && tweetObj.status_id === undefined)) {
+          throw new XDetailUpstreamError('FxTwitter answered without a post');
         }
 
         const returnedId = String(tweetObj.id || tweetObj.status_id || '');

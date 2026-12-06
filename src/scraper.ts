@@ -1899,6 +1899,8 @@ export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): 
     });
   });
 
+  // 一覧の無いページ（確認の画面・知らせ・形の変わったページ）は、0 件のトレンドにして残さず、失敗にする（再監査 5 回目）
+  if (items.length === 0) throw new Error('Yahoo リアルタイムトレンドの一覧がページにありませんでした（確認の画面・形の変わったページ）');
   const result: RealtimeTrends = {
     source: 'x',
     type: 'trend',
