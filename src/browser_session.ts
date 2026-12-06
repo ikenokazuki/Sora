@@ -791,7 +791,8 @@ export async function handleBrowserSessionAction(
 
       // アクションの実行
       const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
-      mainFrameFailure.check(targetUrl ?? finalUrl);
+      // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）
+      mainFrameFailure.check(targetUrl ?? finalUrl, 'fail');
 
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
 
@@ -881,6 +882,10 @@ export async function handleBrowserSessionAction(
         ...notices(),
       };
     }, session ? '。セッションは閉じました' : '');
+  } catch (err) {
+    // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）
+    if (session && mainFrameFailure.leftErrorPage()) await page.goto('about:blank').catch(() => {});
+    throw err;
   } finally {
     mainFrameFailure.stop();
     // ワンショット実行の場合は必ずクリーンアップ & セマフォ解放
