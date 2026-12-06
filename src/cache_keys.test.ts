@@ -248,7 +248,8 @@ describe('道路交通のキャッシュキー', () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async () => {
       calls++;
-      return new Response('<html><head><title>東名高速道路の交通情報</title></head><body></body></html>');
+      // 区間を 1 つ以上読めた結果だけをキャッシュする
+      return new Response('<html><head><title>東名高速道路の交通情報</title></head><body><table><tr><td>東京IC → 横浜町田IC</td><td>規制情報はありません</td></tr></table></body></html>');
     }) as unknown as typeof fetch;
     try {
       const short = await fetchRoadTraffic({ road: '東名' });

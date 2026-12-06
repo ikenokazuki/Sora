@@ -204,7 +204,8 @@ export async function fetchRoadTraffic(options: {
       source: 'yahoo-roadway',
     };
 
-    if (!options.noCache) {
+    // 区間を 1 つも読めなかったページ（保守のページ・形の変わったページ）は、取り直せるようにキャッシュしない
+    if (!options.noCache && items.length > 0) {
       setToCache(cacheKey, result, CACHE_TTL_TRAFFIC);
     }
     return result;
@@ -288,7 +289,8 @@ export async function fetchRoadTraffic(options: {
     source: 'yahoo-roadway',
   };
 
-  if (!options.noCache) {
+  // 道路を 1 つも読めなかったページは、取り直せるようにキャッシュしない（読めて道路名の絞り込みで 0 件になった結果は残す）
+  if (!options.noCache && allItems.length > 0) {
     setToCache(cacheKey, result, CACHE_TTL_TRAFFIC);
   }
   return result;
