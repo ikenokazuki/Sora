@@ -547,7 +547,7 @@ describe('追跡（運送会社の API の鍵）', () => {
     expect(dhlApiKey({ DHL_EXPRESS_API_KEY: 'old-key', DHL_API_KEY: 'old-key' })).toBeUndefined();
   });
 
-  // 注意: fedex.ts のモジュールのトークンの覚え（cachedToken）が空であることに頼っている。このテストより前に FedEx のトークンを取るテストを足すと、API を呼ばずに通る
+  // fedex.ts のトークンの覚えは鍵（ID と秘密）ごとなので、ほかのテストが別の鍵で取ったトークンは使わず、この鍵でトークンを取る
   test('照会は、新しい名前の鍵で API を呼ぶ（API の応答を差し替える。ブラウザは使わない）', async () => {
     const requests: { url: string; init?: RequestInit }[] = [];
     const responses: Record<string, unknown> = {
