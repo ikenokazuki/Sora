@@ -2468,6 +2468,7 @@ async function integratedSearchTracked(options: {
             enrichedResults.push(enrichedSpare);
             if (isUsableScrape(enrichedSpare)) successCount++;
           } catch {
+            // 補充の 1 件の失敗。その項目は足さない（混み合いは scrapeTracked が覚え、応答を共有のキャッシュに入れない）
           }
         }
       }
@@ -2497,11 +2498,15 @@ async function integratedSearchTracked(options: {
               enrichedResults.push(enrichedSpare);
               ev = assessEvidenceSufficiency(enrichedResults, query);
               if (ev.sufficient) break;
-            } catch { }
+            } catch {
+              // 追加取得の 1 件の失敗。その項目は足さない（混み合いは scrapeTracked が覚える）
+            }
           }
         }
       }
-    } catch { }
+    } catch {
+      // 追加取得の失敗。それまでの結果を返す
+    }
 
     // 動画は Web のページの後に足す（補充の計算を崩さない）。同じ動画が Web の結果にあれば足さない
     const webVideoIds = new Set(enrichedResults.map((r: any) => parseYouTubeUrl(String(r?.url || r?.link || ''))?.videoId).filter(Boolean));
