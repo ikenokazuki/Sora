@@ -30,8 +30,11 @@ describe('yahoo direct result filter', () => {
     expect(items).toHaveLength(1);
     expect(items[0].url).toBe('https://m.weibo.cn/status/abc');
   });
-  test('returns empty for unknown markup instead of random links', () => {
+  test('throws for unknown markup instead of random links or a genuine 0 results (not a results page)', () => {
     const html = '<html><body><ul><li><a href="https://example.org/a">a</a></li></ul></body></html>';
-    expect(parseYahooWebHtml(html)).toEqual([]);
+    expect(() => parseYahooWebHtml(html)).toThrow('not a results page');
+  });
+  test('a results page without result cards is a genuine 0 results', () => {
+    expect(parseYahooWebHtml('<html><head><title>「x」の検索結果 - Yahoo!検索</title></head><body><p>一致する情報は見つかりませんでした</p></body></html>')).toEqual([]);
   });
 });

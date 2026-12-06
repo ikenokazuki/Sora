@@ -855,9 +855,16 @@ export function parseYahooWebHtml(html: string, maxItems = 10): YahooWebDirectIt
     if (out.length >= maxItems) return out;
   }
   if (out.length > 0) return out;
-  // 旧形式は結果領域 #web 内だけを読む。領域自体がなければ未知HTMLとして空を返す。
+  // 旧形式は結果領域 #web 内だけを読む
   const webSection = html.split('<div id="web">')[1]?.split('<div id="web_19">')[0];
-  if (!webSection) return out;
+  if (!webSection) {
+    // 結果の領域が無いページ。0 件の検索結果のページ（題名が「「…」の検索結果 - Yahoo!検索」で、結果のカードが無い）だけを、本当の 0 件にする。
+    // 混雑の知らせ・確認の画面・読めない形のカードは、0 件にせず投げる（呼ぶ側は失敗として扱い、0 件の答えを保存せず、混み具合の成功にも数えない）
+    if (html.includes('sw-Card__titleInner') || !/<title>[^<]*の検索結果 - Yahoo!検索<\/title>/.test(html)) {
+      throw new Error('Yahoo web search page has no readable results (not a results page)');
+    }
+    return out;
+  }
   const itemRe = /<li><a href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>(?:<div>(.*?)<\/div>)?/g;
   let m: RegExpExecArray | null;
   while ((m = itemRe.exec(webSection)) !== null) {
