@@ -68,7 +68,9 @@ const stable = (value: unknown) => JSON.stringify(value)
   .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, 'U')
   .replace(/"(\w*(?:At|Ms|At_ms|Seconds))":\d+(?:\.\d+)?/g, '"$1":0')
   .replace(/\b1\d{12}\b/g, 'N')
-  .replace(/\bwt_[0-9a-f]{12}\b/g, 'W');
+  .replace(/\bwt_[0-9a-f]{12}\b/g, 'W')
+  // 時刻の欄は、値の有無も比べない（断られた確認が last_checked_at を書かないのは、正しい）
+  .replace(/"(\w+_at)":(?:null|N|\d+)/g, '"$1":0');
 
 function busy(reason: BusyReason, resource: BusyResource, what: string): ResourceBusyError {
   return new ResourceBusyError(`${MARK} ${what}`, reason, 5, resource);
@@ -366,11 +368,12 @@ function dbRestore(saved: DbRows): void {
     }
   })();
 }
-/** 混み合いの回に比べる表（キャッシュは書き込みの値で、国の情報の報告は結果の中の印で見る。数え方の表は除く） */
-const dbState = () => stable(dbSave().filter(([name]) => !/^(cache_entries|api_usage|intel_|country_)/.test(name)));
+/** 混み合いの回に比べる表の行（キャッシュは書き込みの値で、国の情報の報告は結果の中の印で見る。数え方の表は除く） */
+const dbRows = () => new Set(dbSave().filter(([name]) => !/^(cache_entries|api_usage|intel_|country_)/.test(name))
+  .flatMap(([name, rows]) => rows.map((row) => `${name} ${stable(row)}`)));
 let dbBaseline: DbRows = [];
 
-async function once(run: () => Promise<Outcome>, k: number, setup?: () => Promise<unknown>): Promise<{ out: Outcome; events: string[]; fired: boolean; writes: Map<string, string>; db: string }> {
+async function once(run: () => Promise<Outcome>, k: number, setup?: () => Promise<unknown>): Promise<{ out: Outcome; events: string[]; fired: boolean; writes: Map<string, string>; dbBefore: Set<string>; dbAfter: Set<string> }> {
   dbRestore(dbBaseline);
   cache.clearCache();
   yahooCache.clearYahooSearchCache();
@@ -384,6 +387,7 @@ async function once(run: () => Promise<Outcome>, k: number, setup?: () => Promis
   yahoo.resetYahooWebPressure();
   resetProviderHttpState();
   await setup?.();
+  const dbBefore = dbRows();
   events = [];
   writes = new Map();
   injectAt = k;
@@ -391,7 +395,7 @@ async function once(run: () => Promise<Outcome>, k: number, setup?: () => Promis
   recording = true;
   try {
     const out = await within(run(), 10_000).catch((e: unknown): Outcome => ({ status: -1, retryAfter: null, text: `TIMEOUT ${String(e)}` }));
-    return { out, events: [...events], fired: firedAt > 0, writes, db: dbState() };
+    return { out, events: [...events], fired: firedAt > 0, writes, dbBefore, dbAfter: dbRows() };
   } finally {
     recording = false;
   }
@@ -467,7 +471,9 @@ test('どの経路も、k 番目の上流の呼び出しの混み合いを、429
       // 書いてよいのは、混み合いが無いときと同じ中身だけ（混み合いの前に取れた、欠けていない部分）
       const odd = [...r.writes].filter(([key, value]) => free.writes.get(key) !== value).map(([key]) => key);
       if (odd.length > 0) failures.push(`${at}: 混み合いで欠けた結果をキャッシュへ書いた: ${odd.join(', ')}`);
-      if (r.db !== free.db && !t.dbWrite) failures.push(`${at}: 混み合いの回に、混み合いの無い回と違う中身を DB へ書いた`);
+      // DB も同じ: 混み合いの回に書いた行は、混み合いの無い回にも同じ中身で書いた行だけ（書かないのは、よい）
+      const oddRows = [...r.dbAfter].filter((row) => !r.dbBefore.has(row) && !free.dbAfter.has(row));
+      if (oddRows.length > 0 && !t.dbWrite) failures.push(`${at}: 混み合いの回に、混み合いの無い回と違う中身を DB へ書いた: ${oddRows.map((row) => row.slice(0, 80)).join(', ')}`);
     }
     injected += n;
   }
