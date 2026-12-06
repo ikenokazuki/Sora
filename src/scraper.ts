@@ -2211,9 +2211,9 @@ async function integratedSearchTracked(options: {
           return read.filter((r): r is NonNullable<typeof r> => r !== null);
         })
         .catch((e: unknown) => {
-          // 動画の検索（Yahoo）の順番・予算の断りは、動画なしの結果にして握るが、共有のキャッシュには入れない（busyHit）
+          // 動画の検索（Yahoo）の順番・予算の断りは、動画なしの結果にして握るが、degraded で知らせ、共有のキャッシュには入れない（busyHit）
           if (e instanceof ResourceBusyError) busyHit = true;
-          else degraded.add('videos');
+          degraded.add('videos');
           return [];
         })
     : Promise.resolve([]);
@@ -2228,8 +2228,8 @@ async function integratedSearchTracked(options: {
           return r.items;
         })
         .catch((e: unknown) => {
-          if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、共有のキャッシュには入れない
-          else degraded.add('realtime');
+          if (e instanceof ResourceBusyError) busyHit = true; // 順番・予算の断りは、公式なしの結果にして握るが、degraded で知らせ、共有のキャッシュには入れない
+          degraded.add('realtime');
           return [];
         });
       officialPostsByHandle.set(handle, posts);
@@ -2258,9 +2258,9 @@ async function integratedSearchTracked(options: {
           },
         },
       }).catch((e: unknown) => {
-        // X の検索（アンカー判定の Web 検索・公式アカウントの探索を含む）の順番・予算の断りは、X なしの結果にして握るが、共有のキャッシュには入れない
+        // X の検索（アンカー判定の Web 検索・公式アカウントの探索を含む）の順番・予算の断りは、X なしの結果にして握るが、degraded で知らせ、共有のキャッシュには入れない
         if (e instanceof ResourceBusyError) busyHit = true;
-        else degraded.add('realtime');
+        degraded.add('realtime');
         return null;
       })
     : Promise.resolve(null);
@@ -2557,7 +2557,8 @@ async function integratedSearchTracked(options: {
       ?? (targetOfficialHandle
         ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults).catch((e: unknown) => {
           if (!(e instanceof ResourceBusyError)) throw e;
-          busyHit = true; // 公式の探索の断りは、見つからない扱いにして握るが、共有のキャッシュには入れない
+          busyHit = true; // 公式の探索の断りは、見つからない扱いにして握るが、degraded で知らせ、共有のキャッシュには入れない
+          degraded.add('realtime');
           return undefined;
         })
         : undefined);

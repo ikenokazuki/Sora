@@ -1454,7 +1454,7 @@ export const IntegratedSearchResponseSchema = z.object({
   count: z.number().describe('重複統合後の results 件数。同一X投稿は realtime.items 側に集約する'),
   schedule: z.array(ScheduleItemSchema).optional().describe('上位ページの構造化データ（Event）の予定を、日付と名称が同じものにまとめた一覧。開催中・今後は近い順、過去はその後ろ。通常応答では results[].events の代わりにここに入る（verbose では results[].events のまま）。maxTotalChars の対象外'),
   results: z.array(IntegratedSearchItemSchema).describe('本文取得・整形済みの深層検索結果'),
-  degraded: z.array(z.enum(['web', 'realtime', 'videos'])).optional().describe('欠けた部分（web: Web 検索が制限中か失敗で、古い結果か空。realtime: X の検索の失敗・一部の失敗。videos: 動画の検索か読み取りの失敗）。この応答は 1 分だけキャッシュする'),
+  degraded: z.array(z.enum(['web', 'realtime', 'videos'])).optional().describe('欠けた部分（web: Web 検索が制限中か失敗で、古い結果か空。realtime: X の検索の失敗・一部の失敗。videos: 動画の検索か読み取りの失敗。Sora の順番・予算で断られたときも）。この応答は 1 分だけキャッシュする（断られたときは、キャッシュしない）'),
   realtime: z.object({
     source: z.literal('x'),
     sort: z.enum(['recent', 'popular']),
