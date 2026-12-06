@@ -23,6 +23,7 @@ import {
   dbSaveTenantCookies,
   dbSaveTenantStorage,
   dbSetCache,
+  dbBeginWatchCheck,
   dbUpdateWatchTargetCheck,
   getDb,
 } from './db.js';
@@ -88,7 +89,8 @@ const WRITES: Array<[string, () => unknown]> = [
   ['dbDeleteTenantSession', () => dbDeleteTenantSession('t', 'a.example', 'a.example')],
   ['dbIncrementApiUsage', () => dbIncrementApiUsage('h', '2026-01-01')],
   ['dbAddApiUsage', () => dbAddApiUsage('h', '2026-01-01', 2)],
-  ['dbUpdateWatchTargetCheck', () => dbUpdateWatchTargetCheck({ id: 'w_1', created_at: 1, url: 'https://a.example/' }, 't', 'hash')],
+  ['dbBeginWatchCheck', () => dbBeginWatchCheck('w_1', 't')],
+  ['dbUpdateWatchTargetCheck', () => dbUpdateWatchTargetCheck({ id: 'w_1', created_at: 1, url: 'https://a.example/' }, 't', 1, 'hash')],
   ['dbReleaseWatchCheck', () => dbReleaseWatchCheck('w_1', 't', 1, null)],
   ['dbDeleteWatchTarget', () => dbDeleteWatchTarget('w_1', 't')],
 ];
@@ -141,7 +143,8 @@ describe('成功した書き込みは、数えない', () => {
     dbDeleteTenantSession('t', 'a.example', 'a.example');
     dbIncrementApiUsage('h', '2026-01-01');
     dbAddApiUsage('h', '2026-01-01', 2);
-    dbUpdateWatchTargetCheck({ id: 'w_1', created_at: 1, url: 'https://a.example/' }, 't', 'hash');
+    dbBeginWatchCheck('w_1', 't');
+    dbUpdateWatchTargetCheck({ id: 'w_1', created_at: 1, url: 'https://a.example/' }, 't', 1, 'hash');
     dbReleaseWatchCheck('w_1', 't', 1, null);
     dbDeleteWatchTarget('w_1', 't');
     expect(getSecurityMetrics()).toEqual({});

@@ -6,6 +6,7 @@ import {
   dbCountWatchTargets,
   dbReleaseWatchCheck,
   dbSaveWatchTarget,
+  dbBeginWatchCheck,
   dbGetWatchTarget,
   dbListWatchTargets,
   dbUpdateWatchTargetCheck,
@@ -133,8 +134,10 @@ async function checkAndStore(
   scrapeImpl: typeof scrapeUrl,
   lim: Readonly<Limits>,
 ): Promise<{ result: WatchCheckResult; sendWebhook?: () => Promise<boolean> }> {
-  const target = dbGetWatchTarget(targetId, tenantId);
-  if (!target) throw new WatchNotFoundError(targetId);
+  // 読むのと同時に、確認の番号を取る（同時の確認のうち、後に始めた確認の結果を残すため。再監査 5 回目 M-1）
+  const begun = dbBeginWatchCheck(targetId, tenantId);
+  if (!begun) throw new WatchNotFoundError(targetId);
+  const { target, ticket } = begun;
 
   // 同じウォッチの確認の最小の間隔（設計 6。穴 18・24）。間隔があるとき（0 でない）だけ、取得の前に、確認の権利を同期で取る
   // （同時の確認でも 1 つだけが通る。間隔が 0 のときは何も書かず、これまでと同じ）。取得に失敗しても、上流には届いているので、間隔に数える
@@ -175,7 +178,7 @@ async function checkAndStore(
   if (unreadable) {
     // まだ基準が無い（登録のときから読めない。公開前のページなど）なら、空の基準を置く。読めるようになった最初の確認が変化（Webhook）になる。
     // 基準があるときは触らない（一時的な誤りの画面を変化と言わない）。取得のあいだに同時の確認が基準を置いていれば、それも触らない
-    if (!target.last_hash) dbUpdateWatchTargetCheck(target, tenantId, computeContentHash(''), undefined, claimedAt);
+    if (!target.last_hash) dbUpdateWatchTargetCheck(target, tenantId, ticket, computeContentHash(''), undefined, claimedAt, true);
     throw new WatchPageUnavailableError(target.url, unreadable);
   }
   if (target.selector && typeof scraped.extracted?.content !== 'string') {
@@ -191,34 +194,30 @@ async function checkAndStore(
 
   /**
    * 確認の結果を保存する。確認の最中に行が消された・置き換えられていたら、保存したと答えず「見つからない」にする（Webhook も送らない）。
-   * 確認の最中に、同時の確認が先に結果を保存していたら（前回値が変わった）、書かず・Webhook も送らず、見たものはそのまま返し、保存しなかったと書き添える
+   * 比べる前回値は、保存する直前の前回値（先に終わった同時の確認が保存していれば、その値）。後に始めた同時の確認が先に保存していたら、
+   * 書かず・Webhook も送らず、見たものはそのまま（確認を始めたときの前回値と比べて）返し、保存しなかったと書き添える
    */
-  let stale = false;
-  const store = (hash: string, content?: string): boolean => {
-    const stored = dbUpdateWatchTargetCheck(target, tenantId, hash, content, claimedAt);
-    if (stored === false) throw new WatchNotFoundError(target.id);
-    if (stored === 'stale') stale = true;
-    return stored === true;
-  };
+  const stored = dbUpdateWatchTargetCheck(target, tenantId, ticket, currentHash, cleanText.slice(0, 1000), claimedAt);
+  if (stored === false) throw new WatchNotFoundError(target.id);
+  const stale = stored === 'stale';
+  const saved = typeof stored === 'object' ? stored : undefined;
+  const previousHash = saved ? saved.previousHash : target.last_hash || undefined;
+  const previousContent = saved ? saved.previousContent : target.last_content;
 
-  const isFirstCheck = !target.last_hash;
-  const isChanged = !isFirstCheck && target.last_hash !== currentHash;
+  const isFirstCheck = !previousHash;
+  const isChanged = !isFirstCheck && previousHash !== currentHash;
 
   let diffSummary: string | undefined = undefined;
   let sendWebhook: (() => Promise<boolean>) | undefined;
 
   if (isFirstCheck) {
     diffSummary = `Initial baseline established (${cleanText.length} characters)`;
-    store(currentHash, cleanText.slice(0, 1000));
   } else if (isChanged) {
-    const prevLen = (target.last_content || '').length;
-    diffSummary = `Content updated: length changed from ${prevLen} to ${cleanText.length} chars (hash: ${target.last_hash?.slice(0, 8)} -> ${currentHash.slice(0, 8)})`;
-
-    // ターゲットの最新状態更新
-    const stored = store(currentHash, cleanText.slice(0, 1000));
+    const prevLen = (previousContent || '').length;
+    diffSummary = `Content updated: length changed from ${prevLen} to ${cleanText.length} chars (hash: ${previousHash?.slice(0, 8)} -> ${currentHash.slice(0, 8)})`;
 
     // Webhook 通知 (SSRF 保護済み)。保存できたときだけ。呼んだ側が送り、2xx で受け取られたときだけ true
-    if (stored && target.webhook_url) {
+    if (saved && target.webhook_url) {
       const webhookUrl = target.webhook_url;
       const payload = {
         event: 'watch.diff_detected',
@@ -231,9 +230,6 @@ async function checkAndStore(
       };
       sendWebhook = () => deliverWebhook(webhookUrl, payload);
     }
-  } else {
-    // 差分なし: チェック時刻のみ更新
-    store(currentHash, target.last_content);
   }
 
   if (stale) diffSummary = `${diffSummary ? diffSummary + ' ' : ''}Not saved: another check of this watch saved its result while this check was running (no webhook sent).`;
@@ -243,7 +239,7 @@ async function checkAndStore(
       targetId: target.id,
       url: target.url,
       changed: isChanged,
-      previousHash: target.last_hash || undefined,
+      previousHash,
       currentHash,
       diffSummary,
       snapshotSnippet: cleanText.slice(0, 300),

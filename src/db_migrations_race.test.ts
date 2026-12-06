@@ -28,7 +28,7 @@ async function openTwice(path: string): Promise<Array<[number, string]>> {
   return Promise.all(children.map(async (child) => [await child.exited, (await new Response(child.stderr).text()).trim()] as [number, string]));
 }
 
-/** v4.2.0 の形の DB（移行 5・102〜104 の前）を作る: いまの形で作ってから、それらの移行の列・索引・記録を外す */
+/** v4.2.0 の形の DB（移行 5・102〜105 の前）を作る: いまの形で作ってから、それらの移行の列・索引・記録を外す */
 function makeV420Shape(path: string): void {
   initDatabase(path);
   closeDb();
@@ -36,6 +36,8 @@ function makeV420Shape(path: string): void {
   for (const statement of [
     'DROP INDEX idx_watch_targets_tenant',
     'ALTER TABLE watch_targets DROP COLUMN tenant_id',
+    'ALTER TABLE watch_targets DROP COLUMN check_seq',
+    'ALTER TABLE watch_targets DROP COLUMN stored_seq',
     'DROP INDEX idx_cache_expires_size',
     'DROP INDEX idx_cache_created',
     'ALTER TABLE cache_entries DROP COLUMN size',
@@ -48,7 +50,7 @@ function makeV420Shape(path: string): void {
     'DROP INDEX idx_domain_cookies_updated',
     'DROP INDEX idx_domain_storage_tenant_updated',
     'DROP INDEX idx_domain_storage_updated',
-    'DELETE FROM schema_migrations WHERE version IN (5, 102, 103, 104)',
+    'DELETE FROM schema_migrations WHERE version IN (5, 102, 103, 104, 105)',
     "INSERT INTO watch_targets (id, url, title, created_at) VALUES ('wt_old', 'https://example.com/', 'old', 1)",
     'PRAGMA wal_checkpoint(TRUNCATE)',
   ]) db.run(statement);
@@ -69,10 +71,10 @@ describe('同じ DB を 2 つのプロセスが同時に開いても、移行で
     const results: Array<Array<[number, string]>> = [];
     for (let i = 0; i < ROUNDS; i++) results.push(await openTwice(join(dir, `fresh-${i}.db`)));
     expect(results.flat().filter(([code]) => code !== 0)).toEqual([]);
-    expect(versions(join(dir, 'fresh-0.db'))).toEqual([1, 2, 3, 4, 5, 100, 101, 102, 103, 104]);
+    expect(versions(join(dir, 'fresh-0.db'))).toEqual([1, 2, 3, 4, 5, 100, 101, 102, 103, 104, 105]);
   }, 60000);
 
-  test('v4.2.0 の DB を v5 で初めて開く（列を足す移行 102・103・intel 5）。古い行は残る', async () => {
+  test('v4.2.0 の DB を v5 で初めて開く（列を足す移行 102・103・105・intel 5）。古い行は残る', async () => {
     const template = join(dir, 'v420.db');
     makeV420Shape(template);
     const results: Array<Array<[number, string]>> = [];
@@ -83,7 +85,7 @@ describe('同じ DB を 2 つのプロセスが同時に開いても、移行で
     }
     expect(results.flat().filter(([code]) => code !== 0)).toEqual([]);
     const path = join(dir, 'up-0.db');
-    expect(versions(path)).toEqual([1, 2, 3, 4, 5, 100, 101, 102, 103, 104]);
+    expect(versions(path)).toEqual([1, 2, 3, 4, 5, 100, 101, 102, 103, 104, 105]);
     const db = new Database(path, { readonly: true });
     try {
       expect(db.query('SELECT id, tenant_id FROM watch_targets').all()).toEqual([{ id: 'wt_old', tenant_id: 'legacy' }]);

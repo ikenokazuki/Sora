@@ -83,4 +83,16 @@ export const SECURITY_MIGRATIONS: readonly DbMigration[] = [
       }
     },
   },
+  {
+    version: 105,
+    name: 'watch check order',
+    up(database) {
+      // 同時の確認の順番（再監査 5 回目 M-1）。check_seq は、確認を始めるたびに 1 つ増やす番号（その確認の番号）。stored_seq は、
+      // 前回値を保存した確認の番号。確認の結果は、自分より後に始めた確認がまだ保存していないとき（stored_seq < 自分の番号）だけ保存する。
+      // 列を足すだけで、既存の行は消さない（既存の行は 0 から数える）。列の有無を先に見る（ALTER は冪等でない。102・103 と同じ）
+      const columns = database.query<{ name: string }, []>('PRAGMA table_info(watch_targets)').all();
+      if (!columns.some((c) => c.name === 'check_seq')) database.run('ALTER TABLE watch_targets ADD COLUMN check_seq INTEGER NOT NULL DEFAULT 0');
+      if (!columns.some((c) => c.name === 'stored_seq')) database.run('ALTER TABLE watch_targets ADD COLUMN stored_seq INTEGER NOT NULL DEFAULT 0');
+    },
+  },
 ];

@@ -437,7 +437,9 @@ export function dbSaveWatchTarget(target: {
       last_hash = excluded.last_hash,
       last_content = excluded.last_content,
       webhook_url = excluded.webhook_url,
-      interval_seconds = excluded.interval_seconds
+      interval_seconds = excluded.interval_seconds,
+      check_seq = watch_targets.check_seq + 1,
+      stored_seq = watch_targets.check_seq + 1
     WHERE watch_targets.tenant_id = excluded.tenant_id
   `).run(
     id,
@@ -466,6 +468,26 @@ export function dbGetWatchTarget(id: string, tenantId: string): WatchTargetRecor
     return row || undefined;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * 確認を始める: 監視対象を読み、確認の番号（check_seq を 1 つ増やした値）を取る（1 つの UPDATE なので、同時の確認でも番号は重ならない）。
+ * tenant が違う id・存在しない id は undefined。DB に書けないときは、番号なしで読む（結果は保存しない。失敗に数える）
+ */
+export function dbBeginWatchCheck(id: string, tenantId: string): { target: WatchTargetRecord; ticket?: number } | undefined {
+  try {
+    const row = getDb()
+      .query<WatchTargetRecord & { check_seq: number }, [string, string]>(`UPDATE watch_targets SET check_seq = check_seq + 1 WHERE id = ? AND tenant_id = ? RETURNING ${WATCH_TARGET_COLUMNS}, check_seq`)
+      .get(id, tenantId);
+    if (!row) return undefined;
+    const { check_seq: ticket, ...target } = row;
+    return { target, ticket };
+  } catch (err) {
+    countWriteFailure();
+    console.warn('[Sora/DB] Failed to start a watch check:', err);
+    const target = dbGetWatchTarget(id, tenantId);
+    return target ? { target } : undefined;
   }
 }
 
@@ -519,25 +541,39 @@ export function dbReleaseWatchCheck(id: string, tenantId: string, at: number, pr
 }
 
 /**
- * 確認の結果を保存する。確認の時刻は at（確認の権利を取った時刻。省くと、いま）。
+ * 確認の結果を保存する。確認の時刻は at（確認の権利を取った時刻。省くと、いま）。ticket は dbBeginWatchCheck で取った確認の番号。
  * 書くのは、確認の前に読んだ行（target）が、tenantId の行のまま残っているときだけ（作成の時刻・URL・セレクタも同じ）。
  * 確認の最中に消され、別の tenant が同じ id で登録した行や、別の URL で登録し直した行には、書かない。
- * 前回値（last_hash）が、確認の前に読んだ値（target.last_hash）のままのときだけ書く。同時の確認が先に結果を保存していたら、
- * 遅い確認の古いページで新しい基準を上書きしない（次の確認が、偽の 2 回目の変化になる。再監査 4 回目 N3）。
- * 書いたら true、前回値が変わっていて書かなかったら 'stale'、当てはまる行が無ければ false、DB に書けなければ undefined（失敗に数える）
+ * 自分より後に始めた確認（大きい番号）が先に保存していたら、書かない（遅い確認の古いページで新しい前回値を上書きしない。再監査 4 回目 N3）。
+ * 前回値が「読んだ値に戻った」とき（A→B→A）も、番号で見分ける（再監査 5 回目 M-1）。onlyIfNoBaseline のときは、前回値が無いときだけ書く。
+ * 書いたら、書く直前の前回値（比べる相手。先に終わった同時の確認の値のこともある）を返す。書かなかったら 'stale'、当てはまる行が無ければ false、
+ * DB に書けなければ（番号が無いときも）undefined（失敗に数える）
  */
-export function dbUpdateWatchTargetCheck(target: Pick<WatchTargetRecord, 'id' | 'created_at' | 'url' | 'selector' | 'last_hash'>, tenantId: string, hash: string, content?: string, at?: number): boolean | 'stale' | undefined {
+export function dbUpdateWatchTargetCheck(
+  target: Pick<WatchTargetRecord, 'id' | 'created_at' | 'url' | 'selector'>,
+  tenantId: string,
+  ticket: number | undefined,
+  hash: string,
+  content?: string,
+  at?: number,
+  onlyIfNoBaseline = false,
+): { previousHash?: string; previousContent?: string } | 'stale' | false | undefined {
+  if (ticket === undefined) return undefined; // 番号を取れなかった（DB に書けない。dbBeginWatchCheck が失敗に数えた）
   try {
     const db = getDb();
     const row = 'id = ? AND tenant_id = ? AND created_at = ? AND url = ? AND selector IS ?';
     const identity = [target.id, tenantId, target.created_at, target.url, target.selector ?? null] as const;
-    const updated = db.query(`
-      UPDATE watch_targets
-      SET last_hash = ?, last_content = ?, last_checked_at = ?
-      WHERE ${row} AND last_hash IS ?
-    `).run(hash, content || null, at ?? Date.now(), ...identity, target.last_hash ?? null).changes > 0;
-    if (updated) return true;
-    return db.query(`SELECT 1 FROM watch_targets WHERE ${row}`).get(...identity) ? 'stale' : false;
+    // 読んで比べて書くまでを 1 つの書き込みの取引にする（同じ DB を使う別のプロセスの確認とも重ならない）
+    return db.transaction(() => {
+      const current = db
+        .query<{ last_hash: string | null; last_content: string | null; stored_seq: number }, [string, string, number, string, string | null]>(`SELECT last_hash, last_content, stored_seq FROM watch_targets WHERE ${row}`)
+        .get(...identity);
+      if (!current) return false;
+      if (current.stored_seq >= ticket || (onlyIfNoBaseline && current.last_hash)) return 'stale';
+      db.query(`UPDATE watch_targets SET last_hash = ?, last_content = ?, last_checked_at = ?, stored_seq = ? WHERE ${row}`)
+        .run(hash, content || null, at ?? Date.now(), ticket, ...identity);
+      return { previousHash: current.last_hash ?? undefined, previousContent: current.last_content ?? undefined };
+    }).immediate();
   } catch (err) {
     countWriteFailure();
     console.warn('[Sora/DB] Failed to update watch target check:', err);
