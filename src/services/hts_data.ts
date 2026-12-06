@@ -8,6 +8,7 @@ import { envPath } from '../config.js';
 import { getDatabasePath } from '../db.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
 import { readJsonWithLimit } from '../net/safe_transport.js';
+import { currentCaller } from '../security/caller.js';
 
 export const HTS_EXPORT_URL = 'https://hts.usitc.gov/reststop/exportList?from=0101&to=9999&format=JSON&styles=false';
 const SCHEMA_VERSION = '2'; // 2: 字下げの飛びと題の行で葉と祖先を誤っていたのを直した（保存済みの SQLite を作り直す）
@@ -211,6 +212,8 @@ async function buildNew(dir: string | undefined): Promise<Database> {
 
 let current: Database | undefined;
 let loading: Promise<Database> | undefined;
+/** loading を始めた利用者 */
+let loadingFor = '';
 let refreshing = false;
 let nextRefreshAllowedAt = 0;
 
@@ -255,7 +258,10 @@ function refreshInBackground(dir: string | undefined): void {
     });
 }
 
-/** HTS のデータベースを返す。無ければ初回だけ取得して作る（約 12 秒）。同時の要求は 1 回の取得にまとめる。 */
+/**
+ * HTS のデータベースを返す。無ければ初回だけ取得して作る（約 12 秒）。同時の要求は 1 回の取得にまとめる。
+ * まとめた取得が、始めた利用者の混み合い（外への接続・本文の予算）で断られたら、ほかの利用者にはその断りを渡さず、自分の分で取り直す
+ */
 async function getDb(): Promise<Database> {
   if (current) {
     if (isStale(current)) refreshInBackground(htsDirectory());
@@ -263,6 +269,7 @@ async function getDb(): Promise<Database> {
   }
   if (!loading) {
     const dir = htsDirectory();
+    loadingFor = currentCaller();
     loading = (async () => {
       const existing = openExisting(dir);
       if (existing) {
@@ -277,7 +284,11 @@ async function getDb(): Promise<Database> {
       loading = undefined;
     });
   }
-  return loading;
+  const owner = loadingFor;
+  return loading.catch((err) => {
+    if (err instanceof ResourceBusyError && owner !== currentCaller()) return getDb();
+    throw err;
+  });
 }
 
 /** テスト用: 保持しているデータベースを捨てる。 */

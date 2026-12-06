@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { envError, envUrl } from '../config.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
 import { readBodyWithLimit, writeBodyToFileWithLimit } from '../net/safe_transport.js';
+import { currentCaller } from '../security/caller.js';
 import { htsDirectory } from './hts_data.js';
 
 export const HTS_MODEL_NAME = 'zeiban';
@@ -198,14 +199,20 @@ export async function instantiateHtsModel(wasm: Uint8Array, manifest: Uint8Array
 
 let current: HtsClassifier | undefined;
 let loading: Promise<HtsClassifier> | undefined;
+/** loading を始めた利用者 */
+let loadingFor = '';
 let lastError: string | undefined;
 let retryAt = 0;
 
-/** モデルを用意する（取得・確かめ・読み込み）。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さず、同じ失敗を返す（Sora の側の混み合いは、その利用者の一時の断りなので覚えない）。 */
+/**
+ * モデルを用意する（取得・確かめ・読み込み）。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さず、同じ失敗を返す（Sora の側の混み合いは、その利用者の一時の断りなので覚えない）。
+ * まとめた取得が、始めた利用者の混み合い（外への接続・本文の予算）で断られたら、ほかの利用者にはその断りを渡さず、自分の分で取り直す
+ */
 export function ensureHtsModel(): Promise<HtsClassifier> {
   if (current) return Promise.resolve(current);
   if (lastError && Date.now() < retryAt) return Promise.reject(new Error(`関税分類モデルを用意できませんでした（${lastError}）。しばらくしてから再実行してください`));
   if (!loading) {
+    loadingFor = currentCaller();
     loading = (async () => {
       const root = htsDirectory();
       if (root) {
@@ -231,7 +238,11 @@ export function ensureHtsModel(): Promise<HtsClassifier> {
         loading = undefined;
       });
   }
-  return loading;
+  const owner = loadingFor;
+  return loading.catch((err) => {
+    if (err instanceof ResourceBusyError && owner !== currentCaller()) return ensureHtsModel();
+    throw err;
+  });
 }
 
 /** 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。 */
