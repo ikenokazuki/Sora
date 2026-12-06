@@ -635,7 +635,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
         providerErrors.push({ query: q, message });
         return countYahooBinaryResult(new Error(message)) || directLimited ? 'limited' : null;
       }
-      const json = JSON.parse(content);
+      const json = binaryListJson(content); // 一覧の無い答えは、0 件にせず失敗（下の catch）
       answered = true;
       countYahooBinaryResult();
       // 直取得が 429 なら、代替が 0 件のときは、この検索をやめる（429 の直取得を、次の候補で重ねない）
@@ -855,9 +855,16 @@ export function parseYahooWebHtml(html: string, maxItems = 10): YahooWebDirectIt
     if (out.length >= maxItems) return out;
   }
   if (out.length > 0) return out;
-  // 旧形式は結果領域 #web 内だけを読む。領域自体がなければ未知HTMLとして空を返す。
+  // 旧形式は結果領域 #web 内だけを読む
   const webSection = html.split('<div id="web">')[1]?.split('<div id="web_19">')[0];
-  if (!webSection) return out;
+  if (!webSection) {
+    // 結果の領域が無いページ。0 件の検索結果のページ（題名が「「…」の検索結果 - Yahoo!検索」で、結果のカードが無い）だけを、本当の 0 件にする。
+    // 混雑の知らせ・確認の画面・読めない形のカードは、0 件にせず投げる（呼ぶ側は失敗として扱い、0 件の答えを保存せず、混み具合の成功にも数えない）
+    if (html.includes('sw-Card__titleInner') || !/<title>[^<]*の検索結果 - Yahoo!検索<\/title>/.test(html)) {
+      throw new Error('Yahoo web search page has no readable results (not a results page)');
+    }
+    return out;
+  }
   const itemRe = /<li><a href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>(?:<div>(.*?)<\/div>)?/g;
   let m: RegExpExecArray | null;
   while ((m = itemRe.exec(webSection)) !== null) {
@@ -2168,6 +2175,16 @@ export async function fetchTweetsForUrlOrUser(
 }
 
 /** 上流の item.source（例: "YouTube"）は platform に移し、Sora の source を固定する。 */
+/**
+ * 同梱のバイナリの検索の答え（JSON）を読む。一覧の欄（items・サジェストは suggestions）の無い答え（エラーの知らせなど）は投げる。
+ * 呼ぶ側は raw（上流の不調の印。1 分だけ残す）にし、0 件の答えにしない（再監査 5 回目）
+ */
+function binaryListJson(content: string, list: 'items' | 'suggestions' = 'items'): any {
+  const json = JSON.parse(content);
+  if (!Array.isArray(json?.[list])) throw new Error(`Yahoo search binary answered without ${list}`);
+  return json;
+}
+
 export function normalizeYahooMediaItems(json: any, source: 'image' | 'video'): any {
   json.source = source;
   if (Array.isArray(json.items)) {
@@ -2194,7 +2211,7 @@ export async function searchYahooImage(options: {
 
   const content = mcpRes?.content?.[0]?.text || '{}';
   try {
-    return normalizeYahooMediaItems(JSON.parse(content), 'image');
+    return normalizeYahooMediaItems(binaryListJson(content), 'image');
   } catch {
     return { source: 'image', raw: content };
   }
@@ -2294,7 +2311,7 @@ export async function searchYahooVideo(options: YahooVideoSearchOptions): Promis
 
   const content = mcpRes?.content?.[0]?.text || '{}';
   try {
-    return normalizeYahooMediaItems(JSON.parse(content), 'video');
+    return normalizeYahooMediaItems(binaryListJson(content), 'video');
   } catch {
     return { source: 'video', raw: content };
   }
@@ -2312,7 +2329,7 @@ export async function searchYahooNews(options: {
 
   const content = mcpRes?.content?.[0]?.text || '{}';
   try {
-    const json = JSON.parse(content);
+    const json = binaryListJson(content);
     json.source = 'news';
     if (Array.isArray(json.items)) {
       json.items = json.items.map((item: any) => ({
@@ -2346,7 +2363,7 @@ export async function searchYahooChiebukuro(options: {
 
   const content = mcpRes?.content?.[0]?.text || '{}';
   try {
-    const json = JSON.parse(content);
+    const json = binaryListJson(content);
     json.source = 'chiebukuro';
     if (Array.isArray(json.items)) {
       // 同梱バイナリの欄は posted_at・updated_at・answer_count（ベストアンサーの欄は無い）。日時は文書の欄（postedAt・updatedAt）にも入れる
@@ -2380,7 +2397,7 @@ export async function getSuggestedKeywords(options: {
 
   const content = mcpRes?.content?.[0]?.text || '{}';
   try {
-    const json = JSON.parse(content);
+    const json = binaryListJson(content, 'suggestions');
     json.source = 'suggest';
     return json;
   } catch {

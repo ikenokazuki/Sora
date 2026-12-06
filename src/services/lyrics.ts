@@ -97,7 +97,9 @@ async function lrclibSearch(params: Record<string, string>, fetchFn: typeof fetc
     const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(LRCLIB_TIMEOUT_MS) });
     if (res.ok) {
       const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: LRCLIB_TIMEOUT_MS });
-      return Array.isArray(data) ? data as LrclibRecord[] : [];
+      // 配列でない応答（保守・エラーの知らせ）は、0 件にせず失敗にする（見つからない答えをキャッシュしない）
+      if (!Array.isArray(data)) throw new Error('LRCLIB answered without a result list');
+      return data as LrclibRecord[];
     }
     if (attempt === 0 && LRCLIB_RETRY_STATUS.has(res.status)) {
       await sleep(retryWaitMs(res));
@@ -115,7 +117,7 @@ async function searchLrclib(title: string, artist: string | undefined, fetchFn: 
 }
 
 /** down は、歌詞を持っていたかもしれない取得元のどれかが使えなかったこと（見つからない答えを、キャッシュしない） */
-async function lookup(title: string, artist: string | undefined, deps: LyricsDeps): Promise<{ result: LyricsResult; down: boolean }> {
+async function lookup(title: string, artist: string | undefined, deps: LyricsDeps, noCache: boolean): Promise<{ result: LyricsResult; down: boolean }> {
   const fetchFn = deps.fetchFn ?? fetch;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   let candidates: Candidate[] = [];
@@ -149,7 +151,7 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
   // AWA と TuneCore は、どちらも Web 検索（Yahoo）で入口を見つける。検索が使えなければ、もう一方も引かない
   const sources: Array<{ source: 'awa' | 'tunecore'; run: () => Promise<AwaOutcome | LinkcoreOutcome> }> = [
     { source: 'awa', run: () => findAwaLyrics(artist, title, deps.awa) },
-    { source: 'tunecore', run: () => findLinkcoreLyrics(artist, title, deps.linkcore) },
+    { source: 'tunecore', run: () => findLinkcoreLyrics(artist, title, deps.linkcore, { noCache }) },
   ];
   let unregistered: Candidate | undefined;
   let down = lrclibDown;
@@ -188,7 +190,7 @@ export async function getLyrics(options: LyricsOptions, deps: LyricsDeps = {}): 
     if (cached) return cached;
   }
   // 取得をまとめるのは、利用者ごと（まとめると、取得が先頭の利用者の Yahoo の予算・順番で動き、その断りが、同じ曲を同時に頼んだ別の利用者に返る）。キャッシュ（key）は共有
-  const { result, down } = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookup(title, artist, deps));
+  const { result, down } = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookup(title, artist, deps, options.noCache === true));
   // 取得元のどれかが使えなかったときの見つからない答え（search-unavailable・no-lyrics-registered）は、次の呼び出しで取り直せるようにキャッシュしない
   if (!options.noCache && (result.found || !down)) setToCache(key, result);
   return result;

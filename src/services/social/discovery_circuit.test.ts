@@ -8,6 +8,7 @@ import * as yahoo from '../yahoo.js';
 // 以前は、Meta（threads・instagram・facebook）の投稿探しが、Yahoo の直取得を直に呼び、Yahoo Web の回路（開いている間・冷却・Retry-After）を通らず、
 // その 429 も混み具合に記録しなかった（回路が開いていても Yahoo へ出し、429 を重ねた）
 
+const ZERO_RESULTS_PAGE = '<!doctype html><html><head><title>「success check」の検索結果 - Yahoo!検索</title></head><body></body></html>';
 let sent = 0;
 let status = 429;
 const spies: Array<{ mockRestore: () => void }> = [];
@@ -22,7 +23,8 @@ beforeEach(() => {
   spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
     if (new URL(url).hostname !== 'search.yahoo.co.jp') throw new Error(`unexpected host in test: ${url}`);
     sent++;
-    return { response: new Response(status === 200 ? '' : 'limited', { status }) };
+    // 200 は、本当の 0 件の検索結果のページ（題名が「…の検索結果 - Yahoo!検索」。中身の無い 200 は、結果のページでないので失敗になる）
+    return { response: new Response(status === 200 ? ZERO_RESULTS_PAGE : 'limited', { status }) };
   }) as never));
 });
 afterEach(() => {

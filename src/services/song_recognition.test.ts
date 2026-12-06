@@ -77,7 +77,9 @@ describe('parseShazamResponse', () => {
 
   test('no track is no match', () => {
     expect(parseShazamResponse({ matches: [] })).toBeNull();
-    expect(parseShazamResponse(null)).toBeNull();
+    // 当たりの一覧の無い応答（保守・エラーの知らせ）は、当たらない答えにせず投げる（再監査 5 回目）
+    expect(() => parseShazamResponse(null)).toThrow('no matches list');
+    expect(() => parseShazamResponse({ error: 'maintenance' })).toThrow('no matches list');
   });
 });
 

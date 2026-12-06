@@ -87,6 +87,7 @@ type VideoRecord = Omit<YoutubeTranscriptResult, 'transcript' | 'requestedStartS
   transcript?: Pick<Transcript, 'status' | 'reason' | 'message' | 'source' | 'language' | 'note'> & { paragraphs?: Paragraph[] };
 };
 
+const WATCH_PAGE_UNREAD = '動画のページを読めなかったので、公開日・カテゴリなどが欠けています（時間をおいて再試行してください）。';
 const watchUrl = (videoId: string) => `https://www.youtube.com/watch?v=${videoId}`;
 const isBotCheck = (p?: Playability) => p?.status === 'LOGIN_REQUIRED' && /bot/i.test(p.reason ?? '');
 const baseLang = (code: string) => code.toLowerCase().split('-')[0];
@@ -213,7 +214,10 @@ async function fetchCaptions(url: URL, fetchFn: typeof fetch): Promise<CaptionOu
     return { failed: 'request-failed' };
   }
   try {
-    return { paragraphs: json3ToParagraphs(JSON.parse(body) as Json3) };
+    const json = JSON.parse(body) as Json3 | null;
+    // events の無い応答（エラーの知らせなど）も、字幕の無い動画にせず、読めない字幕にする（再監査 5 回目）
+    if (!Array.isArray(json?.events)) return { failed: 'blocked' };
+    return { paragraphs: json3ToParagraphs(json) };
   } catch {
     return { failed: 'blocked' }; // PO トークンの要る URL は 200 で空の本文を返す
   }
@@ -310,6 +314,8 @@ async function lookup(videoId: string, lang: string, deps: YoutubeDeps): Promise
     ...(chapters.length > 0 ? { chapters } : {}),
     transcript,
     availableTracks,
+    // 動画のページを読めなかった（公開日・カテゴリなどが欠ける）。下で短くだけ残し、scrape も短くだけ残すよう、知らせを付ける
+    ...(page ? {} : { warnings: [WATCH_PAGE_UNREAD] }),
   };
   // 字幕を取れなかった結果は、次の呼び出しで取り直せるようにキャッシュしない。
   // 字幕なしと、動画ページを読めず公開日などが欠けた結果は、短くだけ残す
@@ -538,6 +544,8 @@ export interface YoutubePage {
   author?: string;
   contentStatus: 'body' | 'metadata_only' | 'unavailable';
   media?: MediaInfo;
+  /** 欠けの知らせ（動画のページを読めなかった）。scrape は、付いた結果を短くだけ残す */
+  warnings?: string[];
 }
 
 /**
@@ -613,6 +621,7 @@ export async function getYoutubePage(url: string, options: { noCache?: boolean; 
     publishedTime: record.publishedAt,
     author: record.channel,
     contentStatus: t?.status === 'ok' ? 'body' : t?.status === 'unavailable' ? 'unavailable' : 'metadata_only',
+    ...(record.warnings ? { warnings: record.warnings } : {}),
     media: {
       type: 'youtube',
       videoId: record.videoId,

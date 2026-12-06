@@ -198,7 +198,7 @@ const looksLikePdf = (body: Uint8Array): boolean => Buffer.from(body.buffer, bod
 /** 動画（YouTube・TikTok）を字幕と説明文で本文にした結果。 */
 function videoPageResult(
   url: string,
-  page: { title: string; content: string; author?: string; publishedTime?: string; description?: string; contentStatus: ScrapeResult['contentStatus']; media?: ScrapeResult['media'] },
+  page: { title: string; content: string; author?: string; publishedTime?: string; description?: string; contentStatus: ScrapeResult['contentStatus']; media?: ScrapeResult['media']; warnings?: string[] },
   siteName: string,
   maxChars: number,
 ): ScrapeResult {
@@ -222,6 +222,7 @@ function videoPageResult(
     description: page.description,
     contentStatus: page.contentStatus,
     ...(page.media ? { media: page.media } : {}),
+    ...(page.warnings?.length ? { warnings: page.warnings } : {}),
   };
 }
 
@@ -1898,6 +1899,8 @@ export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): 
     });
   });
 
+  // 一覧の無いページ（確認の画面・知らせ・形の変わったページ）は、0 件のトレンドにして残さず、失敗にする（再監査 5 回目）
+  if (items.length === 0) throw new Error('Yahoo リアルタイムトレンドの一覧がページにありませんでした（確認の画面・形の変わったページ）');
   const result: RealtimeTrends = {
     source: 'x',
     type: 'trend',

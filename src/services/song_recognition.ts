@@ -36,6 +36,8 @@ const SHAZAM_HEADERS: Record<string, string> = {
 const NO_MATCH = 'Shazam で曲を特定できませんでした。別の位置（offsetSec）や、はっきり録れた音で試してください。曲名を推測で答えないでください。';
 const NOT_AUDIO = '音声・動画として読めませんでした。動画のページ（YouTube など）ではなく、音声・動画ファイル（mp3・m4a・wav・ogg・webm・flac・mp4 など）の URL を渡してください。';
 const TOO_SHORT = '音が短すぎるか静かすぎます（3 秒以上の音が要ります）。offsetSec が音の長さを超えていないかも確かめてください。';
+/** iTunes の照会の失敗（itunes: null が、iTunes に無い曲と見分けられるように。この結果は 1 分だけ残す） */
+const ITUNES_FAILED = 'iTunes の照会に失敗したので itunes は null です（iTunes に無い曲とは限りません）。時間をおいて再試行してください。';
 const UNCERTAIN = '音の高さ・速さのずれが大きい当たりです（別の曲のことがあります）。別の位置（offsetSec）でも確かめてください。';
 /** 音の長さが上限を超える（デコードの前に断った）。上限は水準で決まる（limits.ts の audioMaxDurationSec） */
 const tooLong = (e: AudioTooLongError): string =>
@@ -193,9 +195,13 @@ function appleMusicId(t: Record<string, any>): string | undefined {
 
 type ShazamMatch = { track: ShazamTrack; songOffsetSec?: number; timeSkew?: number; frequencySkew?: number };
 
-/** Shazam の tag の応答から、曲と、その音が曲の何秒目か、時間・周波数のずれを読む。当たらなかったら null。 */
+/**
+ * Shazam の tag の応答から、曲と、その音が曲の何秒目か、時間・周波数のずれを読む。当たらなかったら null。
+ * 当たりの一覧（matches。当たらなくても空の配列がある）の無い応答（保守・エラーの知らせ）は投げる（当たらない答えにしない）
+ */
 export function parseShazamResponse(body: unknown): ShazamMatch | null {
   const b = body as { matches?: Array<{ offset?: unknown; timeskew?: unknown; frequencyskew?: unknown }>; track?: Record<string, any> } | null;
+  if (!Array.isArray(b?.matches)) throw new Error('Shazam request failed: the response has no matches list');
   const t = b?.track;
   const key = idOf(t?.key) ?? str(t?.key);
   const title = str(t?.title);
@@ -225,7 +231,10 @@ async function itunesResults(url: string, fetchFn: typeof fetch): Promise<any[]>
   const res = await fetchFn(url, { headers: { 'User-Agent': 'Sora-Music-Metadata-Fetcher/1.0' }, signal: AbortSignal.timeout(ITUNES_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`iTunes HTTP ${res.status}`);
   const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: ITUNES_TIMEOUT_MS })) as { results?: unknown };
-  return Array.isArray(data.results) ? data.results : [];
+  // 結果の一覧の無い応答は、iTunes に無い曲にせず、iTunes の失敗にする（短くだけ残す）
+  const results = data?.results;
+  if (!Array.isArray(results)) throw new Error('iTunes answered without a result list');
+  return results;
 }
 
 /** Shazam の曲を iTunes の曲につなぐ。Apple の曲 ID で引き、無ければ曲名とアーティストの一致する検索結果。iTunes の失敗は failed。 */
@@ -257,8 +266,9 @@ async function queryWindows(windows: Iterable<Window>, country: string, fetchFn:
   const found = async (m: ShazamMatch, clipOffsetSec: number, uncertain: boolean): Promise<Hit> => {
     const linked = await linkItunes(m.track, country, fetchFn);
     const match = { songOffsetSec: m.songOffsetSec, clipOffsetSec, timeSkew: m.timeSkew, frequencySkew: m.frequencySkew, ...(uncertain ? { uncertain: true as const } : {}) };
+    const message = `${uncertain ? UNCERTAIN : ''}${linked.failed ? ITUNES_FAILED : ''}`;
     return {
-      result: { found: true, ...(uncertain ? { message: UNCERTAIN } : {}), itunes: linked.item, itunesMatch: linked.by, shazam: m.track, match, attempts },
+      result: { found: true, ...(message ? { message } : {}), itunes: linked.item, itunesMatch: linked.by, shazam: m.track, match, attempts },
       ttlMs: linked.failed || uncertain ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT,
       linkFailed: linked.failed,
     };
