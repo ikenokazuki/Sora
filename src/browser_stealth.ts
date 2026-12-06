@@ -391,7 +391,7 @@ const SAME_SITE = { strict: 'Strict', lax: 'Lax', none: 'None' } as const;
  * secure の無い SameSite=None は、Chromium が黙って捨てるので、SameSite を付けない。sameSite は、静的な取得の保存（小文字）も読む。
  * 属性を保存していなかった前の行も、この形で戻る。secure の Cookie は、https の要求（と localhost）にだけ送られる
  */
-function toBrowserCookie(c: { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string }, host: string): CookieParam {
+function toBrowserCookie(c: { name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string; expiresAtMs?: number }, host: string): CookieParam {
   const hostOnly = /^__host-/i.test(c.name);
   const secure = Boolean(c.secure) || hostOnly || /^__secure-/i.test(c.name);
   const sameSite = SAME_SITE[c.sameSite?.toLowerCase() as keyof typeof SAME_SITE];
@@ -403,6 +403,8 @@ function toBrowserCookie(c: { name: string; value: string; domain?: string; path
     httpOnly: c.httpOnly,
     secure,
     ...(sameSite && (sameSite !== 'None' || secure) ? { sameSite } : {}),
+    // 保存した期限も戻す（戻さないとセッションの Cookie になり、保存し直すときに期限が消える）
+    ...(c.expiresAtMs ? { expires: c.expiresAtMs / 1000 } : {}),
   };
 }
 
@@ -615,13 +617,19 @@ async function renderWithStealthBrowser(
           dbDeleteTenantSession(tenantId, domain, storageOrigin);
         } else if (!carriesCredentials) {
           try {
-            const currentCookies = await page.cookies();
-            if (currentCookies.length > 0) {
-              const cookiesByDomain = groupCookiesByDomain(currentCookies, domain);
-              for (const [key, list] of cookiesByDomain) {
-                // 読み出し（dbGetTenantCookies）と同じテナントへ保存する。'legacy' 固定にすると他テナントへ漏れる
-                dbSaveTenantCookies(tenantId, key, list);
-              }
+            // 指定した URL と開いたページのホストに付く Cookie（ホストだけのものと、そのドメインのもの）を、パス・secure によらず保存する
+            // （page.cookies() は、いまのページの URL に送るものだけで、ほかの Path の Cookie と、平文の http のときの secure の Cookie を落とした）
+            const hosts = [domain, new URL(page.url()).hostname].map((h) => h.toLowerCase());
+            const currentCookies = (await page.browserContext().cookies()).filter((c) => {
+              const d = c.domain.replace(/^\.+/, '').toLowerCase();
+              return hosts.some((h) => h === d || (c.domain.startsWith('.') && h.endsWith(`.${d}`)));
+            });
+            const cookiesByDomain = groupCookiesByDomain(currentCookies, domain);
+            // 戻した行のホストは、サイトが Cookie を全部消していても、空で保存する（消えた Cookie を、次に戻さない）
+            if (persistedCookies?.length && !cookiesByDomain.has(domain)) cookiesByDomain.set(domain, []);
+            for (const [key, list] of cookiesByDomain) {
+              // 読み出し（dbGetTenantCookies）と同じテナントへ保存する。'legacy' 固定にすると他テナントへ漏れる
+              dbSaveTenantCookies(tenantId, key, list);
             }
           } catch {}
 

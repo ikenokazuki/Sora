@@ -227,9 +227,9 @@ interface PooledHttpSession {
   scope?: string;
   /** 平文の http の要求用のセッション（https と別の池のキー。secure の保存した Cookie を戻していない） */
   plainHttp: boolean;
-  /** 作ったときに読んだ保存済みの Cookie（閉じるときに、属性と、戻さなかった secure の Cookie を保存し直す） */
-  restored: PersistedCookie[];
-  /** 戻した直後のジャーの Cookie（JSON）。閉じるときに、これと同じもの（サーバーが付け直していないもの）だけを、保存していた属性で保存し直す */
+  /** 作ったときに、保存からジャーに戻した Cookie（row）と、そのジャーでの鍵（名前と Path。jarKey）。閉じるときに、ジャーから消えたものを行から消す */
+  restored: Array<{ jarKey: string; row: PersistedCookie }>;
+  /** 戻した直後のジャーの Cookie（JSON）。閉じるときに、これと違うもの（サーバーが出した・付け直したもの）だけを、行に書く */
   restoredJar: ReadonlySet<string>;
   lastUsed: number;
   /** いまこのセッションを使っている取得の数（acquireHttpSession）。1 以上のものは、池の上限でも、期限でも閉じない */
@@ -269,6 +269,23 @@ export function credentialScopeFor(
 /** 代わりのセッションのジャーの Cookie（ホストだけのもの。domain は受けたホスト） */
 type NativeCookie = Required<Pick<PersistedCookie, 'name' | 'value' | 'domain' | 'path' | 'secure' | 'httpOnly'>> & Pick<PersistedCookie, 'sameSite' | 'expiresAtMs'>;
 
+/** Path の無い Cookie の Path（要求のパスの親。RFC 6265 5.1.4）。wreq-js の setCookie も、渡した URL のパスから、これで Path を決める */
+function defaultCookiePath(pathname: string): string {
+  return pathname.slice(0, pathname.lastIndexOf('/')) || '/';
+}
+
+/** 同じ Cookie かを見分ける鍵（名前と Path。ホストは、行ごとに分かれている） */
+function cookieKey(cookie: { name: string; path?: string }): string {
+  return `${cookie.name}\n${cookie.path || '/'}`;
+}
+
+/** 保存した Cookie をジャーに戻す URL（setCookie は、URL のパスの親を Path にするので、保存した Path の下の URL にする。ホストだけの Cookie になる） */
+function restoreUrlFor(cookie: PersistedCookie, host: string): string {
+  const url = new URL(`https://${(cookie.domain || host).replace(/^\.+/, '')}/`);
+  if (cookie.path?.startsWith('/') && cookie.path !== '/') url.pathname = `${cookie.path}/`;
+  return url.href;
+}
+
 /**
  * Set-Cookie を、受けた URL のホストだけの Cookie にする（Domain の属性は使わない。公開の接尾辞〔co.jp など〕を確かめられないので、別のサイトへ送らない）。
  * Path が無ければ要求のパスの親（RFC 6265 5.1.4）。Secure と __Secure-・__Host- は https で受けたものだけ、__Host- は Domain なし・Path=/ だけ。受けないものは undefined
@@ -278,8 +295,7 @@ function parseSetCookie(header: string, url: URL): NativeCookie | undefined {
   const eq = pair.indexOf('=');
   const name = eq < 0 ? '' : pair.slice(0, eq).trim();
   if (!name) return undefined;
-  const dir = url.pathname.slice(0, url.pathname.lastIndexOf('/'));
-  const c: NativeCookie = { name, value: pair.slice(eq + 1).trim(), domain: url.hostname.toLowerCase(), path: dir || '/', secure: false, httpOnly: false };
+  const c: NativeCookie = { name, value: pair.slice(eq + 1).trim(), domain: url.hostname.toLowerCase(), path: defaultCookiePath(url.pathname), secure: false, httpOnly: false };
   let maxAge: number | undefined;
   let hasDomain = false;
   for (const attr of attrs) {
@@ -332,10 +348,12 @@ export class NativeFetchSession implements UniversalHttpSession {
     if (cookie.expiresAtMs === undefined || cookie.expiresAtMs > Date.now()) this.cookies.push(cookie);
   }
 
-  /** 保存した Cookie を戻す（wreq-js の setCookie と同じく、属性なしのホストだけの Cookie。パスは /） */
+  /** 保存した Cookie を戻す（wreq-js の setCookie と同じく、属性なしのホストだけの Cookie。Path は、URL のパスの親） */
   setCookie(name: string, value: string, urlOrDomain?: string | URL) {
     const domain = NativeFetchSession.domainOf(urlOrDomain);
-    if (domain) this.store({ name, value, domain, path: '/', secure: false, httpOnly: false });
+    const s = String(urlOrDomain ?? '');
+    const path = s.includes('://') && URL.canParse(s) ? defaultCookiePath(new URL(s).pathname) : '/';
+    if (domain) this.store({ name, value, domain, path, secure: false, httpOnly: false });
   }
 
   getAllCookies() {
@@ -427,23 +445,27 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
   if (httpSessionPool.get(pooled.key) === pooled) httpSessionPool.delete(pooled.key);
   if (!pooled.scope) {
     try {
+      // このセッションが変えたもの（サイトが出した・付け直した・消した Cookie）だけを、いまの行に重ねて保存する。戻したまま変わっていない Cookie は書かない
+      // （ジャーには secure・期限などを戻せないので、写しで書くと属性が外れる。http と https の別のセッションやブラウザが、同じ行に書いた新しい値も、古い写しで上書きしない）
       const jar = pooled.session.getAllCookies();
-      // 戻したままの Cookie は、保存していた属性のまま保存し直す（ジャーには secure などを戻せないので、ジャーの値のままだと secure が外れる）。
-      // サーバーが付け直した Cookie（期限・Secure など。値が同じでも）は、ジャーの最新の属性で保存する。
-      // ponytail: 戻したときと同じ属性（Path=/ だけ）で付け直されたものは見分けられず、保存していた属性のまま
-      // 平文の http のセッションに戻さなかった secure の Cookie も、保存から落とさない
-      const allCookies = [
-        ...jar.map((c) => (pooled.restoredJar.has(JSON.stringify(c)) && pooled.restored.find((r) => r.name === c.name && r.value === c.value)) || (c as PersistedCookie)),
-        ...(pooled.plainHttp ? pooled.restored.filter((r) => needsHttps(r) && !jar.some((c) => c.name === r.name)) : []),
-      ];
-      const byDomain = new Map<string, PersistedCookie[]>();
-      for (const c of allCookies) {
-        const d = (c.domain || pooled.domain).toLowerCase();
-        if (!byDomain.has(d)) byDomain.set(d, []);
-        byDomain.get(d)!.push(c);
-      }
-      for (const [d, list] of byDomain) {
-        if (list.length > 0) dbSaveTenantCookies(pooled.tenantId, d, list);
+      const inJar = new Set(jar.map(cookieKey));
+      const changes = new Map<string, Map<string, PersistedCookie | null>>();
+      const change = (domain: string, cookie: PersistedCookie, keep: boolean) => {
+        const d = domain.toLowerCase();
+        if (!changes.has(d)) changes.set(d, new Map());
+        changes.get(d)!.set(cookieKey(cookie), keep ? cookie : null);
+      };
+      // 戻した行は、変わっていなくても保存し直す（保存した時刻を新しくする。使っている行が、期限で消えない）
+      if (pooled.restored.length > 0) changes.set(pooled.domain.toLowerCase(), new Map());
+      for (const { jarKey, row } of pooled.restored) if (!inJar.has(jarKey)) change(row.domain || pooled.domain, row, false);
+      for (const c of jar) if (!pooled.restoredJar.has(JSON.stringify(c))) change(c.domain || pooled.domain, c as PersistedCookie, true);
+      for (const [d, list] of changes) {
+        const row = new Map((dbGetTenantCookies(pooled.tenantId, d) ?? []).map((c) => [cookieKey(c), c]));
+        for (const [key, cookie] of list) {
+          if (cookie) row.set(key, cookie);
+          else row.delete(key);
+        }
+        dbSaveTenantCookies(pooled.tenantId, d, [...row.values()]);
       }
     } catch {}
   }
@@ -555,12 +577,16 @@ async function createPooledHttpSession(
   const session = await createHttpSession(browser, proxyUrl);
 
   // 資格情報付きの分離セッションは、保存済み Cookie を引き継がず空のジャーで始める。
-  // ジャーには属性を戻せない（戻した Cookie は、どのスキームにも送られる）ので、平文の http のセッションには、secure の Cookie を戻さない
+  // ジャーには secure などを戻せない（戻した Cookie は、どのスキームにも送られる）ので、平文の http のセッションには、secure の Cookie を戻さない。
+  // Path は戻す（URL のパスから決まる）。戻さないと、Path=/app の Cookie がホストのどのパスにも送られ、サイトが Path=/app で消しても残る
   const savedCookies = (scope ? undefined : dbGetTenantCookies(tenantId, domain)) ?? [];
+  const restored: PooledHttpSession['restored'] = [];
   for (const c of savedCookies) {
     if (plainHttp && needsHttps(c)) continue;
     try {
-      session.setCookie(c.name, c.value, `https://${c.domain || domain}`);
+      const url = restoreUrlFor(c, domain);
+      session.setCookie(c.name, c.value, url);
+      restored.push({ jarKey: cookieKey({ name: c.name, path: defaultCookiePath(new URL(url).pathname) }), row: c });
     } catch {}
   }
 
@@ -569,7 +595,7 @@ async function createPooledHttpSession(
     restoredJar = new Set(session.getAllCookies().map((c) => JSON.stringify(c)));
   } catch {}
 
-  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored: savedCookies, restoredJar, lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0) };
+  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored, restoredJar, lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0) };
   clearTimeout(pooled.timer);
   httpSessionPool.set(key, pooled);
   refreshHttpSessionTimer(pooled);
@@ -578,10 +604,11 @@ async function createPooledHttpSession(
 
 /**
  * リクエスト後に取得したCookie一覧をドメインごとにグルーピングする。
- * 戻すのに要る属性（secure・path・httpOnly・sameSite）も持つ（__Host-・__Secure- と SameSite=None は secure が無いと戻せない）
+ * 戻すのに要る属性（secure・path・httpOnly・sameSite・期限）も持つ（__Host-・__Secure- と SameSite=None は secure が無いと戻せない）。
+ * expires は puppeteer の秒（セッションの Cookie は -1）
  */
 export function groupCookiesByDomain(
-  cookies: Array<{ name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string }>,
+  cookies: Array<{ name: string; value: string; domain?: string; path?: string; secure?: boolean; httpOnly?: boolean; sameSite?: string; expires?: number }>,
   fallbackDomain: string,
 ): Map<string, PersistedCookie[]> {
   const map = new Map<string, PersistedCookie[]>();
@@ -603,6 +630,7 @@ export function groupCookiesByDomain(
       secure: c.secure,
       httpOnly: c.httpOnly,
       sameSite: c.sameSite?.toLowerCase() as PersistedCookie['sameSite'],
+      ...(c.expires !== undefined && c.expires > 0 ? { expiresAtMs: Math.round(c.expires * 1000) } : {}),
     });
   }
   return map;
