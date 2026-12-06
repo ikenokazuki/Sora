@@ -2467,13 +2467,15 @@ async function integratedSearchTracked(options: {
             enrichedSpare.selectionReason = 'scrape_refill';
             enrichedResults.push(enrichedSpare);
             if (isUsableScrape(enrichedSpare)) successCount++;
-          } catch {
-            // 補充の 1 件の失敗。その項目は足さない（混み合いは scrapeTracked が覚え、応答を共有のキャッシュに入れない）
+          } catch (e) {
+            // 補充の 1 件の失敗。その項目は足さない。混み合いの断りは degraded の web で知らせる（scrapeTracked が覚え、応答を共有のキャッシュに入れない）
+            if (e instanceof ResourceBusyError) degraded.add('web');
           }
         }
       }
-    } catch {
-      // 補充失敗時は初回結果をそのまま返す
+    } catch (e) {
+      // 補充失敗時は初回結果をそのまま返す（混み合いの断りは degraded の web で知らせる）
+      if (e instanceof ResourceBusyError) degraded.add('web');
     }
 
     // P1-3: adaptive evidence 不足時の追加取得 (opt-in, 最大8件)
@@ -2498,14 +2500,16 @@ async function integratedSearchTracked(options: {
               enrichedResults.push(enrichedSpare);
               ev = assessEvidenceSufficiency(enrichedResults, query);
               if (ev.sufficient) break;
-            } catch {
-              // 追加取得の 1 件の失敗。その項目は足さない（混み合いは scrapeTracked が覚える）
+            } catch (e) {
+              // 追加取得の 1 件の失敗。その項目は足さない。混み合いの断りは degraded の web で知らせる（scrapeTracked が覚える）
+              if (e instanceof ResourceBusyError) degraded.add('web');
             }
           }
         }
       }
-    } catch {
-      // 追加取得の失敗。それまでの結果を返す
+    } catch (e) {
+      // 追加取得の失敗。それまでの結果を返す（混み合いの断りは degraded の web で知らせる）
+      if (e instanceof ResourceBusyError) degraded.add('web');
     }
 
     // 動画は Web のページの後に足す（補充の計算を崩さない）。同じ動画が Web の結果にあれば足さない

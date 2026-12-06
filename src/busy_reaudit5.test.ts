@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { browserSemaphore } from './browser_engine.js';
 import { clearCache } from './cache.js';
 import { ResourceBusyError } from './errors.js';
 import * as httpFetcher from './http_fetcher.js';
 import { app } from './index.js';
 import { egressBusyError } from './net/egress.js';
 import { currentCaller, runAsCaller } from './security/caller.js';
+import { SimpleSemaphore } from './security/fair_queue.js';
 import { createSocialPostsProvider } from './services/country_intel/providers/social_posts.js';
 import { getHtsLine, resetHtsDataForTest } from './services/hts_data.js';
 import { ensureHtsModel, setHtsModelForTest } from './services/hts_model.js';
@@ -141,5 +143,52 @@ describe('関税分類モデル・関税率表の用意の混み合い', () => {
     const error = await within(b.then(() => undefined, (e: unknown) => e));
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(ResourceBusyError);
+  });
+});
+
+describe('search_deep の結果のページの補い（予備の候補・追加取得）が混み合いで断られたら、degraded の web で知らせる', () => {
+  const page = (body: string) => new Response(`<html><head><title>t</title></head><body><p>${body}</p></body></html>`, { headers: { 'content-type': 'text/html' } });
+  const card = (href: string) => `<a href="${href}" class="sw-Card__titleInner"><h3><span>${href}</span></h3></a><p class="sw-Card__summary">概要</p>`;
+  const realAcquire = SimpleSemaphore.prototype.acquire;
+  /** r1 の取得の結果（'fail' は混み合いでない失敗） */
+  let first: 'ok' | 'fail' = 'ok';
+  const spies: Array<{ mockRestore(): void }> = [];
+  beforeEach(() => {
+    clearCache();
+    spies.push(
+      spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+        const u = new URL(url);
+        if (u.pathname.startsWith('/realtime/api/')) return { finalUrl: url, response: Response.json({ timeline: { head: { totalResultsAvailable: 0 }, entry: [] } }) };
+        if (u.hostname === 'search.yahoo.co.jp') return { finalUrl: url, response: page(card('https://example.com/r1') + card('https://example.com/r2')) };
+        if (u.pathname === '/r2') throw egressBusyError(); // 予備の候補・追加取得は、混み合いで断られる
+        if (first === 'fail') throw new Error('connection reset');
+        return { finalUrl: url, response: page('ふつうの本文です。'.repeat(20)) };
+      }) as never),
+      // ブラウザは起動しない（自動の切り替えも、ここでは失敗にする）。持ち主の型で差し替える（実例に持たせると、戻したあとも残り、ほかの試験の差し替えを隠す）
+      spyOn(SimpleSemaphore.prototype, 'acquire').mockImplementation(function (this: SimpleSemaphore, ...args: Parameters<SimpleSemaphore['acquire']>) {
+        return this === browserSemaphore ? Promise.reject(new Error('no browser in this test')) : realAcquire.apply(this, args);
+      }),
+    );
+  });
+  afterEach(() => {
+    for (const spy of spies.splice(0)) spy.mockRestore();
+    first = 'ok';
+  });
+  const deep = async (body: Record<string, unknown>) => {
+    const res = await app.request('/search/deep', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '補いの試験', limit: 1, ...body }) });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { degraded?: string[] };
+  };
+
+  test('補充（1 件目が失敗し、予備の候補が断られた）', async () => {
+    first = 'fail';
+    expect((await deep({ noCache: true })).degraded).toContain('web');
+    // 断られた結果は、キャッシュに入れない（同じ要求を、混み合いの無い 2 回目は取り直す）
+    expect((await deep({})).degraded).toContain('web');
+  });
+
+  test('追加取得（adaptiveScrape で、根拠が足りず、予備の候補が断られた）', async () => {
+    // 1 件目の本文に「無い語」を含む検索語にして、根拠を足りなくする
+    expect((await deep({ query: '補い 無い語', noCache: true, adaptiveScrape: true, scrapeBudget: 2 })).degraded).toContain('web');
   });
 });
