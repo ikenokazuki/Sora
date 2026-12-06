@@ -62,7 +62,8 @@ export function matchesArtist(wanted: string, found: string): boolean {
   return a === b || a.includes(b) || b.includes(a);
 }
 
-export function parseReleasePage(html: string, selfId: string): ReleasePage {
+/** リリースのページを読む。曲の一覧（.trackList_block の曲名）が無いページ（保守の画面・形の変わったページ）は undefined（曲の無いリリースにしない） */
+export function parseReleasePage(html: string, selfId: string): ReleasePage | undefined {
   const $ = cheerio.load(html);
   const artist = /\sby\s+(.+?)\s*\|\s*TuneCore Japan\s*$/.exec($('title').first().text())?.[1] ?? '';
   const tracks = $('.trackList_block').toArray().map((el): ReleaseTrack => {
@@ -77,12 +78,13 @@ export function parseReleasePage(html: string, selfId: string): ReleasePage {
   const siblings = [...new Set($('a[href]').toArray()
     .map((a) => RELEASE_LINK.exec($(a).attr('href') ?? '')?.[1])
     .filter((id): id is string => !!id && id !== selfId))];
-  return { artist, tracks, siblings };
+  return tracks.length > 0 ? { artist, tracks, siblings } : undefined;
 }
 
-/** 歌詞ページの `lyric_text` は 1 行が 1 つの `<p>`（空の `<p>` は空行）。 */
-export function parseLyricsPage(html: string): string {
+/** 歌詞ページの `lyric_text` は 1 行が 1 つの `<p>`（空の `<p>` は空行）。`lyric_text` の無いページ（保守の画面など）は undefined（歌詞の無い曲にしない） */
+export function parseLyricsPage(html: string): string | undefined {
   const $ = cheerio.load(html);
+  if ($('.lyric_text').length === 0) return undefined;
   return $('.lyric_text p').toArray().map((p) => $(p).text().trim()).join('\n').trim();
 }
 
@@ -122,16 +124,18 @@ async function findSeeds(artist: string, title: string, search: NonNullable<Link
   return { seeds: [], unavailable: false };
 }
 
-async function loadRelease(id: string, fetchPage: NonNullable<LinkcoreDeps['fetchPage']>): Promise<ReleasePage> {
+/** noCache: キャッシュを読まず、書かない（get_lyrics の noCache） */
+async function loadRelease(id: string, fetchPage: NonNullable<LinkcoreDeps['fetchPage']>, noCache: boolean): Promise<ReleasePage> {
   const key = `lyrics:linkcore:release:${id}`;
-  const cached = getFromCache<ReleasePage>(key);
+  const cached = noCache ? null : getFromCache<ReleasePage>(key);
   if (cached) return cached;
   const page = parseReleasePage(await fetchPage(`https://linkco.re/${id}?lang=ja`), id);
-  setToCache(key, page, RELEASE_TTL_MS); // 歌詞本文は入れない（題名・URL・リンクだけ）
+  if (!page) throw new Error('LinkCore release page has no track list'); // 読めなかったリリースとして数える（保存しない）
+  if (!noCache) setToCache(key, page, RELEASE_TTL_MS); // 歌詞本文は入れない（題名・URL・リンクだけ）
   return page;
 }
 
-export async function findLinkcoreLyrics(artist: string, title: string, deps: LinkcoreDeps = {}): Promise<LinkcoreOutcome> {
+export async function findLinkcoreLyrics(artist: string, title: string, deps: LinkcoreDeps = {}, options: { noCache?: boolean } = {}): Promise<LinkcoreOutcome> {
   const search = deps.search ?? defaultSearch;
   const fetchPage = deps.fetchPage ?? defaultFetchPage;
 
@@ -152,7 +156,7 @@ export async function findLinkcoreLyrics(artist: string, title: string, deps: Li
     visited.add(id);
     let page: ReleasePage;
     try {
-      page = await loadRelease(id, fetchPage);
+      page = await loadRelease(id, fetchPage, options.noCache === true);
     } catch (err) {
       if (err instanceof ResourceBusyError) throw err;
       if (!/\bHTTP 4(?:04|10)\b/.test(String((err as Error)?.message ?? err))) unreadable += 1;
@@ -165,6 +169,7 @@ export async function findLinkcoreLyrics(artist: string, title: string, deps: Li
       const found = { title: track.name, artist: track.artist };
       if (!track.lyricsUrl) return { status: 'no-lyrics-registered', track: found, candidates: [] };
       const lyrics = parseLyricsPage(await fetchPage(`${track.lyricsUrl}?lang=ja`));
+      if (lyrics === undefined) throw new Error('LinkCore lyrics page has no lyrics block'); // 取得元が使えなかった（呼んだ側は、この答えをキャッシュしない）
       if (lyrics === '') return { status: 'no-lyrics-registered', track: found, candidates: [] };
       return { status: 'found', track: found, lyrics, sourceUrl: track.lyricsUrl, candidates: [] };
     }
@@ -172,5 +177,8 @@ export async function findLinkcoreLyrics(artist: string, title: string, deps: Li
   }
   // 曲を持っていたかもしれないリリースのページを読めなかったのは、見つからないのではなく、取得元が使えなかった（呼んだ側は、この答えをキャッシュしない）
   if (unreadable > 0) throw new Error('LinkCore release pages unreadable');
+  // 時間の予算（BUDGET_MS）を使い切って、まだ読んでいないリリースが残った。取得元が遅いだけかもしれないので、見つからない答え（キャッシュされる）にしない。
+  // 件数の上限（MAX_RELEASES）で止めたのは、毎回同じ答えになるので、これまでどおり no-match
+  if (Date.now() >= deadline && queue.some((id) => !visited.has(id))) throw new Error('LinkCore crawl ran out of time');
   return { status: 'no-match', candidates: [...titles].slice(0, MAX_CANDIDATES) };
 }
