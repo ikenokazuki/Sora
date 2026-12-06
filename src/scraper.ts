@@ -198,7 +198,7 @@ const looksLikePdf = (body: Uint8Array): boolean => Buffer.from(body.buffer, bod
 /** 動画（YouTube・TikTok）を字幕と説明文で本文にした結果。 */
 function videoPageResult(
   url: string,
-  page: { title: string; content: string; author?: string; publishedTime?: string; description?: string; contentStatus: ScrapeResult['contentStatus']; media?: ScrapeResult['media'] },
+  page: { title: string; content: string; author?: string; publishedTime?: string; description?: string; contentStatus: ScrapeResult['contentStatus']; media?: ScrapeResult['media']; warnings?: string[] },
   siteName: string,
   maxChars: number,
 ): ScrapeResult {
@@ -222,6 +222,7 @@ function videoPageResult(
     description: page.description,
     contentStatus: page.contentStatus,
     ...(page.media ? { media: page.media } : {}),
+    ...(page.warnings?.length ? { warnings: page.warnings } : {}),
   };
 }
 

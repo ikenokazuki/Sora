@@ -24,7 +24,9 @@ function stubYoutube(o: Fake = {}) {
   const watchPage = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, ...rest: unknown[]) => {
     if (!url.startsWith('https://www.youtube.com/watch')) return (realFetchPage as (...args: unknown[]) => unknown)(url, ...rest);
     calls.push('watch');
-    return { finalUrl: url, response: new Response('<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } }) };
+    // 動画のページの埋め込み（公開日など）。videoDetails を入れないので、再生の可否の答えには使われない
+    const embedded = JSON.stringify({ playabilityStatus: { status: o.status ?? 'OK', ...(o.reason ? { reason: o.reason } : {}) }, microformat: { playerMicroformatRenderer: { publishDate: '2026-01-01' } } });
+    return { finalUrl: url, response: new Response(`<html><body><script>var ytInitialPlayerResponse = ${embedded};</script>watch page (test)</body></html>`, { headers: { 'content-type': 'text/html' } }) };
   }) as never);
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);

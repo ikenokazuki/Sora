@@ -2004,6 +2004,7 @@ export const YoutubeTranscriptResultSchema = z.object({
   requestedStartSec: z.number().optional().describe('URL の t= で指定された秒 (利用者が注目している位置)'),
   transcript: YoutubeTranscriptSchema.optional().describe('字幕 (found が true のときのみ)'),
   availableTracks: z.array(YoutubeTrackSchema).optional().describe('動画にある字幕の一覧。lang に言語コードを渡すと別の字幕を返す'),
+  warnings: z.array(z.string()).optional().describe('欠けの知らせ（動画のページを読めず、公開日などが無い。1 分だけキャッシュ）'),
   ...CACHE_META_SHAPE,
 });
 
