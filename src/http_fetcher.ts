@@ -7,7 +7,7 @@ import { getChromiumMajorVersion, getProxyConfig } from './browser_engine.js';
 import { validateHostIpDns } from './net/precheck.js';
 import { getFallbackUserAgent } from './browser_stealth.js';
 import { envBool, envError, envInt, envList, envRaw } from './config.js';
-import { parseTrustStoreMode } from './tls_trust.js';
+import { parseTrustStoreMode, type TrustStoreMode } from './tls_trust.js';
 import { incrementSecurityCounter } from './security/metrics.js';
 import { isolationLevel, limits } from './security/limits.js';
 import { trimMap } from './security/bounded_map.js';
@@ -302,13 +302,18 @@ function parseSetCookie(header: string, url: URL): NativeCookie | undefined {
 
 /**
  * wreq-js を読めないときの、標準の fetch の代わりのセッション。ジャーは、wreq-js の経路と同じく、secure・path・期限に従って送る（cookieAppliesTo）。
- * Cookie は受けたホストだけに送り、別のホストへの転送には付けない
+ * Cookie は受けたホストだけに送り、別のホストへの転送には付けない。
+ * 通すプロキシと信頼する root も、wreq-js の経路と同じものに従う。標準の fetch で守れないもの（SOCKS のプロキシ・SORA_FETCH_TRUST_STORE の root）は、
+ * 直接つないだり、ほかの root で検証したりせず、取得を断る
  */
 export class NativeFetchSession implements UniversalHttpSession {
   private cookies: NativeCookie[] = [];
 
-  /** gatewayProxyUrl: 出口のゲートウェイを使うときの、利用者の印を付けた URL（egressProxyUrlFor。作る側が渡す。渡さなければ印なし） */
-  constructor(private readonly gatewayProxyUrl?: string) {}
+  /**
+   * proxyUrl: 通すプロキシ（出口のゲートウェイの、利用者の印を付けた URL〔egressProxyUrlFor〕か、運用者のプロキシ。作る側が渡す。
+   * 渡さずにゲートウェイを使うときは、印なしのゲートウェイ）。trustStore: SORA_FETCH_TRUST_STORE（設定があれば https を断る）
+   */
+  constructor(private readonly proxyUrl?: string, private readonly trustStore?: TrustStoreMode) {}
 
   private static domainOf(urlOrDomain?: string | URL): string {
     try {
@@ -350,15 +355,19 @@ export class NativeFetchSession implements UniversalHttpSession {
     // wreq-js のセッションは emulation に持つ。要求ごとに渡すと Chrome の順序が崩れるので、こちらだけが既定を足す
     if (!headers.has('Accept-Language')) headers.set('Accept-Language', ACCEPT_LANGUAGE);
     const target = new URL(url);
+    if (this.trustStore && target.protocol === 'https:') {
+      throw new Error(`wreq-js を読めないため、SORA_FETCH_TRUST_STORE（${this.trustStore}）の root で https の証明書を確かめられません。取得しません`);
+    }
     const host = target.hostname.toLowerCase();
     const cookieStr = this.getAllCookies().filter((c) => c.domain === host && cookieAppliesTo(c, target)).map((c) => `${c.name}=${c.value}`).join('; ');
     if (cookieStr && !headers.has('Cookie')) headers.set('Cookie', cookieStr);
-    // 出口のゲートウェイを使うときは、これも通す（wreq が使えないときの代わりが、ゲートウェイを迂回する穴にならないように）
-    const gateway = isEgressGatewayEnabled() ? await getEgressGateway() : undefined;
+    // 運用者のプロキシと出口のゲートウェイも通す（wreq が使えないときの代わりが、プロキシ・ゲートウェイを迂回する穴にならないように）
+    const proxy = this.proxyUrl ?? (isEgressGatewayEnabled() ? (await getEgressGateway()).url : undefined);
+    if (proxy && /^socks/i.test(proxy)) throw new Error('wreq-js を読めないため、SOCKS のプロキシを使えません（標準の fetch は http・https のプロキシだけ）。直接はつながず、取得しません');
     const res = await fetch(url, {
       ...init,
       headers,
-      ...(gateway ? { proxy: this.gatewayProxyUrl ?? gateway.url } : {}),
+      ...(proxy ? { proxy } : {}),
     });
 
     // Set-Cookie ヘッダーの収集 (response origin scope only)
@@ -462,9 +471,9 @@ function poolKeyFor(tenantId: string, domain: string, scope: string | undefined,
 /** 新しいセッションを作る（wreq が使えなければ、標準の fetch で代える）。プールには入れない */
 async function createHttpSession(browser: BrowserProfile, proxyUrl?: string): Promise<UniversalHttpSession> {
   const mod = await getWreqModule();
-  // ゲートウェイを使うときの proxyUrl は、取得の側（followSafeRedirects）が渡す、利用者の印つきのゲートウェイの URL
-  if (!mod) return new NativeFetchSession(isEgressGatewayEnabled() ? proxyUrl : undefined);
   const trustStore = parseTrustStoreMode(envRaw('SORA_FETCH_TRUST_STORE'));
+  // proxyUrl は、取得の側（followSafeRedirects）が決めたもの（利用者の印つきのゲートウェイの URL か、運用者のプロキシ）。代わりのセッションも同じものを通る
+  if (!mod) return new NativeFetchSession(proxyUrl, trustStore);
   return mod.createSession({
     browser: withinMaxProfile(browser),
     os: EMULATION_OS,
