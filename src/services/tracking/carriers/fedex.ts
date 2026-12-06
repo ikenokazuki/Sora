@@ -15,7 +15,7 @@ import { evaluateTrackingVerification } from '../verification.js';
 function determineStatus(text: string): TrackingResult['status'] {
   if (!text) return 'unknown';
   const lower = text.toLowerCase();
-  if (lower.includes('delivered') || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
+  if (saysDelivered(lower) || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
   if (lower.includes('out for delivery') || lower.includes('on fedex vehicle for delivery') || text.includes('配達中')) return 'in_transit';
   if (lower.includes('in transit') || lower.includes('departed') || lower.includes('arrived') || lower.includes('picked up') || lower.includes('left fedex origin') || text.includes('輸送中')) return 'in_transit';
   if (lower.includes('exception') || lower.includes('delay') || lower.includes('held') || lower.includes('clearance') || text.includes('保留')) return 'in_transit';
@@ -272,6 +272,7 @@ import {
   findStatusHeadline,
   looksLikeChallenge,
   renderTrackingPage,
+  saysDelivered,
   scopedBodyText,
   statusFromText,
 } from './browser_track.js';

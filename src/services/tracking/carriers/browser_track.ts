@@ -105,11 +105,19 @@ export function scopedBodyText(html: string): string {
   }
 }
 
+/** 否定の delivered（undelivered・not delivered・could not be delivered・wasn't delivered・never delivered） */
+const NEGATED_DELIVERED = /\b(?:un|not\s+(?:yet\s+)?(?:been\s+|be\s+)?|never\s+(?:been\s+)?)delivered|n['’]t\s+(?:yet\s+)?(?:been\s+|be\s+)?delivered/gi;
+
+/** 英語の文が「配達済み」と言っているか。否定の delivered（undelivered など）は数えない（配達済みにして 24 時間キャッシュしない） */
+export function saysDelivered(text: string): boolean {
+  return /delivered/i.test(text.replace(NEGATED_DELIVERED, ''));
+}
+
 /** 英語＋日本語の配送状態キーワード判定。not_found は呼び出し側の各社マーカーで先に判定する。 */
 export function statusFromText(text: string): TrackingStatus {
   const t = text.replace(/\s+/g, ' ');
   if (!t) return 'unknown';
-  if (/delivered|配達完了|お届け完了|お届け済み|配達済み|配達済|受取完了|受取済/i.test(t)) return 'delivered';
+  if (saysDelivered(t) || /配達完了|お届け完了|お届け済み|配達済み|配達済|受取完了|受取済/.test(t)) return 'delivered';
   if (/out for delivery|with delivery courier|配達中|持出中/i.test(t)) return 'in_transit';
   if (/return to sender|returned|返送|返品/i.test(t)) return 'returned';
   if (/label created|shipment information received|shipping label.*created|受付|引受|集荷|pre-shipment|order processed/i.test(t)) return 'registered';
