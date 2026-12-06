@@ -71,7 +71,8 @@ export function createWorldBankProvider(fetchFn?: ProviderFetch, indicators: rea
         return { items: [], coverage: ['economy'], status: 'unavailable' as const, errorCode: 'PROVIDER_REGION_UNSUPPORTED' };
       }
       const items: AcquisitionItem[] = [];
-      let failures = 0;
+      /** 取れなかった指標（切り上げのほか） */
+      const failed: { area: string; reason: string }[] = [];
       let lastError: unknown;
       // 取得は順に出すので、実行の時間の上限より前に切り上げ、止まった指標を待って、取れた指標まで捨てない
       const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
@@ -95,16 +96,18 @@ export function createWorldBankProvider(fetchFn?: ProviderFetch, indicators: rea
             cutAt = indicator.id;
             break;
           }
-          failures += 1;
+          failed.push({ area: 'economy', reason: indicator.id + ': ' + String((e as Error)?.message ?? e).slice(0, 160) });
           lastError = e;
         }
       }
-      if (items.length === 0 && failures > 0) {
+      if (items.length === 0 && failed.length > 0) {
         if (lastError instanceof ProviderHttpError || lastError instanceof ProviderNetworkError) throw lastError;
         throw new ProviderNetworkError(String(lastError));
       }
-      if (cutAt) return { items, coverage: ['economy'], status: 'partial' as const, gaps: [cutoffGap('economy', cutAt + ' 以降')], cacheable: false };
-      return { items, coverage: ['economy'], ...(failures > 0 ? { status: 'partial' as const } : {}) };
+      const gaps = cutAt ? [...failed, cutoffGap('economy', cutAt + ' 以降')] : failed;
+      // 指標の欠けた結果は、欠けた指標を gaps に書き、共有のキャッシュ（24 時間）に入れない（一時的な失敗の欠けを、全員に 1 日返さない）
+      if (gaps.length > 0) return { items, coverage: ['economy'], status: 'partial' as const, gaps, cacheable: false };
+      return { items, coverage: ['economy'] };
     },
   };
 }

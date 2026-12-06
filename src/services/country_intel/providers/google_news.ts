@@ -2,7 +2,7 @@ import { feedEntriesToAcquisition, parseFeed } from './feeds.js';
 import type { SourceCatalogEntry } from '../source_catalog.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
-import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
+import { cutoffGap, fetchProviderResponse, providerCutoff, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 import { isRecentPublication, newsLanguage, planNewsQueries } from './news_queries.js';
 
@@ -43,12 +43,24 @@ export function createGoogleNewsProvider(fetchFn?: ProviderFetch): CountryIntelP
     collectionWindowDays: 7,
     async run(input: ProviderInput, signal: AbortSignal) {
       const queries = planGoogleNewsQueries(input);
-      const outcomes = await Promise.allSettled(queries.map(async (planned) => {
+      // 検索語は並べて取り、実行の時間の上限より前に切り上げる。止まった検索語を待って、答えた検索語の項目まで捨てない（再監査 5 回目 M-2）
+      const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
+      const cut = new Set<number>();
+      const outcomes = await Promise.allSettled(queries.map(async (planned, index) => {
         const url = buildGoogleNewsSearchUrl(input.region, planned.query, planned.language);
         if (!url) return [] as AcquisitionItem[];
-        const res = await fetchProviderResponse(url, { timeoutMs: 8000, signal, fetchFn: runFetch });
+        let res: Response;
+        try {
+          res = await fetchProviderResponse(url, { timeoutMs: 8000, signal: fetchSignal, fetchFn: runFetch });
+        } catch (error) {
+          if (cutoff.aborted) cut.add(index);
+          throw error;
+        }
+        const body = await res.text();
+        // 同意画面などは 200 の HTML で返る。ニュースが無いのではなく、取得に失敗している（bing_news と同じ）
+        if (!/<(rss|feed)[\s>]/i.test(body)) throw new ProviderHttpError(502, undefined, 'Google News returned a page that is not a feed');
         const now = new Date();
-        const entries = parseFeed(await res.text(), 'google-news')
+        const entries = parseFeed(body, 'google-news')
           .filter((entry) => isRecentPublication(entry.publishedAt, now))
           .slice(0, GOOGLE_NEWS_MAX_ITEMS)
           // Google News RSS の description は記事本文でなくリンク見出しの再掲。
@@ -65,6 +77,8 @@ export function createGoogleNewsProvider(fetchFn?: ProviderFetch): CountryIntelP
       for (const outcome of outcomes) if (outcome.status === 'rejected') rethrowIfBusy(outcome.reason);
       const succeeded = outcomes.filter((outcome): outcome is PromiseFulfilledResult<AcquisitionItem[]> => outcome.status === 'fulfilled');
       if (succeeded.length === 0) {
+        // 全部の検索語が切り上げで切れた: 時間切れのまま投げる（通信の失敗に包むと、残りの時間でやり直して、同じ結果になる）
+        if (cut.size === outcomes.length) throw cutoff.reason;
         const error = (outcomes[0] as PromiseRejectedResult | undefined)?.reason;
         if (error instanceof ProviderHttpError) throw error;
         throw new ProviderNetworkError(String(error));
@@ -77,6 +91,7 @@ export function createGoogleNewsProvider(fetchFn?: ProviderFetch): CountryIntelP
         return true;
       });
       const gaps = outcomes.flatMap((outcome, index) => {
+        if (cut.has(index)) return [cutoffGap(queries[index].area, queries[index].facet)];
         const reason = outcome.status === 'rejected' ? 'fetch_failed'
           : outcome.value.length === 0 ? 'no_recent_items' : undefined;
         return reason ? [{ area: queries[index].area, reason: `${queries[index].facet} ${reason}` }] : [];
@@ -86,6 +101,7 @@ export function createGoogleNewsProvider(fetchFn?: ProviderFetch): CountryIntelP
         coverage: [...new Set(items.flatMap((item) => item.areas ?? []))],
         ...(gaps.length ? { gaps } : {}),
         ...(succeeded.length < outcomes.length ? { status: 'partial' as const } : {}),
+        ...(cut.size > 0 ? { cacheable: false } : {}),
       };
     },
   };
