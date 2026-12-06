@@ -23,7 +23,14 @@ const realSetTimeout = globalThis.setTimeout;
 /** 捕まえたセッションのタイマー（5 分の期限か、残りの寿命）。手で発火させる */
 let timers: Array<{ ms: number; handler: () => void }> = [];
 
-// then を返すと、Promise が待つ対象と取り違える。scroll アクションは evaluate を 1 回呼ぶ（EVALUATE_MS かかる）
+// then を返すと、Promise が待つ対象と取り違える。scroll アクションは evaluate を 1 回呼ぶ（EVALUATE_MS かかる）。
+// scroll はページの JavaScript から切り離した世界（mainFrame().isolatedRealm()）で動くので、そちらの evaluate も同じく遅くする
+const slowEvaluate = async () => {
+  running++;
+  peak = Math.max(peak, running);
+  await new Promise((resolve) => realSetTimeout(resolve, EVALUATE_MS));
+  running--;
+};
 const makePage = () =>
   new Proxy(
     {},
@@ -31,14 +38,8 @@ const makePage = () =>
       get: (_target, prop) => {
         if (prop === 'then') return undefined;
         if (prop === 'url') return () => 'about:blank';
-        if (prop === 'evaluate') {
-          return async () => {
-            running++;
-            peak = Math.max(peak, running);
-            await new Promise((resolve) => realSetTimeout(resolve, EVALUATE_MS));
-            running--;
-          };
-        }
+        if (prop === 'evaluate') return slowEvaluate;
+        if (prop === 'mainFrame') return () => ({ isolatedRealm: () => ({ evaluate: slowEvaluate }) });
         return async () => '';
       },
     },
