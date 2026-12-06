@@ -96,7 +96,9 @@ export async function searchMusic(options: {
   }
 
   const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 8000 }) as any;
-  const rawResults = Array.isArray(data?.results) ? data.results : [];
+  // 結果の一覧の無い応答（保守・エラーの知らせ）は、0 件の答えにせず失敗にする（30 分キャッシュしない）
+  if (!Array.isArray(data?.results)) throw new Error(`iTunes Search API answered without a result list: ${itunesUrl}`);
+  const rawResults = data.results;
 
   const items: MusicItem[] = rawResults.map((r: any) => toMusicItem(r, entity));
 

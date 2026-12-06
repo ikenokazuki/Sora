@@ -193,9 +193,13 @@ function appleMusicId(t: Record<string, any>): string | undefined {
 
 type ShazamMatch = { track: ShazamTrack; songOffsetSec?: number; timeSkew?: number; frequencySkew?: number };
 
-/** Shazam の tag の応答から、曲と、その音が曲の何秒目か、時間・周波数のずれを読む。当たらなかったら null。 */
+/**
+ * Shazam の tag の応答から、曲と、その音が曲の何秒目か、時間・周波数のずれを読む。当たらなかったら null。
+ * 当たりの一覧（matches。当たらなくても空の配列がある）の無い応答（保守・エラーの知らせ）は投げる（当たらない答えにしない）
+ */
 export function parseShazamResponse(body: unknown): ShazamMatch | null {
   const b = body as { matches?: Array<{ offset?: unknown; timeskew?: unknown; frequencyskew?: unknown }>; track?: Record<string, any> } | null;
+  if (!Array.isArray(b?.matches)) throw new Error('Shazam request failed: the response has no matches list');
   const t = b?.track;
   const key = idOf(t?.key) ?? str(t?.key);
   const title = str(t?.title);
@@ -225,7 +229,10 @@ async function itunesResults(url: string, fetchFn: typeof fetch): Promise<any[]>
   const res = await fetchFn(url, { headers: { 'User-Agent': 'Sora-Music-Metadata-Fetcher/1.0' }, signal: AbortSignal.timeout(ITUNES_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`iTunes HTTP ${res.status}`);
   const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: ITUNES_TIMEOUT_MS })) as { results?: unknown };
-  return Array.isArray(data.results) ? data.results : [];
+  // 結果の一覧の無い応答は、iTunes に無い曲にせず、iTunes の失敗にする（短くだけ残す）
+  const results = data?.results;
+  if (!Array.isArray(results)) throw new Error('iTunes answered without a result list');
+  return results;
 }
 
 /** Shazam の曲を iTunes の曲につなぐ。Apple の曲 ID で引き、無ければ曲名とアーティストの一致する検索結果。iTunes の失敗は failed。 */
