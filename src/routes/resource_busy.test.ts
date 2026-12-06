@@ -15,7 +15,7 @@ import { busyEventFields } from './utils.js';
 
 const spies: Array<{ mockRestore: () => void }> = [];
 // 標高の結果のキャッシュに、同じ地名の結果が入っていても（別のテストが入れた場合と同じ状態を、毎回作る）、noCache で地名の検索まで進む
-beforeEach(() => setToCache('geo:elevation:v2:原宿::', { elevationMeters: 40, cached: false }, 60_000));
+beforeEach(() => setToCache('geo:elevation:v3:原宿::', { elevationMeters: 40, cached: false }, 60_000));
 afterEach(() => {
   for (const spy of spies.splice(0)) spy.mockRestore();
   clearCache();

@@ -1,5 +1,5 @@
 import { ADDRESS_ATTRIBUTION } from './address_attribution.js';
-import { getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
+import { CACHE_TTL_EMPTY, getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
 import { ResourceBusyError } from '../errors.js';
 import { currentCaller } from '../security/caller.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
@@ -19,6 +19,8 @@ export interface GeocodingResult {
   needsVerification: boolean;
   /** この結果に固有の出典表示。省略時は source の既定（GEOCODING_ATTRIBUTIONS）。 */
   attribution?: string;
+  /** 国土地理院が答えず、番地まである住所を Nominatim で解決した（番地に弱い。needsVerification も true）。短くだけキャッシュする */
+  degraded?: true;
 }
 
 // 座標解決結果を表示・公開する際に必要な出典表示（OSM は ODbL）。
@@ -177,16 +179,18 @@ export function createGeocoder(options: GeocoderOptions = {}) {
   async function requestLocation(query: string): Promise<GeocodingResult> {
     if (looksLikeStreetAddress(query)) {
       // 番地まである住所は、公的な索引（国土地理院）を先に引く。使えない間は、従来どおり Nominatim で探す。
+      let gsiFailed = false;
       try {
         const found = await viaGsi(query);
         if (found) return found;
       } catch (error) {
         // Sora の側の混み合いは、Nominatim の答えにしない（24 時間、共有のキャッシュに入れない）
         if (error instanceof ResourceBusyError) throw error;
-        // 国土地理院の不調は、Nominatim の答えがあれば隠す
+        // 国土地理院の不調のあいだは、Nominatim の答えを、確認を求める印（needsVerification）を付けて返す
+        gsiFailed = true;
       }
       const found = await viaNominatim(query);
-      if (found) return found;
+      if (found) return gsiFailed ? { ...found, needsVerification: true, degraded: true } : found;
     } else {
       // 施設名・駅名・地名は Nominatim が当たる。該当なしのときだけ国土地理院へ。Nominatim が使えない間は、部分一致の別の地名を返さずエラーにする。
       const found = (await viaNominatim(query)) ?? (await viaGsi(query));
@@ -214,7 +218,8 @@ export function createGeocoder(options: GeocoderOptions = {}) {
         if (cached) return cached;
       }
       const result = await requestLocation(query);
-      if (!request.noCache) setToCache(key, result, CACHE_TTL_GEOCODING);
+      // 国土地理院が答えなかったときの Nominatim の答えは、直ったあとに国土地理院で引き直せるよう、短くだけキャッシュする
+      if (!request.noCache) setToCache(key, result, result.degraded ? CACHE_TTL_EMPTY : CACHE_TTL_GEOCODING);
       return result;
     });
   };

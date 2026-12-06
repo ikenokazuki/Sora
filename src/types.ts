@@ -1827,7 +1827,7 @@ export const ElevationResultSchema = z.object({
   needsVerification: z.boolean().optional().describe('座標解決の取得元の要確認フラグ'),
   lat: z.number().describe('緯度 (10進数)'),
   lon: z.number().describe('経度 (10進数)'),
-  elevationMeters: z.number().nullable().describe('海抜標高 (メートル単位、水面等で計測不可時は null)'),
+  elevationMeters: z.number().describe('海抜標高 (メートル単位。海水面・データの外は 0。取得できないときはエラー)'),
   dataAccuracy: z.string().optional().describe('標高データの計測精度区分'),
   formatted: z.string().describe('読みやすい日本語フォーマット済み文字列 (例: "富士山頂 (緯度: 35.3606, 経度: 138.7274): 標高 3776m")'),
   source: z.literal('gsi').describe('データ提供元 ("gsi": 国土地理院)'),
