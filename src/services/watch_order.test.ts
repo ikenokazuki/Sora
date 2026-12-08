@@ -195,7 +195,9 @@ test('A・B・A のページを見る 3 つの確認の、始めと終わりの�
 
 // ---- 4. 2 つのプロセス ----
 
-test('2 つのプロセスが同じウォッチを続けて確認しても、前回値は順番どおりにだけ書かれる（書き込みの取引が、別のプロセスと重ならない）', async () => {
+const ROUNDS = 2000;
+
+test('2 つのプロセスが同じウォッチの確認の結果を続けて保存しても、前回値は順番どおりにだけ書かれる（読んで比べて書く取引が、別のプロセスと重ならない）', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sora-watch-order-'));
   try {
     const path = join(dir, 'watch.db');
@@ -204,15 +206,17 @@ test('2 つのプロセスが同じウォッチを続けて確認しても、前
     const { target } = await registerWatchTarget({ tenantId: TENANT, url: 'https://example.com/p', initialFetch: false });
     closeDb();
     const env = { ...process.env, NODE_ENV: 'test' };
-    const child = (label: string) => Bun.spawn([process.execPath, join(REPO_ROOT, 'src/test_fixtures/watch_check_child.ts'), path, target.id, TENANT, label, '150'], { env, stdout: 'pipe', stderr: 'pipe' });
+    // 2 つのプロセスは、起動の時間の差に左右されないよう、同じ時刻に走り出す
+    const startAt = String(Date.now() + 700);
+    const child = (label: string) => Bun.spawn([process.execPath, join(REPO_ROOT, 'src/test_fixtures/watch_check_child.ts'), path, target.id, TENANT, label, String(ROUNDS), startAt], { env, stdout: 'pipe', stderr: 'pipe' });
     const children = [child('P'), child('Q')];
     const outputs = await Promise.all(children.map(async (c) => ({ code: await c.exited, out: (await new Response(c.stdout).text()).trim(), err: (await new Response(c.stderr).text()).trim().slice(0, 300) })));
-    expect(outputs.map((o) => [o.code, o.out, o.err])).toEqual(outputs.map(() => [0, JSON.stringify({ writeFailures: 0 }), '']));
+    expect(outputs.map((o) => [o.code, o.out, o.err])).toEqual(outputs.map(() => [0, JSON.stringify({ writeFailures: 0, stored: true }), '']));
     const db = new Database(path, { readonly: true });
     try {
       const row = db.query<{ check_seq: number; stored_seq: number }, [string]>('SELECT check_seq, stored_seq FROM watch_targets WHERE id = ?').get(target.id);
       // 最後に保存した確認は、どちらかのプロセスの確認（番号は取った数まで進む）
-      expect(row?.check_seq).toBeGreaterThanOrEqual(300);
+      expect(row?.check_seq).toBeGreaterThanOrEqual(2 * ROUNDS);
       expect(row?.stored_seq).toBeGreaterThan(0);
     } finally {
       db.close();
