@@ -61,7 +61,7 @@ let cached: Call[] | undefined;
 function calls(): Call[] {
   if (cached) return cached;
   const found: Call[] = (cached = []);
-  const add = (s: MethodSite, kind: Kind, why = s.kind) => found.push({ kind, at: s.at, text: s.text, line: s.line, why });
+  const add = (s: MethodSite, kind: Kind, why: string = s.kind) => found.push({ kind, at: s.at, text: s.text, line: s.line, why });
   for (const s of p.methodCalls([...WORLD_ANY, ...WORLD_PUPPETEER, ...WORLD_LOCATOR, ...PDF, 'screenshot', 'send'])) {
     if (s.kind === 'computed') {
       if (fromPuppeteer(s)) add(s, 'computed', 'キーが literal の型でない');
