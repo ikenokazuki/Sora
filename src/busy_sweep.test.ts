@@ -166,6 +166,9 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const undo of restore.splice(0).reverse()) undo();
+  // once() が置いた作り物の関税分類モデル・関税率表を、あとのファイルに残さない
+  setHtsModelForTest(undefined);
+  resetHtsDataForTest();
   for (const [key, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
