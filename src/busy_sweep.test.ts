@@ -1,4 +1,11 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
+import ts from 'typescript';
+import { BrowserHandle, BrowserPool } from './browser_pool.js';
+import { startupProbePdf } from './pdf_probe.js';
+import { SessionRegistry } from './browser_session_registry.js';
 import * as cache from './cache.js';
 import * as db from './db.js';
 import { type BusyReason, type BusyResource, ResourceBusyError } from './errors.js';
@@ -20,8 +27,12 @@ import { DATA_URI_PREFIX, signatureUri } from './services/shazam_signature.js';
 import { toneBursts } from './test_fixtures/audio.js';
 import { within } from './test_fixtures/browser_slots.js';
 import { externalApiFixtureResponse } from './test_fixtures/external_apis.js';
+import lawDataFixture from './test_fixtures/egov_law_data_synthetic.json';
 import { fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
 import { openMcpSession } from './test_fixtures/mcp_http.js';
+import { project, REPO_ROOT } from './test_fixtures/ast_calls.js';
+import { createTestAddressData, settleAddressData } from './test_fixtures/address/builders.js';
+import { createAddressContext, setAddressContextForTest } from './services/address_context.js';
 
 /**
  * 混み合いの注入の総当たり（v5 の前の 5 回目の再監査。型「Sora の側の混み合いを握りつぶす・欠けた結果にする」を閉じる）。
@@ -30,18 +41,28 @@ import { openMcpSession } from './test_fixtures/mcp_http.js';
  * 利用者ごとの予算）の列を記録する。次に、k 番目の呼び出しだけを Sora の側の混み合い（ResourceBusyError）にして流し直し（k は全部）、
  * 429 と Retry-After（MCP は isError、SSE は error の事象の RESOURCE_BUSY）になるか、RELEASE_NOTES の例外の一覧の経路なら
  * 結果の中の印があるかを確かめる。混み合いの回に、混み合いの無い回と違う中身をキャッシュ・DB へ書いたら落とす。
- * 経路・ツールを足したら、表にも足す（表に無いと落ちる）。見ないもの: ブラウザを起動したあとの経路（枠を取ったところで止める）、
- * 関税分類モデルの取得（作り物のモデルを使う。busy_reaudit5.test.ts）、子プロセスの中の取得。
+ * 経路・ツールを足したら、表にも足す（表に無いと落ちる）。混み合いの無い回は、どの行も 2xx（MCP は isError でない）か、free に書いた結果であること。
+ * 6 回目の再監査で足したもの: 混み合いの源（上の呼び出しと、待てる数の確かめ assertCanWait・ブラウザのプロセス BrowserHandle/BrowserPool.get・
+ * ブラウザのセッションの予約 SessionRegistry.reserve）の呼び出しを、ast_calls でコードから数え、どの行も通らない源があれば落とす
+ * （通らない理由のあるものは UNREACHED に、場所ごとに理由を書く）。通ったかは、注入の部品で取ったスタックの行で見る。
+ * 見ないもの: ブラウザを起動したあとの経路（BrowserHandle.get で止める。そのあとの catch の形は busy_catch_guard.test.ts）、
+ * 関税分類モデルの取得（作り物のモデルを使う。busy_reaudit5.test.ts）、子プロセスの中の取得、静的な取得の中身（fetchWithSafeRedirects を作り物にする）。
  */
 
 const MARK = '[busy-sweep]';
 
 // ---- 上流の作り物 ----
 const html = (body: string) => new Response(`<html><head><title>t</title></head><body>${body}</body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+/** 行ごとの上流の作り物（共通の作り物より先に見る） */
+let rowUpstream: ((url: URL) => Response | undefined) | undefined;
 function upstream(href: string): Response {
   const url = new URL(href);
+  const own = rowUpstream?.(url);
+  if (own) return own;
   const fixture = externalApiFixtureResponse(url);
   if (fixture) return fixture;
+  const page = PAGES.find((x) => x.match(url));
+  if (page) return page.ok(url);
   // Yahoo の Web 検索: 結果のページ（example.com）と、SNS の候補（Threads の投稿）を返す
   if (url.hostname === 'search.yahoo.co.jp' && url.pathname === '/search') {
     const card = (href: string, title: string) => `<a href="${href}" class="sw-Card__titleInner"><h3><span>${title}</span></h3></a><p class="sw-Card__summary">${title} の概要</p>`;
@@ -54,6 +75,41 @@ function upstream(href: string): Response {
   if (url.pathname.endsWith('.json') || /api|json/.test(url.hostname + url.pathname)) return Response.json({});
   return html(`<a href="/next">next</a><p>${'sweep '.repeat(40)}</p>`);
 }
+
+// 経路ごとの上流（混み合いの無い回が 2xx になり、源を最後まで通るように。cache_failure_sweep・data_cache_failure_sweep の作り物と同じ形）
+const VID_PLAYER = { playabilityStatus: { status: 'OK' }, videoDetails: { videoId: 'sweepBusy01', title: 'テストの動画', lengthSeconds: '60', author: 'テストの局', shortDescription: '説明' },
+  captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ baseUrl: 'https://www.youtube.com/api/timedtext?v=sweepBusy01&lang=ja', languageCode: 'ja' }] } } };
+const CHANNEL_ID = `UC${'d'.repeat(22)}`;
+const FEED = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/"><title>テストの局</title>`
+  + '<entry><yt:videoId>sweepBusy01</yt:videoId><title>テストの動画</title><published>2026-01-01T00:00:00+00:00</published><media:group><media:description>説明</media:description></media:group></entry></feed>';
+const SHAZAM_HIT = { matches: [{ id: '900001', offset: 61.25, timeskew: 0.0001, frequencyskew: 0 }], track: { key: '900001', title: 'テスト曲', subtitle: 'テスト歌手', trackadamid: '1700000001', sections: [] } };
+const ITUNES_TRACK = { wrapperType: 'track', kind: 'song', trackId: 1700000001, trackName: 'テスト曲', artistName: 'テスト歌手', trackViewUrl: 'https://music.apple.com/jp/album/x/1?i=1700000001' };
+const SAGAWA_FLIGHT = `0:{"a":"$@1","q":"","i":false,"b":"build"}\n1:${JSON.stringify({ ok: true, results: [{ trackingNumber: '123456789012', status: '輸送中', messageLines: [], dateLines: [], history: [{ status: '↓集荷', date: '12/01 16:37', office: '渋谷営業所' }] }] })}\n`;
+const PAGES: Array<{ match: (u: URL) => boolean; ok: (u: URL) => Response }> = [
+  { match: (u) => u.hostname === 'api.fxtwitter.com', ok: (u) => Response.json({ tweet: { id: u.pathname.split('/').at(-1), text: '作り物の投稿', author: { name: 'Someone', screen_name: 'someone' } } }) },
+  { match: (u) => u.hostname === 'search.yahoo.co.jp' && u.pathname === '/realtime', ok: () => html('<div id="atkey"><a href="/realtime/search?p=x"><span>1</span><h1>作り物のトレンド</h1></a></div>') },
+  { match: (u) => u.hostname === 'laws.e-gov.go.jp' && u.pathname.startsWith('/api/2/law_data/'), ok: () => Response.json(lawDataFixture) },
+  { match: (u) => u.hostname === 'cyberjapandata2.gsi.go.jp', ok: () => Response.json({ elevation: 12.3, hsrc: '5m（レーザ）' }) },
+  { match: (u) => u.hostname === 'msearch.gsi.go.jp', ok: () => Response.json([{ geometry: { coordinates: [139.745, 35.676] }, properties: { title: '東京都千代田区永田町一丁目' } }]) },
+  { match: (u) => u.hostname === 'nominatim.openstreetmap.org', ok: () => Response.json([{ display_name: '原宿, 渋谷区, 東京都', lat: '35.670', lon: '139.702', address: { 'ISO3166-2-lvl4': 'JP-13' } }]) },
+  { match: (u) => u.hostname === 'api.openpoiapi.com', ok: () => Response.json({ count: 0, results: [] }) },
+  { match: (u) => u.hostname === 'www.youtube.com' && u.pathname === '/youtubei/v1/player', ok: () => Response.json(VID_PLAYER) },
+  { match: (u) => u.hostname === 'www.youtube.com' && u.pathname === '/watch', ok: () => html(`<script>var ytInitialPlayerResponse = ${JSON.stringify({ ...VID_PLAYER, microformat: { playerMicroformatRenderer: { publishDate: '2026-01-01' } } })};</script>`) },
+  { match: (u) => u.hostname === 'www.youtube.com' && u.pathname === '/api/timedtext', ok: () => Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: '字幕の文です' }] }] }) },
+  { match: (u) => u.hostname === 'www.youtube.com' && u.pathname.startsWith('/@'), ok: () => html(`<link rel="canonical" href="https://www.youtube.com/channel/${CHANNEL_ID}">`) },
+  { match: (u) => u.hostname === 'www.youtube.com' && u.pathname === '/feeds/videos.xml', ok: () => new Response(FEED, { headers: { 'content-type': 'application/atom+xml' } }) },
+  { match: (u) => u.hostname === 'amp.shazam.com', ok: () => Response.json(SHAZAM_HIT) },
+  { match: (u) => u.hostname === 'itunes.apple.com' && u.pathname === '/lookup', ok: () => Response.json({ resultCount: 1, results: [ITUNES_TRACK] }) },
+  { match: (u) => u.hostname === 'lrclib.net', ok: () => Response.json([]) },
+  { match: (u) => u.hostname === 'e-customer.sagawa-exp.co.jp', ok: () => new Response(SAGAWA_FLIGHT, { headers: { 'content-type': 'text/x-component' } }) },
+  { match: (u) => u.hostname === 'trackings.post.japanpost.jp', ok: () => html('<table summary="照会結果"><tr><td>x</td></tr></table><table summary="履歴情報"><tr><th>状態発生日</th><th>配送履歴</th></tr><tr><td>2026/12/01 10:00</td><td>引受</td><td></td><td>東京中央郵便局</td><td>東京都</td></tr></table>') },
+  { match: (u) => u.hostname === 'track.seino.co.jp' || u.hostname === 'corp.fukutsu.co.jp', ok: () => html('<table><tr><td>2026/12/01</td><td>発送</td><td>東京支店</td></tr></table>') },
+  { match: (u) => u.hostname === 'api-eu.dhl.com', ok: () => Response.json({ shipments: [{ id: '1234567890', status: { statusCode: 'transit', description: 'In transit' }, events: [{ timestamp: '2026-12-01T10:00:00', description: 'Processed', location: { address: { addressLocality: 'Leipzig' } } }] }] }) },
+  { match: (u) => u.hostname === 'apis.fedex.com', ok: (u) => (u.pathname === '/oauth/token' ? Response.json({ access_token: 'sweep-token', expires_in: 0 })
+    : Response.json({ output: { completeTrackResults: [{ trackResults: [{ latestStatusDetail: { description: 'In transit' }, scanEvents: [] }] }] } })) },
+  { match: (u) => u.hostname === 'onlinetools.ups.com', ok: (u) => (u.pathname.startsWith('/security/') ? Response.json({ access_token: 'sweep-token', expires_in: '0' })
+    : Response.json({ trackResponse: { shipment: [{ package: [{ currentStatus: { description: 'In Transit' }, activity: [{ date: '20261201', time: '100000', status: { description: 'Departed' }, location: { address: { city: 'Louisville' } } }] }] }] } })) },
+];
 
 // ---- 呼び出しの記録と注入 ----
 let events: string[] = [];
@@ -75,10 +131,39 @@ const stable = (value: unknown) => JSON.stringify(value)
 function busy(reason: BusyReason, resource: BusyResource, what: string): ResourceBusyError {
   return new ResourceBusyError(`${MARK} ${what}`, reason, 5, resource);
 }
-/** 呼び出しを 1 つ数え、注入の番なら混み合いを返す */
-function step(kind: string, make: () => ResourceBusyError): ResourceBusyError | undefined {
+/** 通った混み合いの源: 種類（fetch・static・yahoo・queue・wait・budget・body・process・session）→ スタックの「ファイル:行」 */
+const reachedFrames = new Map<string, Set<string>>();
+const FRAME = /\(?(\/[^()]+?\.ts):(\d+):\d+\)?$/;
+/** この回の呼び出しごとの、呼ばれ方（いちばん内側の src の関数の名前と、その外の src の行の列） */
+let invocations: string[] = [];
+/** 混み合いの源の呼び出しの、通った場所を覚え、呼ばれ方を返す。住所データの構築（本番は別プロセス）の中の呼び出しは undefined（数えない） */
+function noteFrames(kind: string): string | undefined {
+  const limit = Error.stackTraceLimit;
+  Error.stackTraceLimit = 200;
+  const stack = new Error().stack ?? '';
+  Error.stackTraceLimit = limit;
+  const frames: Array<{ at: string; fn: string }> = [];
+  for (const line of stack.split('\n')) {
+    const m = FRAME.exec(line.trim());
+    if (!m) continue;
+    const file = relative(REPO_ROOT, m[1]!);
+    if (!file.startsWith('src/') || file.endsWith('.test.ts')) continue;
+    frames.push({ at: `${file}:${m[2]}`, fn: `${file} ${/^at (?:async )?([^\s(]+)/.exec(line.trim())?.[1] ?? ''}` });
+  }
+  // 住所データの構築（address_jobs.ts）は、本番は別プロセスで動き、Sora の枠・本文の予算の混み合いは出ない（試験は同じプロセスで動かす）
+  if (frames.some((f) => f.at.startsWith('src/services/address_jobs.ts:'))) return undefined;
+  let set = reachedFrames.get(kind);
+  if (!set) reachedFrames.set(kind, (set = new Set()));
+  for (const f of frames) set.add(f.at);
+  return [frames[0]?.fn ?? '', ...frames.slice(1).map((f) => f.at)].join(' < ');
+}
+/** 呼び出しを 1 つ数え、注入の番なら混み合いを返す。source は混み合いの源の種類（通った場所を覚える） */
+function step(kind: string, make: () => ResourceBusyError, source = kind.split(' ')[0]!): ResourceBusyError | undefined {
   if (!recording) return undefined;
+  const invocation = noteFrames(source);
+  if (invocation === undefined) return undefined;
   events.push(kind);
+  invocations.push(invocation);
   if (events.length !== injectAt) return undefined;
   firedAt = events.length;
   return make();
@@ -89,7 +174,10 @@ const realDbSetCache = db.dbSetCache;
 const realSetYahooSearchCache = yahooCache.setYahooSearchCache;
 const realReserve = BodyBudget.prototype.reserve;
 const realAcquire = SimpleSemaphore.prototype.acquire;
+const realAssertCanWait = SimpleSemaphore.prototype.assertCanWait;
 const realSpend = TenantBudget.prototype.spend;
+const realSessionReserve = SessionRegistry.prototype.reserve;
+const realPoolGet = BrowserPool.prototype.get;
 const restore: Array<() => void> = [];
 const savedEnv: Record<string, string | undefined> = {};
 
@@ -99,6 +187,8 @@ beforeEach(() => {
     SORA_MCP_DEFER_TOOLS: 'false',
     SORA_TRACKING_PAGE_SECRET: 'a'.repeat(64),
     SORA_PUBLIC_URL: 'https://sora.example',
+    // Yahoo の順番（同梱バイナリ・動画の直取得）を通す。間隔は短く（既定の 500 ms だと、1 回の中の 2 回目から待つ）
+    SORA_YAHOO_MIN_INTERVAL_MS: '1',
   })) {
     savedEnv[key] = process.env[key];
     process.env[key] = value;
@@ -118,6 +208,8 @@ beforeEach(() => {
       return { finalUrl: url, response: upstream(url) };
     }) as never),
     spyOn(yahoo, 'callYahooMcp').mockImplementation((async (tool: string) => {
+      // 本物の callYahooMcp と同じに、先に Yahoo の順番・予算（yahooGate.admit）を通る。そのあとの同梱バイナリの代わりに、空の答えを返す
+      (await yahoo.yahooGate.admit())();
       const error = step(`yahoo ${tool}`, () => busy('queue_full', 'yahoo', 'yahoo'));
       if (error) throw error;
       return { content: [{ type: 'text', text: JSON.stringify({ items: [] }) }] };
@@ -132,9 +224,29 @@ beforeEach(() => {
       const resource = (this as unknown as { resource: BusyResource }).resource;
       const error = step(`queue ${resource}`, () => busy('queue_full', resource, `queue ${resource}`));
       if (error) return Promise.reject(error);
-      // ブラウザは起動しない（混み合いの注入はできる。起動のあとの経路は、ここでは見ない）
-      if (recording && resource === 'browser') return Promise.reject(new Error('busy-sweep: no browser'));
       return realAcquire.apply(this, args);
+    }),
+    spyOn(SimpleSemaphore.prototype, 'assertCanWait').mockImplementation(function (this: SimpleSemaphore, ...args: Parameters<SimpleSemaphore['assertCanWait']>) {
+      const resource = (this as unknown as { resource: BusyResource }).resource;
+      const error = step(`wait ${resource}`, () => busy('tenant_queue_full', resource, `wait ${resource}`));
+      if (error) throw error;
+      return realAssertCanWait.apply(this, args);
+    }),
+    // ブラウザのプロセス（strict の利用者ごとのプロセスの上限 BrowserPool.get と、起動する BrowserHandle.get）。混み合いを注入できる。
+    // 起動はしない（ブラウザを起動したあとの経路は、ここでは見ない）
+    spyOn(BrowserPool.prototype, 'get').mockImplementation(function (this: BrowserPool<never, never>, ...args: Parameters<BrowserPool<never, never>['get']>) {
+      const error = step('process pool', () => busy('process_limit', 'browser', 'process'));
+      if (error) return Promise.reject(error);
+      return realPoolGet.apply(this, args);
+    }),
+    spyOn(BrowserHandle.prototype, 'get').mockImplementation(() => {
+      const error = step('process browser', () => busy('process_limit', 'browser', 'process'));
+      return Promise.reject(error ?? new Error('busy-sweep: no browser'));
+    }),
+    spyOn(SessionRegistry.prototype, 'reserve').mockImplementation(function (this: SessionRegistry<never>, ...args: Parameters<SessionRegistry<never>['reserve']>) {
+      const error = step('session', () => busy('session_limit', 'browser', 'session'));
+      if (error) throw error;
+      return realSessionReserve.apply(this, args);
     }),
     spyOn(TenantBudget.prototype, 'spend').mockImplementation(function (this: TenantBudget, ...args: Parameters<TenantBudget['spend']>) {
       const resource = (this as unknown as { options: { resource: BusyResource } }).options.resource;
@@ -164,11 +276,14 @@ beforeEach(() => {
   restore.push(() => { console.warn = warn; console.error = error; });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settleAddressData();
+  for (const dir of addressDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   for (const undo of restore.splice(0).reverse()) undo();
-  // once() が置いた作り物の関税分類モデル・関税率表を、あとのファイルに残さない
+  // once() が置いた作り物の関税分類モデル・関税率表・手元の住所データを、あとのファイルに残さない
   setHtsModelForTest(undefined);
   resetHtsDataForTest();
+  setAddressContextForTest(null);
   for (const [key, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -188,9 +303,20 @@ interface Case {
   dbWrite?: string;
   /** 記録の前に済ませておく準備（上流の呼び出しは数えない） */
   setup?: () => Promise<unknown>;
+  /** この行だけの上流の作り物（共通の作り物より先に見る） */
+  upstream?: (url: URL) => Response | undefined;
+  /** この行だけの環境変数（運送会社の API の鍵など） */
+  env?: Record<string, string>;
+  /** 混み合いの無い回が 2xx（MCP は isError でない）にならない行の、その結果と理由。status は REST の状態か、MCP の 'isError' */
+  free?: { status: number | 'isError'; why: string };
 }
 
 const sig = signatureUri(toneBursts(1000, 5));
+/** ブラウザで開く経路（総当たりはブラウザを起動しない。起動の手前の源まで注入する） */
+const NO_BROWSER = { status: 500, why: 'ブラウザを起動しない（BrowserHandle.get で止める）' } as const;
+/** 住所の取れている範囲で答える呼び出し（断られたデータの ID と文を unavailable に） */
+const ADDRESS_PARTIAL = { doc: '住所の取れている範囲で答える呼び出し（断られたデータを `unavailable` に）', marker: /"unavailable":\[\{"artifact"/ };
+const carrierRow = (carrier: string, trackingNumber: string, env?: Record<string, string>): Case => ({ body: { trackingNumber, carrier, noCache: true }, env });
 /** 一括・crawl の、混み合いで断られた URL の印 */
 const ITEM_BUSY = /"errorCode":"(?:RESOURCE|BROWSER)_BUSY","retryAfterSec":\d+/;
 /** search_deep の X の検索・公式アカウント・動画の検索・結果のページの補いが断られた印 */
@@ -230,8 +356,8 @@ const REST: Record<string, Case> = {
   'POST /search/artist': { body: { query: 'YOASOBI', noCache: true } },
   'POST /search/music/artist': { body: { query: 'Official髭男dism', noCache: true } },
   'POST /search/music': { body: { query: 'Pretender' } },
-  'POST /browser/action': { body: { url: 'https://example.com/' } },
-  'POST /action': { body: { url: 'https://example.com/' } },
+  'POST /browser/action': { body: { url: 'https://example.com/' }, free: NO_BROWSER },
+  'POST /action': { body: { url: 'https://example.com/' }, free: NO_BROWSER },
   'POST /trade/cpsc-check': { body: { htsCode: '9503000073', targetAge: 'child' }, none: '同梱の CPSC の表だけ' },
   'POST /trade/fda-check': { body: { htsCode: '3004900000' }, none: '同梱の FDA の表だけ' },
   'POST /trade/hts-verify': { body: { htsCode: '9503000073', productDescription: 'toy' } },
@@ -254,12 +380,12 @@ const REST: Record<string, Case> = {
   'GET /geo/elevation': { path: '/geo/elevation?lat=35.61&lon=139.71&noCache=true' },
   'POST /geo/poi': { body: { query: 'カフェ', lat: 35.6, lon: 139.7, noCache: true } },
   'GET /geo/poi': { path: `/geo/poi?query=${encodeURIComponent('ラーメン')}&lat=35.6&lon=139.7&noCache=true` },
-  'POST /geo/postal-code': { body: { zipcode: '100-0014' }, none: '手元の住所データだけ' },
-  'GET /geo/postal-code': { path: '/geo/postal-code?zipcode=100-0014', none: '手元の住所データだけ' },
-  'POST /geo/address/normalize': { body: { address: '東京都千代田区永田町1-7-1' }, none: '手元の住所データだけ' },
-  'GET /geo/address/normalize': { path: `/geo/address/normalize?address=${encodeURIComponent('東京都千代田区永田町1-7-1')}`, none: '手元の住所データだけ' },
-  'POST /geo/reverse': { body: { lat: 35.6758, lon: 139.7448 }, none: '手元の住所データだけ' },
-  'GET /geo/reverse': { path: '/geo/reverse?lat=35.6758&lon=139.7448', none: '手元の住所データだけ' },
+  'POST /geo/postal-code': { body: { zipcode: '100-0014' }, setup: freshAddressData, inResult: ADDRESS_PARTIAL },
+  'GET /geo/postal-code': { path: '/geo/postal-code?zipcode=100-0014', setup: freshAddressData, inResult: ADDRESS_PARTIAL },
+  'POST /geo/address/normalize': { body: { address: '東京都千代田区永田町1-7-1' }, setup: freshAddressData, inResult: ADDRESS_PARTIAL },
+  'GET /geo/address/normalize': { path: `/geo/address/normalize?address=${encodeURIComponent('東京都千代田区永田町1-7-1')}`, setup: freshAddressData, inResult: ADDRESS_PARTIAL },
+  'POST /geo/reverse': { body: { lat: 35.6758, lon: 139.7448 }, setup: freshAddressData, inResult: ADDRESS_PARTIAL },
+  'GET /geo/reverse': { path: '/geo/reverse?lat=35.6758&lon=139.7448', setup: freshAddressData, inResult: ADDRESS_PARTIAL },
   'POST /traffic/flight': { body: { airport: '羽田', noCache: true } },
   'GET /traffic/flight': { path: `/traffic/flight?airport=${encodeURIComponent('成田')}&noCache=true` },
   'GET /traffic/flight/:airport': { path: `/traffic/flight/${encodeURIComponent('伊丹')}?noCache=true` },
@@ -271,24 +397,91 @@ const REST: Record<string, Case> = {
   'POST /tracking': { body: { trackingNumber: '123456789012', carrier: 'yamato', noCache: true } },
   'GET /tracking/:carrier/:number': { path: '/tracking/sagawa/123456789013?noCache=true' },
   'GET /t/:carrier/:number': {},
-  'GET /tracking/:number': { path: '/tracking/123456789014?noCache=true', inResult: { doc: '荷物追跡の自動判別（その候補を `status: "error"`）' } },
+  // 佐川だけが荷物を見つける（日本郵便・福山は照会の失敗）。見つけた会社がほかにあれば、断られた候補は resolvedCarrier.confidence の weak で知らせる
+  'GET /tracking/:number': {
+    path: '/tracking/123456789014?noCache=true',
+    upstream: (u) => (u.hostname === 'trackings.post.japanpost.jp' || u.hostname === 'corp.fukutsu.co.jp' ? new Response('unavailable', { status: 503 }) : undefined),
+    inResult: { doc: '荷物追跡の自動判別（その候補を `status: "error"`。ほかの会社が見つけたときは `resolvedCarrier.confidence` を `weak`）', marker: /\[busy-sweep\]|"confidence":"weak"/ },
+  },
   'POST /intelligence/country': { body: { region: 'JP', noCache: true }, inResult: { doc: '国の情報（その提供元を `PROVIDER_BUSY`。記事の本文の補いは `limitations` の `article_enrichment_busy`）', marker: /PROVIDER_BUSY|article_enrichment_busy/ } },
-  'GET /intelligence/context/:contextId': { path: '/intelligence/context/00000000-0000-4000-8000-000000000000', none: '保存した結果を読むだけ' },
+  'GET /intelligence/context/:contextId': { path: '/intelligence/context/00000000-0000-4000-8000-000000000000', none: '保存した結果を読むだけ', free: { status: 404, why: '保存した結果が無い（読むだけの経路）' } },
   'GET /intelligence/context/:contextId/evidence': { path: '/intelligence/context/00000000-0000-4000-8000-000000000000/evidence', none: '保存した結果を読むだけ' },
   'POST /social/search': { body: { platform: 'threads', query: 'すいーぷ' }, inResult: { doc: '`/social/*`（`status: "unavailable"`）' } },
   'POST /social/fetch': { body: { url: 'https://www.threads.com/@sweep/post/ABC' }, inResult: { doc: '`/social/*`（`status: "unavailable"`）' } },
   'POST /lyrics': { body: { title: 'すいーぷの曲', noCache: true } },
   'POST /youtube/transcript': { body: { url: 'sweepBusy01', noCache: true } },
   'POST /youtube/channel': { body: { url: `UC${'b'.repeat(22)}`, noCache: true } },
-  'POST /music/recognize': { body: { url: 'https://example.com/a.mp3', noCache: true } },
+  'POST /music/recognize': { body: { url: 'https://example.com/a.mp3', noCache: true }, free: { status: 502, why: '音声の変換はブラウザで動く（総当たりはブラウザを起動しない）' } },
   'POST /music/recognize/signature': { body: { signature: sig.uri.slice(DATA_URI_PREFIX.length), sampleMs: sig.sampleMs } },
   'GET /trade/hts/releases': { none: '保存した版の一覧を読むだけ（取得は起動時の裏の確認）' },
-  'GET /trade/hts/releases/:id': { path: '/trade/hts/releases/2026HTSA', none: '保存した版を読むだけ' },
+  'GET /trade/hts/releases/:id': { path: '/trade/hts/releases/2026HTSA', none: '保存した版を読むだけ', free: { status: 404, why: '保存した版が無い（読むだけの経路）' } },
   'GET /tools': { none: 'ツールの一覧だけ' },
   'GET /tools/:name': { path: '/tools/scrape', none: 'ツールの説明だけ' },
 };
 
-type McpCase = Pick<Case, 'none' | 'inResult' | 'dbWrite' | 'setup'> & { args: Record<string, unknown> };
+/** 同じ経路の、別の分岐を通す入力（REST の表は経路ごとに 1 行なので、足りない分岐はここに足す） */
+const REST_MORE: Record<string, Case[]> = {
+  // 結果のページも読む Web 検索（キャッシュに書く。混み合いの回の欠けた応答は、書かないこと）
+  'POST /search/web': [{ body: { query: 'すいーぷ二f', formats: ['markdown'], limit: 2 }, inResult: { doc: '`/search/web` の `formats`', marker: /"scrapeError":"[^"]*\[busy-sweep\]/ } }],
+  // 地名の座標化: 番地まである住所（国土地理院）と、地名（Nominatim の順番・予算。1.1 秒の間隔を回ごとに待つので、この行だけで約 4 秒）
+  'POST /geo/poi': [{ body: { query: 'カフェ', center: '東京都千代田区永田町1-7-1', noCache: true } }, { body: { query: 'カフェ', center: '原宿', noCache: true } }],
+  'POST /geo/elevation': [{ body: { address: '東京都千代田区永田町1-7-1', noCache: true } }],
+  'POST /scrape': [
+    // PDF（PDF の解析の順番）
+    { body: { url: 'https://example.com/doc.pdf', mode: 'fast', noCache: true }, upstream: (u) => (u.pathname === '/doc.pdf' ? new Response(startupProbePdf() as Uint8Array<ArrayBuffer>, { headers: { 'content-type': 'application/pdf' } }) : undefined) },
+    // 自動の切り替え（本文の無いページ → ブラウザ。総当たりはブラウザを起動しないので、静的な取得の結果に警告を付けて返す）
+    { body: { url: 'https://example.com/spa', mode: 'auto', noCache: true }, upstream: (u) => (u.pathname === '/spa' ? html('<div id="root"></div><script src="/app.js"></script>') : undefined), free: NO_BROWSER },
+    // 要素の多いページ（ページの変換の別プロセスの順番）
+    { body: { url: 'https://example.com/big', mode: 'fast', noCache: true }, upstream: (u) => (u.pathname === '/big' ? html(`<ul>${'<li><a href="/x">項目</a></li>'.repeat(6000)}</ul>`) : undefined) },
+  ],
+  // 歌詞: LRCLIB に無く、AWA で見つかる・AWA に無く、TuneCore Japan（LinkCore）で見つかる
+  'POST /lyrics': [
+    { body: { title: 'AWA の歌', artist: 'テスト楽団', noCache: true }, upstream: lyricsVia('awa') },
+    { body: { title: '作り物の歌', artist: 'テスト楽団', noCache: true }, upstream: lyricsVia('linkcore') },
+  ],
+  // 運送会社ごと（API の鍵があれば API、無ければブラウザ）
+  'POST /tracking': [
+    carrierRow('japanpost', '123456789016'),
+    carrierRow('fukutsu', '1234567890'),
+    carrierRow('seino', '1234567890'),
+    carrierRow('ups', '1Z999AA10123456784', { SORA_TRACKING_UPS_CLIENT_ID: 'id', SORA_TRACKING_UPS_CLIENT_SECRET: 'secret' }),
+    carrierRow('fedex', '123456789012', { SORA_TRACKING_FEDEX_CLIENT_ID: `sweep-${crypto.randomUUID()}`, SORA_TRACKING_FEDEX_CLIENT_SECRET: 'secret' }),
+    carrierRow('dhl', '1234567890', { SORA_TRACKING_DHL_API_KEY: 'key' }),
+    carrierRow('ups', '1Z999AA10123456784'),
+  ],
+  // YouTube のチャンネルのハンドル（チャンネルのページ）
+  'POST /youtube/channel': [{ body: { url: 'https://www.youtube.com/@sweep', noCache: true } }],
+  // 地震: 気象庁が使えないときの P2P 地震情報
+  'POST /disaster/earthquake': [{ body: { noCache: true }, upstream: (u) => (u.hostname === 'www.jma.go.jp' && u.pathname.startsWith('/bosai/quake/') ? new Response('unavailable', { status: 503 }) : undefined) }],
+  // 道路ごとの区間のページ
+  'POST /traffic/road': [{ body: { road: '東名高速', noCache: true } }],
+  // ブラウザのセッション（セッションの予約・利用者ごとの枠）
+  'POST /browser/action': [{ body: { url: 'https://example.com/', sessionId: 'sweep-session' }, free: NO_BROWSER }],
+  // Weibo（匿名のセッションをブラウザで開く。総当たりはブラウザを起動しないので、そこまで）
+  'POST /social/search': [{ body: { platform: 'weibo', query: 'すいーぷ' }, inResult: { doc: '`/social/*`（`status: "unavailable"`）' } }],
+};
+
+/** 歌詞の取得元の答え方: Yahoo の site: の検索で、指した取得元だけが当たる */
+function lyricsVia(via: 'awa' | 'linkcore'): (u: URL) => Response | undefined {
+  const AWA_ID = '0123456789abcdef0123';
+  const serp = (items: Array<{ url: string; title: string }>) => html(items.map((i) => `<a href="${i.url}" class="sw-Card__titleInner"><h3><span>${i.title}</span></h3></a><p class="sw-Card__summary">概要</p>`).join(''));
+  const awaPage = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { dehydrated: { context: { dispatcher: { stores: { TrackStore: {
+    track: { keys: [AWA_ID], map: { [AWA_ID]: { name: 'AWA の歌', artist: { name: 'テスト楽団' } } } }, lyrics: { map: { [AWA_ID]: { text: '一行目\n二行目' } } }, artistTracks: { map: { [AWA_ID]: [] } } } } } } } } } })}</script>`;
+  const release = '<title>R by テスト楽団 | TuneCore Japan</title><div class="trackList_block"><div class="list_song_title"><p>作り物の歌</p></div>'
+    + '<div class="list_song_artistname">テスト楽団</div><div class="lyrics_btn"><a href="https://linkco.re/AbCd1234/songs/1/lyrics">歌詞</a></div></div>';
+  return (u) => {
+    if (u.hostname === 'search.yahoo.co.jp' && u.pathname === '/search') {
+      const p = u.searchParams.get('p') ?? '';
+      if (p.includes('site:s.awa.fm')) return serp(via === 'awa' ? [{ url: `https://s.awa.fm/track/${AWA_ID}`, title: '”AWA の歌” by テスト楽団 - トラック・歌詞情報' }] : []);
+      if (p.includes('site:linkco.re')) return serp(via === 'linkcore' ? [{ url: 'https://linkco.re/AbCd1234', title: 'R by テスト楽団 | TuneCore Japan' }] : []);
+    }
+    if (u.hostname === 's.awa.fm') return html(awaPage);
+    if (u.hostname === 'linkco.re') return html(u.pathname.endsWith('/lyrics') ? '<div class="lyric_text"><p>一行目</p><p>二行目</p></div>' : release);
+    return undefined;
+  };
+}
+
+type McpCase = Pick<Case, 'none' | 'inResult' | 'dbWrite' | 'setup' | 'upstream' | 'env' | 'free'> & { args: Record<string, unknown> };
 const MCP: Record<string, McpCase[]> = {
   scrape: [{ args: { url: 'https://example.com/m1', mode: 'fast' } }, { args: { urls: ['https://example.com/m2', 'https://example.com/m3'], mode: 'fast' }, inResult: REST['POST /scrape/batch'].inResult }],
   search_deep: [
@@ -299,7 +492,7 @@ const MCP: Record<string, McpCase[]> = {
   search_web: [{ args: { query: 'えむ二', noCache: true } }],
   search_social_posts: [{ args: { platform: 'threads', query: 'えむ' }, inResult: REST['POST /social/search'].inResult }],
   fetch_social_post: [{ args: { statusId: '1900000000000000002' } }],
-  browser_action: [{ args: { url: 'https://example.com/' } }],
+  browser_action: [{ args: { url: 'https://example.com/' }, free: { status: 'isError', why: NO_BROWSER.why } }],
   search_media: [{ args: { type: 'image', query: 'えむ三' } }, { args: { type: 'video', query: 'えむ四' } }, { args: { type: 'news', query: 'えむ五' } }],
   search_chiebukuro: [{ args: { query: 'えむ六' } }],
   search_keywords: [{ args: { query: 'えむ七' } }, { args: {} }],
@@ -312,7 +505,7 @@ const MCP: Record<string, McpCase[]> = {
   get_disaster_info: [{ args: { city: '札幌' } }, { args: { include: ['earthquake'] } }],
   get_place_info: [{ args: { lat: 35.5, lon: 139.5, noCache: true } }],
   search_poi: [{ args: { query: 'ラーメン', lat: 35.5, lon: 139.5, noCache: true } }],
-  lookup_address: [{ args: { zipcode: '100-0014' }, none: '手元の住所データだけ' }],
+  lookup_address: [{ args: { zipcode: '100-0014' }, setup: freshAddressData, inResult: ADDRESS_PARTIAL }],
   watch: [
     { args: { action: 'register', url: 'https://example.com/mw' }, inResult: REST['POST /watch/register'].inResult, dbWrite: REST['POST /watch/register'].dbWrite },
     { args: { action: 'check' }, setup: registerWatch, inResult: REST['POST /watch/check'].inResult },
@@ -330,10 +523,10 @@ const MCP: Record<string, McpCase[]> = {
     // SNS の提供元（social_posts）だけを流す: Threads の候補を Yahoo で探し、投稿の本文を取る
     { args: { region: 'CN', includeSocial: true, social: { platforms: ['threads'] }, noCache: true }, inResult: REST['POST /intelligence/country'].inResult },
   ],
-  get_country_context: [{ args: { contextId: '00000000-0000-4000-8000-000000000000' }, none: '保存した結果を読むだけ' }],
+  get_country_context: [{ args: { contextId: '00000000-0000-4000-8000-000000000000' }, none: '保存した結果を読むだけ', free: { status: 'isError', why: '保存した結果が無い（読むだけ）' } }],
   get_lyrics: [{ args: { title: 'えむの曲', noCache: true } }],
-  get_youtube: [{ args: { url: 'sweepBusy02', noCache: true } }, { args: { url: `UC${'c'.repeat(22)}`, noCache: true } }],
-  recognize_song: [{ args: { url: 'https://example.com/m.mp3', noCache: true } }],
+  get_youtube: [{ args: { url: 'sweepBusy01', noCache: true } }, { args: { url: `UC${'c'.repeat(22)}`, noCache: true } }],
+  recognize_song: [{ args: { url: 'https://example.com/m.mp3', noCache: true }, free: { status: 'isError', why: '音声の変換はブラウザで動く（総当たりはブラウザを起動しない）' } }],
 };
 
 // ---- 流す ----
@@ -387,7 +580,21 @@ const dbRows = () => new Set(dbSave().filter(([name]) => !/^(cache_entries|api_u
   .flatMap(([name, rows]) => rows.map((row) => `${name} ${stable(withoutBookkeeping(name, row))}`)));
 let dbBaseline: DbRows = [];
 
-async function once(run: () => Promise<Outcome>, k: number, setup?: () => Promise<unknown>): Promise<{ out: Outcome; events: string[]; fired: boolean; writes: Map<string, string>; dbBefore: Set<string>; dbAfter: Set<string> }> {
+/** 住所の行の、回ごとの手元の住所データ（作り物の取得元。回ごとに作り直す。前の回の構築が残ると、次の回は構築を頼まない） */
+const addressDirs: string[] = [];
+async function freshAddressData(): Promise<void> {
+  await settleAddressData();
+  for (const dir of addressDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  const dir = mkdtempSync(join(tmpdir(), 'busy-sweep-addr-'));
+  addressDirs.push(dir);
+  setAddressContextForTest(createAddressContext(createTestAddressData(dir).data));
+}
+
+async function once(t: Pick<Target, 'run' | 'setup' | 'upstream' | 'env'>, k: number): Promise<{ out: Outcome; events: string[]; invocations: string[]; fired: boolean; writes: Map<string, string>; dbBefore: Set<string>; dbAfter: Set<string> }> {
+  const { run, setup } = t;
+  const savedRowEnv = Object.fromEntries(Object.keys(t.env ?? {}).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, t.env);
+  rowUpstream = t.upstream;
   dbRestore(dbBaseline);
   cache.clearCache();
   yahooCache.clearYahooSearchCache();
@@ -403,20 +610,28 @@ async function once(run: () => Promise<Outcome>, k: number, setup?: () => Promis
   await setup?.();
   const dbBefore = dbRows();
   events = [];
+  invocations = [];
   writes = new Map();
   injectAt = k;
   firedAt = 0;
   recording = true;
   try {
     const out = await within(run(), 10_000).catch((e: unknown): Outcome => ({ status: -1, retryAfter: null, text: `TIMEOUT ${String(e)}` }));
-    return { out, events: [...events], fired: firedAt > 0, writes, dbBefore, dbAfter: dbRows() };
+    return { out, events: [...events], invocations: [...invocations], fired: firedAt > 0, writes, dbBefore, dbAfter: dbRows() };
   } finally {
     recording = false;
+    rowUpstream = undefined;
+    for (const [key, value] of Object.entries(savedRowEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 }
 
 /** free は、混み合いの無い回の結果（印が、混み合いの無いときにも出るなら、印にならない） */
 function surfaced(out: Outcome, mcp: boolean, inResult: Case['inResult'], free: Outcome): boolean {
+  // 混み合いを受けても、混み合いの無い回と同じ結果（待たない先回りの依頼が断られ、あとの本当の依頼で揃ったなど）は、欠けていない
+  if (out.status === free.status && out.isError === free.isError && stable(out.text) === stable(free.text)) return true;
   const marked = (marker: RegExp | undefined) => !!marker && marker.test(out.text) && !marker.test(free.text);
   if (inResult && (mcp ? !out.isError : out.status === 200) && (inResult.marker ? marked(inResult.marker) : out.text.includes(MARK))) return true;
   if (!out.text.includes(MARK)) return false;
@@ -432,6 +647,7 @@ test('表は、REST の全経路と MCP の全ツールを挙げ、余分な行�
   const keys = routeKeys();
   expect(keys.filter((k) => !(k in REST))).toEqual([]);
   expect(Object.keys(REST).filter((k) => !keys.includes(k))).toEqual([]);
+  expect(Object.keys(REST_MORE).filter((k) => !keys.includes(k))).toEqual([]);
   const tools = [...toolCatalogOf(createMcpServer({ deferTools: false, modules: ['all', ...EXPLICIT_ONLY_MODULES] })).keys()];
   expect(tools.filter((t) => !(t in MCP))).toEqual([]);
   expect(Object.keys(MCP).filter((t) => !tools.includes(t))).toEqual([]);
@@ -444,7 +660,7 @@ test('結果の中で知らせる経路は、RELEASE_NOTES の例外の一覧に
   expect(docs.filter((doc) => !list.includes(doc))).toEqual([]);
 });
 
-interface Target { label: string; run: () => Promise<Outcome>; mcp: boolean; none?: string; inResult?: Case['inResult']; dbWrite?: string; setup?: () => Promise<unknown> }
+interface Target extends Pick<Case, 'none' | 'inResult' | 'dbWrite' | 'setup' | 'upstream' | 'env' | 'free'> { label: string; run: () => Promise<Outcome>; mcp: boolean }
 function targets(): Target[] {
   const out: Target[] = [];
   for (const key of routeKeys()) {
@@ -452,7 +668,12 @@ function targets(): Target[] {
     if (!c) continue;
     const [method, path] = key.split(' ') as [string, string];
     const resolved = key === 'GET /t/:carrier/:number' ? { ...c, path: trackingPageUrl('yamato', '123456789012')!.replace('https://sora.example', '') } : c;
-    out.push({ label: key, run: () => runRest(method, path, resolved), mcp: false, none: c.none, inResult: c.inResult, dbWrite: c.dbWrite, setup: c.setup });
+    out.push({ ...c, label: key, run: () => runRest(method, path, resolved), mcp: false });
+  }
+  // 同じ経路の、別の分岐の入力（表の行の追加分）
+  for (const [key, cases] of Object.entries(REST_MORE)) {
+    const [method, path] = key.split(' ') as [string, string];
+    for (const c of cases) out.push({ ...c, label: `${key} ${JSON.stringify(c.body ?? c.path ?? '')}`, run: () => runRest(method, path, c), mcp: false });
   }
   for (const [name, cases] of Object.entries(MCP)) {
     for (const c of cases) out.push({ label: `mcp ${name} ${JSON.stringify(c.args)}`, run: () => runMcp(name, c.args), mcp: true, ...c });
@@ -460,11 +681,119 @@ function targets(): Target[] {
   return out;
 }
 
+// ---- 混み合いの源（コードから数える） ----
+type SourceKind = 'fetch' | 'static' | 'yahoo' | 'queue' | 'wait' | 'budget' | 'body' | 'process' | 'session';
+interface BusySource { kind: SourceKind; at: string; file: string; line: number; text: string; lines: [number, number]; tail?: { name: string; lines: string[] } }
+/**
+ * 注入できる混み合いの源の呼び出し: 大域の fetch（別名・.call も。値として渡す fetch は、その関数の中の取得）・fetchWithSafeRedirects・callYahooMcp と、
+ * SimpleSemaphore の acquire・assertCanWait、TenantBudget の spend、BodyBudget の reserve、SessionRegistry の reserve、BrowserPool・BrowserHandle の get
+ */
+function busySources(): BusySource[] {
+  const p = project();
+  const out: BusySource[] = [];
+  const lineOf = (n: ts.Node, end = false) => n.getSourceFile().getLineAndCharacterOfPosition(end ? n.getEnd() : n.getStart()).line + 1;
+  const outermost = (n: ts.Node) => {
+    let fn: ts.Node = n.getSourceFile();
+    for (let q: ts.Node | undefined = n.parent; q && !ts.isSourceFile(q); q = q.parent) if (ts.isFunctionLike(q)) fn = q;
+    return fn;
+  };
+  /**
+   * 末尾の呼び出し（`return f()`・`=> f()`）は、JavaScriptCore の末尾呼び出しの最適化で、囲む関数のスタックの行が消える。
+   * そのときは、同じファイルの、囲む関数の名前を呼ぶ行のスタックで見る
+   */
+  const tailOf = (n: ts.Node): BusySource['tail'] => {
+    let e = n;
+    while (ts.isParenthesizedExpression(e.parent) || ts.isAsExpression(e.parent) || ts.isNonNullExpression(e.parent)) e = e.parent;
+    const fn = ts.isReturnStatement(e.parent) ? ts.findAncestor(e.parent, ts.isFunctionLike) : ts.isArrowFunction(e.parent) && e.parent.body === e ? e.parent : undefined;
+    if (!fn || ts.isFunctionLike(fn) && (ts.getCombinedModifierFlags(fn as ts.Declaration) & ts.ModifierFlags.Async)) return undefined;
+    let holder: ts.Node = fn;
+    if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
+      // const fetchFn = options.fetchFn ?? ((url, init) => fetch(url, init)) の fetchFn
+      holder = fn.parent;
+      while (ts.isParenthesizedExpression(holder) || (ts.isBinaryExpression(holder) && holder.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)) holder = holder.parent;
+    }
+    const name = (holder as ts.NamedDeclaration).name;
+    return name && ts.isIdentifier(name) ? { name: name.text, lines: n.getSourceFile().text.split('\n') } : undefined;
+  };
+  const add = (kind: SourceKind, site: { kind: string; at: string; file: string; line: number; text: string; node: ts.Node }) => {
+    const span = site.kind === 'value' ? outermost(site.node) : site.node;
+    out.push({ kind, at: site.at, file: site.file, line: site.line, text: site.text, lines: [lineOf(span), lineOf(span, true)], tail: site.kind === 'value' ? undefined : tailOf(site.node) });
+  };
+  // 値としての globalThis.fetch・別名の受け渡し（出口のゲートウェイの差し替え）は数えない。数えるのは、取得の既定として渡す `fetch`
+  for (const site of p.references({ global: 'fetch' })) if (site.kind !== 'value' || site.text === 'fetch') add('fetch', site);
+  for (const site of p.references({ file: 'src/http_fetcher.ts', name: 'fetchWithSafeRedirects' })) add('static', site);
+  for (const site of p.references({ file: 'src/services/yahoo.ts', name: 'callYahooMcp' })) add('yahoo', site);
+  for (const site of p.methodCalls(['acquire', 'assertCanWait', 'spend', 'reserve', 'get'])) {
+    const r = site.receiverType;
+    const kind: SourceKind | undefined = site.property === 'acquire' && /SimpleSemaphore/.test(r) ? 'queue'
+      : site.property === 'assertCanWait' && /SimpleSemaphore/.test(r) ? 'wait'
+      : site.property === 'spend' && /TenantBudget/.test(r) ? 'budget'
+      : site.property === 'reserve' && /^BodyBudget\b/.test(r) ? 'body'
+      : site.property === 'reserve' && /^SessionRegistry\b/.test(r) ? 'session'
+      : site.property === 'get' && /^Browser(Pool|Handle)</.test(r) ? 'process'
+      : undefined;
+    if (kind) add(kind, site);
+  }
+  return out;
+}
+
+/**
+ * どの行も通らない混み合いの源（理由つき）。kind・at（ファイルと囲む関数）・anchor（呼び出しの字の一部）で、通らない源の 1 か所だけを指す。
+ * 当たらない行・通るようになった源を指す行は落ちる
+ */
+const UNREACHED: Array<{ kind: SourceKind; at: string; anchor: string; why: string }> = [
+  { kind: 'fetch', at: 'src/http_fetcher.ts fetch', anchor: 'fetch(url', why: '静的な取得の中身（総当たりは fetchWithSafeRedirects を作り物にする。中は http_fetcher_egress.test.ts などが見る）' },
+  { kind: 'fetch', at: 'src/net/egress_fetch.ts installEgressFetch', anchor: 'original(...args)', why: '出口のゲートウェイの fetch の差し替えそのもの（SORA_EGRESS_GATEWAY=on のときだけ。egress_fetch.test.ts）' },
+  { kind: 'fetch', at: 'src/services/address_http.ts request', anchor: 'fetch(target', why: '住所データの構築は別プロセスで動く（試験は作り物の取得元を渡す）' },
+  { kind: 'fetch', at: 'src/services/cross_index.ts download', anchor: 'fetch(url', why: '判例の手元の索引の、待つ人のいない裏の用意（総当たりは索引の検索を写しに差し替える）' },
+  { kind: 'fetch', at: 'src/services/hts_archive.ts get', anchor: 'fetch(url', why: '起動時と 24 時間ごとの裏の確認（呼んだ利用者がいない）' },
+  { kind: 'fetch', at: 'src/services/hts_model.ts requestFile', anchor: 'fetch(url', why: '関税分類モデルの一式は SHA-256 が固定で、作り物の上流では用意できない（取得の混み合いは busy_reaudit5.test.ts）' },
+  { kind: 'fetch', at: 'src/services/health.ts probeEndpoint', anchor: 'fetch(url', why: '詳細のヘルスチェック（管理者だけ）の疎通の確認。失敗は status: error で返す' },
+  { kind: 'fetch', at: 'src/enrichment.ts deliverWebhook', anchor: 'fetch(webhookUrl', why: 'Webhook の送信（結果は送る前に保存済み。失敗は webhookSent: false。busy_catch_guard の許可）' },
+  { kind: 'fetch', at: 'src/services/country_intel/source_registry.ts verifyCountrySource', anchor: 'fetch', why: '国の情報の出典の候補の確かめ（作り物の提供元は出典の候補を出さない）' },
+  { kind: 'fetch', at: 'src/services/song_recognition.ts identify', anchor: 'fetch', why: '音声の URL からの曲の特定は、音声の変換（ブラウザ）のあと。指紋の照会・iTunes は /music/recognize/signature の行が通る' },
+  { kind: 'fetch', at: 'src/services/tracking/carriers/sagawa.ts refreshActionId', anchor: 'fetch(TRACKING_PAGE', why: '佐川のアクション ID が古い（409）ときだけ。取り直した ID はモジュールに残る（あとの試験に状態を残さない）' },
+  { kind: 'fetch', at: 'src/services/tracking/carriers/sagawa.ts refreshActionId', anchor: 'fetch(new URL(src', why: '同上' },
+  { kind: 'static', at: 'src/services/social/transport.ts getJson', anchor: 'cookies.length', why: 'Weibo の API は、ブラウザで開いた匿名のセッションのあと（総当たりはブラウザを起動しない。混み合いは busy_reaudit5.test.ts が作り物のセッションで見る）' },
+  { kind: 'static', at: 'src/services/tiktok.ts fetchCaptionText', anchor: 'fetchWithSafeRedirects(url', why: 'TikTok の字幕は、ブラウザで描画したページの字幕の URL のあと（総当たりはブラウザを起動しない）' },
+  { kind: 'static', at: 'src/services/yahoo.ts fetchYahooVideoDirect', anchor: 'fetchWithSafeRedirects(buildYahooVideoSearchUrl', why: '動画の検索の直取得は、同梱のバイナリが使えないときだけ（総当たりは callYahooMcp を作り物にする）' },
+  { kind: 'process', at: 'src/browser_pool.ts get', anchor: 'handle.get(arg)', why: 'strict だけの、利用者ごとのブラウザのプロセス（総当たりは standard で動き、getBrowser の BrowserHandle.get で同じ断りを注入する）' },
+];
+
+/** 通らない混み合いの源（UNREACHED に無いもの）と、正しくない UNREACHED の行 */
+function unreachedSources(): { missing: string[]; badEntries: string[] } {
+  const frames = new Map<string, Map<string, number[]>>();
+  for (const [kind, set] of reachedFrames) {
+    const byFile = new Map<string, number[]>();
+    for (const frame of set) {
+      const i = frame.lastIndexOf(':');
+      const file = frame.slice(0, i);
+      byFile.set(file, [...(byFile.get(file) ?? []), Number(frame.slice(i + 1))]);
+    }
+    frames.set(kind, byFile);
+  }
+  const reached = (src: BusySource) => (frames.get(src.kind)?.get(src.file) ?? []).some((line) => (line >= src.lines[0] && line <= src.lines[1])
+    || (!!src.tail && (src.tail.lines[line - 1] ?? '').includes(`${src.tail.name}(`)));
+  const sources = busySources();
+  const unreached = sources.filter((src) => !reached(src));
+  const hits = (entry: (typeof UNREACHED)[number]) => sources.filter((src) => src.kind === entry.kind && src.at === entry.at && src.text.includes(entry.anchor));
+  const listed = new Set(UNREACHED.flatMap((entry) => (hits(entry).length === 1 && !reached(hits(entry)[0]!) ? hits(entry) : [])));
+  return {
+    missing: unreached.filter((src) => !listed.has(src)).map((src) => `${src.kind} ${src.at} :${src.line} ${src.text.slice(0, 70)}`),
+    badEntries: UNREACHED.filter((entry) => hits(entry).length !== 1 || reached(hits(entry)[0]!)).map((entry) => `${entry.kind} ${entry.at} 「${entry.anchor}」: ${hits(entry).length} か所${hits(entry).some(reached) ? '（通っている）' : ''}`),
+  };
+}
+
 test('どの経路も、k 番目の上流の呼び出しの混み合いを、429・isError か結果の中の印で返し、混み合いのあとにキャッシュへ書かない', async () => {
   const failures: string[] = [];
   let injected = 0;
+  reachedFrames.clear();
   for (const t of targets()) {
-    const free = await once(t.run, 0, t.setup);
+    const free = await once(t, 0);
+    // 混み合いの無い回は 2xx（MCP は isError でない）。そうでなければ、free に書いた結果（そこで止まる経路の、その先の源は、注入が届かない）
+    const freeStatus = t.mcp ? (free.out.isError || free.out.status !== 200 ? 'isError' : 200) : free.out.status;
+    const freeOk = t.free ? freeStatus === t.free.status : typeof freeStatus === 'number' && freeStatus >= 200 && freeStatus < 300;
+    if (!freeOk) failures.push(`${t.label}: 混み合いの無い回が ${freeStatus}（${t.free ? `free は ${t.free.status}` : '2xx でない'}）: ${free.out.text.slice(0, 160)}`);
     if (t.none !== undefined) {
       if (free.events.length > 0) failures.push(`${t.label}: 上流を呼ばない（${t.none}）としたが、${free.events.length} 回呼んだ: ${free.events.slice(0, 3).join(', ')}`);
       continue;
@@ -475,7 +804,9 @@ test('どの経路も、k 番目の上流の呼び出しの混み合いを、429
     }
     const n = free.events.length;
     for (let k = 1; k <= n; k++) {
-      const r = await once(t.run, k, t.setup);
+      // 同じ関数の 1 回の呼び出しの中で続く源（順番の確かめ・予算・順番の取得）は、最初の 1 つにだけ注入する（呼んだ側に届く例外は同じ）
+      if (k > 1 && free.invocations[k - 1] === free.invocations[k - 2]) continue;
+      const r = await once(t, k);
       const at = `${t.label} k=${k}/${n} (${r.events[k - 1] ?? '-'})`;
       if (!r.fired) {
         failures.push(`${at}: 注入の番まで呼ばなかった（${r.events.length} 回）`);
@@ -494,4 +825,8 @@ test('どの経路も、k 番目の上流の呼び出しの混み合いを、429
   expect(failures).toEqual([]);
   // 作り物の上流が崩れて、ほとんど注入しなくなったら気づく（2026-12-06 は 109 の経路・ツールに 962 回）
   expect(injected).toBeGreaterThan(800);
+  // どの行も通らない混み合いの源は、入力の行を足すか、UNREACHED に理由を書く
+  const { missing, badEntries } = unreachedSources();
+  expect(missing).toEqual([]);
+  expect(badEntries).toEqual([]);
 }, 300_000);

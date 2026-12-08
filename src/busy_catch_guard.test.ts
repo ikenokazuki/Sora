@@ -102,10 +102,6 @@ function unwrap(e: ts.Expression): ts.Expression {
   while (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isSatisfiesExpression(e) || ts.isNonNullExpression(e) || ts.isTypeAssertionExpression(e) || ts.isAwaitExpression(e)) e = e.expression;
   return e;
 }
-const inNestedFunction = (n: ts.Node, root: ts.Node) => {
-  for (let q = n.parent; q && q !== root; q = q.parent) if (ts.isFunctionLike(q)) return true;
-  return false;
-};
 
 /** 取得・枠を囲んで、混み合いを扱わない catch の一覧（at・行・catch の中身の字・守る呼び出しの字） */
 function unhandledCatches(p: Project): Site[] {
@@ -360,7 +356,10 @@ function unhandledCatches(p: Project): Site[] {
       if (ts.isIfStatement(n)) {
         const tested: string[] = [];
         const scan = (c: ts.Node, negated: boolean): void => {
-          if (ts.isPrefixUnaryExpression(c) && c.operator === ts.SyntaxKind.ExclamationToken) return scan(c.operand, !negated);
+          if (ts.isPrefixUnaryExpression(c) && c.operator === ts.SyntaxKind.ExclamationToken) {
+            scan(c.operand, !negated);
+            return;
+          }
           if (ts.isBinaryExpression(c) && c.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) {
             if (!negated && isBusyClass(c.right)) tested.push(unwrap(c.left).getText());
             return;
