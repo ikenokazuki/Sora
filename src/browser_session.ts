@@ -766,6 +766,16 @@ export async function handleBrowserSessionAction(
 
   // 移動が通信の段階で失敗したら（最初の url・goto のあとの移動・アクションの移動）、Chrome の誤りの画面を本文にせず、scrape と同じ誤りにする
   const mainFrameFailure = watchMainFrameFailure(page);
+  /** この呼び出しで、移動が失敗した（最初の goto が失敗したか、check が投げた）。セッションのページを空のページに戻す */
+  let navigationFailed = false;
+  const checkNavigation = (url: string) => {
+    try {
+      return mainFrameFailure.check(url, 'fail');
+    } catch (error) {
+      navigationFailed = true;
+      throw error;
+    }
+  };
   try {
     // 操作の途中で呼び出しが返らないときも、全体の時間に猶予を足した時点で打ち切る（回り続けるページで、枠を握り続けない）
     return await runWithBrowserDeadline(lim.browserActionTotalMs + browserDeadlineSettings.graceMs, closeHung, async () => {
@@ -780,6 +790,7 @@ export async function handleBrowserSessionAction(
         if (page.url() !== targetUrl) {
           await throttleDomain(targetUrl);
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, deadline - Date.now())) }).catch((error: unknown) => {
+            navigationFailed = true;
             throwIfNetworkFailure(error, targetUrl); // Sora の守りが断った宛先は、/scrape と同じ文（REST は 403 SSRF_BLOCKED）
             throw error;
           });
@@ -792,7 +803,7 @@ export async function handleBrowserSessionAction(
       // アクションの実行
       const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
       // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）
-      mainFrameFailure.check(targetUrl ?? finalUrl, 'fail');
+      checkNavigation(targetUrl ?? finalUrl);
 
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
 
@@ -842,6 +853,8 @@ export async function handleBrowserSessionAction(
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
         else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
+      // 読み取り・撮影の間に移動して、開けなかった（撮影の前のスクロールで移るページなど）なら、失敗にする。返す url も、ここで確かめたもの
+      const url = checkNavigation(targetUrl ?? finalUrl);
 
       // closeSession は、抽出まで済ませてから閉じる
       if (options.closeSession && session) await closeBrowserSession(session.id, session.tenantId);
@@ -849,7 +862,7 @@ export async function handleBrowserSessionAction(
         source: 'browser',
         sessionId: session?.id,
         sessionClosed: options.closeSession === true,
-        url: finalUrl,
+        url,
         title,
         content,
         html,
@@ -861,8 +874,11 @@ export async function handleBrowserSessionAction(
       };
     }, session ? '。セッションは閉じました' : '');
   } catch (err) {
-    // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）
-    if (session && mainFrameFailure.leftErrorPage()) await page.goto('about:blank').catch(() => {});
+    // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）。
+    // 誤りの画面の確定と失敗の知らせは、goto の失敗より遅れることがあるので、印（leftErrorPage）を待たずに戻し、戻らなければもう 1 回
+    if (session && (navigationFailed || mainFrameFailure.leftErrorPage())) {
+      for (let attempt = 0; attempt < 2 && (attempt === 0 || page.url() !== 'about:blank'); attempt++) await page.goto('about:blank').catch(() => {});
+    }
     throw err;
   } finally {
     mainFrameFailure.stop();

@@ -1,4 +1,4 @@
-import type { Page, CookieParam, HTTPRequest, Protocol } from 'puppeteer-core';
+import type { Page, CookieParam, Frame, HTTPRequest, Protocol } from 'puppeteer-core';
 import {
   browserSemaphore,
   captureScreenshot,
@@ -373,31 +373,62 @@ export class BrowserHttpError extends Error {
 }
 
 /**
- * goto のあとの主のフレームの移動（JavaScript の location・meta refresh・クリック）の失敗を覚える。check は、主のフレームが Chrome の誤りの画面
- * （chrome-error://）なら、goto の失敗と同じ誤りを投げる（誤りの画面を本文として返さない）。そうでなければ、ページの URL を返す。
+ * goto のあとの主のフレームの移動（JavaScript の location・meta refresh・クリック）の失敗を覚える。check は、いまの文書が開けていなければ、goto の失敗と同じ誤りを投げる
+ * （Chrome の誤りの画面や、途中で切れた文書を、本文として返さない）。そうでなければ、ページの URL を返す。開けていないのは:
+ * - 主のフレームの移動が失敗した（net::ERR_*。ERR_ABORTED は、ダウンロード・204・次の移動で止まったもので、ページは元のまま）。文書が確定したあとの失敗
+ *   （本文が途中で切れた ERR_CONTENT_LENGTH_MISMATCH・ERR_INCOMPLETE_CHUNKED_ENCODING など）も、Chrome は途中まで描いたページを残すので、失敗にする。
+ *   失敗は、あとの移動が読み込みを終えたら忘れる（いまの文書のものだけを見る）
+ * - 主のフレームが Chrome の誤りの画面（chrome-error://）。誤りの画面の確定は、失敗の知らせより遅れることがある
+ * - 見ている間に移動して、空のページ（about:）になった
  * 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 403」の画面を出す）は、応答が届いている。httpError が 'unavailable'（HTTP の状態を返す scrape）なら、
- * 投げずに、その応答の URL を返す（誤りの画面の URL を返さない）。'fail'（browser_action）なら BrowserHttpError。stop で覚えるのをやめる（続けて使うセッションのページ）
+ * 投げずに、その応答の URL を返す（誤りの画面の URL を返さない）。'fail'（browser_action）なら BrowserHttpError。
+ * 読み取り・撮影のあとの移動も見るため、check は、最後の読み取りのあとでもう一度呼ぶ。stop で覚えるのをやめる（続けて使うセッションのページ）
  */
-export function watchMainFrameFailure(page: Page): { check: (url: string, httpError: 'unavailable' | 'fail') => string; leftErrorPage: () => boolean; stop: () => void } {
+export function watchMainFrameFailure(page: Page): {
+  check: (url: string, httpError: 'unavailable' | 'fail') => string;
+  leftErrorPage: () => boolean;
+  /** 主のフレームの移動が初めて失敗したときに解決する（待つのをやめるのに使う） */
+  failure: Promise<void>;
+  stop: () => void;
+} {
   let failed: { url: string; error: string; status?: number } | undefined;
-  const listener = (request: HTTPRequest) => {
-    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) failed = { url: request.url(), error: request.failure()?.errorText ?? '', status: request.response()?.status() };
+  let navigated = false;
+  const { promise: failure, resolve: notify } = Promise.withResolvers<void>();
+  const mainDocument = (request: HTTPRequest) => request.isNavigationRequest() && request.frame() === page.mainFrame();
+  const onFailed = (request: HTTPRequest) => {
+    const error = request.failure()?.errorText ?? '';
+    if (!mainDocument(request) || error === 'net::ERR_ABORTED') return;
+    failed = { url: request.url(), error, status: request.response()?.status() };
+    notify();
   };
-  page.on('requestfailed', listener);
+  const onFinished = (request: HTTPRequest) => {
+    if (mainDocument(request)) failed = undefined;
+  };
+  const onNavigated = (frame: Frame) => {
+    if (frame === page.mainFrame()) navigated = true;
+  };
+  page.on('requestfailed', onFailed);
+  page.on('requestfinished', onFinished);
+  page.on('framenavigated', onNavigated);
   return {
     check: (url, httpError) => {
       const current = page.url();
-      if (!current.startsWith('chrome-error:')) return current;
       if (failed?.error === 'net::ERR_HTTP_RESPONSE_CODE_FAILURE') {
         if (httpError === 'unavailable') return failed.url;
         throw new BrowserHttpError(failed.status, failed.url);
       }
-      throwIfNetworkFailure(failed?.error.startsWith('net::ERR_') ? failed.error : 'net::ERR_FAILED', failed?.url ?? url);
-      return current; // 上の行は、必ず投げる
+      if (failed || current.startsWith('chrome-error:')) throwIfNetworkFailure(failed?.error.startsWith('net::ERR_') ? failed.error : 'net::ERR_FAILED', failed?.url ?? url);
+      if (navigated && current.startsWith('about:')) throw new Error(`ページが空のページ（${current}）へ移ったので、開けませんでした: ${url}`);
+      return current;
     },
-    // 主のフレームが誤りの画面か、もうすぐなる（移動が失敗した。page.url() は、誤りの画面を出したあとで変わる）。中止（ダウンロード・204）は、ページが元のまま
-    leftErrorPage: () => page.url().startsWith('chrome-error:') || (failed !== undefined && failed.error !== 'net::ERR_ABORTED'),
-    stop: () => page.off('requestfailed', listener),
+    // 主のフレームが誤りの画面か、もうすぐなる（移動が失敗した。page.url() は、誤りの画面を出したあとで変わる）
+    leftErrorPage: () => page.url().startsWith('chrome-error:') || failed !== undefined,
+    failure,
+    stop: () => {
+      page.off('requestfailed', onFailed);
+      page.off('requestfinished', onFinished);
+      page.off('framenavigated', onNavigated);
+    },
   };
 }
 
@@ -578,7 +609,8 @@ async function renderWithStealthBrowser(
           });
           const navigation = page.goto(url, { waitUntil, timeout: timeoutMs });
           navigation.catch(() => {}); // 上限で先に進んだ後の goto 失敗は無視する
-          await Promise.race([navigation, idleCapped]);
+          // 主の文書の読み込みが失敗したら（文書が確定したあとで本文が切れたものは、load が来ずに時間切れまで待っていた）、待つのをやめる
+          await Promise.race([navigation, idleCapped, mainFrameFailure.failure]);
         } catch (gotoErr) {
           throwIfNetworkFailure(gotoErr, url);
           // networkidle 等のネットワーク待機タイムアウト時でも、DOM（HTML）が読み込まれていれば処理を続行（長さだけを測る。HTML は下で、上限つきで読む）。
@@ -590,6 +622,7 @@ async function renderWithStealthBrowser(
         } finally {
           if (idleCap) clearTimeout(idleCap);
         }
+        mainFrameFailure.check(url, 'unavailable'); // 開けなかったら、ここで失敗にする（スクロールや DOM の静まりを待たない）
 
         try {
           const viewport = page.viewport();
@@ -690,6 +723,8 @@ async function renderWithStealthBrowser(
           // 全体を撮れなければ、いまの画面を撮る（大きすぎるときは、失敗のまま）
           screenshot = (await captureScreenshot(page, { fullPage })) ?? (fullPage ? await captureScreenshot(page, { fullPage: false }) : undefined);
         }
+        // 読み取り・撮影の間に移動して、開けなかった（撮影の前のスクロールで移るページなど）なら、失敗にする
+        mainFrameFailure.check(url, 'unavailable');
 
         return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });
