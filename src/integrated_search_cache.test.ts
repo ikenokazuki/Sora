@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test';
 import * as yahoo from './services/yahoo.js';
 import * as scraper from './scraper.js';
 import * as youtube from './services/youtube.js';
@@ -41,6 +41,7 @@ afterEach(() => {
 });
 
 afterAll(() => {
+  mock.restore(); // 試験の中で戻す spyOn も、試験が落ちたときに、あとのファイルに残さない
   server.stop(true);
   if (prevAllowLocal === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
   else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prevAllowLocal;

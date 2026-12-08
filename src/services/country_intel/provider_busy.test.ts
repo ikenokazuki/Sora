@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ResourceBusyError } from '../../errors.js';
@@ -31,6 +31,14 @@ import { createDefaultCountryIntelDependencies, researchCountryWithDefaults } fr
  * 報告は、その提供元だけ rate_limited / PROVIDER_BUSY として、ほかの提供元の結果は返す。
  */
 
+// ファイルの終わりに戻す（あとのファイルに残さない）
+const SAVED_INTEL_ENV = { SORA_INTEL_SCRAPE: process.env.SORA_INTEL_SCRAPE, SORA_INTEL_WEB_SEARCH: process.env.SORA_INTEL_WEB_SEARCH };
+afterAll(() => {
+  for (const [key, value] of Object.entries(SAVED_INTEL_ENV)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
 process.env.SORA_INTEL_SCRAPE = 'off';
 process.env.SORA_INTEL_WEB_SEARCH = 'off';
 

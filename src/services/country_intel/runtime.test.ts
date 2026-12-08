@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { afterAll, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { intelligenceRoutes } from '../../routes/intelligence.js';
@@ -12,6 +12,14 @@ const fixtureDir = join(import.meta.dir, 'fixtures');
 const load = (name: string) => JSON.parse(readFileSync(join(fixtureDir, name), 'utf8'));
 
 // 既定 runtime の実スクレイパと公式サイトの実 Web 検索を止め、fixture のみで完結させる。
+// ファイルの終わりに戻す（あとのファイルに残さない）
+const SAVED_INTEL_ENV = { SORA_INTEL_SCRAPE: process.env.SORA_INTEL_SCRAPE, SORA_INTEL_WEB_SEARCH: process.env.SORA_INTEL_WEB_SEARCH };
+afterAll(() => {
+  for (const [key, value] of Object.entries(SAVED_INTEL_ENV)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
 process.env.SORA_INTEL_SCRAPE = 'off';
 process.env.SORA_INTEL_WEB_SEARCH = 'off';
 
