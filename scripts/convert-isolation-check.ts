@@ -69,20 +69,22 @@ check((getSecurityMetrics().sora_main_content_rs_failed_total ?? 0) === failedBe
 const probe = await verifyStrictConvert((input, options) => convertPage(input, { ...options, child: { ...options?.child, entryDir: BUNDLE_DIR } }));
 check(probe.status === 'ok', `strict の起動の確認と同じ試しが通らない: ${JSON.stringify(probe)}`);
 
-// 5. メモリの上限（ここでは 150MB に絞る）を超えるページ（リンクと画像の多い 100 万字。約 380MB 要る）は、その変換のプロセスだけが止まり、失敗する
-let dense = '';
-for (let i = 0; dense.length < 1_000_000; i++) dense += `<li><a href="/item/${i}">商品 ${i}</a> <img src="/img/${i}.jpg" alt="写真"></li>`;
-const denseHtml = `<html><head><title>t</title></head><body><main><ul>${dense}</ul></main></body></html>`;
-const memoryError = await convertPage({ html: denseHtml, url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 150 }) }).catch((e: unknown) => e);
+/** リンクと画像の多いページ（chars 字）。変換の子は、読んだ要素を最後まで持つので、GC で減らない（100 万字で約 380MB 要る） */
+function densePage(chars: number): string {
+  let dense = '';
+  for (let i = 0; dense.length < chars; i++) dense += `<li><a href="/item/${i}">商品 ${i}</a> <img src="/img/${i}.jpg" alt="写真"></li>`;
+  return `<html><head><title>t</title></head><body><main><ul>${dense}</ul></main></body></html>`;
+}
+
+// 5. メモリの上限（ここでは 150MB に絞る）を超えるページ（リンクと画像の多い 100 万字）は、その変換のプロセスだけが止まり、失敗する
+const memoryError = await convertPage({ html: densePage(1_000_000), url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 150 }) }).catch((e: unknown) => e);
 check(memoryError instanceof ConvertLimitError && memoryError.reason === 'memory', `メモリの上限で止まらない: ${String(memoryError)}`);
 
 // 6. 監視を外しても（上限を巨大にしても）、コンテナのメモリが尽きたとき、カーネルが選ぶのは変換の子で、この確認は生き残る。
-//    1,000 万字の記事（子は 1GB を超える。500 万字は、子の中の GC のおかげで 1GB に収まり、尽きなかった）を、1GB のコンテナで変換する
-let giant = '';
-for (let i = 0; giant.length < 10_000_000; i++) giant += `<section><h2>見出し ${i}</h2><p>これは段落 ${i} の本文です。<a href="/a/${i % 300}">関連する記事</a>への案内と、ふつうの長さの文章が続きます。</p></section>`;
-const giantHtml = `<html><head><title>t</title></head><body><main>${giant}</main></body></html>`;
-const backstop = await convertPage({ html: giantHtml, url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 100_000, hardMs: 120_000 }) }).catch((e: unknown) => e);
-check(backstop instanceof ConvertLimitError && backstop.reason === 'crashed', `カーネルに止められた変換の子が、勝手に終わったものとして扱われない: ${backstop instanceof Error ? String(backstop) : '変換が終わった（コンテナのメモリが尽きなかった。ページを大きくする）'}`);
+//    リンクと画像の多い 1,000 万字（子は 3GB ほど要り、GC で減らない。500 万字で 1.5GB）を、1GB のコンテナで変換する。文章だけの記事は、
+//    子の中の GC で 1GB に収まる回があり（1,000 万字でも）、尽きずに変換が終わって、この確認が時々落ちた。止めた理由は crashed だけを通す
+const backstop = await convertPage({ html: densePage(10_000_000), url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 100_000, hardMs: 120_000 }) }).catch((e: unknown) => e);
+check(backstop instanceof ConvertLimitError && backstop.reason === 'crashed', `カーネルに止められた変換の子が、勝手に終わったものとして扱われない: ${backstop instanceof Error ? String(backstop) : '変換が終わった（コンテナのメモリが尽きなかった）'}`);
 
 // 7. 止めたあと: 子が残らず、順番は手放され、本体のメモリは小さいまま、次の変換が動く
 await Bun.sleep(300);
