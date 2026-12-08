@@ -32,8 +32,8 @@ export interface XPostDetail {
 }
 
 export interface XPostDetailProvider {
-  /** 見つからない・検証できない投稿は null。提供元の失敗（5xx・429・時間切れ・通信の失敗）は XDetailUpstreamError で投げる */
-  fetchStatus(statusId: string): Promise<XPostDetail | null>;
+  /** 見つからない・検証できない投稿は null。提供元の失敗（5xx・429・時間切れ・通信の失敗）は XDetailUpstreamError で投げる。noCache はキャッシュを読まない */
+  fetchStatus(statusId: string, options?: { noCache?: boolean }): Promise<XPostDetail | null>;
 }
 
 /** 提供元（FxTwitter）の失敗。投稿が無いのではないので、取り直せる */
@@ -67,7 +67,7 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
     this.enabled = envBool('SORA_X_DETAIL_PROVIDER');
   }
 
-  async fetchStatus(rawStatusId: string): Promise<XPostDetail | null> {
+  async fetchStatus(rawStatusId: string, options: { noCache?: boolean } = {}): Promise<XPostDetail | null> {
     if (!this.enabled) {
       return null;
     }
@@ -79,15 +79,17 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
     }
 
     const cacheKey = `x-detail:fxtwitter:${statusId}`;
-    const cached = getFromCache<XPostDetail>(cacheKey);
+    const noCache = options.noCache === true;
+    const cached = noCache ? null : getFromCache<XPostDetail>(cacheKey);
     if (cached) {
       return cached;
     }
 
-    // 合流は利用者ごと（照会は呼んだ利用者の予算・枠で動き、その断りをほかの利用者に返さない）。結果のキャッシュは共有
-    return runWithSingleFlight(`x-detail:${statusId}:${currentCaller()}`, async () => {
+    // 合流は利用者ごと（照会は呼んだ利用者の予算・枠で動き、その断りをほかの利用者に返さない）。結果のキャッシュは共有。
+    // noCache の呼び出しは、キャッシュを読む呼び出しと合流しない
+    return runWithSingleFlight(`x-detail:${statusId}:${currentCaller()}${noCache ? ':nocache' : ''}`, async () => {
       // Check cache again inside single-flight
-      const doubleCheck = getFromCache<XPostDetail>(cacheKey);
+      const doubleCheck = noCache ? null : getFromCache<XPostDetail>(cacheKey);
       if (doubleCheck) return doubleCheck;
 
       try {

@@ -2051,7 +2051,7 @@ export function hasXFallbackPage(items: unknown): boolean {
 /** X (Twitter) アカウントページやポストURLからリアルタイム検索・スニペットを用いてコンテンツを抽出（未ログイン遮断バイパス） */
 export async function fetchTweetsForUrlOrUser(
   urlOrHandle: string,
-  options: { limit?: number; contextTitle?: string; snippet?: string; _searchPage?: typeof searchYahooRealtimePage } = {},
+  options: { limit?: number; contextTitle?: string; snippet?: string; noCache?: boolean; _searchPage?: typeof searchYahooRealtimePage } = {},
 ): Promise<{ title: string; content: string; author?: string; publishedTime?: string; siteName: string; warnings?: string[] } | null> {
   let handle = '';
   let statusId = '';
@@ -2083,7 +2083,7 @@ export async function fetchTweetsForUrlOrUser(
   // statusId が判明している場合、まず FxTwitter detail を 1回直接試行 (Note Tweet 全文取得)
   if (statusId) {
     try {
-      const detail = await defaultXDetailProvider.fetchStatus(statusId);
+      const detail = await defaultXDetailProvider.fetchStatus(statusId, { noCache: options.noCache });
       if (detail?.text) {
         const author = detail.author
           ? `${detail.author.name} (@${detail.author.screenName})`

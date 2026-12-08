@@ -95,8 +95,9 @@ export function parseLyricsPage(html: string): string | undefined {
 
 const quoteFree = (s: string) => s.replace(/["“”]/g, ' ').trim();
 
-const defaultSearch: NonNullable<LinkcoreDeps['search']> = (query) =>
-  searchYahooWeb({ query, includeDomains: ['linkco.re'], disableFallback: true });
+/** noCache: Web 検索の結果の覚えも読まない（get_lyrics の noCache） */
+const defaultSearch = (noCache: boolean): NonNullable<LinkcoreDeps['search']> => (query) =>
+  searchYahooWeb({ query, includeDomains: ['linkco.re'], disableFallback: true, noCache });
 
 /** ページの、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
 const PAGE_TIMEOUT_MS = 10_000;
@@ -141,7 +142,7 @@ async function loadRelease(id: string, fetchPage: NonNullable<LinkcoreDeps['fetc
 }
 
 export async function findLinkcoreLyrics(artist: string, title: string, deps: LinkcoreDeps = {}, options: { noCache?: boolean } = {}): Promise<LinkcoreOutcome> {
-  const search = deps.search ?? defaultSearch;
+  const search = deps.search ?? defaultSearch(options.noCache === true);
   const fetchPage = deps.fetchPage ?? defaultFetchPage;
 
   const { seeds, unavailable } = await findSeeds(artist, title, search);
