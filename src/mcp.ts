@@ -109,6 +109,8 @@ export interface McpSessionEntry {
   server: McpServer;
   transport: WebStandardStreamableHTTPServerTransport;
   lastActive: number;
+  /** いま処理している要求の数。1 以上のセッションは、上限の追い出しでも期限の掃除でも閉じない */
+  inFlight: number;
   state: McpSessionState;
 }
 
@@ -158,11 +160,11 @@ export class McpSessionManager {
     return Math.max(1, Math.floor((this.maxSessions * percent) / 100));
   }
 
-  /** 条件に合うセッションのうち、最も長く使われていないもの */
+  /** 条件に合う、処理中の要求が無いセッションのうち、最も長く使われていないもの（処理中のものは選ばない） */
   private oldestSession(match: (entry: McpSessionEntry) => boolean): { id: string; lastActive: number } | undefined {
     let oldest: { id: string; lastActive: number } | undefined;
     for (const [id, entry] of this.sessions) {
-      if (match(entry) && (oldest === undefined || entry.lastActive < oldest.lastActive)) oldest = { id, lastActive: entry.lastActive };
+      if (entry.inFlight === 0 && match(entry) && (oldest === undefined || entry.lastActive < oldest.lastActive)) oldest = { id, lastActive: entry.lastActive };
     }
     return oldest;
   }
@@ -176,7 +178,7 @@ export class McpSessionManager {
    * 新しいセッションを 1 つ受け入れる余地を作る。
    * まず、1 人の上限が全体より小さいとき（strict）、その利用者の分（登録済み＋作成中）が上限に達していたら、その利用者の、最も長く使われていない
    * セッションを閉じる（ほかの利用者のものは閉じない）。1 人の上限が全体と同じとき（standard）は、ここでは閉じない（全体の決まりで、使用中のものを守る）。
-   * 次に、全体（登録済み＋作成中）が上限に達していたら、最も長く使われていないセッションを閉じて空ける。ただし直近まで使われていたものは守る。
+   * 次に、全体（登録済み＋作成中）が上限に達していたら、最も長く使われていないセッションを閉じて空ける。ただし直近まで使われていたものと、要求を処理している最中のものは守る。
    * 空けられなければ false（呼び出し側が 503 を返す）。
    */
   private makeRoomForSession(tenantId: string): boolean {
@@ -215,9 +217,16 @@ export class McpSessionManager {
           { status: 404, headers: { 'Content-Type': 'application/json' } },
         );
       }
+      // 処理の間は閉じない（ほかの利用者の initialize の追い出し・期限の掃除）。使っていない時間は、終わりから数える
       entry.lastActive = Date.now();
-      const res = await entry.transport.handleRequest(req, options);
-      return sanitizeMcpResponse(res);
+      entry.inFlight++;
+      try {
+        const res = await entry.transport.handleRequest(req, options);
+        return sanitizeMcpResponse(res);
+      } finally {
+        entry.inFlight--;
+        entry.lastActive = Date.now();
+      }
     }
 
     // 2. セッションの無い GET（サーバーから送る流れ）は開かない。セッションが無ければ、サーバーから送るものが無く、
@@ -272,6 +281,7 @@ export class McpSessionManager {
               server,
               transport,
               lastActive: Date.now(),
+              inFlight: 0,
               state,
             });
           },
@@ -333,7 +343,7 @@ export class McpSessionManager {
   private cleanupStaleSessions() {
     const now = Date.now();
     for (const [id, session] of this.sessions.entries()) {
-      if (now - session.lastActive > this.sessionTtlMs) {
+      if (session.inFlight === 0 && now - session.lastActive > this.sessionTtlMs) {
         session.transport.close().catch(() => {});
         this.sessions.delete(id);
       }

@@ -198,7 +198,7 @@ export const SETTINGS = {
   },
   SORA_MCP_MAX_SESSIONS: {
     area: 'mcp', kind: 'int', min: 1, default: 100,
-    doc: '同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていないセッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません）。セッションなしの単発の要求（1 回ごとに同じ大きさのサーバーを作ります）も、`strict` では、1 人が同時に動かせるのは同じ数までで、超えた要求は `429`（`Retry-After: 5`）で断ります。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total`・`sora_mcp_stateless_tenant_limit_total` で確認できます',
+    doc: '同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていない（要求の処理の終わりから数えます。処理中のものは閉じません）セッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません）。セッションなしの単発の要求（1 回ごとに同じ大きさのサーバーを作ります）も、`strict` では、1 人が同時に動かせるのは同じ数までで、超えた要求は `429`（`Retry-After: 5`）で断ります。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total`・`sora_mcp_stateless_tenant_limit_total` で確認できます',
   },
 
   // --- ブラウザ ---
@@ -264,7 +264,7 @@ export const SETTINGS = {
   SORA_FETCH_TRUST_STORE: {
     area: 'fetch', kind: 'enum', values: ['combined', 'mozilla', 'defaultPaths'],
     defaultDoc: '*(未設定 = wreq-js の既定)*',
-    doc: '静的取得（wreq-js）が TLS の検証に使う root。`combined`（同梱の Mozilla の root + システムの root。wreq-js の既定）・`mozilla`（同梱の root だけ）・`defaultPaths`（システムの root だけ。`SSL_CERT_FILE` か `/etc/ssl/certs/ca-certificates.crt` など）。**公開イメージは `defaultPaths`** で、`/etc/ssl/certs/ca-certificates.crt` を、イメージのビルドで作った一覧（Debian の root と、Bun の最新の root から、信頼を外した root を除いたもの）に置き換えてあります。理由: wreq-js の同梱の root は、wreq-js を作った時点（3.2.0 は 2026-08）のままで、2026-10 に秘密鍵が漏れた eMudhra の中間 CA に連なる `emSign ECC Root CA - G3` を信頼します（経路上の攻撃者が、どのサーバーにもなりすませる）。自分でビルドする場合は、`bun scripts/build-ca-bundle.ts <システムの root の PEM の束> <出力>` で一覧を作り、`SSL_CERT_FILE` で渡して、この変数を `defaultPaths` にします（native の読む環境変数は起動時に決まるので、プロセスの起動前に設定します）。ブラウザ（Chromium）の root は、この設定の対象外です',
+    doc: '静的取得（wreq-js）が TLS の検証に使う root。`combined`（同梱の Mozilla の root + システムの root。wreq-js の既定）・`mozilla`（同梱の root だけ）・`defaultPaths`（システムの root だけ。`SSL_CERT_FILE` か `/etc/ssl/certs/ca-certificates.crt` など）。**公開イメージは `defaultPaths`** で、`/etc/ssl/certs/ca-certificates.crt` を、イメージのビルドで作った一覧（Debian の root と、Bun の最新の root から、信頼を外した root を除いたもの）に置き換えてあります。理由: wreq-js の同梱の root は、wreq-js を作った時点（3.2.0 は 2026-08）のままで、2026-10 に秘密鍵が漏れた eMudhra の中間 CA に連なる `emSign ECC Root CA - G3` を信頼します（経路上の攻撃者が、どのサーバーにもなりすませる）。自分でビルドする場合は、`bun scripts/build-ca-bundle.ts <システムの root の PEM の束> <出力>` で一覧を作り、`SSL_CERT_FILE` で渡して、この変数を `defaultPaths` にします（native の読む環境変数は起動時に決まるので、プロセスの起動前に設定します）。ブラウザ（Chromium）の root は、この設定の対象外です。wreq-js の native を読めないとき（代わりに標準の `fetch` を使う）は、この root で確かめられないので、設定があれば https の静的取得を断ります',
   },
   SORA_FETCH_MAX_CHROME_PROFILE: {
     area: 'fetch', kind: 'int', pattern: /^\d{3}$/, min: 136, default: 149,
