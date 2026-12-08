@@ -218,6 +218,7 @@ const STORES: Record<string, string> = {
   'src/services/tracking/carriers/fedex.ts tokenFlightPromise': '取得中のトークン（同上。取得が終われば消える）',
   'src/services/tracking/carriers/fedex.ts tokenFlightFor': '取得中のトークンの鍵（同上）',
   'src/services/tracking/carriers/fedex.ts tokenFlightSeq': '取得の番号（数だけ）',
+  'src/services/tracking/carriers/fedex.ts tokenFlightOwner': '取得中のトークンを始めた呼び出し元（ほかの呼び出し元の混み合いを受けたら自分で取り直すための印。結果ではない）',
   'src/services/tracking/carriers/sagawa.ts searchActionId': '佐川の検索のアクション ID（結果ではない）。古い ID が 409 で断られたときだけページから取り直す',
 };
 

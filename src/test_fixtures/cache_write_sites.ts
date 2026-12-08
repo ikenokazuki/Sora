@@ -47,6 +47,7 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/child_runner.ts exitHookInstalled': FLAG,
   'src/child_uid.ts warned': FLAG,
   'src/db.ts dbInstance': 'DB の接続（書き込むのは dbSetCache など。CACHE_WRITERS で呼ぶ場所を数える）',
+  'src/db.ts openHookForTest': '試験だけが置く、DB を開いたときの処理（ウォッチの書き込みの順番の TRIGGER。結果を覚えない）',
   'src/extractor/hierarchical_bm25.ts idfMemo': MEMO,
   'src/extractor/hierarchical_bm25.ts avgLenMemo': MEMO,
   'src/html_convert.ts warnedInline': FLAG,
