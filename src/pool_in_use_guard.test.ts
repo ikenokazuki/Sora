@@ -13,6 +13,8 @@ import { type QueuePolicy, SimpleSemaphore } from './security/fair_queue.js';
 import { limits } from './security/limits.js';
 import { within } from './test_fixtures/browser_slots.js';
 import { project, REPO_ROOT } from './test_fixtures/ast_calls.js';
+import { runAsCaller } from './security/caller.js';
+import { createProviderHttpGate } from './services/country_intel/provider_http.js';
 
 /**
  * 上限のある池・登録簿が、ほかの利用者の「使っている最中」のものを閉じず、1 人で使い切れないことの検査（v5 の前の 5・6 回目の再監査。1 回目・2 回目・5 回目と同じ種類）。
@@ -47,7 +49,8 @@ type Scenario =
   | 'registry-share'
   | 'semaphore-share'
   | 'body-share'
-  | 'egress-share';
+  | 'egress-share'
+  | 'country-intel-share';
 /** 「ファイル 関数 :: 式の先頭」→ 場面か、閉じるものが無い理由 */
 const SITES: Record<string, Scenario | { reason: string }> = {
   'src/http_fetcher.ts oldestIdleHttpSession :: p.lastUsed < oldest.lastUsed': 'static-pool',
@@ -167,7 +170,7 @@ const INSTANCES: Record<string, Row> = {
   'src/html_convert.ts (top) :: new SimpleSemaphore': { share: 'semaphore-share' },
   'src/services/geocoding.ts createGeocoder :: new SimpleSemaphore': { reason: '枠は 1 つ（Nominatim は 1 秒に 1 回）。割合で 1 より小さくできない。順番は利用者を回して渡し（B は A の待ちより先）、1 人が待てる数に上限がある' },
   'src/services/yahoo.ts newQueue :: new SimpleSemaphore': { reason: '同上（Yahoo の順番は 1 つ）' },
-  'src/services/country_intel/provider_http.ts newQueue :: new SimpleSemaphore': { reason: '国の情報の提供元の順番（4 枠）。strict でも割合は 100%（1 回の報告が約 21〜27 件をほぼ同時に出す）。B は、A の待ちより先に、次に空いた枠を受ける。待ちは 10 秒まで' },
+  'src/services/country_intel/provider_http.ts newQueue :: new SimpleSemaphore': { share: 'country-intel-share' },
   'src/routes/mcp_route.ts (top) :: new McpSessionManager': { share: 'mcp-share' },
   'src/browser_session.ts (top) :: new SessionRegistry': { share: 'registry-share' },
   'src/net/body_budget.ts (top) :: new BodyBudget': { share: 'body-share' },
@@ -702,6 +705,28 @@ describe('場面: 利用者 B が 1 つを使っている最中に、ほかの�
       leases.push(await within(sem.acquire('name:b'), 1000));
       for (const release of leases) release();
       (await within(next, 1000))();
+    }
+  });
+
+  test('strict の国の情報の提供元の順番（createProviderHttpGate の既定）: A は自分の割合まで、その先は待つ。B はすぐ取れる', async () => {
+    ran.add('country-intel-share');
+    process.env.SORA_ISOLATION = 'strict';
+    const gate = createProviderHttpGate();
+    const pending = Symbol('pending');
+    const leases = [];
+    for (let held = 0; ; held++) {
+      const next = runAsCaller('name:ci-a', () => gate.admit());
+      const got = await Promise.race([next, Bun.sleep(30).then(() => pending)]);
+      if (got === pending) {
+        expect(held).toBeGreaterThan(0);
+        expect(held).toBeLessThan(gate.queue.max);
+        leases.push(await within(runAsCaller('name:ci-b', () => gate.admit()), 1000));
+        for (const release of leases) release();
+        (await within(next, 1000))();
+        break;
+      }
+      leases.push(got as () => void);
+      expect(held).toBeLessThan(gate.queue.max);
     }
   });
 

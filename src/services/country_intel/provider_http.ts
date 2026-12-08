@@ -20,10 +20,10 @@ export interface ProviderHttpOptions {
 /** 同時に提供元へ出す取得の数（全体） */
 const CONCURRENCY = 4;
 
-/** 国の情報の提供元への取得の順番の方針（待てる数・待ち時間）。水準（SORA_ISOLATION）に追従する。値は limits.ts */
+/** 国の情報の提供元への取得の順番の方針（待てる数・待ち時間・1 人が同時に持てる枠の割合）。水準（SORA_ISOLATION）に追従する。値は limits.ts */
 export function providerHttpQueuePolicy(): QueuePolicy {
   const current = limits();
-  return { perTenant: current.countryIntelQueuePerTenant, total: current.countryIntelQueueTotal, waitMs: current.countryIntelQueueWaitMs, sharePercent: 100 };
+  return { perTenant: current.countryIntelQueuePerTenant, total: current.countryIntelQueueTotal, waitMs: current.countryIntelQueueWaitMs, sharePercent: current.countryIntelTenantSharePercent };
 }
 
 export interface ProviderHttpGateOptions {

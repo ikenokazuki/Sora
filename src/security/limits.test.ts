@@ -178,6 +178,11 @@ describe('limits', () => {
     expect(STANDARD_LIMITS.egressTenantSharePercent).toBe(100);
   });
 
+  test('国の情報の提供元への取得の枠のうち、1 人が同時に持てる割合は strict 50%（4 枠のうち 2 つ。ブラウザ・PDF・変換の枠と同じ）・standard 100%', () => {
+    expect(STRICT_LIMITS.countryIntelTenantSharePercent).toBe(50);
+    expect(STANDARD_LIMITS.countryIntelTenantSharePercent).toBe(100);
+  });
+
   test('静的な取得のセッションの池のうち、1 人が持てる数の割合は strict 25%（全体 50 個のうち 12 個。crawl の並行 10 本は通る）・standard 100%（利用者ごとの上限なし）', () => {
     expect(STRICT_LIMITS.staticSessionTenantSharePercent).toBe(25);
     expect(STANDARD_LIMITS.staticSessionTenantSharePercent).toBe(100);

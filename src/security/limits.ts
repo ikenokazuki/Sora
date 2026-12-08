@@ -108,6 +108,8 @@ export interface Limits {
   countryIntelQueueTotal: number;
   /** 国の情報の提供元への取得の順番を待つ時間の上限（ミリ秒）。超えたら断る。提供元ごとの時間切れ（8〜18 秒）が先に来れば、そちらで中止される */
   countryIntelQueueWaitMs: number;
+  /** 1 つの tenant が、同時に持てる、国の情報の提供元への取得の枠の割合（1〜100 のパーセント。枠の数 4 に掛けて切り捨て、最低 1 枠）。100 は制限なし。超えた取得は順番を待つ（ほかの tenant が先に空いた枠を受ける） */
+  countryIntelTenantSharePercent: number;
   /** 1 人の利用者が 1 分に国の情報の提供元へ出せる取得の回数（provider_http.ts を通る取得だけ。固定の URL に直接出す World Bank・Nager と、中国だけの 360 検索・微博・CCTV は数えない。キャッシュは数えない。再試行も 1 回と数える）。超えたら断る。0 は制限なし */
   countryIntelBudgetPerMinute: number;
   /** 国の情報の保存した報告（intel_reports）と、その根拠の詳細の容量の上限（報告の JSON と、根拠の本文・構造化データの UTF-8 のバイト数の合計）。保存のたびに、超えていたら、作った時刻の古い報告から、その根拠ごと消す（いま保存した報告は消さない） */
@@ -231,6 +233,7 @@ export const STANDARD_LIMITS: Readonly<Limits> = Object.freeze({
   countryIntelQueuePerTenant: 100,
   countryIntelQueueTotal: 300,
   countryIntelQueueWaitMs: 30_000,
+  countryIntelTenantSharePercent: 100,
   countryIntelBudgetPerMinute: 0,
   countryIntelStoreMaxBytes: 512 * MB,
   countryIntelStoreTenantSharePercent: 100,
@@ -309,6 +312,7 @@ export const STRICT_LIMITS: Readonly<Limits> = Object.freeze({
   countryIntelQueuePerTenant: 30,
   countryIntelQueueTotal: 120,
   countryIntelQueueWaitMs: 10_000,
+  countryIntelTenantSharePercent: 50,
   countryIntelBudgetPerMinute: 120,
   countryIntelStoreMaxBytes: 128 * MB,
   countryIntelStoreTenantSharePercent: 10,
