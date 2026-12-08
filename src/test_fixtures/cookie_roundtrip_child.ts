@@ -1,6 +1,6 @@
 // src/saved_cookie_roundtrip.test.ts が使う、Cookie を出すサイト（cookieSite）と、静的な取得の子プロセス（wreq-js の native と Bun の fetch は、
 // 起動時の SSL_CERT_FILE・NODE_EXTRA_CA_CERTS を読むので、テスト用の CA を親が渡す）。
-// 子の使い方: write [--no-wreq] … 静的な取得が保存する側（訪れて Cookie を受け、閉じて保存。もう一度訪れて消され、閉じて保存）
+// 子の使い方: write [--no-wreq] … 静的な取得が保存する側（訪れて Cookie を受け、別のホストへの転送も受け、閉じて保存。もう一度訪れて消され、閉じて保存）
 //             read <行の JSON のファイル> [--no-wreq] … 保存した行を戻す側（戻して送る Cookie と、サイトが 1 つを消して、閉じたあとに保存し直した行）
 // --no-wreq では、wreq-js を読めなくして、代わりのセッション（標準の fetch）で同じことをする
 
@@ -19,6 +19,15 @@ export const SET_COOKIES = [
 export const BRIEF_MS = 3000;
 /** 2 回目のホスト（その唯一の Cookie を、2 回目の訪問で消す） */
 export const HOST2 = '127.0.0.2';
+/** 転送先のホスト B（127.0.0.1 の /hop から転送される。保存した行 KEEP_ROW を前から持ち、ホストだけの Cookie hop を出す） */
+export const HOST3 = '127.0.0.3';
+/** B のページがスクリプトを読む、別のホスト（third party。Cookie tp を出す。保存しない。画像はブラウザが読まないので、スクリプトにする） */
+export const HOST4 = '127.0.0.4';
+/** B の、前からある行（この訪問で B に送らず、B は消していない） */
+export const KEEP_ROW = [{ name: 'keep', value: '1', domain: HOST3, path: '/' }];
+/** 転送の URL（127.0.0.1 の /hop → B の /land。B のページは HOST4 のスクリプトを読む） */
+export const hopUrl = (aOrigin: string, bPort: number | undefined, tpPort: number | undefined) =>
+  `${aOrigin}/hop?to=${encodeURIComponent(`http://${HOST3}:${bPort}/land?tp=${encodeURIComponent(`http://${HOST4}:${tpPort}/px`)}`)}`;
 
 const page = `<!doctype html><html><head><title>t</title></head><body><main><p>${'本文です。'.repeat(40)}</p></main></body></html>`;
 
@@ -27,7 +36,18 @@ export function cookieSite(seen: Record<string, string>) {
   return (req: Request): Response => {
     const url = new URL(req.url);
     seen[`${url.protocol.slice(0, -1)} ${url.hostname} ${url.pathname}`] = (req.headers.get('cookie') ?? '').split('; ').filter(Boolean).sort().join(' ');
+    if (url.pathname === '/hop') return new Response(null, { status: 302, headers: { location: url.searchParams.get('to') ?? '/' } });
     const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
+    if (url.pathname === '/land') {
+      headers.append('set-cookie', 'hop=1; Path=/');
+      const tp = url.searchParams.get('tp');
+      return new Response(page.replace('</main>', `</main>${tp ? `<script src="${tp}"></script>` : ''}`), { headers });
+    }
+    if (url.pathname === '/px') {
+      headers.set('content-type', 'text/javascript');
+      headers.append('set-cookie', 'tp=1; Path=/; SameSite=None; Secure');
+      return new Response('', { headers });
+    }
     if (url.pathname === '/set') for (const c of SET_COOKIES) headers.append('set-cookie', c);
     if (url.pathname === '/set-only') headers.append('set-cookie', 'only=1; Path=/');
     // サイトの普通の消し方（同じ Path・Max-Age=0）
@@ -50,21 +70,25 @@ if (import.meta.main) {
   const tls = Bun.serve({ hostname: '127.0.0.1', port: 0, tls: { cert: Bun.file(`${dir}leaf.pem`), key: Bun.file(`${dir}leaf.key`) }, fetch: site });
   const plain = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: site });
   const plain2 = Bun.serve({ hostname: HOST2, port: 0, fetch: site });
-  const get = async (url: string, tenant: string) => {
-    const { response } = await fetchWithSafeRedirects(url, 5000, 0, undefined, undefined, tenant);
+  const plain3 = Bun.serve({ hostname: HOST3, port: 0, fetch: site });
+  const plain4 = Bun.serve({ hostname: HOST4, port: 0, fetch: site });
+  const get = async (url: string, tenant: string, maxRedirects = 0) => {
+    const { response } = await fetchWithSafeRedirects(url, 5000, maxRedirects, undefined, undefined, tenant);
     await response.text();
   };
   const closeAll = async (tenant: string) => {
-    await closeHttpSession('127.0.0.1', tenant);
-    await closeHttpSession(HOST2, tenant);
+    for (const host of ['127.0.0.1', HOST2, HOST3]) await closeHttpSession(host, tenant);
   };
-  const rowsOf = (tenant: string) => ({ '127.0.0.1': dbGetTenantCookies(tenant, '127.0.0.1') ?? [], [HOST2]: dbGetTenantCookies(tenant, HOST2) ?? [] });
+  const rowsOf = (tenant: string) => Object.fromEntries(['127.0.0.1', HOST2, HOST3, HOST4].map((h) => [h, dbGetTenantCookies(tenant, h) ?? []]));
 
   let result: unknown;
   if (process.argv[2] === 'write') {
     const tenant = 'name:cookie-writer';
+    dbSaveTenantCookies(tenant, HOST3, KEEP_ROW);
     await get(`https://127.0.0.1:${tls.port}/set`, tenant);
     await get(`http://${HOST2}:${plain2.port}/set-only`, tenant);
+    // 127.0.0.1 から B への転送（B がホストだけの Cookie を出す。B は前から行を持つ）
+    await get(hopUrl(`http://127.0.0.1:${plain.port}`, plain3.port, plain4.port), tenant, 3);
     const briefSetAt = Date.now();
     await closeAll(tenant);
     await get(`https://127.0.0.1:${tls.port}/app/logout`, tenant);
@@ -96,5 +120,7 @@ if (import.meta.main) {
   tls.stop(true);
   plain.stop(true);
   plain2.stop(true);
+  plain3.stop(true);
+  plain4.stop(true);
   process.exit(0);
 }
