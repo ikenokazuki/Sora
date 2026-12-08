@@ -1,37 +1,42 @@
-import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
-import ts from 'typescript';
 import * as cacheModule from './cache.js';
 import { CACHE_TTL_EMPTY, clearCache } from './cache.js';
 import { DATA_CACHE_SWEEP_SCOPE } from './test_fixtures/data_cache_scope.js';
+import { project, type MethodSite, type Site } from './test_fixtures/ast_calls.js';
 import { externalApiFixtureResponse } from './test_fixtures/external_apis.js';
+import { type Answer, carriers, egov, gsi, html, json, kokkai, transit } from './test_fixtures/data_upstreams.js';
 import { PROVIDER_UPSTREAMS } from './test_fixtures/country_intel_upstreams.js';
 import { searchDietMinutes, getLawData, searchLaws } from './services/gov.js';
 import { fetchElevationAndCoordinates, fetchRecentEarthquakes, fetchWeatherWarnings } from './services/disaster.js';
 import { fetchFlightStatus, fetchRoadTraffic } from './services/traffic.js';
 import { fetchWeatherForecast, searchTransitRoute } from './services/life.js';
+import * as geocoding from './services/geocoding.js';
 import { createGeocoder } from './services/geocoding.js';
 import { ALL_CARRIER_ADAPTERS, trackPackage } from './services/tracking/index.js';
 import * as browserTrack from './services/tracking/carriers/browser_track.js';
+import { resetFedexTokenForTest } from './services/tracking/carriers/fedex.js';
 import type { ProviderCache, ProviderResult } from './services/country_intel/provider_registry.js';
 import { resetProviderHttpState } from './services/country_intel/provider_http.js';
 import { researchCountryContext } from './services/country_intel/report.js';
-import lawDataFixture from './test_fixtures/egov_law_data_synthetic.json';
 import { publicDataRoutes } from './routes/public_data.js';
 
 /**
- * 種類の検査「取得の失敗・欠けた結果を、完全な結果としてキャッシュに入れる」（再監査 3〜5 回目）。
- * DATA_CACHE_SWEEP_SCOPE のファイルのキャッシュの書き込み（setToCache・setToTenantCache・dbSetCache・〜cache.set）を構文木で全部数え、
+ * 種類の検査「取得の失敗・欠けた結果を、完全な結果としてキャッシュに入れる」（再監査 3〜6 回目）。
+ * DATA_CACHE_SWEEP_SCOPE のファイルのキャッシュの書き込み（setToCache・setToTenantCache・dbSetCache の呼び出しを、別名・名前空間の import・
+ * 値として渡す形まで型検査器でたどったもの（src/test_fixtures/ast_calls.ts）と、型の名前が 〜Cache の受け手の .set）を全部数え、
  * どの書き込みも、下の SITES の項目（ファイルと囲む関数）に対応させる（項目の無い書き込み・書き込みの無い項目で落ちる）。
+ * 範囲のファイル（と国の情報の提供元）の最上位の置き場（Map・let など）も全部数え、STORES に理由を書いたものだけを許す（結果をキャッシュの外に覚える形を数える）。
  * 項目の場面ごとに、公開の関数を偽の上流で呼ぶ。まず全部が正しく答える回で、尋ねる上流（メソッドと URL）を集め、
- * 上流を 1 つずつ、503・時間切れ・200 の関係ない HTML にして呼び、上流を直してもう一度呼ぶ。2 回目は、壊した上流にもう一度尋ねること。
+ * 上流を 1 つずつ、503・時間切れ・200 の関係ない HTML・200 の {}・200 の空の本文にして呼び、上流を直してもう一度呼ぶ。2 回目は、壊した上流にもう一度尋ねること。
  * 尋ねずにキャッシュから返すのは、壊した回の答えが全部正しい回と同じだったときか、そのキャッシュの期限が CACHE_TTL_EMPTY 以下で、
- * 壊した回の結果に欠けの印（warnings など）があるときだけ
+ * 壊した回の結果に欠けの印（warnings など）があるときだけ。
+ * 壊した回（キャッシュは空）は、正しい回で尋ねた上流に必ず尋ねる（尋ねないなら、キャッシュの外に覚えた結果を返している）。
+ * 退避先（壊した回で初めて尋ねた上流）は、ほかの上流を全部壊して、その 1 つだけが答える回も回す（2 段目より後の退避先まで届く）
  */
 
-type Mode = '503' | 'timeout' | 'html';
-const MODES: Mode[] = ['503', 'timeout', 'html'];
-type Answer = Response | Promise<Response> | undefined;
+type Mode = '503' | 'timeout' | 'html' | 'json' | 'empty';
+const MODES: Mode[] = ['503', 'timeout', 'html', 'json', 'empty'];
 
 interface Scenario {
   name: string;
@@ -45,81 +50,11 @@ interface Scenario {
   setup?(): () => void;
 }
 
-const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-const html = (body: string) => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 const never = () => false;
 /** 比べるときに外す、呼ぶたびに変わる欄 */
 const VOLATILE = new Set(['fetchedAt', 'cached', 'cachedAt', 'ageSeconds', 'startedAt', 'finishedAt', 'latencyMs', 'retrievedAt']);
 const stable = (value: unknown) => JSON.stringify(value, (key, v) => (VOLATILE.has(key) ? undefined : v));
 const has = (value: unknown, key: string) => Boolean((value as Record<string, unknown[] | undefined> | null)?.[key]?.length);
-
-// ---- 上流の正しい答え（形は各 API の実際の応答に合わせ、中身は最小限） ----
-
-const lawItem = (id: string, title: string) => ({ law_info: { law_id: id, law_num: '明治二十九年法律第八十九号', promulgation_date: '1896-04-27', law_type: 'Act' }, revision_info: { law_title: title, category: '民事' } });
-
-function egov(url: URL): Answer {
-  if (url.hostname !== 'laws.e-gov.go.jp') return undefined;
-  if (url.pathname.startsWith('/api/2/law_data/')) return json(lawDataFixture);
-  const keyword = url.searchParams.get('keyword') ?? url.searchParams.get('law_title') ?? '';
-  // e-Gov は 0 件のとき 404 を返す。正規化した条数（第十四条）は 0 件にして、元の語の検索まで進める
-  if (keyword === '第十四条' || url.searchParams.has('law_title') && keyword !== '民法') return json({ code: '404001', message: '取得結果が０件です。' }, 404);
-  if (url.pathname === '/api/2/keyword') return json({ total_count: 1, items: [lawItem('129AC0000000089', '民法施行法')] });
-  if (url.pathname === '/api/2/laws') return json({ total_count: 1, laws: [lawItem('129AC0000000089X', '民法')] });
-  return undefined;
-}
-
-function kokkai(url: URL): Answer {
-  if (url.hostname !== 'kokkai.ndl.go.jp') return undefined;
-  return json({ numberOfRecords: 1, speechRecord: [{ speechID: 's1', nameOfHouse: '衆議院', nameOfMeeting: '予算委員会', date: '2026-11-01', speaker: '議員', speech: '予算について', speechURL: 'https://kokkai.ndl.go.jp/txt/s1' }] });
-}
-
-function gsi(url: URL): Answer {
-  if (url.hostname === 'cyberjapandata2.gsi.go.jp') return json({ elevation: 12.3, hsrc: '5m（レーザ）' });
-  if (url.hostname === 'msearch.gsi.go.jp') {
-    // 「架空」の地名は国土地理院にだけある（Nominatim は該当なし）
-    return json([{ geometry: { coordinates: [139.745, 35.676] }, properties: { title: '東京都千代田区永田町一丁目' } }]);
-  }
-  if (url.hostname === 'nominatim.openstreetmap.org') {
-    return json(url.searchParams.get('q')?.includes('架空') ? [] : [{ display_name: '原宿, 渋谷区, 東京都', lat: '35.670', lon: '139.702', address: { 'ISO3166-2-lvl4': 'JP-13' } }]);
-  }
-  return undefined;
-}
-
-function transit(url: URL): Answer {
-  if (url.hostname !== 'transit.yahoo.co.jp') return undefined;
-  if (url.pathname.startsWith('/diainfo/flight/')) {
-    const nextData = { props: { pageProps: { updateTimeText: '12月6日 10時00分 時点', diainfoAirportParam: { domesticDepature: { diainfo: [{ diaTime: '10:00', changeTime: '10:00', letterCode: 'JL', flightNumber: '101', airlineName: '日本航空', depatureName: '大阪(伊丹)', displayStatus: '出発済み' }] } } } } };
-    return html(`<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(nextData)}</script></body></html>`);
-  }
-  return html('<html><body><div class="routeList"><div class="route"><div class="summary"><span class="time">10:00→10:30 30分</span><span class="transfer">乗換 0回</span><span class="fare">200円</span></div><div class="section"><span class="lineName">JR山手線</span></div></div></div></body></html>');
-}
-
-const SAGAWA_FLIGHT = `0:{"a":"$@1","q":"","i":false,"b":"build"}\n1:${JSON.stringify({ ok: true, results: [{ trackingNumber: '123456789012', status: '輸送中', messageLines: [], dateLines: [], shippedDate: '2026年12月01日', pickupOffice: null, deliveryOffice: null, packageCount: '1個', history: [{ status: '↓集荷', date: '12/01 16:37', office: '渋谷営業所' }] }] })}\n`;
-
-function carriers(url: URL, init?: RequestInit): Answer {
-  switch (url.hostname) {
-    case 'toi.kuronekoyamato.co.jp':
-      // ヤマトは「該当なし」、佐川は荷物あり（自動判別は佐川に決まる）
-      return html('<div class="tracking-invoice-block-state-title">伝票番号誤り</div><div class="tracking-invoice-block-state-summary">お問い合わせ番号が誤っています</div>');
-    case 'e-customer.sagawa-exp.co.jp':
-      return new Response(SAGAWA_FLIGHT, { headers: { 'content-type': 'text/x-component' } });
-    case 'trackings.post.japanpost.jp':
-      return html('<table summary="照会結果"><tr><td>x</td></tr></table><table summary="履歴情報"><tr><th>状態発生日</th><th>配送履歴</th></tr><tr><td>2026/12/01 10:00</td><td>引受</td><td></td><td>東京中央郵便局</td><td>東京都</td></tr></table>');
-    case 'track.seino.co.jp':
-    case 'corp.fukutsu.co.jp':
-      return html('<table><tr><td>2026/12/01</td><td>発送</td><td>東京支店</td></tr></table>');
-    case 'api-eu.dhl.com':
-      return json({ shipments: [{ id: '1234567890', status: { statusCode: 'transit', description: 'In transit' }, events: [{ timestamp: '2026-12-01T10:00:00', description: 'Processed', location: { address: { addressLocality: 'Leipzig' } } }] }] });
-    case 'apis.fedex.com':
-      if (url.pathname === '/oauth/token') return json({ access_token: 'fixture-token', expires_in: 3600 });
-      return json({ output: { completeTrackResults: [{ trackResults: [{ latestStatusDetail: { description: 'In transit' }, scanEvents: [{ date: '2026-12-01T10:00:00Z', eventDescription: 'Departed', scanLocation: { city: 'Memphis' } }] }] }] } });
-    case 'onlinetools.ups.com':
-      if (url.pathname.startsWith('/security/')) return json({ access_token: 'fixture-token' });
-      return json({ trackResponse: { shipment: [{ package: [{ currentStatus: { description: 'In Transit' }, activity: [{ date: '20261201', time: '100000', status: { description: 'Departed' }, location: { address: { city: 'Louisville' } } }] }] }] } });
-  }
-  void init;
-  return undefined;
-}
 
 /** 環境変数を入れ、戻す関数を返す */
 function withEnv(values: Record<string, string>): () => void {
@@ -153,6 +88,11 @@ const quakes: Scenario = {
 const elevation = (where: { address?: string; lat?: number; lon?: number }): Scenario => ({
   name: `fetchElevationAndCoordinates ${where.address ?? 'lat/lon'}`, call: () => fetchElevationAndCoordinates(where), healthy: gsi,
   marked: (r) => (r as { needsVerification?: boolean }).needsVerification === true,
+  // 共有の地名検索は Nominatim の前に 1 秒待つ。同じ作り方の、待たない地名検索を呼ぶたびに作って使う（中身は同じ道）
+  setup: () => {
+    const spy = spyOn(geocoding, 'geocodeAddress').mockImplementation((query, options) => createGeocoder({ sleep: async () => {} })(query, options));
+    return () => spy.mockRestore();
+  },
 });
 const geocode = (query: string): Scenario => ({
   name: `createGeocoder ${query}`, call: () => createGeocoder({ sleep: async () => {}, local: async () => null })(query), healthy: gsi,
@@ -241,40 +181,45 @@ const SITES: Record<string, { sites: number; scenarios: Scenario[] } | { sites: 
   'src/services/country_intel/provider_registry.ts set': { sites: 1, adapter: '既定の共有キャッシュ（DB）の set。書き込むかと期限は、呼ぶ側の runOne が決める（runOne の項目で確かめる）' },
 };
 
-// ---- 構文木: キャッシュの書き込みを数える ----
+// ---- 型検査器: キャッシュの書き込みと、キャッシュの外の置き場を数える ----
 
-const WRITE_FUNCTIONS = new Set(['setToCache', 'setToTenantCache', 'dbSetCache']);
+const CACHE_WRITERS = [
+  { file: 'src/cache.ts', name: 'setToCache' },
+  { file: 'src/security/tenant_cache.ts', name: 'setToTenantCache' },
+  { file: 'src/db.ts', name: 'dbSetCache' },
+];
+const inScope = (file: string, scope: readonly string[] = DATA_CACHE_SWEEP_SCOPE) => scope.some((prefix) => file.startsWith(prefix));
 
-function enclosingName(node: ts.Node): string {
-  for (let n: ts.Node | undefined = node.parent; n; n = n.parent) {
-    if ((ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n)) && n.name) return n.name.getText();
-    if ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && (ts.isVariableDeclaration(n.parent) || ts.isPropertyAssignment(n.parent))) return n.parent.name.getText();
+/** 範囲のファイルのキャッシュの書き込み（「ファイル 囲む関数」→ 数）と、書き込みの関数が値として外へ出る場所（別名に入れる・渡す） */
+function cacheWriteSites(): { counts: Record<string, number>; escapes: string[] } {
+  const p = project();
+  const sites: Array<Site | MethodSite> = [...CACHE_WRITERS.flatMap((target) => p.references(target)), ...p.methodCalls(['set']).filter((s) => /Cache\b/.test(s.receiverType))]
+    .filter((s) => inScope(s.file));
+  const counts: Record<string, number> = {};
+  const escapes: string[] = [];
+  for (const site of sites) {
+    // 書き込みの関数が値として外へ出る（別名に入れる・引数に渡す・bind）。渡した先の書き込みは数えきれないので落とす（別名の呼び出しは 'alias-call' で数える）
+    if (site.kind === 'value' || site.kind === 'bind') {
+      escapes.push(`${site.at} ${site.kind}: ${site.text.slice(0, 80)}`);
+      continue;
+    }
+    counts[site.at] = (counts[site.at] ?? 0) + 1;
   }
-  return '(top level)';
+  return { counts, escapes };
 }
 
-/** 範囲のファイルのキャッシュの書き込み。「ファイル 囲む関数」→ 数 */
-async function cacheWriteSites(): Promise<Map<string, number>> {
-  const sites = new Map<string, number>();
-  for await (const file of new Bun.Glob('src/**/*.ts').scan({ cwd: `${import.meta.dir}/..` })) {
-    if (/\.test\.ts$/.test(file) || !DATA_CACHE_SWEEP_SCOPE.some((prefix) => file.startsWith(prefix))) continue;
-    const source = ts.createSourceFile(file, await Bun.file(`${import.meta.dir}/../${file}`).text(), ts.ScriptTarget.Latest, true);
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node)) {
-        const callee = node.expression;
-        const write = ts.isIdentifier(callee) ? WRITE_FUNCTIONS.has(callee.text)
-          : ts.isPropertyAccessExpression(callee) && callee.name.text === 'set' && /cache$/i.test(callee.expression.getText());
-        if (write) {
-          const key = `${file} ${enclosingName(node)}`;
-          sites.set(key, (sites.get(key) ?? 0) + 1);
-        }
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-  return sites;
-}
+/** 最上位の置き場を数えるファイル（キャッシュの範囲と、提供元の場面が回す国の情報の全部） */
+const STORE_SCOPE = [...DATA_CACHE_SWEEP_SCOPE, 'src/services/country_intel/'];
+/** 関数の中から書き込む最上位の置き場（「ファイル 名前」→ 結果を覚えない理由。結果を覚える置き場は、キャッシュの外の覚えとして落とす） */
+const STORES: Record<string, string> = {
+  'src/services/tracking/carriers/fedex.ts cachedToken': 'FedEx の API のトークン（結果ではない）。掃くどの回の前にも resetFedexTokenForTest で消し、トークンの取得も上流として壊す',
+  'src/services/tracking/carriers/fedex.ts tokenExpiresAt': 'トークンの期限（同上）',
+  'src/services/tracking/carriers/fedex.ts cachedTokenFor': 'トークンを取った鍵（同上）',
+  'src/services/tracking/carriers/fedex.ts tokenFlightPromise': '取得中のトークン（同上。取得が終われば消える）',
+  'src/services/tracking/carriers/fedex.ts tokenFlightFor': '取得中のトークンの鍵（同上）',
+  'src/services/tracking/carriers/fedex.ts tokenFlightSeq': '取得の番号（数だけ）',
+  'src/services/tracking/carriers/sagawa.ts searchActionId': '佐川の検索のアクション ID（結果ではない）。古い ID が 409 で断られたときだけページから取り直す',
+};
 
 // ---- 掃く ----
 
@@ -297,25 +242,35 @@ afterEach(() => {
   getSpy.mockRestore();
   renderSpy.mockRestore();
   fetchSpy.mockRestore();
+  resetState();
+});
+// FedEx のトークンを、あとのファイルに持ち越さない
+afterAll(() => resetFedexTokenForTest());
+
+/** キャッシュと、結果ではないモジュールの覚え（STORES のうち、消せるもの）を消す */
+function resetState(): void {
   clearCache();
   providerStore.clear();
-});
+  resetFedexTokenForTest();
+}
 
 function failure(mode: Mode): Promise<Response> {
   if (mode === '503') return Promise.resolve(new Response('Service Unavailable', { status: 503 }));
   if (mode === 'timeout') return Promise.reject(new DOMException('The operation timed out.', 'TimeoutError'));
+  if (mode === 'json') return Promise.resolve(json({}));
+  if (mode === 'empty') return Promise.resolve(new Response(''));
   return Promise.resolve(html('<!doctype html><html><head><title>メンテナンス中</title></head><body><p>ただいまメンテナンス中です。しばらくお待ちください。</p></body></html>'));
 }
 
 /** 1 回呼ぶ。broken の上流だけ mode で答え、尋ねた上流（メソッドと URL）と、答えの無かった URL を返す */
-async function runOnce(scenario: Scenario, broken?: { key: string; mode: Mode }) {
+async function runOnce(scenario: Scenario, broken?: { keys: ReadonlySet<string>; mode: Mode }) {
   const asked: string[] = [];
   const unknown: string[] = [];
   const fake = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const key = `${(init?.method ?? 'GET').toUpperCase()} ${raw}`;
     asked.push(key);
-    if (broken?.key === key) return failure(broken.mode);
+    if (broken?.keys.has(key)) return failure(broken.mode);
     const answer = await scenario.healthy(new URL(raw), init);
     if (!answer) unknown.push(key);
     return answer ?? new Response('no fixture', { status: 599 });
@@ -343,31 +298,61 @@ async function runOnce(scenario: Scenario, broken?: { key: string; mode: Mode })
 async function sweep(scenario: Scenario): Promise<string[]> {
   const restore = scenario.setup?.() ?? (() => {});
   try {
-    clearCache();
-    providerStore.clear();
+    resetState();
     const first = await runOnce(scenario);
     expect(first.unknown).toEqual([]);
     expect(first.asked.length).toBeGreaterThan(0);
     if (first.error) throw first.error;
     const upstreams = [...new Set(first.asked)];
+    const primary = upstreams.length;
     const violations: string[] = [];
+    /** 壊した回で初めて尋ねた上流（退避先）を足す */
+    const discover = (asked: readonly string[]) => {
+      for (const key of asked) if (!upstreams.includes(key) && scenario.healthy(new URL(key.slice(key.indexOf(' ') + 1)))) upstreams.push(key);
+    };
+    /** 壊した回のあと、直した上流で呼び直し、決まりを確かめる */
+    const judge = async (label: string, broken: Awaited<ReturnType<typeof runOnce>>, brokenKeys: readonly string[]) => {
+      const again = await runOnce(scenario);
+      if (brokenKeys.some((key) => again.asked.includes(key))) return;
+      // 壊しても答えが変わらなかった（退避先が同じ答えを返した）なら、欠けた結果ではない
+      if (broken.error === undefined && stable(broken.result) === stable(first.result)) return;
+      const ttls = [...again.hits].map((key) => broken.writes.get(key) ?? Infinity);
+      const shortLived = ttls.every((ttl) => ttl <= CACHE_TTL_EMPTY);
+      const marked = broken.error === undefined && scenario.marked(broken.result);
+      if (!shortLived || !marked) violations.push(`${label}: 直ったあともキャッシュから返した（期限 ${ttls.join(',')} ms、欠けの印 ${marked}）`);
+    };
+    // 1. 上流を 1 つずつ壊す
     for (let i = 0; i < upstreams.length; i++) {
       for (const mode of MODES) {
-        clearCache();
-        providerStore.clear();
-        const broken = await runOnce(scenario, { key: upstreams[i], mode });
-        // 壊した回で初めて尋ねた上流（退避先）も、1 つずつ壊す
-        for (const key of broken.asked) if (!upstreams.includes(key) && scenario.healthy(new URL(key.slice(key.indexOf(' ') + 1)))) upstreams.push(key);
-        if (!broken.asked.includes(upstreams[i])) continue; // 退避先は、ほかが答えると尋ねない
-        const again = await runOnce(scenario);
-        if (again.asked.includes(upstreams[i])) continue;
-        // 壊しても答えが変わらなかった（退避先が同じ答えを返した）なら、欠けた結果ではない
-        if (broken.error === undefined && stable(broken.result) === stable(first.result)) continue;
-        const ttls = [...again.hits].map((key) => broken.writes.get(key) ?? Infinity);
-        const shortLived = ttls.every((ttl) => ttl <= CACHE_TTL_EMPTY);
-        const marked = broken.error === undefined && scenario.marked(broken.result);
-        if (!shortLived || !marked) violations.push(`${mode} ${upstreams[i].slice(0, 120)}: 直ったあともキャッシュから返した（期限 ${ttls.join(',')} ms、欠けの印 ${marked}）`);
+        resetState();
+        const broken = await runOnce(scenario, { keys: new Set([upstreams[i]]), mode });
+        discover(broken.asked);
+        if (!broken.asked.includes(upstreams[i])) {
+          // 正しい回で尋ねた上流は、キャッシュの空いた回でも尋ねる（その前の上流は正しく答えている）。尋ねないなら、キャッシュの外の覚えから返している
+          if (i < primary) violations.push(`${mode} ${upstreams[i].slice(0, 120)}: キャッシュを消した回で、正しい回に尋ねた上流に尋ねなかった（キャッシュの外に覚えた結果を返した）`);
+          continue; // 退避先は、ほかが答えると尋ねない
+        }
+        await judge(`${mode} ${upstreams[i].slice(0, 120)}`, broken, [upstreams[i]]);
       }
+    }
+    // 2. 知っている上流を全部壊す（新しい退避先が出なくなるまで。2 段目より後の退避先を見つける）
+    for (let known = 0; known !== upstreams.length;) {
+      known = upstreams.length;
+      resetState();
+      const broken = await runOnce(scenario, { keys: new Set(upstreams), mode: '503' });
+      discover(broken.asked);
+      await judge('all 503', broken, upstreams.filter((key) => broken.asked.includes(key)));
+    }
+    // 3. 1 つの上流だけが答える（ほかは全部 503）。3 段目の写しなど、前の段が全部落ちたときだけの答えまで届く
+    for (let i = 0; i < upstreams.length; i++) {
+      resetState();
+      const others = upstreams.filter((_, j) => j !== i);
+      const broken = await runOnce(scenario, { keys: new Set(others), mode: '503' });
+      discover(broken.asked);
+      const brokenAsked = others.filter((key) => broken.asked.includes(key));
+      // 前の上流の失敗でここまで来ない回と、壊した上流に尋ねなかった回（正しい回と同じ）は飛ばす
+      if (!broken.asked.includes(upstreams[i]) || brokenAsked.length === 0) continue;
+      await judge(`only ${upstreams[i].slice(0, 120)}`, broken, brokenAsked);
     }
     return violations;
   } finally {
@@ -375,10 +360,18 @@ async function sweep(scenario: Scenario): Promise<string[]> {
   }
 }
 
-test('範囲のキャッシュの書き込みは、どれも SITES の項目に対応する（項目の無い書き込み・書き込みの無い項目は落ちる）', async () => {
-  const found = Object.fromEntries(await cacheWriteSites());
+test('範囲のキャッシュの書き込みは、どれも SITES の項目に対応する（項目の無い書き込み・書き込みの無い項目は落ちる）', () => {
+  const { counts, escapes } = cacheWriteSites();
   const declared = Object.fromEntries(Object.entries(SITES).map(([key, entry]) => [key, entry.sites]));
-  expect(found).toEqual(declared);
+  expect(counts).toEqual(declared);
+  expect(escapes).toEqual([]);
+});
+
+test('範囲の最上位の置き場（Map・let など）は、どれも STORES に理由がある（結果をキャッシュの外に覚えない。使われない項目も落ちる）', () => {
+  const p = project();
+  const found = p.moduleStores(p.files.filter((file) => inScope(file, STORE_SCOPE))).map((store) => `${store.file} ${store.name}`);
+  expect(found.filter((key) => !(key in STORES))).toEqual([]);
+  expect(Object.keys(STORES).filter((key) => !found.includes(key))).toEqual([]);
 });
 
 const scenarios = [...new Set(Object.values(SITES).flatMap((entry) => ('scenarios' in entry ? entry.scenarios : [])))];
@@ -437,5 +430,21 @@ test('REST /geo/elevation: 標高 API の 503 は「測定不能」の結果に�
   down = false;
   const again = await (await rest().request('/geo/elevation', post({ lat: 35.676, lon: 139.745 }))).json() as { elevationMeters: number; cached?: boolean };
   expect(again.elevationMeters).toBe(12.3);
+  expect(again.cached).not.toBe(true);
+});
+
+test.each([
+  ['/gov/laws', { keyword: '民法' }, egov],
+  ['/gov/diet-minutes', { keyword: '予算' }, kokkai],
+] as const)('REST %s: 一覧の欄の無い 200 の JSON（{"message": …}）は「0 件」にせず失敗にし、直ったあとは取り直す（再監査 6 回目 E M2）', async (path, body, healthy) => {
+  let broken = true;
+  fetchSpy.mockImplementation((async (input: string | URL | Request) => {
+    const url = new URL(String(input instanceof Request ? input.url : input));
+    return broken ? json({ message: 'ただいまメンテナンス中です' }) : healthy(url) ?? new Response('no fixture', { status: 599 });
+  }) as never);
+  expect((await rest().request(path, post(body))).status).toBe(500);
+  broken = false;
+  const again = await (await rest().request(path, post(body))).json() as { count: number; cached?: boolean };
+  expect(again.count).toBeGreaterThan(0);
   expect(again.cached).not.toBe(true);
 });
