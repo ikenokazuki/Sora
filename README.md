@@ -641,7 +641,7 @@ YouTube の動画 URL から、題名・投稿者・公開日・長さ・説明�
 - 字幕が無い動画（自動字幕も無い MV・ショートなど）は、`transcript.status: "none"` と理由（`no-captions` / `live-now` / `language-mismatch`）を返します。音声認識はしません。YouTube が取得を拒否したときは `unavailable`（`blocked` / `request-failed`）で、キャッシュしません。
 - 字幕は Android アプリと同じ YouTube の内部 API（innertube）から取ります。公開 API ではないため、YouTube の変更で止まることがあります。bot の確認を回避する処理（PO トークンの生成・Cookie）は持ちません。
 - 長い動画は `maxChars`（既定 30,000 字）を超えると段落の境目で切り、続きの開始秒 `nextFromSec` を返します。URL の `t=` は `requestedStartSec` に入ります。
-- 起動時の処理・常駐タイマー・事前取得はありません。呼ばれたときだけ YouTube に問い合わせ、結果を 30 分（字幕なしは 60 秒）キャッシュします。`scrape` で動画の URL を読んだ結果も、字幕が無い・配信中・取得に失敗したとき、動画のページを読めず公開日などが欠けたとき（`warnings` を付けます）は 60 秒だけキャッシュします（TikTok の動画の字幕の取得に失敗したときも同じです）。
+- 起動時の処理・常駐タイマー・事前取得はありません。呼ばれたときだけ YouTube に問い合わせ、結果を 30 分（字幕なしと、動画のページを読めず公開日などが欠けたとき〔`warnings` を付けます〕は 60 秒）キャッシュします。`scrape` で動画の URL を読んだ結果も、字幕が無い・配信中・取得に失敗したとき、動画のページを読めず公開日などが欠けたとき（`warnings` を付けます）は 60 秒だけキャッシュします（TikTok の動画の字幕の取得に失敗したときも同じです）。
 - チャンネルの一覧は、チャンネルの公開の Atom フィード（最新 15 件。ショート動画も含む）を読みます。Yahoo の検索やブラウザは使いません。`@ハンドル` などのチャンネル ID は、チャンネルのページから読み、24 時間覚えます。フィードは 30 分（チャンネルが無い・動画が無いときは 60 秒）キャッシュします。同意の画面・ブロック・読めない応答は `found: false` にせず、エラーにします（キャッシュしません）。
 - ほかのツールからも使われます。`scrape`（`urls` の一括取得・`search_web` の `formats`・`search_deep` も同じ）は YouTube の動画 URL を、動画のページ（おすすめ動画の一覧しか読めない）ではなく、字幕と説明文から作った本文で返します（字幕の段落は `### 1m23s` の見出しで分け、チャプターがあればその見出しの下に並べます。字幕が `maxChars` に収まらないときは、検索語（`query`）に関係する段落を選んで載せ、検索語が無ければ先頭から載せます）。`search_media`（`type: "video"`）の `transcripts` と `search_deep` の `videos` は、動画検索の上位の YouTube 動画の字幕を読み、検索語に関係する部分を返します（どちらも既定は 0 で、指定したときだけ）。検索語が動画の URL のときは、`search_deep` はその動画を字幕で読み、`search_media` の動画は検索しません（URL を検索語にすると関係ない動画が返るため。v2.48.0）。
 
@@ -655,7 +655,7 @@ YouTube の動画 URL から、題名・投稿者・公開日・長さ・説明�
 - 音は、音声・動画ファイルの URL（mp3・m4a・wav・ogg・webm・flac・mp4 など。20 MB まで）か、REST へのアップロード（multipart の `file`、10 MB まで）で受け取ります。YouTube などの動画のページからは音を取りません。
 - 音は同梱の Chromium の Web Audio で 16 kHz・モノラルにし、12 秒の窓から Shazam の指紋を作って送ります（[omkarcloud/shazam-scraper](https://github.com/omkarcloud/shazam-scraper) の `sigx.py`、MIT を移植）。`offsetSec` を省略すると、長い音は真ん中、続けて先頭から 12 秒ずつ、最大 3 回試します。
 - iTunes とは、Shazam が返す Apple の曲 ID で lookup を引いてつなぎます。無いときは、曲名とアーティストが一致する iTunes の検索結果を使い、それも無ければ `itunes: null` です。
-- 起動時の処理・常駐タイマー・事前取得はありません。呼ばれたときだけ Shazam と iTunes に問い合わせ、結果を音のハッシュでキャッシュします（当たり 30 分、外れ 1 分）。
+- 起動時の処理・常駐タイマー・事前取得はありません。呼ばれたときだけ Shazam と iTunes に問い合わせ、結果を音のハッシュでキャッシュします（確かな当たり 30 分。外れ・確かでない当たり・iTunes への問い合わせが失敗した当たりは 1 分）。
 - 端末などで作った指紋を受け取る `POST /music/recognize/signature`（REST だけ。MCP のツールはありません）もあります。録音そのものを送らずに済みます。受け取った指紋は形を確かめてから変えずに Shazam に送り、キャッシュしません（§3.34）。
 
 | ツール名 | 説明 | 主要引数 |
@@ -2509,7 +2509,7 @@ YouTube のチャンネル（URL・`@ハンドル`・`UC…` のチャンネル 
   ```
 - Shazam が返した当たりのうち、時間・周波数のずれ（`match.timeSkew`・`match.frequencySkew`）が 0.002 を超えるものは、別の曲のことがあるので次の窓で確かめます。確かな当たりが無ければ、その当たりを `match.uncertain: true` と注意の `message` を付けて返します。
 - **特定できないとき**は HTTP 200 で `found: false` と `reason`（`no-match` / `not-audio` / `too-short` / `too-large` / `download-failed`）と `message` を返します。Shazam の拒否・制限・障害は 502 `SONG_RECOGNITION_UPSTREAM_ERROR`（`retryable: true`。キャッシュしません）、入力の誤りは 400 `INVALID_INPUT` です。
-- 結果は音のハッシュ・`offsetSec`・`country` ごとに 30 分（特定できないときは 1 分）キャッシュします。`noCache: true` で取り直します。
+- 結果は音のハッシュ・`offsetSec`・`country` ごとに 30 分（特定できないとき・確かでない当たり・iTunes への問い合わせが失敗したときは 1 分）キャッシュします。`noCache: true` で取り直します。
 - **作り済みの指紋で照会する**（`POST /music/recognize/signature`, v2.52.0）: 16 kHz・モノラルの音から作った指紋（SigX のバイト列）を受け取り、変えずに Shazam に送ります。REST だけで、MCP のツールはありません。リクエスト:
   ```json
   { "signature": "gCX+yvdV…", "sampleMs": 12000, "country": "jp" }
