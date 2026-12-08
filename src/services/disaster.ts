@@ -1,5 +1,5 @@
 import { AreaInputError, TOWN_BY_CODE, officeCodeOf, prefectureCodeOf, prefectureOf, resolvePlace, wholeCityOf, type Municipality } from './jma_area.js';
-import { getFromCache, setToCache } from '../cache.js';
+import { CACHE_TTL_EMPTY, getFromCache, setToCache } from '../cache.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport.js';
 import { geocodeAddress, geocodingAttribution, type GeocodingResult } from './geocoding.js';
@@ -495,7 +495,7 @@ export interface ElevationResult {
   needsVerification?: boolean;
   lat: number;
   lon: number;
-  elevationMeters: number | null;
+  elevationMeters: number;
   dataAccuracy?: string;
   formatted: string;
   source: 'gsi';
@@ -527,7 +527,8 @@ export async function fetchElevationAndCoordinates(options: {
     throw new Error('address または (lat, lon) のいずれかを指定してください');
   }
 
-  const cacheKey = `geo:elevation:v2:${rawAddress || ''}:${lat ?? ''}:${lon ?? ''}`;
+  // v3: 標高 API の失敗を「測定不能」（elevationMeters: null）にして入れていた v2 の行を使わない
+  const cacheKey = `geo:elevation:v3:${rawAddress || ''}:${lat ?? ''}:${lon ?? ''}`;
   if (!options.noCache) {
     const cached = getFromCache<ElevationResult>(cacheKey);
     if (cached) return cached;
@@ -555,21 +556,22 @@ export async function fetchElevationAndCoordinates(options: {
     signal: AbortSignal.timeout(10000),
   });
 
-  let elevationMeters: number | null = null;
+  // 標高 API の失敗・想定外の応答は、エラーにする（「測定不能」の結果を、全員に 24 時間キャッシュしない）。海・データの外は 0 m
+  if (!elevRes.ok) throw new Error(`国土地理院 標高APIへの接続に失敗しました (HTTP ${elevRes.status})`);
+  const elevJson = (await readJsonWithLimit(elevRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000 })) as any;
+  let elevationMeters: number;
   let dataAccuracy: string | undefined;
-
-  if (elevRes.ok) {
-    const elevJson = (await readJsonWithLimit(elevRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000 })) as any;
-    if (typeof elevJson?.elevation === 'number') {
-      elevationMeters = elevJson.elevation;
-      dataAccuracy = elevJson.hsrc;
-    } else if (elevJson?.elevation === '-----') {
-      elevationMeters = 0;
-      dataAccuracy = '海水面・データ外';
-    }
+  if (typeof elevJson?.elevation === 'number') {
+    elevationMeters = elevJson.elevation;
+    dataAccuracy = elevJson.hsrc;
+  } else if (elevJson?.elevation === '-----') {
+    elevationMeters = 0;
+    dataAccuracy = '海水面・データ外';
+  } else {
+    throw new Error('国土地理院 標高APIの応答が想定の形ではありません（elevation がありません）');
   }
 
-  const elevStr = elevationMeters !== null ? `${elevationMeters}m` : '測定不能';
+  const elevStr = `${elevationMeters}m`;
   const accStr = dataAccuracy ? ` (精度: ${dataAccuracy})` : '';
   const locationLabel = matchedTitle || rawAddress || `緯度: ${lat}, 経度: ${lon}`;
   const formatted = `${locationLabel} の標高 (海抜): ${elevStr}${accStr}`;
@@ -587,8 +589,9 @@ export async function fetchElevationAndCoordinates(options: {
     source: 'gsi',
   };
 
+  // 国土地理院が答えず、番地まである住所を Nominatim で解決した座標（needsVerification）は、短くだけキャッシュする
   if (!options.noCache) {
-    setToCache(cacheKey, result, CACHE_TTL_ELEVATION);
+    setToCache(cacheKey, result, geocoding?.degraded ? CACHE_TTL_EMPTY : CACHE_TTL_ELEVATION);
   }
 
   return result;

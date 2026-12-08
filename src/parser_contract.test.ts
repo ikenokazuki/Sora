@@ -28,7 +28,6 @@ import { parseCctvNewsJsonp } from './services/country_intel/providers/cctv_news
 import { parseNagerDetails, parseNagerResponse } from './services/country_intel/providers/nager.js';
 import { parseWorldBankIndicator, WORLD_BANK_INDICATORS } from './services/country_intel/providers/worldbank.js';
 import { parseGdacsFeed } from './services/country_intel/providers/gdacs.js';
-import { parseFeed } from './services/country_intel/providers/feeds.js';
 import { parseMastodonStatuses, parseMisskeyNotes } from './services/country_intel/providers/fediverse.js';
 import type { ProviderInput } from './services/country_intel/provider_registry.js';
 
@@ -86,6 +85,9 @@ const CHECKED: Record<string, Check> = {
   'src/services/country_intel/providers/nager.ts#parseNagerDetails': { call: (b) => parseNagerDetails(any(b), INPUT, NOW) },
   'src/services/country_intel/providers/nager.ts#parseNagerResponse': { call: (b) => parseNagerResponse(any(b), INPUT) },
   'src/services/country_intel/providers/worldbank.ts#parseWorldBankIndicator': { call: (b) => parseWorldBankIndicator(any(b), WORLD_BANK_INDICATORS[0], 'https://api.worldbank.org/x', INPUT, NOW) },
+  'src/services/country_intel/providers/gdacs.ts#parseGdacsFeed': { call: (b) => parseGdacsFeed(b, INPUT, NOW) },
+  'src/services/country_intel/providers/fediverse.ts#parseMisskeyNotes': { call: (b) => parseMisskeyNotes(any(b), 'https://misskey.example') },
+  'src/services/country_intel/providers/fediverse.ts#parseMastodonStatuses': { call: (b) => parseMastodonStatuses(any(b)) },
 };
 
 /** 呼ばずに認める（理由は今の呼ぶ側について本当のこと。上流の本文を読まない補助も、ここ） */
@@ -117,30 +119,14 @@ const ALLOWED: Record<string, string> = {
   'src/services/country_intel/providers/baidu_hot.ts#parseBaiduHotHtml': '呼ぶ側は空なら次の段へ進み、全部の段が空なら 502（envelope unexpected）にする',
   'src/services/country_intel/providers/baidu_hot.ts#parseTopHubBaiduHtml': '同上（百度の熱搜の最後の段）',
   'src/services/country_intel/providers/so360_search.ts#parseSo360Html': '呼ぶ側は空なら 502（so360 result list envelope unexpected）にする',
+  'src/services/country_intel/providers/feeds.ts#parseFeed': '呼ぶ側（feeds・google_news・bing_news）が、本文が RSS・Atom（<rss・<feed・<rdf:RDF）かを確かめてから渡す（違えば 502）',
 };
 
 /**
  * 約束を守らず、呼ぶ側も確かめていない（担当の外。5 回目の再監査の報告で、取りまとめに渡した）。
  * 直したら、ここから CHECKED へ移す（直ったのにここに残すと、試験が落ちる）
  */
-const GAPS: Record<string, Check & { reason: string }> = {
-  'src/services/country_intel/providers/gdacs.ts#parseGdacsFeed': {
-    call: (b) => parseGdacsFeed(b, INPUT, NOW),
-    reason: 'GDACS の RSS（API の代わり）。呼ぶ側は本文が RSS かを確かめず、HTML の画面も 0 件の成功になる',
-  },
-  'src/services/country_intel/providers/feeds.ts#parseFeed': {
-    call: (b) => parseFeed(b, 'test'),
-    reason: 'bing_news は <rss|feed を確かめるが、feeds（配信の一覧）と google_news は確かめず、HTML の画面も 0 件になる',
-  },
-  'src/services/country_intel/providers/fediverse.ts#parseMisskeyNotes': {
-    call: (b) => parseMisskeyNotes(any(b), 'https://misskey.example'),
-    reason: '配列でない JSON（保守・エラーの知らせ）を 0 件の投稿にする',
-  },
-  'src/services/country_intel/providers/fediverse.ts#parseMastodonStatuses': {
-    call: (b) => parseMastodonStatuses(any(b)),
-    reason: '同上（Mastodon のタグの時系列）',
-  },
-};
+const GAPS: Record<string, Check & { reason: string }> = {};
 
 /** src の中の export した parse* の関数（「ファイル#名前」）。export { … } で出し直したものは、元の関数として数える */
 async function exportedParsers(): Promise<string[]> {

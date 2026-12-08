@@ -183,6 +183,8 @@ export function createWeiboHotProvider(fetchFn?: ProviderFetch): CountryIntelPro
         const detail: EvidenceDetail = { evidenceId: evidence.id, providerId: 'weibo_hot', providerItemId: 'weibo:' + entry.id, sourceRecordUrl: url, contentKind: 'excerpt', language: 'zh', blocks: [{ index, text: excerpt.slice(0, 2000) }], structuredData: { topicId: entry.id, rank: entry.rank, pinned: entry.pinned, hotIndex: entry.hotIndex, tag: entry.tag, ...(retrievedVia ? { retrievedVia } : {}), ...(upstreamUpdatedAt ? { upstreamUpdatedAt } : {}) }, retrievedAt: at, timeBasis: 'provider_observation', geographyBasis: 'unknown', sourceStatus: 'unverified', contentTruncated: excerpt.length > 2000 };
         return { evidence, detail, areas: ['media_activity'] as readonly string[] };
       });
+      // 写しの答えは、直接の取得の失敗の退避先（gdacs の RSS と同じく partial。共有のキャッシュには短くだけ入る）
+      if (retrievedVia) return { items, coverage: ['media_activity'], status: 'partial' as const, gaps: [{ area: 'media_activity', reason: `熱搜の直接の取得に失敗したため、NewsNow の写し（${upstreamUpdatedAt ?? '時刻不明'} 時点）から返します` }] };
       return { items, coverage: ['media_activity'] };
     },
   };

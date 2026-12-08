@@ -179,6 +179,8 @@ export function createGlobalFeedsProvider(fetchFn?: ProviderFetch, catalog: read
           try {
             const res = await fetchProviderResponse(entry.url, { timeoutMs: 10_000, signal: feedSignal, fetchFn: runFetch });
             const xml = await res.text();
+            // 同意画面・保守のページは 200 の HTML で返る。項目が無いのではなく、その配信の取得の失敗（0 件の成功にしない）
+            if (!/<(?:rss|feed|rdf:RDF)[\s>]/i.test(xml)) throw new ProviderHttpError(502, undefined, entry.id + ' returned a page that is not a feed');
             outcomes[index] = { status: 'fulfilled', value: feedEntriesToAcquisition(parseFeed(xml, entry.id), entry, input, now) };
           } catch (reason) {
             outcomes[index] = { status: 'rejected', reason };

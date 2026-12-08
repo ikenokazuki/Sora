@@ -213,3 +213,50 @@ describe('UPS・FedEx・DHL の API の応答', () => {
     }
   });
 });
+
+describe('否定の delivered（undelivered・not delivered）を配達済みにしない（再監査 5 回目）', () => {
+  const NEGATED = ['Undelivered', 'Not delivered - receiver not available', 'The package could not be delivered', "Shipment wasn't delivered", 'Has not yet been delivered'];
+  const ENV: Record<string, Record<string, string>> = {
+    ups: { SORA_TRACKING_UPS_CLIENT_ID: 'id', SORA_TRACKING_UPS_CLIENT_SECRET: 'secret' },
+    fedex: { SORA_TRACKING_FEDEX_CLIENT_ID: 'id', SORA_TRACKING_FEDEX_CLIENT_SECRET: 'secret' },
+    dhl: { SORA_TRACKING_DHL_API_KEY: 'key' },
+  };
+  /** 各社の追跡 API の答え（状態の文だけを差し替える） */
+  const answer = (url: URL, status: string): Response => {
+    if (url.pathname.includes('oauth/token')) return Response.json({ access_token: 'fixture-token', expires_in: 3600 });
+    if (url.hostname === 'onlinetools.ups.com') return Response.json({ trackResponse: { shipment: [{ package: [{ currentStatus: { description: status }, activity: [{ date: '20261201', time: '100000', status: { description: status } }] }] }] } });
+    if (url.hostname === 'apis.fedex.com') return Response.json({ output: { completeTrackResults: [{ trackResults: [{ latestStatusDetail: { description: status }, scanEvents: [{ date: '2026-12-01T10:00:00Z', eventDescription: status }] }] }] } });
+    return Response.json({ shipments: [{ status: { description: status }, events: [{ timestamp: '2026-12-01T10:00:00', description: status }] }] });
+  };
+  let status = '';
+  let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
+  beforeEach(() => {
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request) => answer(new URL(String(input instanceof Request ? input.url : input)), status)) as never);
+  });
+  afterEach(() => fetchSpy.mockRestore());
+
+  test('ページの文（statusFromText）', () => {
+    for (const text of NEGATED) expect([text, statusFromText(text)]).not.toEqual([text, 'delivered']);
+    expect(statusFromText('Delivered')).toBe('delivered');
+    expect(statusFromText('Your package was delivered on January 5')).toBe('delivered');
+  });
+
+  test.each(['ups', 'fedex', 'dhl'])('%s の追跡 API の状態の文（trackPackage から）', async (carrier) => {
+    const before = Object.fromEntries(Object.keys(ENV[carrier]).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, ENV[carrier]);
+    try {
+      const number = carrier === 'ups' ? '1Z999AA10123456784' : '1234567890';
+      for (status of NEGATED) {
+        const r = await trackPackage({ trackingNumber: number, carrier: carrier as never, noCache: true });
+        expect([status, r.status]).not.toEqual([status, 'delivered']);
+      }
+      status = 'Delivered';
+      expect((await trackPackage({ trackingNumber: number, carrier: carrier as never, noCache: true })).status).toBe('delivered');
+    } finally {
+      for (const [k, v] of Object.entries(before)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+});

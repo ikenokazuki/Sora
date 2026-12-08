@@ -57,8 +57,8 @@
 
 - 候補が複数あるときは、先頭を返して `needsVerification: true` にします。呼び出し側は、`matchedTitle`（標高。MCP の `get_place_info` では `location.matchedTitle`）か `centerResolved.address`（周辺施設）を見て、意図した場所かを確かめます。違うときは、地域名を足して、もう一度呼びます。
 - 座標が決まらないときは、エラーです。標高は、REST（`/geo/elevation`）で 500（`GEO_ERROR`）、MCP の `get_place_info` でエラーの応答です。`search_poi` は、`POI center geocoding failed` で始まるエラーです。Nominatim への問い合わせの順番・予算で断られたとき（下の「限界」）は、エラーでなく、混み合いの断りです。REST は 429（`RESOURCE_BUSY`・`Retry-After`）、MCP はエラーの応答（`search_poi` は `POI search error:`、`get_place_info` は `Elevation error:` に、断った理由が続きます）で、待ってから再試行できます。広域の検索には切り替えません。
-- 地名・駅名・施設名で Nominatim が HTTP エラーを返したときは、国土地理院に切り替えず、エラーにします。国土地理院は部分一致で別の地名（例: 「渋谷駅」に福島県の「渋谷」）を返すので、国土地理院に回るのは、Nominatim が「該当なし」と答えたときだけです。番地まである住所で国土地理院が使えないときは、Nominatim で探します。
-- 標高が取れなかったときは、`elevationMeters` が `null` で、`formatted` が「測定不能」になります（MCP の `get_place_info` では `elevation` の節）。
+- 地名・駅名・施設名で Nominatim が HTTP エラーを返したときは、国土地理院に切り替えず、エラーにします。国土地理院は部分一致で別の地名（例: 「渋谷駅」に福島県の「渋谷」）を返すので、国土地理院に回るのは、Nominatim が「該当なし」と答えたときだけです。番地まである住所で国土地理院が使えないときは、Nominatim で探し、その答えには `needsVerification: true` を付けて、1 分だけキャッシュします（国土地理院が戻ったら引き直します）。
+- 標高が取れなかったとき（国土地理院の標高 API の誤り・想定外の応答）は、エラーです（REST は 500 `GEO_ERROR`、MCP はエラーの応答）。キャッシュには入れません。海・データの範囲の外は、`elevationMeters` が `0` で、`dataAccuracy` が「海水面・データ外」です。
 - `withAddress` で、住所データが待ち時間に間に合わなかった施設には、`addressIncomplete: true` が付きます。住所を解釈できない施設には、`addressInfo` が付かず、この印も付きません。時間切れと解釈できないことは、この印で区別します。
 
 ## 限界

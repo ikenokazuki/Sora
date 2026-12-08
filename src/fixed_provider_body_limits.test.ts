@@ -75,7 +75,7 @@ const ALLOWED: ReadonlyArray<{ file: string; line: string; why: string }> = [
     ['gdacs.ts', '(await res.json()) as GdacsFixture'],
     ['gdacs.ts', 'const xml = await res.text();'],
     ['usgs.ts', '(await res.json()) as UsgsFixture'],
-    ['google_news.ts', "parseFeed(await res.text(), 'google-news')"],
+    ['google_news.ts', 'const body = await res.text();'],
     ['bing_news.ts', 'const body = await response.text();'],
     ['wiki_current.ts', "(await res.json()) as { parse?: { wikitext?: { '*': string } } }"],
     ['baidu_hot.ts', 'return res.text();'],

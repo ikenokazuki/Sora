@@ -8,7 +8,7 @@ import type {
 import { cleanTrackingNumber } from './normalization.js';
 import { getCarrierAdapter } from './registry.js';
 import { detectCandidates, type RankedCandidate } from './detector.js';
-import { getFromCache, setToCache } from '../../cache.js';
+import { CACHE_TTL_EMPTY, getFromCache, setToCache } from '../../cache.js';
 import { errorMessage } from '../../errors.js';
 import { trackingPageUrl } from './page.js';
 
@@ -186,15 +186,17 @@ export async function trackPackageAuto(
     };
   }
 
-  // 2. 単一の Strong Winner
+  // 2. 単一の Strong Winner。照会できなかった候補があれば、その会社にも同じ番号の荷物があるかもしれない（競合を確かめていない）ので、
+  // 判定の確度は weak にする（短くだけキャッシュする）
   if (strongResults.length === 1) {
     const winner = strongResults[0];
+    const unchecked = allAttemptedResults.some((a) => a.result.status === 'error');
     return {
       ...winner.result,
       resolvedCarrier: {
         code: winner.candidate.carrier,
         name: winner.candidate.adapter.name,
-        confidence: 'strong',
+        confidence: unchecked ? 'weak' : 'strong',
         verification: 'strong',
         method: 'network_verified',
       },
@@ -305,9 +307,11 @@ export async function trackPackage(req: TrackingRequest, context: { tenantId?: s
 
   result.fetchedAt = new Date().toISOString();
 
-  // キャッシュ保存
+  // キャッシュ保存。荷物の実績を確かめた結果（strong）だけを長く残す。確かめられなかった結果（not_found・unknown・weak。
+  // 保守のページ・API の失敗のあとの案内もこれになる）と、照会できなかった候補が残る自動判別は、直ったあとに取り直せるよう、短くだけ残す
   if (!req.noCache && result.status !== 'error') {
-    const ttl = result.status === 'delivered' ? TRACKING_DELIVERED_CACHE_TTL : TRACKING_CACHE_TTL;
+    const ttl = result.verification?.level !== 'strong' || result.resolvedCarrier?.confidence === 'weak' ? CACHE_TTL_EMPTY
+      : result.status === 'delivered' ? TRACKING_DELIVERED_CACHE_TTL : TRACKING_CACHE_TTL;
     setToCache(cacheKey, result, ttl);
   }
 

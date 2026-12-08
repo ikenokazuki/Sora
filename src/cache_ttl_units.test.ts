@@ -80,7 +80,8 @@ describe('キャッシュが意図した時間のあいだ効く', () => {
   }
 
   test('道路交通は 3 分保持する（2 分後はキャッシュ、4 分後は取り直す）', async () => {
-    const calls = stubYahooPages();
+    // 道路を 1 つ以上読めた結果だけを保持する。読めなかったページはキャッシュしない（data_cache_failure_sweep.test.ts）
+    const calls = stubYahooPages('<html><body><table><tr><td>首都高速都心環状線</td><td>内回り</td><td>規制情報はありません</td></tr></table></body></html>');
     await fetchRoadTraffic({ pref: 13 });
     expect(calls()).toBe(1);
 

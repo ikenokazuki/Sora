@@ -32,7 +32,8 @@ export function extractFediverseTags(input: ProviderInput): string[] {
 export interface FediversePost { url: string; title: string; text: string; author: string; language?: string; publishedAt?: string; }
 
 export function parseMisskeyNotes(data: unknown, host: string): FediversePost[] {
-  if (!Array.isArray(data)) return [];
+  // 配列でない答え（誤りの JSON など）は、取得の失敗（投稿が無いという答えにしない）。空の配列は 0 件
+  if (!Array.isArray(data)) throw new ProviderHttpError(502, undefined, 'Misskey: the answer is not a list of notes');
   return data.flatMap((note): FediversePost[] => {
     if (!note || typeof note !== 'object') return [];
     const n = note as Record<string, unknown>;
@@ -51,7 +52,8 @@ export function parseMisskeyNotes(data: unknown, host: string): FediversePost[] 
 }
 
 export function parseMastodonStatuses(data: unknown): FediversePost[] {
-  if (!Array.isArray(data)) return [];
+  // 配列でない答えは、取得の失敗（parseMisskeyNotes と同じ）
+  if (!Array.isArray(data)) throw new ProviderHttpError(502, undefined, 'Mastodon: the answer is not a list of statuses');
   return data.flatMap((status): FediversePost[] => {
     if (!status || typeof status !== 'object') return [];
     const s = status as Record<string, unknown>;
@@ -154,7 +156,8 @@ export function createFediverseProvider(fetchFn?: ProviderFetch, sources: readon
         }
         if (items.length >= 30) break;
       }
-      return { items: items.slice(0, 30), coverage: ['social_observations'], ...(gaps.length > 0 ? { gaps } : {}), ...(cut ? { status: 'partial' as const, cacheable: false } : {}) };
+      // 取れなかったインスタンス・タグがあれば partial（共有のキャッシュには短くだけ入る）。切り上げたときは入れない
+      return { items: items.slice(0, 30), coverage: ['social_observations'], ...(gaps.length > 0 ? { gaps, status: 'partial' as const } : {}), ...(cut ? { cacheable: false } : {}) };
     },
   };
 }

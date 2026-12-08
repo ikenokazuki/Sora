@@ -1,4 +1,4 @@
-import { getFromCache, setToCache } from '../cache.js';
+import { CACHE_TTL_EMPTY, getFromCache, setToCache } from '../cache.js';
 import { rerankSearchResults } from '../enrichment.js';
 import { ResourceBusyError } from '../errors.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
@@ -96,7 +96,9 @@ async function fetchGovApiJson(url: string): Promise<any> {
     const { XMLParser } = await import('fast-xml-parser');
     const parser = new XMLParser({ ignoreAttributes: false });
     const parsed = parser.parse(rawText);
-    const list = parsed?.Data_Root?.Appl_Data?.LawNameListInfo;
+    // JSON でも法令一覧の XML でもない本文（保守のページなど）は、上流の失敗（0 件にしない。法令本文の取得と同じ）
+    if (!parsed?.Data_Root) throw new Error(`e-Gov 法令APIの応答が想定の形ではありません（JSON でも法令一覧の XML でもありません）: ${url}`);
+    const list = parsed.Data_Root.Appl_Data?.LawNameListInfo;
     return Array.isArray(list) ? list : list ? [list] : [];
   }
 }
@@ -130,7 +132,7 @@ export async function searchLaws(options: {
   keyword: string;
   limit?: number;
   noCache?: boolean;
-}): Promise<{ count: number; items: LawSearchResultItem[]; source: 'e-gov' }> {
+}): Promise<{ count: number; items: LawSearchResultItem[]; source: 'e-gov'; warnings?: string[] }> {
   const keyword = options.keyword?.trim();
   if (!keyword) {
     throw new Error('keyword is required for law search');
@@ -162,6 +164,7 @@ export async function searchLaws(options: {
   // クエリ内に法令名（「政党助成法」「著作権法」「民法」等の先頭単語）が含まれる場合、
   // /api/2/laws?law_title=... でも直接検索して結果をマージ
   const firstWord = keyword.split(/\s+/)[0];
+  let titleFailed = false;
   if (firstWord && (firstWord.length >= 2 || firstWord.match(/(?:法|令|規則|憲法|条約)$/))) {
     try {
       const titleUrl = `https://laws.e-gov.go.jp/api/2/laws?law_title=${encodeURIComponent(firstWord)}`;
@@ -178,7 +181,8 @@ export async function searchLaws(options: {
     } catch (error) {
       // Sora の側の混み合いは、法令名の一致の欠けた結果にしない（24 時間、共有のキャッシュに入れない）
       if (error instanceof ResourceBusyError) throw error;
-      // フォールバックのエラーは無視
+      // 法令名の検索の失敗は、キーワードの結果だけを返し、warnings で知らせる（下で短くだけキャッシュする）
+      titleFailed = true;
     }
   }
 
@@ -189,10 +193,12 @@ export async function searchLaws(options: {
     count: finalItems.length,
     items: finalItems,
     source: 'e-gov' as const,
+    ...(titleFailed ? { warnings: ['法令名の検索（law_title）に失敗したため、法令名が一致する法令が一覧に無いことがあります'] } : {}),
   };
 
+  // 法令名の検索が欠けた一覧は、一時的な不調を全員に 24 時間残さないよう、短くだけキャッシュする
   if (!options.noCache) {
-    setToCache(cacheKey, result, CACHE_TTL_LAW);
+    setToCache(cacheKey, result, titleFailed ? CACHE_TTL_EMPTY : CACHE_TTL_LAW);
   }
 
   return result;

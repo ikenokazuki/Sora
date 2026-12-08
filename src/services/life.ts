@@ -1,6 +1,6 @@
 import * as cheerio from 'cheerio';
 import { JMA_CLASS10, JMA_OFFICES } from '../jma_areas.js';
-import { getFromCache, setToCache, CACHE_TTL_EMPTY, CACHE_TTL_WEATHER } from '../cache.js';
+import { getFromCache, setToCache, CACHE_TTL_DEFAULT, CACHE_TTL_EMPTY, CACHE_TTL_WEATHER } from '../cache.js';
 import type { TransitSearchOptions, WeatherForecastOptions } from '../types.js';
 import { ResourceBusyError } from '../errors.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit, readTextWithLimit } from '../net/safe_transport.js';
@@ -228,7 +228,8 @@ export async function searchTransitRoute(input: TransitSearchOptions): Promise<a
   const html = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: TRANSIT_TIMEOUT_MS });
   const result = parseTransitHtml(html, opts);
 
-  setToCache(cacheKey, result);
+  // ルートを読めなかった結果（note つきの要約・本文の写し。保守のページもこれになる）は、短くだけキャッシュする
+  setToCache(cacheKey, result, result.note ? CACHE_TTL_EMPTY : CACHE_TTL_DEFAULT);
   return result;
 }
 

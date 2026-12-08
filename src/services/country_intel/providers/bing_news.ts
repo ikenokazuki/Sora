@@ -1,7 +1,7 @@
 import type { SourceCatalogEntry } from '../source_catalog.js';
 import type { AcquisitionItem, CountryIntelProvider, ProviderInput } from '../provider_registry.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
-import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
+import { cutoffGap, fetchProviderResponse, providerCutoff, rethrowIfBusy } from '../provider_http.js';
 import { feedEntriesToAcquisition, parseFeed } from './feeds.js';
 import { isRecentPublication, planNewsQueries } from './news_queries.js';
 import type { ProviderFetch } from '../provider_http.js';
@@ -45,14 +45,21 @@ export function createBingNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
     collectionWindowDays: 7, timeoutMs: 10_000,
     async run(input: ProviderInput, signal: AbortSignal) {
       const queries = planNewsQueries(input, 'bing_news');
-      const outcomes = await Promise.allSettled(queries.map(async (planned) => {
+      // 検索語は並べて取り、実行の時間の上限より前に切り上げる。止まった検索語を待って、答えた検索語の項目まで捨てない（再監査 5 回目 M-2）
+      const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
+      const cut = new Set<number>();
+      const outcomes = await Promise.allSettled(queries.map(async (planned, index) => {
         const query = planned.query.replace(/\s+when:7d$/u, '');
         const preferredMarket = `${planned.language}-${input.region.countryCode ?? 'US'}`;
         const markets = [...new Set([preferredMarket, 'en-US'])];
         for (const market of markets) {
-          const response = await fetchProviderResponse(buildBingNewsUrl(query, market), {
-            timeoutMs: 6000, signal, fetchFn: runFetch,
-          });
+          let response: Response;
+          try {
+            response = await fetchProviderResponse(buildBingNewsUrl(query, market), { timeoutMs: 6000, signal: fetchSignal, fetchFn: runFetch });
+          } catch (error) {
+            if (cutoff.aborted) cut.add(index);
+            throw error;
+          }
           const now = new Date();
           const body = await response.text();
           // 同意画面や CAPTCHA は 200 の HTML で返ることがある。ニュースが無いのではなく、取得に失敗している
@@ -81,6 +88,8 @@ export function createBingNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
       for (const outcome of outcomes) if (outcome.status === 'rejected') rethrowIfBusy(outcome.reason);
       const succeeded = outcomes.filter((outcome): outcome is PromiseFulfilledResult<AcquisitionItem[]> => outcome.status === 'fulfilled');
       if (succeeded.length === 0) {
+        // 全部の検索語が切り上げで切れた: 時間切れのまま投げる（通信の失敗に包むと、残りの時間でやり直して、同じ結果になる）
+        if (cut.size === outcomes.length) throw cutoff.reason;
         const error = (outcomes[0] as PromiseRejectedResult | undefined)?.reason;
         if (error instanceof ProviderHttpError) throw error;
         throw new ProviderNetworkError(String(error));
@@ -93,6 +102,7 @@ export function createBingNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
         return true;
       });
       const gaps = outcomes.flatMap((outcome, index) => {
+        if (cut.has(index)) return [cutoffGap(queries[index].area, queries[index].facet)];
         const reason = outcome.status === 'rejected' ? 'fetch_failed'
           : outcome.value.length === 0 ? 'no_recent_items'
           : outcome.value.length < 3 ? `sparse_recent_items:${outcome.value.length}` : undefined;
@@ -102,6 +112,7 @@ export function createBingNewsProvider(fetchFn?: ProviderFetch): CountryIntelPro
         items, coverage: [...new Set(items.flatMap((item) => item.areas ?? []))],
         ...(gaps.length ? { gaps } : {}),
         ...(succeeded.length < outcomes.length ? { status: 'partial' as const } : {}),
+        ...(cut.size > 0 ? { cacheable: false } : {}),
       };
     },
   };

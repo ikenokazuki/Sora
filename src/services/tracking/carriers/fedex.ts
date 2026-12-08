@@ -15,7 +15,7 @@ import { evaluateTrackingVerification } from '../verification.js';
 function determineStatus(text: string): TrackingResult['status'] {
   if (!text) return 'unknown';
   const lower = text.toLowerCase();
-  if (lower.includes('delivered') || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
+  if (saysDelivered(lower) || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
   if (lower.includes('out for delivery') || lower.includes('on fedex vehicle for delivery') || text.includes('配達中')) return 'in_transit';
   if (lower.includes('in transit') || lower.includes('departed') || lower.includes('arrived') || lower.includes('picked up') || lower.includes('left fedex origin') || text.includes('輸送中')) return 'in_transit';
   if (lower.includes('exception') || lower.includes('delay') || lower.includes('held') || lower.includes('clearance') || text.includes('保留')) return 'in_transit';
@@ -26,16 +26,23 @@ function determineStatus(text: string): TrackingResult['status'] {
 let cachedToken: string | null = null;
 let tokenExpiresAt = 0;
 let tokenFlightPromise: Promise<string | null> | null = null;
+/** 覚えたトークン・取得中のトークンを取った鍵（ID と秘密）。鍵が替わったら、前の鍵のトークンを使わない */
+let cachedTokenFor: string | null = null;
+let tokenFlightFor: string | null = null;
+let tokenFlightSeq = 0;
 
 async function getFedExAccessToken(clientId: string, clientSecret: string, signal?: AbortSignal): Promise<string | null> {
   const now = Date.now();
-  if (cachedToken && tokenExpiresAt > now + 60000) {
+  const credentials = clientId + '\n' + clientSecret;
+  if (cachedToken && cachedTokenFor === credentials && tokenExpiresAt > now + 60000) {
     return cachedToken;
   }
-  if (tokenFlightPromise) {
+  if (tokenFlightPromise && tokenFlightFor === credentials) {
     return tokenFlightPromise;
   }
 
+  const seq = ++tokenFlightSeq;
+  tokenFlightFor = credentials;
   tokenFlightPromise = (async () => {
     try {
       const res = await fetch('https://apis.fedex.com/oauth/token', {
@@ -57,13 +64,18 @@ async function getFedExAccessToken(clientId: string, clientSecret: string, signa
       const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
       if (data.access_token) {
         cachedToken = data.access_token;
+        cachedTokenFor = credentials;
         const expiresIn = typeof data.expires_in === 'number' ? data.expires_in : 3600;
         tokenExpiresAt = Date.now() + expiresIn * 1000;
         return cachedToken;
       }
       return null;
     } finally {
-      tokenFlightPromise = null;
+      // あとから別の鍵の取得が始まっていたら、そちらを消さない
+      if (tokenFlightSeq === seq) {
+        tokenFlightPromise = null;
+        tokenFlightFor = null;
+      }
     }
   })();
 
@@ -272,6 +284,7 @@ import {
   findStatusHeadline,
   looksLikeChallenge,
   renderTrackingPage,
+  saysDelivered,
   scopedBodyText,
   statusFromText,
 } from './browser_track.js';
