@@ -49,7 +49,7 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
   let base = '';
   let refused = '';
   /** 文書を送り始めてから切る（Content-Length に足りない・chunked の終わりが無い）。Chromium は途中まで描いたページを残す */
-  let cut: ReturnType<typeof Bun.listen>;
+  let cut: Bun.TCPSocketListener<undefined>;
   let cutBase = '';
   let setToCache: ReturnType<typeof spyOn<typeof cache, 'setToCache'>>;
   let turnstile: ReturnType<typeof spyOn<typeof stealth, 'bypassCloudflareTurnstile'>>;
