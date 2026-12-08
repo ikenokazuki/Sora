@@ -139,6 +139,8 @@ type Row = { share: Scenario } | { reason: string };
 /** 全体の上限の比べ（「ファイル 関数 :: 比べの式」）→ 割合の場面か、利用者の池でない理由 */
 const CAPS: Record<string, Row> = {
   'src/http_fetcher.ts evictOldestHttpSessionIfNeeded :: httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS': { share: 'static-pool-share' },
+  'src/browser_cdp_transport.ts sent :: this.#largeId >= OWN_ID_BASE': { reason: '大きい返事を許した命令に付け替える ID の折り返し（ID の番号の範囲）。池の上限でなく、何も閉じない' },
+  'src/browser_cdp_transport.ts #keep :: this.#size > cdpBufferStats.highWater': { reason: '溜めた量の最大の記録（試験が読む統計）。池の上限でなく、何も閉じない' },
   'src/mcp.ts makeRoomForSession :: this.sessions.size + this.pendingInitializations >= this.maxSessions': { share: 'mcp-share' },
   'src/browser_session_registry.ts reserve :: used >= caps.total': { share: 'registry-share' },
   'src/security/fair_queue.ts canGrant :: this.current < this.max': { share: 'semaphore-share' },
