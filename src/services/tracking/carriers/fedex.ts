@@ -13,7 +13,8 @@ import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_tra
 import { evaluateTrackingVerification } from '../verification.js';
 import { currentCaller } from '../../../security/caller.js';
 
-function determineStatus(text: string): TrackingResult['status'] {
+/** API の状態の文の状態（配達済みかは saysDelivered。否定・未来の delivered は数えない） */
+export function determineStatus(text: string): TrackingResult['status'] {
   if (!text) return 'unknown';
   const lower = text.toLowerCase();
   if (saysDelivered(lower) || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
@@ -305,12 +306,11 @@ export const fedexAdapter: TrackingCarrierAdapter = {
 };
 import {
   extractDatedEvents,
-  findStatusHeadline,
   looksLikeChallenge,
+  pageStatus,
   renderTrackingPage,
   saysDelivered,
   scopedBodyText,
-  statusFromText,
 } from './browser_track.js';
 import { errorMessage, ResourceBusyError } from '../../../errors.js';
 
@@ -336,11 +336,11 @@ export function parseFedexTrackPage(html: string, finalUrl: string, title: strin
   const text = scopedBodyText(html);
   if (looksLikeChallenge(title, text)) return { challenge: true };
   if (finalUrl.includes('no-results-found') || fedexContainsAny(text, FEDEX_NOT_FOUND)) return { notFound: true };
-  const status = statusFromText(text);
+  const { status, headline } = pageStatus(text);
   if (status === 'unknown') return undefined;
   return {
     status,
-    statusText: findStatusHeadline(text) ?? 'FedEx tracking (browser)',
+    statusText: headline ?? 'FedEx tracking (browser)',
     events: extractDatedEvents(text),
   };
 }

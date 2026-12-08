@@ -12,7 +12,8 @@ import { cleanTrackingNumber } from '../normalization.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 
-function determineStatus(text: string): TrackingResult['status'] {
+/** API の状態の文の状態（配達済みかは saysDelivered。否定・未来の delivered は数えない） */
+export function determineStatus(text: string): TrackingResult['status'] {
   if (!text) return 'unknown';
   const lower = text.toLowerCase();
   if (saysDelivered(lower) || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
@@ -210,12 +211,11 @@ export const upsAdapter: TrackingCarrierAdapter = {
 
 import {
   extractDatedEvents,
-  findStatusHeadline,
   looksLikeChallenge,
+  pageStatus,
   renderTrackingPage,
   saysDelivered,
   scopedBodyText,
-  statusFromText,
 } from './browser_track.js';
 import { errorMessage, ResourceBusyError } from '../../../errors.js';
 
@@ -241,11 +241,11 @@ export function parseUpsTrackPage(html: string, title: string): UpsPageParse {
   const text = scopedBodyText(html);
   if (looksLikeChallenge(title, text)) return { challenge: true };
   if (upsContainsAny(text, UPS_INVALID_PHRASES)) return { notFound: true };
-  const status = statusFromText(text);
+  const { status, headline } = pageStatus(text);
   if (status === 'unknown') return undefined;
   return {
     status,
-    statusText: findStatusHeadline(text) ?? 'UPS tracking (browser)',
+    statusText: headline ?? 'UPS tracking (browser)',
     events: extractDatedEvents(text),
   };
 }
