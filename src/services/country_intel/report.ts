@@ -342,6 +342,8 @@ export async function researchCountryContext(
   // pass1 で発見した candidate を検証する。availability_only は candidate のまま。
   const discovered = pass1.items.flatMap((wrapped) => (wrapped.item.source ? [wrapped.item.source] : []));
   const newlyVerified: CountrySource[] = [];
+  /** 確かめが Sora の順番・予算で断られた（limitations の source_verification_busy で知らせる。記事の本文の補いと同じ） */
+  let verificationBusy: ResourceBusyError | undefined;
   for (const candidate of discovered) {
     if (remainingMs() <= 0) break;
     if (candidate.verificationStatus === 'verified') {
@@ -353,7 +355,10 @@ export async function researchCountryContext(
       if (checked.verificationStatus === 'verified' && checked.verificationBasis !== 'availability_only') {
         newlyVerified.push(checked);
       }
-    } catch {}
+    } catch (error) {
+      // 確かめられない候補は、確かめていない候補のまま（深掘りに使わない）。混み合いの断りは、黙らずに limitations で知らせる
+      if (error instanceof ResourceBusyError) verificationBusy ??= error;
+    }
   }
 
   // Pass 2: 検証済み source (今回 + 依存注入) のみで深掘りする。
@@ -649,6 +654,13 @@ export async function researchCountryContext(
     limitations.push({
       code: 'article_enrichment_busy', area: 'general',
       message: `記事の本文の取得が、Sora の順番・予算で断られました（見出し・抜粋のままの項目があります。${enriched.busy.retryAfterSec} 秒たってから、もう一度試してください）: ${enriched.busy.message}`,
+      evidenceIds: [],
+    });
+  }
+  if (verificationBusy) {
+    limitations.push({
+      code: 'source_verification_busy', area: 'general',
+      message: `出典の候補の確かめが、Sora の順番・予算で断られました（確かめていない候補は、深掘りに使っていません。${verificationBusy.retryAfterSec} 秒たってから、もう一度試してください）: ${verificationBusy.message}`,
       evidenceIds: [],
     });
   }

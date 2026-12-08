@@ -1,3 +1,4 @@
+import { ResourceBusyError } from '../../errors.js';
 import type { CountrySource } from './types.js';
 
 export type SourceFetch = (
@@ -110,7 +111,9 @@ export async function verifyCountrySource(
       ) return unverified(source);
       current = next;
     }
-  } catch {
+  } catch (error) {
+    // Sora の側の混み合い（外への接続の上限・本文の予算）は「確かめられなかった」にせず、呼んだ側へ投げる（報告の limitations で知らせる）
+    if (error instanceof ResourceBusyError) throw error;
     return unverified(source);
   }
 

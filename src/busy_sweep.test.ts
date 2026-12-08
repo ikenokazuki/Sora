@@ -403,7 +403,7 @@ const REST: Record<string, Case> = {
     upstream: (u) => (u.hostname === 'trackings.post.japanpost.jp' || u.hostname === 'corp.fukutsu.co.jp' ? new Response('unavailable', { status: 503 }) : undefined),
     inResult: { doc: '荷物追跡の自動判別（その候補を `status: "error"`。ほかの会社が見つけたときは `resolvedCarrier.confidence` を `weak`）', marker: /\[busy-sweep\]|"confidence":"weak"/ },
   },
-  'POST /intelligence/country': { body: { region: 'JP', noCache: true }, inResult: { doc: '国の情報（その提供元を `PROVIDER_BUSY`。記事の本文の補いは `limitations` の `article_enrichment_busy`）', marker: /PROVIDER_BUSY|article_enrichment_busy/ } },
+  'POST /intelligence/country': { body: { region: 'JP', noCache: true }, inResult: { doc: '国の情報（その提供元を `PROVIDER_BUSY`。記事の本文の補いは `limitations` の `article_enrichment_busy`、出典の候補の確かめは `source_verification_busy`）', marker: /PROVIDER_BUSY|article_enrichment_busy|source_verification_busy/ } },
   'GET /intelligence/context/:contextId': { path: '/intelligence/context/00000000-0000-4000-8000-000000000000', none: '保存した結果を読むだけ', free: { status: 404, why: '保存した結果が無い（読むだけの経路）' } },
   'GET /intelligence/context/:contextId/evidence': { path: '/intelligence/context/00000000-0000-4000-8000-000000000000/evidence', none: '保存した結果を読むだけ' },
   'POST /social/search': { body: { platform: 'threads', query: 'すいーぷ' }, inResult: { doc: '`/social/*`（`status: "unavailable"`）' } },

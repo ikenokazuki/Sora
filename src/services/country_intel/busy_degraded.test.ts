@@ -1,10 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { ResourceBusyError } from '../../errors.js';
+import { egressBusyError } from '../../net/egress.js';
 import { type ProviderCache, type ProviderResult, runProviderPass } from './provider_registry.js';
 import { createOfficialWebProvider, type WebSearchItem } from './providers/official_web.js';
 import { createSocialPostsProvider } from './providers/social_posts.js';
 import { planCountryResearch } from './query_planner.js';
 import { resolveRegion } from './region.js';
+import { researchCountryContext } from './report.js';
 import { createSocialService, type SocialDeps } from '../social/index.js';
 
 /**
@@ -177,5 +179,29 @@ describe('official_web: 記事本文の取得の断りを握って、見出し�
     expect(r).toMatchObject({ status: 'partial', errorCode: 'PROVIDER_BUSY' });
     expect(items.some((entry) => entry.item.detail?.contentKind === 'extracted_text')).toBe(true);
     expect(cache.sets).toEqual([]);
+  });
+});
+
+describe('出典の候補の確かめが混み合いで断られたら、確かめていない候補のまま黙らず、limitations の source_verification_busy で知らせる', () => {
+  const original = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = original;
+  });
+
+  test('本物の経路（researchCountryContext・verifyCountrySource）で、出典の取得が外への接続の上限で断られる', async () => {
+    globalThis.fetch = (async () => {
+      throw egressBusyError();
+    }) as unknown as typeof fetch;
+    const candidate = {
+      id: 'src-agency', regionId: 'country:KR', domain: 'agency.example', sourceType: 'official',
+      discoveredAt: '2026-09-19T00:00:00Z', verificationStatus: 'candidate', discoveryMethod: 'search',
+    };
+    const report = await researchCountryContext({ region: 'South Korea' }, {
+      providers: [{ id: 'provider-a', areas: ['politics'], latencyClass: 'delayed', defaultTtlSeconds: 60, run: async () => ({ items: [{ source: candidate }] }) }] as never,
+      cache: null,
+      now: () => new Date('2026-09-19T00:00:00Z'),
+    });
+    const limitation = report.limitations?.find((info) => info.code === 'source_verification_busy');
+    expect(limitation?.message).toContain('外への接続');
   });
 });

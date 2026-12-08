@@ -86,9 +86,7 @@ const ALLOWED: Array<{ at: string; call: string; anchor: string; why: string }> 
   { at: 'src/services/address_reverse.ts reverseGeocode', call: 'ctx.data.request({ kind: \'postal\' })', anchor: '() => undefined', why: '郵便番号のデータの先回りの依頼（待たない）。断りは、あとで使う zipsForAddress が gaps に記録する' },
   { at: 'src/services/address_local_geocoder.ts localGeocode', call: 'zipGeocode(', anchor: 'ローカルでは解決しない', why: '待たない座標解決（RELEASE_NOTES: 断られても失敗せず、ローカルでは解決しない扱いで進む）。Nominatim・国土地理院の経路が答える' },
   { at: 'src/services/geocoding.ts defaultLocal', call: 'localGeocode(', anchor: 'return null', why: '同上（住所モジュールの待たない座標解決の入口）' },
-  // 国の情報の出典の確かめ（報告の補い）
-  { at: 'src/services/country_intel/source_registry.ts verifyCountrySource', call: 'fetcher(current', anchor: 'return unverified(source)', why: '出典の候補の確かめ（報告の補い）。確かめられない候補は unverified のまま pass 2 に使わない。混み合いも unverified になる（国の情報の担当への申し送り。報告を参照）' },
-  { at: 'src/services/country_intel/report.ts researchCountryContext', call: 'verifySource(candidate)', anchor: '{}', why: '同上（verifyCountrySource は例外を投げない。注入した確かめの例外だけがここへ来る）' },
+  { at: 'src/services/country_intel/report.ts researchCountryContext', call: 'verifySource(candidate)', anchor: 'verificationBusy ??= error', why: '国の情報の出典の候補の確かめは、断られたら limitations の source_verification_busy で知らせる（確かめていない候補は深掘りに使わない。RELEASE_NOTES の例外）' },
 ];
 
 const squash = (text: string) => text.replace(/\s+/g, ' ');
