@@ -32,6 +32,7 @@ const urls: Record<string, string> = {
   'dns-fail-closed': 'http://unresolvable-name.invalid/',
   'trust-store-untrusted': `https://127.0.0.1:${tlsTarget.port}/`,
   'trust-store-trusted': `https://127.0.0.1:${tlsTarget.port}/`,
+  'untrusted-default': `https://127.0.0.1:${tlsTarget.port}/`,
 };
 if (kase === 'proxy' || kase === 'proxy-unresolvable-name') process.env.SORA_PROXY_URL = `http://127.0.0.1:${httpProxy.port}`;
 if (kase === 'proxy-list') process.env.SORA_PROXY_LIST = `http://127.0.0.1:${httpProxy.port}`;
