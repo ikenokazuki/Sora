@@ -32,8 +32,6 @@ const ROOT = join(import.meta.dir, '..');
  * 「積んだあと主担当が外す」は、今回のほかの枝が直している既知の違反（この枝だけでも通すため）。枝を積むと合わなくなって落ちるので、外す。
  */
 const ALLOWED: Array<{ file: string; anchor: string; why: string }> = [
-  { file: 'src/busy_reaudit5.test.ts', anchor: 'globalThis.fetch = (async (input: unknown', why: '戻しは installExternalApiFixtures の restore だけで、この包みを戻さない（F6-8。積んだあと主担当が外す）' },
-  { file: 'src/busy_sweep.test.ts', anchor: "setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['9503000073'", why: '偽の関税分類モデルを戻さない（F6-9。積んだあと主担当が外す）' },
 ];
 
 type Kind = 'setter' | 'global' | 'spy' | 'env' | 'handle';
