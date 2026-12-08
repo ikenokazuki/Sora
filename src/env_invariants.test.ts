@@ -78,7 +78,7 @@ describe('(1) src/ の中で環境を読むのは src/config.ts だけ', () => {
 
 describe('(2) 旧名（LEGACY）が残っていない', () => {
   /** 旧名を入力に使うテスト（わざと） */
-  const OLD_NAME_TESTS = ['src/config.ts', 'src/config.test.ts', 'src/env_names.test.ts', 'src/startup_check.test.ts', 'src/services/gcc.test.ts'];
+  const OLD_NAME_TESTS = ['src/config.ts', 'src/config.test.ts', 'src/env_names.test.ts', 'src/startup_check.test.ts', 'src/services/gcc.test.ts', 'src/docs_sync.test.ts'];
 
   test('README・docs・scripts・src・packages・plugins・設定ファイル・workflow に、旧名が語として無い（RELEASE_NOTES.md は対象外）', () => {
     const targets = [
