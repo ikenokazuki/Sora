@@ -81,11 +81,16 @@ export function parseReleasePage(html: string, selfId: string): ReleasePage | un
   return tracks.length > 0 ? { artist, tracks, siblings } : undefined;
 }
 
-/** 歌詞ページの `lyric_text` は 1 行が 1 つの `<p>`（空の `<p>` は空行）。`lyric_text` の無いページ（保守の画面など）は undefined（歌詞の無い曲にしない） */
+/**
+ * 歌詞ページの `lyric_text` は 1 行が 1 つの `<p>`（空の `<p>` は空行）。`lyric_text` の無いページ（保守の画面など）と、
+ * `lyric_text` に文があるのに `<p>` の行が無いページ（行の形が変わった）は undefined（歌詞の無い曲・空の歌詞にしない）
+ */
 export function parseLyricsPage(html: string): string | undefined {
   const $ = cheerio.load(html);
-  if ($('.lyric_text').length === 0) return undefined;
-  return $('.lyric_text p').toArray().map((p) => $(p).text().trim()).join('\n').trim();
+  const block = $('.lyric_text');
+  const lines = block.find('p').toArray();
+  if (block.length === 0 || (lines.length === 0 && block.text().trim() !== '')) return undefined;
+  return lines.map((p) => $(p).text().trim()).join('\n').trim();
 }
 
 const quoteFree = (s: string) => s.replace(/["“”]/g, ' ').trim();
