@@ -38,7 +38,7 @@ afterEach(() => {
 function fakeYahoo(items: unknown[] = [{ title: 'item', url: 'https://example.com/a' }]) {
   spies.push(spyOn(yahoo, 'callYahooMcp').mockImplementation(async (tool: string, args: Record<string, any>) => {
     sent.push({ tool, args });
-    return { content: [{ type: 'text', text: JSON.stringify({ items }) }] };
+    return { content: [{ type: 'text', text: JSON.stringify(tool === 'yahoo_suggest_keywords' ? { suggestions: items } : { items }) }] };
   }));
   setSpy = spyOn(cache, 'setToCache');
   spies.push(setSpy);

@@ -47,7 +47,7 @@ const searchReturning = (items: Array<{ url: string; title?: string }>) => {
 describe('parseReleasePage', () => {
   test('reads tracks with and without a lyric button, and sibling releases', () => {
     const html = releaseHtml('AAAAAAAA', '曲1', ARTIST, [{ name: '曲1', song: 11, lyrics: true }, { name: '曲2', song: 12 }], ['BBBBBBBB', 'CCCCCCCC', 'BBBBBBBB']);
-    const page = parseReleasePage(html, 'AAAAAAAA');
+    const page = parseReleasePage(html, 'AAAAAAAA')!;
     expect(page.tracks).toEqual([
       { name: '曲1', artist: ARTIST, lyricsUrl: 'https://linkco.re/AAAAAAAA/songs/11/lyrics' },
       { name: '曲2', artist: ARTIST, lyricsUrl: null },
@@ -57,7 +57,11 @@ describe('parseReleasePage', () => {
 
   test('ignores a lyric link that does not point at linkco.re', () => {
     const html = releaseHtml('AAAAAAAA', '曲1', ARTIST, [{ name: '曲1', lyrics: true }]).replace('https://linkco.re/AAAAAAAA/songs/1/lyrics', 'https://evil.example/AAAAAAAA/songs/1/lyrics');
-    expect(parseReleasePage(html, 'AAAAAAAA').tracks[0].lyricsUrl).toBeNull();
+    expect(parseReleasePage(html, 'AAAAAAAA')!.tracks[0].lyricsUrl).toBeNull();
+  });
+
+  test('a page without a track list (maintenance, changed markup) is undefined, not a release with no songs', () => {
+    expect(parseReleasePage('<html><head><title>R by X | TuneCore Japan</title></head><body>メンテナンス中</body></html>', 'AAAAAAAA')).toBeUndefined();
   });
 });
 
@@ -65,8 +69,9 @@ describe('parseLyricsPage', () => {
   test('one <p> is one line, an empty <p> is a blank line, entities are decoded', () => {
     expect(parseLyricsPage(lyricsHtml(['いち&amp;に', 'さん', '', 'よん']))).toBe('いち&に\nさん\n\nよん');
   });
-  test('a page without the lyric block yields an empty string', () => {
-    expect(parseLyricsPage('<html><body>none</body></html>')).toBe('');
+  test('a page without the lyric block is undefined (not "no lyrics"); an empty block is an empty string', () => {
+    expect(parseLyricsPage('<html><body>none</body></html>')).toBeUndefined();
+    expect(parseLyricsPage('<html><body><div class=lyric_text></div></body></html>')).toBe('');
   });
 });
 

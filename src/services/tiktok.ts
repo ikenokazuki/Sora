@@ -53,8 +53,12 @@ export function parseTikTokVideoUrl(input: string): { user: string; videoId: str
   }
 }
 
-/** WebVTT の字幕を、開始時刻（ミリ秒）と文の並びにする。番号の行とタグ（`<c.color>` など）は外す。 */
+/**
+ * WebVTT の字幕を、開始時刻（ミリ秒）と文の並びにする。番号の行とタグ（`<c.color>` など）は外す。
+ * 先頭が `WEBVTT` でない本文（HTML のエラー・確認の画面、空の本文）は投げる（字幕の無い動画にしない。YouTube の読めない字幕と同じく、取得の失敗）
+ */
 export function parseWebVtt(vtt: string): Array<{ startMs: number; text: string }> {
+  if (!/^\uFEFF?WEBVTT(?:[ \t\r\n]|$)/.test(vtt)) throw new Error('caption is not WebVTT');
   const cues: Array<{ startMs: number; text: string }> = [];
   for (const block of vtt.replace(/\r/g, '').split(/\n{2,}/)) {
     const lines = block.split('\n');
