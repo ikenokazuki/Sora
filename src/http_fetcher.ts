@@ -399,8 +399,8 @@ export class NativeFetchSession implements UniversalHttpSession {
 }
 
 const httpSessionPool = new Map<string, PooledHttpSession>();
-/** 作成の途中のセッション（キーごと）。同じキーの最初の取得が同時に来ても、作るのは 1 つ */
-const httpSessionCreating = new Map<string, Promise<UniversalHttpSession>>();
+/** 作成の途中のセッション（キーごと。作る利用者も）。同じキーの最初の取得が同時に来ても、作るのは 1 つ */
+const httpSessionCreating = new Map<string, { tenantId: string; created: Promise<UniversalHttpSession> }>();
 
 function refreshHttpSessionTimer(pooled: PooledHttpSession): void {
   clearTimeout(pooled.timer);
@@ -412,23 +412,54 @@ function refreshHttpSessionTimer(pooled: PooledHttpSession): void {
   if (pooled.timer.unref) pooled.timer.unref();
 }
 
-/** 池の全部が使っている最中で、新しいセッションを作れないときの例外（REST では 429）。数え方は、出口のゲートウェイの接続の上限と同じ */
-function httpSessionPoolBusyError(): ResourceBusyError {
+/**
+ * 新しいセッションを作れないときの例外（REST では 429）。数え方は、出口のゲートウェイの接続の上限と同じ。
+ * perTenant: 1 人の利用者の分（割合）が、すべて使っている最中のとき
+ */
+function httpSessionPoolBusyError(perTenant?: number): ResourceBusyError {
   incrementSecurityCounter('sora_egress_busy_connection_limit_total');
-  return new ResourceBusyError(`静的な取得のセッションが、全体の上限（${MAX_HTTP_SESSIONS} 個）に達していて、すべて使っている最中です。実行中の取得が終わってから、もう一度試してください`, 'connection_limit', 5, 'egress');
+  return new ResourceBusyError(
+    perTenant === undefined
+      ? `静的な取得のセッションが、全体の上限（${MAX_HTTP_SESSIONS} 個）に達していて、すべて使っている最中です。実行中の取得が終わってから、もう一度試してください`
+      : `この利用者の静的な取得のセッションが、上限（${perTenant} 個）に達していて、すべて使っている最中です。実行中の取得が終わってから、もう一度試してください`,
+    'connection_limit', 5, 'egress');
+}
+
+/** 1 人の利用者が池に持てるセッションの数（全体 × 割合。切り捨て、最低 1。割合が 100%〔standard〕なら全体と同じ） */
+function httpSessionTenantCap(): number {
+  return Math.max(1, Math.floor((MAX_HTTP_SESSIONS * limits().staticSessionTenantSharePercent) / 100));
+}
+
+/** 使っていないセッション（match に合うもの）のうち、一番長く使われていないもの */
+function oldestIdleHttpSession(match: (p: PooledHttpSession) => boolean): PooledHttpSession | null {
+  let oldest: PooledHttpSession | null = null;
+  for (const p of httpSessionPool.values()) {
+    if (p.inUse === 0 && match(p) && (!oldest || p.lastUsed < oldest.lastUsed)) oldest = p;
+  }
+  return oldest;
 }
 
 /**
- * 池が上限なら、使っていないセッションのうち、一番長く使われていないものを閉じる（Cookie は保存する）。
- * 使っている最中のセッション（ほかの利用者の転送の途中のものも）は閉じない。全部が使っている最中なら、閉じずに断る（ブラウザセッションの登録簿と同じ）
+ * 新しいセッションの空きを作る（Cookie は保存して閉じる）。使っている最中のセッション（ほかの利用者の転送の途中のものも）は閉じない。
+ * まず、1 人の上限が全体より小さいとき（strict）、その利用者の分（池＋作成の途中）が上限なら、その利用者の、使っていないもののうち一番古いものを閉じる。
+ * 全部が使っている最中なら断る（ほかの利用者の分は使わせない。MCP のセッション・ブラウザセッションの登録簿と同じ）。
+ * 次に、全体が上限なら、使っていないもののうち一番古いものを閉じる。全部が使っている最中なら、閉じずに断る
  */
-async function evictOldestHttpSessionIfNeeded(): Promise<void> {
-  // 作成の途中のもの（ほかのキー）も数える（同時に作ると、全員が「まだ空きがある」と読んで、上限を超える）
-  if (httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS) return;
-  let oldest: PooledHttpSession | null = null;
-  for (const p of httpSessionPool.values()) {
-    if (p.inUse === 0 && (!oldest || p.lastUsed < oldest.lastUsed)) oldest = p;
+async function evictOldestHttpSessionIfNeeded(tenantId: string): Promise<void> {
+  const perTenant = httpSessionTenantCap();
+  if (perTenant < MAX_HTTP_SESSIONS) {
+    // 作成の途中のものも数える（同時に作ると、全員が「まだ空きがある」と読んで、上限を超える）
+    let own = 0;
+    for (const p of httpSessionPool.values()) if (p.tenantId === tenantId) own++;
+    for (const c of httpSessionCreating.values()) if (c.tenantId === tenantId) own++;
+    if (own >= perTenant) {
+      const oldest = oldestIdleHttpSession((p) => p.tenantId === tenantId);
+      if (!oldest) throw httpSessionPoolBusyError(perTenant);
+      await closePooledHttpSession(oldest);
+    }
   }
+  if (httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS) return;
+  const oldest = oldestIdleHttpSession(() => true);
   if (!oldest) throw httpSessionPoolBusyError();
   await closePooledHttpSession(oldest);
 }
@@ -529,9 +560,9 @@ export async function getOrCreateHttpSession(
 
   // 同じキーの作成が途中なら、それを待つ（2 つ作ると、片方は池に入らず、そのセッションに付いた Cookie が取り残される）
   const creating = httpSessionCreating.get(key);
-  if (creating) return creating;
+  if (creating) return creating.created;
   const created = createPooledHttpSession(key, domain, browser, proxyUrl, tenantId, scope, split);
-  httpSessionCreating.set(key, created);
+  httpSessionCreating.set(key, { tenantId, created });
   try {
     return await created;
   } finally {
@@ -572,7 +603,7 @@ async function createPooledHttpSession(
   scope: string | undefined,
   plainHttp: boolean,
 ): Promise<UniversalHttpSession> {
-  await evictOldestHttpSessionIfNeeded();
+  await evictOldestHttpSessionIfNeeded(tenantId);
 
   const session = await createHttpSession(browser, proxyUrl);
 

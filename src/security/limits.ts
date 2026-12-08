@@ -150,6 +150,11 @@ export interface Limits {
    */
   egressTenantSharePercent: number;
   /**
+   * 静的な取得のセッションの池（http_fetcher.ts。全体で 50 個）のうち、1 人の利用者が持てる数の割合（1〜100 のパーセント。掛けて切り捨て、最低 1）。
+   * 超えるときは、その利用者の、使っていないセッションのうち最も長く使われていないものを閉じて作る。全部が使っている最中なら、その利用者の取得を 429 で断る。100 は制限なし
+   */
+  staticSessionTenantSharePercent: number;
+  /**
    * MCP のセッションのうち、1 人の利用者が持てる数の、全体（SORA_MCP_MAX_SESSIONS。既定 100）に対する割合（1〜100 のパーセント。掛けて切り捨て、最低 1）。
    * 超える initialize は、その利用者の、最も長く使われていないセッションを閉じて受け入れる（ほかの利用者のセッションは閉じない）。100 は制限なし
    */
@@ -245,6 +250,7 @@ export const STANDARD_LIMITS: Readonly<Limits> = Object.freeze({
   convertQueueWaitMs: 120_000,
   convertTenantSharePercent: 100,
   egressTenantSharePercent: 100,
+  staticSessionTenantSharePercent: 100,
   mcpSessionTenantSharePercent: 100,
   bodyBytesPerTenantMb: 0,
   audioMaxDurationSec: 3600,
@@ -322,6 +328,7 @@ export const STRICT_LIMITS: Readonly<Limits> = Object.freeze({
   convertQueueWaitMs: 60_000,
   convertTenantSharePercent: 50,
   egressTenantSharePercent: 25,
+  staticSessionTenantSharePercent: 25,
   mcpSessionTenantSharePercent: 10,
   bodyBytesPerTenantMb: 64,
   audioMaxDurationSec: 900,

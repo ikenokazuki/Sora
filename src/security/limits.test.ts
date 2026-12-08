@@ -178,6 +178,11 @@ describe('limits', () => {
     expect(STANDARD_LIMITS.egressTenantSharePercent).toBe(100);
   });
 
+  test('静的な取得のセッションの池のうち、1 人が持てる数の割合は strict 25%（全体 50 個のうち 12 個。crawl の並行 10 本は通る）・standard 100%（利用者ごとの上限なし）', () => {
+    expect(STRICT_LIMITS.staticSessionTenantSharePercent).toBe(25);
+    expect(STANDARD_LIMITS.staticSessionTenantSharePercent).toBe(100);
+  });
+
   test('MCP のセッションのうち、1 人が持てる数の割合は strict 10%（全体 100 個なら 10 個）・standard 100%（利用者ごとの上限なし）', () => {
     expect(STRICT_LIMITS.mcpSessionTenantSharePercent).toBe(10);
     expect(STANDARD_LIMITS.mcpSessionTenantSharePercent).toBe(100);
