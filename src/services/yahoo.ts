@@ -18,7 +18,7 @@ import { incrementSecurityCounter } from '../security/metrics.js';
 import { TenantBudget } from '../security/tenant_budget.js';
 import { ProviderPressureController, getYahooQueryBudget, defaultYahooPressureOptions } from '../retrieval/provider_pressure.js';
 import { setYahooSearchCache, getYahooFreshCache, getYahooStaleCache } from '../retrieval/yahoo_cache.js';
-import { getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
+import { CACHE_TTL_EMPTY, getFromCache, runWithSingleFlight, setToCache } from '../cache.js';
 import { parseRetryAfterMs, searchYahooRealtimePage, type YahooRealtimePageOptions } from './yahoo_realtime_api.js';
 import {
   anchorCandidates,
@@ -571,9 +571,10 @@ export async function searchYahooWeb(options: YahooWebSearchOptions, deps?: Yaho
     () => searchYahooWebUncached(options, deps, flightKey),
     () => { try { incrementSecurityCounter('yahoo_singleflight_join_total'); } catch {} },
   );
-  // 古い結果の予備（stale）は、保存し直さない（新しい結果として残すと、失敗が続く間、古い結果が期限切れにならない）
+  // 古い結果の予備（stale）は、保存し直さない（新しい結果として残すと、失敗が続く間、古い結果が期限切れにならない）。
+  // 検索語の失敗のあとに得た結果（partial）は、新しい結果としては 1 分だけ（戻った Yahoo に聞き直す）
   if (res && Array.isArray(res.items) && res.items.length > 0 && !res.throttled && !res.stale) {
-    setYahooSearchCache(flightKey, res);
+    setYahooSearchCache(flightKey, res, res.partial ? CACHE_TTL_EMPTY : undefined);
   }
   return res;
 }
@@ -600,6 +601,9 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
     : extractRealtimeFallbackQueries(options.query);
   // どれかの経路が答えたか（0 件を含む）。どれも答えなかった空の結果には failed を付ける（呼び出し側が、本当の 0 件と見分けて、保存しないように）
   let answered = false;
+  // 失敗した検索語（直取得も代替も答えなかった）があったか。そのあとに得た結果（緩めた検索語の答え・追加の検索をしなかった初回の結果）は
+  // 頼まれた検索の欠けた答えなので partial を付ける（呼び出し側は 1 分だけ残し、search_deep は degraded の web にする）
+  let candidateFailed = false;
 
   /**
    * 1 つの候補の検索（主の検索と追加の検索の共通）。直取得を先に、失敗か 0 件なら代替の同梱バイナリ（ブレーカーが開いている間は呼ばない）。
@@ -612,9 +616,13 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
     else if (options.includeDomains && options.includeDomains.length > 1) query += ` (${options.includeDomains.map((d) => `site:${d}`).join(' OR ')})`;
     if (options.excludeDomains?.length) query += ` ${options.excludeDomains.map((d) => `-site:${d}`).join(' ')}`;
     let directLimited = false;
+    // 直取得が 0 件と答えたあと、代替が答えなかったときは、この検索語の答えは 0 件（失敗ではない）
+    let directAnswered = false;
+    const noAnswer = () => (directAnswered ? { items: [] } : null);
     try {
       const directItems = await fetchDirect(query, 10, undefined, { updated: options.updated, ...(site ? { includeDomains: [site] } : {}) });
       answered = true;
+      directAnswered = true;
       recordYahooWebSuccess();
       if (directItems.length > 0) return { items: directItems.map(normDirectItem) };
     } catch (err) {
@@ -622,7 +630,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       providerErrors.push({ query: q, message: `direct: ${(errorMessage(err) ?? String(err)).slice(0, 280)}` });
       directLimited = recordYahooWebResult(err);
     }
-    if (isYahooBreakerOpen()) return directLimited ? 'limited' : null; // 代替のバイナリは、429 のあと止めている
+    if (isYahooBreakerOpen()) return directLimited ? 'limited' : noAnswer(); // 代替のバイナリは、429 のあと止めている
     try {
       const mcpRes = await callMcp('yahoo_web_search', {
         query,
@@ -633,7 +641,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       if (mcpRes?.isError) {
         const message = String(content).slice(0, 300);
         providerErrors.push({ query: q, message });
-        return countYahooBinaryResult(new Error(message)) || directLimited ? 'limited' : null;
+        return countYahooBinaryResult(new Error(message)) || directLimited ? 'limited' : noAnswer();
       }
       const json = binaryListJson(content); // 一覧の無い答えは、0 件にせず失敗（下の catch）
       answered = true;
@@ -643,7 +651,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
     } catch (err) {
       if (err instanceof ResourceBusyError) throw err; // 順番・予算で断られたのは、利用者が待って再試行できる 429
       providerErrors.push({ query: q, message: (errorMessage(err) ?? String(err)).slice(0, 300) });
-      return countYahooBinaryResult(err) || directLimited ? 'limited' : null;
+      return countYahooBinaryResult(err) || directLimited ? 'limited' : noAnswer();
     }
   };
   // 半開きの試しの 1 件が、Yahoo へ出す前に Sora の側で断られたら（予算・外への接続の上限・本文の予算）、試しの権利を返す
@@ -711,6 +719,7 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
           // 順番・予算で断られたときは、初回の弱い結果を返さず、断る（弱い結果が共有キャッシュに入って、予算に余裕のある別の利用者に返らないように）。
           // ほかの失敗は、初回の結果をそのまま返す
           const rescueJson = await runAdmitted(rescueQ, rescueAt);
+          if (!rescueJson || rescueJson === 'limited') candidateFailed = true;
           if (rescueJson && rescueJson !== 'limited' && Array.isArray(rescueJson.items) && rescueJson.items.length > 0) {
             const merged = mergeYahooWebQueryBatches(
               [
@@ -746,8 +755,10 @@ async function searchYahooWebUncached(options: YahooWebSearchOptions, deps: Yaho
       json.isFallback = i > 0;
       try { incrementSecurityCounter('sora_search_queries_total'); } catch {}
       if (providerErrors.length > 0) json.providerErrors = providerErrors;
+      if (candidateFailed) json.partial = true;
       return json;
     }
+    if (!json) candidateFailed = true;
     if (json && Array.isArray(json.items)) {
       lastParsedData = json;
     } else if (!json && i < candidateQueries.length - 1) {
@@ -830,6 +841,8 @@ export function buildYahooWebDirectUrl(query: string, opts: YahooWebDirectOption
   return 'https://search.yahoo.co.jp/search?' + params.toString();
 }
 
+/** Yahoo の Web 検索の 0 件のページの知らせ */
+const YAHOO_NO_RESULTS_NOTICE = /一致する(?:情報|ウェブページ)は見つかりませんでした/;
 /** Yahoo Web検索結果HTMLの直解析。MCPバイナリ429時のフォールバック用。 */
 export function parseYahooWebHtml(html: string, maxItems = 10): YahooWebDirectItem[] {
   const out: YahooWebDirectItem[] = [];
@@ -857,19 +870,19 @@ export function parseYahooWebHtml(html: string, maxItems = 10): YahooWebDirectIt
   if (out.length > 0) return out;
   // 旧形式は結果領域 #web 内だけを読む
   const webSection = html.split('<div id="web">')[1]?.split('<div id="web_19">')[0];
-  if (!webSection) {
-    // 結果の領域が無いページ。0 件の検索結果のページ（題名が「「…」の検索結果 - Yahoo!検索」で、結果のカードが無い）だけを、本当の 0 件にする。
-    // 混雑の知らせ・確認の画面・読めない形のカードは、0 件にせず投げる（呼ぶ側は失敗として扱い、0 件の答えを保存せず、混み具合の成功にも数えない）
-    if (html.includes('sw-Card__titleInner') || !/<title>[^<]*の検索結果 - Yahoo!検索<\/title>/.test(html)) {
-      throw new Error('Yahoo web search page has no readable results (not a results page)');
+  if (webSection) {
+    const itemRe = /<li><a href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>(?:<div>(.*?)<\/div>)?/g;
+    let m: RegExpExecArray | null;
+    while ((m = itemRe.exec(webSection)) !== null) {
+      push(m[1] ?? '', m[2] ?? '', m[3] ?? '');
+      if (out.length >= maxItems) break;
     }
-    return out;
+    if (out.length > 0) return out;
   }
-  const itemRe = /<li><a href="(https?:\/\/[^"]+)"[^>]*>(.*?)<\/a>(?:<div>(.*?)<\/div>)?/g;
-  let m: RegExpExecArray | null;
-  while ((m = itemRe.exec(webSection)) !== null) {
-    push(m[1] ?? '', m[2] ?? '', m[3] ?? '');
-    if (out.length >= maxItems) break;
+  // 結果を 1 件も読めなかった。0 件の知らせ（「一致する情報は見つかりませんでした」）のある検索結果のページだけを、本当の 0 件にする。
+  // 混雑の知らせ・確認の画面・形の変わったカード（題名は検索結果のままでも）は、0 件にせず投げる（呼ぶ側は失敗として扱い、0 件の答えを保存せず、混み具合の成功にも数えない）
+  if (html.includes('sw-Card__titleInner') || !/<title>[^<]*の検索結果 - Yahoo!検索<\/title>/.test(html) || !YAHOO_NO_RESULTS_NOTICE.test(html)) {
+    throw new Error('Yahoo web search page has no readable results (not a results page)');
   }
   return out;
 }

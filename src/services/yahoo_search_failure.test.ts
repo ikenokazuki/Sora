@@ -48,6 +48,27 @@ describe('web search distinguishes upstream failure from empty results', () => {
     const viaBinary = await searchYahooWeb({ query: 'z', disableFallback: true, noCache: true }, { fetchYahooWebDirect: directDown, callYahooMcp: async () => ({ content: [{ text: JSON.stringify({ items: [] }) }] }) } as any);
     expect(viaBinary.failed).toBeUndefined(); // 代替のバイナリが 0 件と答えた
   });
+  // 以前は、主の検索語が失敗して緩めた検索語が答えた結果を、完全な答えとして 5 分（REST・search_deep は 30 分）残していた（6 回目の再監査 C F-A）
+  test('a relaxed candidate that answered after an earlier candidate failed is partial and kept fresh only 1 minute', async () => {
+    const query = 'テスト 12月8日';
+    const failFirst = { callYahooMcp: async () => { throw new Error('spawn ENOENT'); }, fetchYahooWebDirect: async (q: string) => {
+      if (q === query) throw new Error('Yahoo direct fetch failed: 503');
+      return [{ url: 'https://e/relaxed', title: 'R', snippet: 's' }];
+    } } as any;
+    const r = await searchYahooWeb({ query }, failFirst);
+    expect(r.items.length).toBeGreaterThan(0);
+    expect(r.isFallback).toBe(true);
+    expect(r.partial).toBe(true);
+    const key = yahooWebSearchFlightKey({ query });
+    const realNow = Date.now();
+    expect(getYahooFreshCache(key, realNow + 30_000)).not.toBeNull();
+    expect(getYahooFreshCache(key, realNow + 61_000)).toBeNull();
+    // 主の検索語が本当に 0 件と答えたときの緩めた検索（もともとの「0 件時の緩和」）は、欠けた答えではない
+    clearYahooSearchCache();
+    const genuine = await searchYahooWeb({ query }, { ...failFirst, fetchYahooWebDirect: async (q: string) => (q === query ? [] : [{ url: 'https://e/relaxed', title: 'R', snippet: 's' }]) } as any);
+    expect(genuine.isFallback).toBe(true);
+    expect(genuine.partial).toBeUndefined();
+  });
   test('direct fetch is the primary route and skips the binary', async () => {
     let mcpCalls = 0;
     const r = await searchYahooWeb(

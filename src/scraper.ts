@@ -2270,7 +2270,7 @@ async function integratedSearchTracked(options: {
       })
     : Promise.resolve(null);
   const webParsedRes = await webSearchPromise;
-  if (webParsedRes?.stale || webParsedRes?.throttled || webParsedRes?.failed) degraded.add('web');
+  if (webParsedRes?.stale || webParsedRes?.throttled || webParsedRes?.failed || webParsedRes?.partial) degraded.add('web');
 
   const searchResults = Array.isArray(webParsedRes?.items)
     ? webParsedRes.items

@@ -395,7 +395,7 @@ describe('X のリアルタイム検索（順番は通らず、予算だけ）',
 });
 
 describe('fetchYahooWebDirect（Web 検索の直取得。順番は通らず、予算だけ）', () => {
-  const html = '<html><head><title>「q」の検索結果 - Yahoo!検索</title></head><body><div class="sw-Card"></div></body></html>';
+  const html = '<html><head><title>「q」の検索結果 - Yahoo!検索</title></head><body><div class="sw-Card"><p>一致する情報は見つかりませんでした</p></div></body></html>';
   test('予算を 1 回使う（strict）。使い切ったら、提供元へ出さずに断る', async () => {
     let fetched = 0;
     spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: new Response(html) }; }) as never));

@@ -42,7 +42,7 @@ const ARTICLE_MARK = '作り物の記事の本文です';
 const ARTICLE = (path: string) => `<!doctype html><html lang="ja"><head><title>作り物の記事 ${path}</title><meta name="description" content="作り物の記事の概要"></head><body><main><article><h1>作り物の記事 ${path}</h1>${
   Array.from({ length: 6 }, (_, i) => `<p>${ARTICLE_MARK}。段落 ${i + 1} では、試験のための長めの文を書いて、本文として十分な長さになるようにしています。検索語の作り物の話題にも触れます。</p>`).join('')}<a href="https://news.example/a2">次の記事</a></article></main></body></html>`;
 const serp = (items: Array<{ url: string; title: string }>) => `<html><head><title>「q」の検索結果 - Yahoo!検索</title></head><body>${items
-  .map((i) => `<a href="${i.url}" class="sw-Card__titleInner"><br/><h3 class="t"><span>${i.title}</span></h3></a><p class="sw-Card__summary">作り物の話題の概要</p>`).join('')}</body></html>`;
+  .map((i) => `<a href="${i.url}" class="sw-Card__titleInner"><br/><h3 class="t"><span>${i.title}</span></h3></a><p class="sw-Card__summary">作り物の話題の概要</p>`).join('') || '<p>一致する情報は見つかりませんでした</p>'}</body></html>`;
 const PLAYER = { playabilityStatus: { status: 'OK' }, videoDetails: { videoId: VID, title: 'テストの動画', lengthSeconds: '60', author: 'テストの局', shortDescription: '作り物の説明' },
   captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ baseUrl: `https://www.youtube.com/api/timedtext?v=${VID}&lang=ja`, languageCode: 'ja' }] } } };
 const WATCH = `<html><body><script>var ytInitialPlayerResponse = ${JSON.stringify({ ...PLAYER, microformat: { playerMicroformatRenderer: { publishDate: '2026-01-01', category: 'Education' } } })};</script></body></html>`;

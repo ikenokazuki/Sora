@@ -37,4 +37,9 @@ describe('yahoo direct result filter', () => {
   test('a results page without result cards is a genuine 0 results', () => {
     expect(parseYahooWebHtml('<html><head><title>「x」の検索結果 - Yahoo!検索</title></head><body><p>一致する情報は見つかりませんでした</p></body></html>')).toEqual([]);
   });
+  test('a results page whose cards are renamed (no 0-result notice) throws instead of a genuine 0 results', () => {
+    const renamed = '<html><head><title>「x」の検索結果 - Yahoo!検索</title></head><body><ol><li><a href="https://example.org/a" class="sw-CardV2__titleLink"><h3><span>a</span></h3></a></li></ol></body></html>';
+    expect(() => parseYahooWebHtml(renamed)).toThrow('not a results page');
+    expect(() => parseYahooWebHtml('<html><head><title>「x」の検索結果 - Yahoo!検索</title></head><body><div id="web"><ol></ol></div></body></html>')).toThrow('not a results page');
+  });
 });
