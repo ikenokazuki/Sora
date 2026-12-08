@@ -60,7 +60,7 @@ const ALLOWED: Array<{ at: string; call: string; anchor: string; why: string }> 
   { at: 'src/enrichment.ts deliverWebhook', call: 'fetch(webhookUrl', anchor: 'Error sending webhook', why: 'Webhook の送信の失敗は webhookSent: false で知らせる（結果は送る前に保存済み）' },
   // 結果の中で知らせる経路（RELEASE_NOTES の例外の一覧）
   { at: 'src/scraper.ts scrapeTask', call: 'fetchWithSafeRedirects(', anchor: 'RESPONSE_TOO_LARGE', why: '大きすぎる動画・音声のファイル（RESPONSE_TOO_LARGE）のほかは投げ直す' },
-  { at: 'src/scraper.ts crawlSiteUrlCore', call: 'scrapeUrl({ url: item.url', anchor: 'return { item, error }', why: 'crawl の起点以外のページは warnings と errors（混み合いには errorCode・retryAfterSec）で知らせる（RELEASE_NOTES の例外）' },
+  { at: 'src/scraper.ts crawlSiteUrlCore', call: 'scrapeUrl({ url: item.url', anchor: 'return { item, error }', why: '`/crawl`・`/crawl/stream` の起点以外のページは warnings と errors（混み合いには errorCode・retryAfterSec）で知らせる（RELEASE_NOTES の例外）' },
   { at: 'src/scraper.ts integratedSearchTracked', call: 'scrapeTracked({ url: itemUrl', anchor: 'scrapeError: errorMessage(e)', why: 'search_deep の結果のページは、その項目の scrapeError。scrapeTracked が混み合いを覚え、応答を共有のキャッシュに入れない（RELEASE_NOTES の例外）' },
   { at: 'src/scraper.ts integratedSearchTracked', call: 'scrapeTracked({ url: item.url', anchor: '() => null', why: '動画のページの読み取りの失敗。その動画を除き、degraded に videos を付ける。混み合いは scrapeTracked が覚え、応答を共有のキャッシュに入れない' },
   { at: 'src/scraper.ts integratedSearchTracked', call: 'searchYahooVideo(', anchor: 'busyHit', why: 'search_deep の動画の検索は、断られたら動画なしの結果に degraded の videos を付ける（busyHit で共有のキャッシュに入れない。RELEASE_NOTES の例外）' },
@@ -73,7 +73,7 @@ const ALLOWED: Array<{ at: string; call: string; anchor: string; why: string }> 
   { at: 'src/scraper.ts fetchOfficialPosts', call: 'searchYahooRealtime({ accountId', anchor: '公式なしの結果にして握るが', why: 'search_deep の公式アカウントは、投稿の取得を断られたら degraded の realtime で知らせる（RELEASE_NOTES の例外）' },
   { at: 'src/search_web_formats.ts searchWebWithFormats', call: 'deps.scrapeUrl(', anchor: 'scrapeError:', why: '/search/web の formats の結果のページは、その項目の scrapeError。応答は busyDegraded でキャッシュしない（RELEASE_NOTES の例外）' },
   { at: 'src/services/gcc.ts readItemPage', call: 'scrapeUrl({ url: input.url', anchor: '商品ページを読めませんでした', why: 'GCC の商品ページ（url）は warnings で知らせる（RELEASE_NOTES の例外）' },
-  { at: 'src/services/trade.ts checkProductCompliance', call: 'scrapeUrl({ url: options.url', anchor: 'pageUnread(', why: '総合判定の商品ページ（url）は warnings で知らせる（RELEASE_NOTES の例外）' },
+  { at: 'src/services/trade.ts checkProductCompliance', call: 'scrapeUrl({ url: options.url', anchor: 'pageUnread(', why: '総合判定・GCC の商品ページ（url。ここは総合判定の側）は warnings で知らせる（RELEASE_NOTES の例外）' },
   { at: 'src/services/watch.ts registerWatchTarget', call: 'checkWatchTarget(', anchor: 'Initial fetch for watch target', why: '/watch/register は、初めの取得の失敗を initialError（WATCH_INITIAL_FETCH_FAILED）で知らせる（RELEASE_NOTES の例外）' },
   { at: 'src/services/country_intel/providers/feeds.ts run', call: 'fetchProviderResponse(entry.url', anchor: 'outcomes[index] =', why: '配信ごとに集め、あとで rethrowIfBusy で投げ直す' },
   // 住所: 断られたデータの ID と文を、答えの unavailable に記録する（RELEASE_NOTES の住所データの構築の順番の項）
