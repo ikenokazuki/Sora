@@ -29,6 +29,14 @@ const EDGE_BYTES = 512;
 const sessionIdOf = (tail: string): string => /,"sessionId":"([^"]+)"\}$/.exec(tail)?.[1] ?? '';
 /** Sora が自分で送る命令の ID（puppeteer は、セッションごとに 1 から数える。CDP の ID は 32 ビットの整数）。この返事は puppeteer に渡さない */
 const OWN_ID_BASE = 2_000_000_000;
+/**
+ * 返事の上限を広げた命令に付け直す ID（OWN_ID_BASE の手前まで）。puppeteer の ID はセッションごとなので、別のページの同じ ID の返事が、
+ * 広げた上限を借りないよう、ブラウザ全体で 1 つの ID にしてから送り、返事の ID を元に戻して puppeteer に渡す
+ */
+const LARGE_ID_BASE = 1_500_000_000;
+
+/** パイプが 1 つのメッセージのために溜めた大きさの最大（バイト。試験が、上限を超える返事を溜めていないことを確かめる） */
+export const cdpBufferStats = { highWater: 0 };
 /** 覚えておく要求の数（古いものから忘れる） */
 const REMEMBERED = 1024;
 
@@ -50,49 +58,53 @@ class CdpEventGuard {
   #paused = new Map<string, string>();
   /** Network.requestWillBeSent を捨てた要求（`sessionId|networkId`） */
   #dropped = new Map<string, true>();
-  /** 返事の上限を広げた命令（`sessionId|id` → 返事の上限） */
-  #large = new Map<string, number>();
+  #largeId = LARGE_ID_BASE;
+  /** 返事の上限を広げた命令（付け直した ID → 元の ID・sessionId と、返事の上限） */
+  #large = new Map<string, { id: number; sessionId: string; limit: number }>();
 
   constructor(
     private readonly send: (message: string) => void,
     private readonly deliver: (message: string) => void,
   ) {}
 
-  /** 送る命令。返事の上限を広げる命令なら、覚える（id と sessionId は、puppeteer が末尾に書く） */
-  sent(message: string): void {
+  /**
+   * 送る命令。返事の上限を広げる命令なら、ブラウザ全体で 1 つの ID に付け直して覚え、付け直した命令を返す（id と sessionId は、puppeteer が末尾に書く）
+   */
+  sent(message: string): string {
     for (const [prefix, limit] of largeReplies) {
       if (!message.startsWith(prefix)) continue;
-      const ids = /,"id":(\d+)(?:,"sessionId":"([^"]+)")?\}$/.exec(message.slice(-EDGE_BYTES));
-      if (ids) remember(this.#large, `${ids[2] ?? ''}|${ids[1]}`, limit());
-      return;
+      const tail = message.slice(-EDGE_BYTES);
+      const ids = /,"id":(\d+)(,"sessionId":"([^"]+)")?\}$/.exec(tail);
+      if (!ids) return message;
+      if (this.#largeId >= OWN_ID_BASE) this.#largeId = LARGE_ID_BASE;
+      const id = this.#largeId++;
+      remember(this.#large, String(id), { id: Number(ids[1]), sessionId: ids[3] ?? '', limit: limit() });
+      return `${message.slice(0, message.length - tail.length + ids.index)},"id":${id}${ids[2] ?? ''}}`;
     }
+    return message;
   }
 
-  /**
-   * 上限を超えた返事を、どこまで読むか（先頭の id から決める。sessionId は末尾なので、同じ id の、上限を広げた命令のうち大きいほうまで。
-   * 読み終えたら、accept が sessionId まで合わせて確かめる）
-   */
+  /** 上限を超えた返事を、どこまで読むか（先頭の id から決める。上限を広げた命令の返事だけ、その上限まで） */
   replyLimit(head: string): number {
-    const id = /^\{"id":(\d+)/.exec(head)?.[1];
-    let limit = cdpEventSettings.maxBytes;
-    for (const [key, max] of this.#large) if (key.endsWith(`|${id}`)) limit = Math.max(limit, max);
-    return limit;
+    return this.#large.get(/^\{"id":(\d+)/.exec(head)?.[1] ?? '')?.limit ?? cdpEventSettings.maxBytes;
   }
 
   /** 上限の内の通知と返事（ポートの接続では、すべての返事） */
   accept(message: string): void {
     if (message.startsWith('{"id":')) {
-      const id = Number(/^\{"id":(\d+)/.exec(message)?.[1]);
-      if (id >= OWN_ID_BASE) return; // 自分の命令の返事
-      if (this.#large.size > 0 || message.length > cdpEventSettings.maxBytes) {
-        const sessionId = sessionIdOf(message.slice(-EDGE_BYTES));
-        const key = `${sessionId}|${id}`;
-        const limit = this.#large.get(key) ?? cdpEventSettings.maxBytes;
-        this.#large.delete(key);
-        if (message.length > limit) {
-          this.#tooLarge(id, sessionId);
-          return;
-        }
+      const idText = /^\{"id":(\d+)/.exec(message)?.[1] ?? '';
+      const id = Number(idText);
+      const large = this.#large.get(idText);
+      if (large) {
+        this.#large.delete(idText);
+        if (message.length > large.limit) this.#tooLarge(large.id, large.sessionId);
+        else this.deliver(`{"id":${large.id}${message.slice(6 + idText.length)}`); // 元の ID に戻す
+        return;
+      }
+      if (id >= LARGE_ID_BASE) return; // 自分の命令の返事（と、忘れた付け直しの ID）
+      if (message.length > cdpEventSettings.maxBytes) {
+        this.#tooLarge(id, sessionIdOf(message.slice(-EDGE_BYTES)));
+        return;
       }
     } else if (message.startsWith('{"method":"Fetch.requestPaused"') && this.#failedPaused(message)) {
       return;
@@ -122,10 +134,11 @@ class CdpEventGuard {
   /** 上限を超えた通知と返事（先頭と末尾だけ） */
   drop(head: string, tail: string): void {
     if (head.startsWith('{"id":')) {
-      const id = Number(/^\{"id":(\d+)/.exec(head)?.[1]);
-      const sessionId = sessionIdOf(tail);
-      this.#large.delete(`${sessionId}|${id}`);
-      this.#tooLarge(id, sessionId);
+      const idText = /^\{"id":(\d+)/.exec(head)?.[1] ?? '';
+      const large = this.#large.get(idText);
+      this.#large.delete(idText);
+      if (large) this.#tooLarge(large.id, large.sessionId);
+      else if (Number(idText) < LARGE_ID_BASE) this.#tooLarge(Number(idText), sessionIdOf(tail));
       return;
     }
     incrementSecurityCounter('sora_response_size_abort_total');
@@ -167,7 +180,7 @@ class CdpEventGuard {
  * パイプの CDP（puppeteer の PipeTransport の代わり）。メッセージを \0 で区切り、上限を超えた通知と返事は、先頭と末尾のほかを溜めずに読み飛ばす
  * （PipeTransport は、メッセージ全体を文字列に溜めてから渡す）
  */
-class BoundedPipeTransport implements ConnectionTransport {
+export class BoundedPipeTransport implements ConnectionTransport {
   onmessage?: (message: string) => void;
   onclose?: () => void;
   readonly #guard = new CdpEventGuard((message) => this.send(message), (message) => this.onmessage?.(message));
@@ -192,8 +205,7 @@ class BoundedPipeTransport implements ConnectionTransport {
   }
 
   send(message: string): void {
-    this.#guard.sent(message);
-    this.pipeWrite.write(message);
+    this.pipeWrite.write(this.#guard.sent(message));
     this.pipeWrite.write('\0');
   }
 
@@ -220,19 +232,28 @@ class BoundedPipeTransport implements ConnectionTransport {
       return;
     }
     this.#chunks.push(part);
-    if (this.#size <= (this.#limit || cdpEventSettings.maxBytes)) return;
+    if (this.#size <= (this.#limit || cdpEventSettings.maxBytes)) {
+      this.#keep();
+      return;
+    }
     const all = Buffer.concat(this.#chunks);
     if (!this.#limit && all.subarray(0, 6).toString() === '{"id":') {
       // 返事は、上限を広げた命令のものなら、その上限まで読む
       this.#limit = this.#guard.replyLimit(all.subarray(0, EDGE_BYTES).toString());
       if (this.#size <= this.#limit) {
         this.#chunks = [all];
+        this.#keep();
         return;
       }
     }
     this.#head = Buffer.from(all.subarray(0, EDGE_BYTES));
     this.#tail = Buffer.from(all.subarray(-EDGE_BYTES));
     this.#chunks = [];
+  }
+
+  /** 溜めたまま次の塊を待つ（溜めた大きさの最大を覚える） */
+  #keep(): void {
+    if (this.#size > cdpBufferStats.highWater) cdpBufferStats.highWater = this.#size;
   }
 
   #finish(): void {
@@ -252,10 +273,7 @@ class BoundedPipeTransport implements ConnectionTransport {
  */
 function boundedSocketTransport(inner: ConnectionTransport): ConnectionTransport {
   const outer: ConnectionTransport = {
-    send: (message) => {
-      guard.sent(message);
-      inner.send(message);
-    },
+    send: (message) => inner.send(guard.sent(message)),
     close: () => inner.close(),
   };
   const guard = new CdpEventGuard((message) => inner.send(message), (message) => outer.onmessage?.(message));

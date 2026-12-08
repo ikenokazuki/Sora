@@ -1,9 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { CdpCDPSession } from 'puppeteer-core/internal/cdp/CdpSession.js';
 import * as stealth from './browser_stealth.js';
-import { CDP_REPLY_TOO_LARGE, cdpEventSettings } from './browser_cdp_transport.js';
-import { closeSharedBrowser, resolveChromiumPath } from './browser_engine.js';
+import type { Page } from 'puppeteer-core';
+import { PassThrough } from 'node:stream';
+import { BoundedPipeTransport, CDP_REPLY_TOO_LARGE, cdpBufferStats, cdpEventSettings, largeReplies } from './browser_cdp_transport.js';
+import { closeSharedBrowser, getBrowser, pageText, pruneInvisibleElements, renderedHtml, renderedHtmlSettings, resolveChromiumPath } from './browser_engine.js';
 import { browserRoutes } from './routes/browser.js';
+import { BodyTooLargeError } from './net/safe_transport.js';
 import { scrapeUrl } from './scraper.js';
 import { within } from './test_fixtures/wait.js';
 
@@ -95,15 +98,20 @@ for (const mode of ['pipe', 'port'] as const) {
       server = Bun.serve({
         port: 0,
         hostname: '127.0.0.1',
-        fetch: () =>
-          new Response(
+        fetch: (req) => {
+          const { pathname } = new URL(req.url);
+          const page = (body: string) => new Response(`<!doctype html><html><head><title>t</title></head><body><main>${body}</main></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          // UTF-8 では上限（試験では 256KB）の内でも、CDP が送る形（JSON の文字列。1 字 6 バイト）では超えるページ
+          if (pathname === '/cjk') return page(`<p>${'本'.repeat(50_000)}</p>`);
+          return new Response(
             `<!doctype html><html><head><title>t</title></head><body><main><h1>見出し</h1><p>${'本文です。'.repeat(5_000)}</p></main><canvas id="c" width="400" height="400"></canvas><script>
               const c = document.getElementById('c'), x = c.getContext('2d'), img = x.createImageData(400, 400);
               for (let i = 0; i < img.data.length; i++) img.data[i] = (i % 4 === 3) ? 255 : (Math.random() * 256) | 0;
               x.putImageData(img, 0, 0);
             </script></body></html>`,
             { headers: { 'content-type': 'text/html; charset=utf-8' } },
-          ),
+          );
+        },
       });
       base = `http://127.0.0.1:${server.port}`;
     });
@@ -114,8 +122,11 @@ for (const mode of ['pipe', 'port'] as const) {
       restore('SORA_BROWSER_ALLOW_EVALUATE', saved.evaluate);
       restore('SORA_BROWSER_PIPE', saved.pipe);
     });
+    const prevHtmlMax = renderedHtmlSettings.maxBytes;
+    const prevHighWater = cdpBufferStats.highWater;
     beforeEach(() => {
       cdpEventSettings.maxBytes = 64 * 1024;
+      cdpBufferStats.highWater = 0;
       messages = spyOn(CdpCDPSession.prototype, 'onMessage');
       turnstile = spyOn(stealth, 'bypassCloudflareTurnstile').mockResolvedValue(false);
     });
@@ -123,7 +134,11 @@ for (const mode of ['pipe', 'port'] as const) {
       messages.mockRestore();
       turnstile.mockRestore();
       cdpEventSettings.maxBytes = prevMax;
+      renderedHtmlSettings.maxBytes = prevHtmlMax;
+      cdpBufferStats.highWater = prevHighWater;
     });
+    /** パイプが上限を超える返事を溜めなかった（溜めるのは、上限と、届いた 1 回分の塊まで。ポートの接続は、丸ごと受けるので数えない） */
+    const buffered = (limit: number) => (mode === 'pipe' ? cdpBufferStats.highWater : 0) <= limit + 64 * 1024;
 
     test('ページで動かした処理が大きな値を投げたら、その返事を読まずに、そのステップを失敗にする（続くステップは動く）', async () => {
       const actions = [
@@ -137,6 +152,20 @@ for (const mode of ['pipe', 'port'] as const) {
       expect(body.error).toContain(CDP_REPLY_TOO_LARGE);
       expect(body.actionOutputs?.[1]?.result).toBe(2);
       expect(largest()).toBeLessThan(N);
+      expect(buffered(64 * 1024)).toBe(true);
+    }, 40_000);
+
+    test('ページで動かした関数の大きな返事（Runtime.callFunctionOn）も読まない（広げるのは、大きさを測る関数の返事だけ）', async () => {
+      const context = await (await getBrowser()).browser.createBrowserContext();
+      try {
+        const page = await context.newPage();
+        const error = await within(10_000, page.evaluate((n: number) => 'x'.repeat(n), N)).catch((e: Error) => e);
+        expect(String(error)).toContain(CDP_REPLY_TOO_LARGE);
+      } finally {
+        await context.close();
+      }
+      expect(largest()).toBeLessThan(N);
+      expect(buffered(64 * 1024)).toBe(true);
     }, 40_000);
 
     test('大きさを先に確かめた返事（描画した HTML・スクリーンショット）は、上限を超えても読む', async () => {
@@ -144,5 +173,71 @@ for (const mode of ['pipe', 'port'] as const) {
       expect(Buffer.byteLength(result.rawHtml ?? '')).toBeGreaterThan(64 * 1024);
       expect(result.screenshot?.length ?? 0).toBeGreaterThan(64 * 1024);
     }, 40_000);
+
+    test.if(mode === 'pipe')('描画した HTML の大きさは、CDP が送る形（JSON の文字列）で数え、上限と包みの分までしか読まない', async () => {
+      renderedHtmlSettings.maxBytes = 256 * 1024;
+      // 入口（scrape）から: UTF-8 では上限の内（150KB）でも、JSON の文字列では超える（300KB）
+      const cjk = await within(30_000, scrapeUrl({ tenantId: 'name:cdp-measured', url: `${base}/cjk`, mode: 'browser', noCache: true, formats: ['rawHtml'] })).catch((e: Error) => e);
+      expect(cjk).toBeInstanceOf(BodyTooLargeError);
+      // 制御文字（1 字 6 バイト）と、ASCII だけのページ（200KB。超えない）
+      const context = await (await getBrowser()).browser.createBrowserContext();
+      try {
+        const page = await context.newPage();
+        await page.setContent(`<p>${'\u0001'.repeat(50_000)}</p>`);
+        expect(await renderedHtml(page).catch((e: Error) => e)).toBeInstanceOf(BodyTooLargeError);
+        await page.setContent(`<p>${'a'.repeat(200_000)}</p>`);
+        expect((await renderedHtml(page)).length).toBeGreaterThan(200_000);
+      } finally {
+        await context.close();
+      }
+      expect(buffered(256 * 1024 + 64 * 1024)).toBe(true);
+    }, 40_000);
   });
 }
+
+test('返事の上限を広げる命令（largeReplies）は、スクリーンショットと、大きさを測る 3 つの関数だけ。広げる上限は、上限と包みの分まで', async () => {
+  // 3 つの関数は、最初に呼んだときに登録する。CDP に送らない偽のページで呼ぶ
+  const realm = { evaluate: async () => ({ bytes: 1, html: '' }) };
+  const fake = { isClosed: () => false, mainFrame: () => ({ isolatedRealm: () => realm }) } as unknown as Page;
+  await Promise.all([pageText(fake, 'title'), renderedHtml(fake), pruneInvisibleElements(fake)]);
+  const keys = [...largeReplies.keys()];
+  // 命令の名前だけの広い先頭（Runtime.callFunctionOn のすべてなど）は、ページが作り替えた関数の返事まで広げる
+  expect(keys.map((key) => (key.startsWith('{"method":"Runtime.callFunctionOn","params":{"functionDeclaration":"') && key.length > 300 ? 'measured' : key)).sort()).toEqual(['measured', 'measured', 'measured', '{"method":"Page.captureScreenshot"'].sort());
+  expect(new Set(keys).size).toBe(4);
+  expect([...largeReplies.values()].map((limit) => limit())).toEqual(keys.map(() => renderedHtmlSettings.maxBytes + 64 * 1024));
+});
+
+test('上限を広げた命令の返事だけを広げる。別のページ（sessionId）の同じ id の返事は、ふつうの上限で、溜めずに捨てる', async () => {
+  const prev = { max: cdpEventSettings.maxBytes, highWater: cdpBufferStats.highWater };
+  const toChromium = new PassThrough();
+  const fromChromium = new PassThrough();
+  const transport = new BoundedPipeTransport(toChromium, fromChromium);
+  const sent: string[] = [];
+  const got: string[] = [];
+  toChromium.on('data', (chunk: Buffer) => sent.push(...chunk.toString().split('\0').filter(Boolean)));
+  transport.onmessage = (message) => got.push(message);
+  try {
+    cdpEventSettings.maxBytes = 64 * 1024;
+    cdpBufferStats.highWater = 0;
+    // ページ A の id 5 は、上限を広げる命令（スクリーンショット）。Chromium へは、ブラウザ全体で 1 つの id に付け直して送る
+    transport.send('{"method":"Page.captureScreenshot","params":{},"id":5,"sessionId":"A"}');
+    await Bun.sleep(0);
+    const id = Number(/"id":(\d+)/.exec(sent[0] ?? '')?.[1]);
+    const big = 'x'.repeat(100 * 1024);
+    // ページ B の id 5 の大きな返事（広げていない）: 溜めずに捨て、B の命令を失敗にする
+    fromChromium.write(`{"id":5,"result":{"data":"${big}"},"sessionId":"B"}\0`);
+    await Bun.sleep(0);
+    expect(cdpBufferStats.highWater).toBeLessThanOrEqual(64 * 1024);
+    // ページ A の返事（Chromium へ送った id）: 上限まで読み、puppeteer の id で渡す
+    fromChromium.write(`{"id":${id},"result":{"data":"${big}"},"sessionId":"A"}\0`);
+    await Bun.sleep(0);
+    expect(got.map((m) => JSON.parse(m) as { id: number; sessionId: string; error?: { message: string }; result?: { data: string } }).map((m) => [m.id, m.sessionId, m.error?.message ?? m.result?.data.length])).toEqual([
+      [5, 'B', CDP_REPLY_TOO_LARGE],
+      [5, 'A', big.length],
+    ]);
+  } finally {
+    transport.close();
+    cdpEventSettings.maxBytes = prev.max;
+    cdpBufferStats.highWater = prev.highWater;
+  }
+});
