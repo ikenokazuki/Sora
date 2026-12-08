@@ -273,15 +273,23 @@ function markHttpError(result: ScrapeResult, status: number | undefined): Scrape
 const TIKTOK_UNREADABLE_NOTE = 'TikTok の確認の画面のまま、動画のデータを読めませんでした。時間をおいて再試行してください。';
 /** TikTok の字幕の取得に失敗した結果の警告（字幕の無い動画とは限らない。scrape は 1 分だけ残し、ウォッチは確認の失敗にする） */
 const TIKTOK_CAPTION_FAILED_WARNING = 'TikTok から字幕を取得できませんでした（一時的な失敗のことがあります）。字幕の無い動画とは限りません';
+/** 動画の近道（字幕と説明文から本文を作る）の結果の siteName */
+const VIDEO_SHORTCUT_SITES: ReadonlySet<string | undefined> = new Set(['YouTube', 'TikTok']);
 
 /**
- * ページそのものを読めなかった（markUnreadable を当てた: HTTP の状態が 400 以上・TikTok の確認の画面）ときは、その理由（本文の頭の 1 行）。
+ * ページそのものを読めなかった、または上流の失敗で欠けた結果（scrape が 1 分だけ残すもの）なら、その理由。ウォッチは、これを中身の変化でなく確認の失敗にする。
+ * - HTTP の状態が 400 以上・TikTok の確認の画面（markUnreadable を当てた。本文の頭の 1 行）
+ * - 結果が欠けていることを知らせる警告（COMPLETE_RESULT_WARNINGS のほか。X の投稿の代わりのページ・動画のページや字幕の取得の失敗・ブラウザの代わりなど）
+ * - 動画（YouTube・TikTok）の情報・字幕を読めなかった結果（unavailable）
  * 同じ unavailable でも、画像などのファイル（種類と大きさを本文にする）と、本文の無いページは undefined（中身は、その文のまま比べられる）
  */
-export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' | 'content'>): string | undefined {
+export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' | 'content' | 'warnings' | 'siteName'>): string | undefined {
+  const incomplete = result.warnings?.find((w) => !COMPLETE_RESULT_WARNINGS.has(w));
+  if (incomplete) return incomplete;
   if (result.contentStatus !== 'unavailable') return undefined;
   const head = (result.content ?? '').split('\n', 1)[0];
-  return /^HTTP \d{3} が返ったため、本文として扱いません。$/.test(head) || head === TIKTOK_UNREADABLE_NOTE ? head : undefined;
+  if (/^HTTP \d{3} が返ったため、本文として扱いません。$/.test(head) || head === TIKTOK_UNREADABLE_NOTE) return head;
+  return VIDEO_SHORTCUT_SITES.has(result.siteName) ? `${result.siteName} の動画の情報・字幕を読めませんでした` : undefined;
 }
 
 // ==========================================
@@ -1599,7 +1607,7 @@ async function mapSiteTracked(options: MapSiteOptions): Promise<MapSiteResult> {
     [
       ...(scraped.warnings?.includes(BROWSER_FALLBACK_WARNING) ? [BROWSER_FALLBACK_WARNING] : []),
       // サイトマップの失敗・読めなかったページ（HTTP の誤りの画面など）から作った一覧は、欠けていることがある
-      ...(ctx.failed || unreadablePageReason(scraped) !== undefined ? [MAP_UPSTREAM_FAILED_WARNING] : []),
+      ...(ctx.failed || (scraped.contentStatus === 'unavailable' && unreadablePageReason(scraped) !== undefined) ? [MAP_UPSTREAM_FAILED_WARNING] : []),
     ],
   );
 }
