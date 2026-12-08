@@ -77,6 +77,12 @@ function switchToWal(db: Database, waitMs: number): void {
   }
 }
 
+let openHookForTest: ((db: Database) => void) | undefined;
+/** 試験だけが使う: DB を開くたび（移行のあと）に呼ぶ関数（ウォッチの試験が、順番を守らない書き込みを止める TRIGGER を置く）。undefined で外す */
+export function setDbOpenHookForTest(hook: ((db: Database) => void) | undefined): void {
+  openHookForTest = hook;
+}
+
 export function initDatabase(dbPath?: string): Database {
   if (dbInstance) return dbInstance;
 
@@ -167,6 +173,7 @@ export function initDatabase(dbPath?: string): Database {
 
   applyMigrations(db, SECURITY_MIGRATIONS);
   applyCountryIntelMigrations(db);
+  openHookForTest?.(db);
 
   dbInstance = db;
 
