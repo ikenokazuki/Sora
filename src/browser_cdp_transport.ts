@@ -6,15 +6,27 @@ import { NodeWebSocketTransport } from 'puppeteer-core/internal/node/NodeWebSock
 import { incrementSecurityCounter } from './security/metrics.js';
 
 /**
- * CDP（Chromium を操作する口）の通知（event）の大きさの上限（バイト）。ページの JavaScript は、通知に入る値（POST の本文・要求のヘッダー・
- * WebSocket で送る文・Worker の console など）の大きさを決められ、puppeteer は、使うかどうかに関係なく、届いた通知をすべて本体で JSON として読む。
- * 上限を超えた通知は、読まずに（先頭と末尾のほかはメモリに溜めずに）捨てる。ふつうのページの通知は、URL（Chromium の上限 2MB）を入れても、これより小さい。
- * 返事（Sora が頼んだ命令の答え。描画した HTML・スクリーンショット）は、大きさをそれぞれの経路で確かめるので、ここでは捨てない。試験が小さくする
+ * CDP（Chromium を操作する口）の通知（event）と返事の大きさの上限（バイト）。ページの JavaScript は、通知に入る値（POST の本文・要求のヘッダー・
+ * WebSocket で送る文・Worker の console など）と、ページで動かした処理の返事（ページが作り替えた関数が返す・投げる値。puppeteer の中の呼び出しも）の
+ * 大きさを決められ、puppeteer は、届いたものをすべて本体で JSON として読む。上限を超えたものは、読まずに（パイプでは、先頭と末尾のほかはメモリに溜めずに）
+ * 捨て、返事なら、その命令を失敗にする。大きさを先に確かめた命令（largeReplies）の返事だけは、その上限まで読む。
+ * ふつうのページの通知は、URL（Chromium の上限 2MB）を入れても、これより小さい。試験が小さくする
  */
 export const cdpEventSettings = { maxBytes: 4 * 1024 * 1024 };
 
-/** 上限を超えた通知のうち、覚える先頭と末尾のバイト数（先頭に通知の名前と最初の ID、末尾に sessionId がある） */
+/**
+ * 返事の上限を広げる命令（送るメッセージの先頭 → 返事の上限のバイト数）。大きさを先に確かめた命令だけ（browser_engine.ts が登録する。
+ * スクリーンショットは撮る前に画素の予算を、描画した HTML は別の世界で大きさを確かめる）。先頭は、puppeteer が書く命令の名前と、最初の引数
+ */
+export const largeReplies = new Map<string, () => number>();
+
+/** 上限を超えた返事を捨てて、失敗にした命令の誤りの文 */
+export const CDP_REPLY_TOO_LARGE = 'CDP の返事が上限を超えたので、本体で読まずに捨てました';
+
+/** 上限を超えた通知・返事のうち、覚える先頭と末尾のバイト数（先頭に通知の名前と最初の ID・返事の id、末尾に sessionId がある） */
 const EDGE_BYTES = 512;
+/** 通知・返事の末尾の sessionId（Chromium は最後に足す。ブラウザ全体のものは空） */
+const sessionIdOf = (tail: string): string => /,"sessionId":"([^"]+)"\}$/.exec(tail)?.[1] ?? '';
 /** Sora が自分で送る命令の ID（puppeteer は、セッションごとに 1 から数える。CDP の ID は 32 ビットの整数）。この返事は puppeteer に渡さない */
 const OWN_ID_BASE = 2_000_000_000;
 /** 覚えておく要求の数（古いものから忘れる） */
@@ -27,7 +39,8 @@ function remember<V>(map: Map<string, V>, key: string, value: V): void {
 }
 
 /**
- * 上限を超えた通知を捨てる。止まって答えを待つ通知（要求の割り込み）を捨てたら、こちらで失敗にする（宛先を確かめていない要求を通さず、
+ * 上限を超えた通知と返事を捨てる。返事を捨てた命令は、puppeteer に誤りの返事を渡して失敗にする（待ったままにしない）。
+ * 止まって答えを待つ通知（要求の割り込み）を捨てたら、こちらで失敗にする（宛先を確かめていない要求を通さず、
  * 止まったままにもしない）。puppeteer は、要求の割り込み（Fetch.requestPaused）と Network.requestWillBeSent の両方が届いてから要求を渡すので、
  * 後者だけを捨てたときも、対になる割り込みを失敗にする（届く順は決まっていない）
  */
@@ -37,16 +50,50 @@ class CdpEventGuard {
   #paused = new Map<string, string>();
   /** Network.requestWillBeSent を捨てた要求（`sessionId|networkId`） */
   #dropped = new Map<string, true>();
+  /** 返事の上限を広げた命令（`sessionId|id` → 返事の上限） */
+  #large = new Map<string, number>();
 
   constructor(
     private readonly send: (message: string) => void,
     private readonly deliver: (message: string) => void,
   ) {}
 
-  /** 上限の内の通知と、すべての返事 */
+  /** 送る命令。返事の上限を広げる命令なら、覚える（id と sessionId は、puppeteer が末尾に書く） */
+  sent(message: string): void {
+    for (const [prefix, limit] of largeReplies) {
+      if (!message.startsWith(prefix)) continue;
+      const ids = /,"id":(\d+)(?:,"sessionId":"([^"]+)")?\}$/.exec(message.slice(-EDGE_BYTES));
+      if (ids) remember(this.#large, `${ids[2] ?? ''}|${ids[1]}`, limit());
+      return;
+    }
+  }
+
+  /**
+   * 上限を超えた返事を、どこまで読むか（先頭の id から決める。sessionId は末尾なので、同じ id の、上限を広げた命令のうち大きいほうまで。
+   * 読み終えたら、accept が sessionId まで合わせて確かめる）
+   */
+  replyLimit(head: string): number {
+    const id = /^\{"id":(\d+)/.exec(head)?.[1];
+    let limit = cdpEventSettings.maxBytes;
+    for (const [key, max] of this.#large) if (key.endsWith(`|${id}`)) limit = Math.max(limit, max);
+    return limit;
+  }
+
+  /** 上限の内の通知と返事（ポートの接続では、すべての返事） */
   accept(message: string): void {
     if (message.startsWith('{"id":')) {
-      if (Number(/^\{"id":(\d+)/.exec(message)?.[1]) >= OWN_ID_BASE) return; // 自分の命令の返事
+      const id = Number(/^\{"id":(\d+)/.exec(message)?.[1]);
+      if (id >= OWN_ID_BASE) return; // 自分の命令の返事
+      if (this.#large.size > 0 || message.length > cdpEventSettings.maxBytes) {
+        const sessionId = sessionIdOf(message.slice(-EDGE_BYTES));
+        const key = `${sessionId}|${id}`;
+        const limit = this.#large.get(key) ?? cdpEventSettings.maxBytes;
+        this.#large.delete(key);
+        if (message.length > limit) {
+          this.#tooLarge(id, sessionId);
+          return;
+        }
+      }
     } else if (message.startsWith('{"method":"Fetch.requestPaused"') && this.#failedPaused(message)) {
       return;
     }
@@ -72,8 +119,15 @@ class CdpEventGuard {
     return true;
   }
 
-  /** 上限を超えた通知（先頭と末尾だけ） */
+  /** 上限を超えた通知と返事（先頭と末尾だけ） */
   drop(head: string, tail: string): void {
+    if (head.startsWith('{"id":')) {
+      const id = Number(/^\{"id":(\d+)/.exec(head)?.[1]);
+      const sessionId = sessionIdOf(tail);
+      this.#large.delete(`${sessionId}|${id}`);
+      this.#tooLarge(id, sessionId);
+      return;
+    }
     incrementSecurityCounter('sora_response_size_abort_total');
     const method = /^\{"method":"([^"]+)"/.exec(head)?.[1];
     const { requestId, sessionId } = this.#ids(head, tail);
@@ -90,12 +144,16 @@ class CdpEventGuard {
     }
   }
 
-  /** 通知の最初の引数の requestId（先頭）と sessionId（末尾。Chromium は最後に足す） */
+  /** 通知の最初の引数の requestId（先頭）と sessionId（末尾） */
   #ids(head: string, tail: string): { requestId?: string; sessionId: string } {
-    return {
-      requestId: /^\{"method":"[^"]+","params":\{"requestId":"([^"]+)"/.exec(head)?.[1],
-      sessionId: /,"sessionId":"([^"]+)"\}$/.exec(tail)?.[1] ?? '',
-    };
+    return { requestId: /^\{"method":"[^"]+","params":\{"requestId":"([^"]+)"/.exec(head)?.[1], sessionId: sessionIdOf(tail) };
+  }
+
+  /** 返事を捨てた命令を、誤りの返事で失敗にする（puppeteer は、待っている命令を、id と sessionId で探す） */
+  #tooLarge(id: number, sessionId: string): void {
+    incrementSecurityCounter('sora_response_size_abort_total');
+    const reply = { id, error: { code: -32000, message: CDP_REPLY_TOO_LARGE } };
+    this.deliver(JSON.stringify(sessionId ? { ...reply, sessionId } : reply));
   }
 
   #fail(sessionId: string, requestId: string): void {
@@ -106,7 +164,7 @@ class CdpEventGuard {
 }
 
 /**
- * パイプの CDP（puppeteer の PipeTransport の代わり）。メッセージを \0 で区切り、上限を超えた通知は、先頭と末尾のほかを溜めずに読み飛ばす
+ * パイプの CDP（puppeteer の PipeTransport の代わり）。メッセージを \0 で区切り、上限を超えた通知と返事は、先頭と末尾のほかを溜めずに読み飛ばす
  * （PipeTransport は、メッセージ全体を文字列に溜めてから渡す）
  */
 class BoundedPipeTransport implements ConnectionTransport {
@@ -115,7 +173,8 @@ class BoundedPipeTransport implements ConnectionTransport {
   readonly #guard = new CdpEventGuard((message) => this.send(message), (message) => this.onmessage?.(message));
   #chunks: Buffer[] = [];
   #size = 0;
-  #reply = false;
+  /** いま読んでいるメッセージの上限（返事の上限を広げた命令の返事なら、その上限。0 は、まだ上限を超えていない） */
+  #limit = 0;
   #head?: Buffer;
   #tail = Buffer.alloc(0);
   readonly #onData = (buffer: Buffer) => this.#read(buffer);
@@ -133,6 +192,7 @@ class BoundedPipeTransport implements ConnectionTransport {
   }
 
   send(message: string): void {
+    this.#guard.sent(message);
     this.pipeWrite.write(message);
     this.pipeWrite.write('\0');
   }
@@ -160,12 +220,15 @@ class BoundedPipeTransport implements ConnectionTransport {
       return;
     }
     this.#chunks.push(part);
-    if (this.#reply || this.#size <= cdpEventSettings.maxBytes) return;
+    if (this.#size <= (this.#limit || cdpEventSettings.maxBytes)) return;
     const all = Buffer.concat(this.#chunks);
-    if (all.subarray(0, 6).toString() === '{"id":') {
-      this.#reply = true; // 返事は捨てない
-      this.#chunks = [all];
-      return;
+    if (!this.#limit && all.subarray(0, 6).toString() === '{"id":') {
+      // 返事は、上限を広げた命令のものなら、その上限まで読む
+      this.#limit = this.#guard.replyLimit(all.subarray(0, EDGE_BYTES).toString());
+      if (this.#size <= this.#limit) {
+        this.#chunks = [all];
+        return;
+      }
     }
     this.#head = Buffer.from(all.subarray(0, EDGE_BYTES));
     this.#tail = Buffer.from(all.subarray(-EDGE_BYTES));
@@ -177,15 +240,24 @@ class BoundedPipeTransport implements ConnectionTransport {
     else if (this.#size > 0) this.#guard.accept(Buffer.concat(this.#chunks).toString());
     this.#chunks = [];
     this.#size = 0;
-    this.#reply = false;
+    this.#limit = 0;
     this.#head = undefined;
     this.#tail = Buffer.alloc(0);
   }
 }
 
-/** ポートの CDP（WebSocket。メッセージは丸ごと届く。ws の上限は 256MB）にも、同じ上限を当てる */
+/**
+ * ポートの CDP（WebSocket）にも、同じ上限を当てる。ただし、メッセージは丸ごと届く（ws の上限は 256MB）ので、上限を超えたものも、
+ * 本体のメモリには一度入る（JSON として読まず、puppeteer に渡さないだけ）。溜めないのは、パイプの接続（既定。strict は必須）だけ
+ */
 function boundedSocketTransport(inner: ConnectionTransport): ConnectionTransport {
-  const outer: ConnectionTransport = { send: (message) => inner.send(message), close: () => inner.close() };
+  const outer: ConnectionTransport = {
+    send: (message) => {
+      guard.sent(message);
+      inner.send(message);
+    },
+    close: () => inner.close(),
+  };
   const guard = new CdpEventGuard((message) => inner.send(message), (message) => outer.onmessage?.(message));
   inner.onmessage = (message) =>
     message.length > cdpEventSettings.maxBytes && message.startsWith('{"method":') ? guard.drop(message.slice(0, EDGE_BYTES), message.slice(-EDGE_BYTES)) : guard.accept(message);

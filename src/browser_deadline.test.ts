@@ -69,7 +69,9 @@ describe('runWithBrowserDeadline', () => {
 describe('打ち切ったあと', () => {
   test('browser_action のセッションは、閉じ終わってから、ブラウザの枠を返す', async () => {
     let heldWhenClosed: number | undefined;
-    const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'about:blank' : prop === 'evaluate' ? () => new Promise<never>(() => {}) : async () => '') });
+    // scroll はページの JavaScript から切り離した世界（mainFrame().isolatedRealm()）で動くので、そちらの evaluate も返さない
+    const hang = () => new Promise<never>(() => {});
+    const page = new Proxy({}, { get: (_target, prop) => (prop === 'then' ? undefined : prop === 'url' ? () => 'about:blank' : prop === 'evaluate' ? hang : prop === 'mainFrame' ? () => ({ isolatedRealm: () => ({ evaluate: hang }) }) : async () => '') });
     const context = { newPage: async () => page, close: async () => { await Bun.sleep(300); heldWhenClosed = engine.browserSemaphore.activeCount; } };
     const spies = [spyOn(engine, 'getBrowser').mockResolvedValue({ browser: { createBrowserContext: async () => context } } as never)];
     const prevGrace = browserDeadlineSettings.graceMs;

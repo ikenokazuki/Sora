@@ -1,6 +1,7 @@
 import type { Page, CookieParam, HTTPRequest, Protocol } from 'puppeteer-core';
 import {
   browserSemaphore,
+  captureScreenshot,
   getBrowser,
   isolatedRealm,
   pageText,
@@ -8,7 +9,6 @@ import {
   renderedHtml,
   recordBrowserUsage,
   resolveChromiumPath,
-  screenshotWithinLimit,
   setupPageSecurity,
   toBrowserUrl,
 } from './browser_engine.js';
@@ -226,7 +226,8 @@ export async function humanMouseMove(
 
 export async function autoScrollPage(page: Page, maxScrolls = 8): Promise<void> {
   try {
-    await page.evaluate(async (limit: number) => {
+    // ページから切り離した世界で動かす（ページは scrollBy などを作り替えて、大きな値を投げられる。その値は、CDP の返事で本体に届く）
+    await isolatedRealm(page).evaluate(async (limit: number) => {
       const step = window.innerHeight;
       let lastHeight = 0;
       for (let i = 0; i < limit; i++) {
@@ -243,8 +244,8 @@ export async function autoScrollPage(page: Page, maxScrolls = 8): Promise<void> 
 
 export async function waitForDomStable(page: Page, quietMs = 800, timeoutMs = 5000): Promise<void> {
   try {
-    await page.evaluate(
-      async (quiet: number, limit: number) => {
+    await isolatedRealm(page).evaluate(
+      async ([quiet, limit]: [number, number]) => {
         const start = Date.now();
         const doc = (globalThis as any).document;
         const win = (globalThis as any).window;
@@ -319,15 +320,14 @@ export async function waitForDomStable(page: Page, quietMs = 800, timeoutMs = 50
           await new Promise((r) => setTimeout(r, 50));
         }
       },
-      quietMs,
-      timeoutMs,
+      [quietMs, timeoutMs] as [number, number],
     );
   } catch {}
 }
 
 export async function inlineShadowDomContent(page: Page): Promise<void> {
   try {
-    await page.evaluate(() => {
+    await isolatedRealm(page).evaluate(() => {
       const MARKER = 'data-sora-shadow-copy';
       const walk = (root: Document | ShadowRoot) => {
         for (const el of Array.from(root.querySelectorAll('*'))) {
@@ -341,7 +341,7 @@ export async function inlineShadowDomContent(page: Page): Promise<void> {
         }
       };
       walk(document);
-    });
+    }, undefined);
   } catch {}
 }
 
@@ -362,23 +362,41 @@ export function throwIfNetworkFailure(error: unknown, url: string): void {
   throw new Error(blocked ? `${blocked}: ${new URL(url).hostname}` : `ブラウザでページを開けませんでした（net::${code}）: ${url}`);
 }
 
+/** 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 404」の画面を出したもの）。HTTP の状態を返さない browser_action は、失敗にする */
+export class BrowserHttpError extends Error {
+  constructor(
+    readonly status: number | undefined,
+    url: string,
+  ) {
+    super(`ページが HTTP ${status ?? '?'} の誤りを本文なしで返したので、開けませんでした: ${url}`);
+  }
+}
+
 /**
  * goto のあとの主のフレームの移動（JavaScript の location・meta refresh・クリック）の失敗を覚える。check は、主のフレームが Chrome の誤りの画面
- * （chrome-error://）なら、goto の失敗と同じ誤りを投げる（誤りの画面を本文として返さない）。stop で覚えるのをやめる（続けて使うセッションのページ）
+ * （chrome-error://）なら、goto の失敗と同じ誤りを投げる（誤りの画面を本文として返さない）。そうでなければ、ページの URL を返す。
+ * 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 403」の画面を出す）は、応答が届いている。httpError が 'unavailable'（HTTP の状態を返す scrape）なら、
+ * 投げずに、その応答の URL を返す（誤りの画面の URL を返さない）。'fail'（browser_action）なら BrowserHttpError。stop で覚えるのをやめる（続けて使うセッションのページ）
  */
-export function watchMainFrameFailure(page: Page): { check: (url: string) => void; stop: () => void } {
-  let failed: { url: string; error: string } | undefined;
+export function watchMainFrameFailure(page: Page): { check: (url: string, httpError: 'unavailable' | 'fail') => string; leftErrorPage: () => boolean; stop: () => void } {
+  let failed: { url: string; error: string; status?: number } | undefined;
   const listener = (request: HTTPRequest) => {
-    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) failed = { url: request.url(), error: request.failure()?.errorText ?? '' };
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) failed = { url: request.url(), error: request.failure()?.errorText ?? '', status: request.response()?.status() };
   };
   page.on('requestfailed', listener);
   return {
-    check: (url) => {
-      if (!page.url().startsWith('chrome-error:')) return;
-      // 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 403」の画面を出す）は、応答が届いている。通信の失敗にせず、呼び出し側の HTTP の状態の扱い（unavailable）に任せる
-      if (failed?.error === 'net::ERR_HTTP_RESPONSE_CODE_FAILURE') return;
+    check: (url, httpError) => {
+      const current = page.url();
+      if (!current.startsWith('chrome-error:')) return current;
+      if (failed?.error === 'net::ERR_HTTP_RESPONSE_CODE_FAILURE') {
+        if (httpError === 'unavailable') return failed.url;
+        throw new BrowserHttpError(failed.status, failed.url);
+      }
       throwIfNetworkFailure(failed?.error.startsWith('net::ERR_') ? failed.error : 'net::ERR_FAILED', failed?.url ?? url);
+      return current; // 上の行は、必ず投げる
     },
+    // 主のフレームが誤りの画面か、もうすぐなる（移動が失敗した。page.url() は、誤りの画面を出したあとで変わる）。中止（ダウンロード・204）は、ページが元のまま
+    leftErrorPage: () => page.url().startsWith('chrome-error:') || (failed !== undefined && failed.error !== 'net::ERR_ABORTED'),
     stop: () => page.off('requestfailed', listener),
   };
 }
@@ -605,8 +623,7 @@ async function renderWithStealthBrowser(
           await waitForDomStable(page, 200, Math.max(0, Math.min(1000, contentDeadline - Date.now())));
           html = await captureHtml();
         }
-        mainFrameFailure.check(url);
-        const finalUrl = page.url();
+        const finalUrl = mainFrameFailure.check(url, 'unavailable');
         // 待っても本文が出ず、確認の画面（ボット対策）のままか
         const blocked = Boolean(readiness && !(await readiness.isContentReady(html, finalUrl)));
         const title = await pageText(page, 'title');
@@ -652,41 +669,24 @@ async function renderWithStealthBrowser(
         }
 
         let screenshot: string | undefined = undefined;
-        if (needScreenshot || clipSelector) {
-          if (clipSelector) {
+        if (clipSelector) {
+          screenshot = await captureScreenshot(page, { selector: clipSelector });
+        } else if (needScreenshot) {
+          if (fullPage) {
             try {
-              const el = await page.$(clipSelector);
-              if (el) {
-                const buf = await el.screenshot({ encoding: 'base64' });
-                screenshot = buf as string;
-              }
+              await isolatedRealm(page).evaluate(async () => {
+                const scrollH = Math.min(document.body?.scrollHeight || document.documentElement?.scrollHeight || 0, 15000);
+                if (scrollH > 1000) {
+                  window.scrollTo(0, scrollH);
+                  await new Promise((r) => setTimeout(r, 60));
+                  window.scrollTo(0, 0);
+                }
+              }, undefined);
             } catch {}
-          } else {
-            try {
-              if (fullPage) {
-                try {
-                  await page.evaluate(async () => {
-                    const scrollH = Math.min(document.body?.scrollHeight || document.documentElement?.scrollHeight || 0, 15000);
-                    if (scrollH > 1000) {
-                      window.scrollTo(0, scrollH);
-                      await new Promise((r) => setTimeout(r, 60));
-                      window.scrollTo(0, 0);
-                    }
-                  });
-                } catch {}
-              }
-              const buf = await page.screenshot({ encoding: 'base64', fullPage });
-              screenshot = buf as string;
-            } catch {
-              try {
-                const buf = await page.screenshot({ encoding: 'base64', fullPage: false });
-                screenshot = buf as string;
-              } catch {}
-            }
           }
+          // 全体を撮れなければ、いまの画面を撮る（大きすぎるときは、失敗のまま）
+          screenshot = (await captureScreenshot(page, { fullPage })) ?? (fullPage ? await captureScreenshot(page, { fullPage: false }) : undefined);
         }
-
-        if (screenshot !== undefined) screenshot = screenshotWithinLimit(screenshot);
 
         return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });

@@ -1,7 +1,7 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, screenshotWithinLimit, toBrowserUrl } from './browser_engine.js';
+import { captureScreenshot, isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, toBrowserUrl } from './browser_engine.js';
 import { BodyTooLargeError } from './net/safe_transport.js';
 import { throwIfNetworkFailure, watchMainFrameFailure } from './browser_stealth.js';
 import {
@@ -63,12 +63,12 @@ export function verifySessionAccess(
  * 読み直せたら true（ページ内の処理が失敗したら false。呼び出し側は次の呼び出しでもう一度読み直す）
  */
 async function reloadBlockedImages(page: Page): Promise<boolean> {
-  return page
+  return isolatedRealm(page)
     .evaluate(async () => {
       const broken = [...document.images].filter((img) => img.src && img.complete && img.naturalWidth === 0);
       for (const img of broken) img.setAttribute('src', img.src);
       await Promise.race([Promise.all(broken.map((img) => img.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 3000))]);
-    })
+    }, undefined)
     .then(
       () => true,
       () => false,
@@ -504,7 +504,7 @@ export async function runActionsOnPage(
         case 'scroll': {
           const distance = action.distance ?? 800;
           const direction = action.direction === 'up' ? -distance : distance;
-          await page.evaluate((d: number) => {
+          await isolatedRealm(page).evaluate((d: number) => {
             window.scrollBy({ top: d, behavior: 'smooth' });
           }, direction);
           await new Promise((r) => setTimeout(r, 500));
@@ -791,7 +791,8 @@ export async function handleBrowserSessionAction(
 
       // アクションの実行
       const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
-      mainFrameFailure.check(targetUrl ?? finalUrl);
+      // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）
+      mainFrameFailure.check(targetUrl ?? finalUrl, 'fail');
 
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
 
@@ -817,23 +818,13 @@ export async function handleBrowserSessionAction(
       const estimatedTokens = content ? estimateTokens(content) : undefined;
 
       if (extract.screenshot || extract.clipSelector) {
-        if (extract.clipSelector) {
-          try {
-            const el = await page.$(extract.clipSelector);
-            if (el) {
-              screenshot = (await el.screenshot({
-                type: 'png',
-                encoding: 'base64',
-              })) as string;
-            }
-          } catch {}
-        }
+        if (extract.clipSelector) screenshot = await captureScreenshot(page, { selector: extract.clipSelector });
         const clipped = screenshot !== undefined;
         if (!screenshot && extract.screenshot) {
-          try {
-            const isFull = extract.screenshotFullPage ?? true;
-            if (isFull) {
-              await page.evaluate(async () => {
+          const isFull = extract.screenshotFullPage ?? true;
+          if (isFull) {
+            await isolatedRealm(page)
+              .evaluate(async () => {
                 const maxScroll = Math.min(document.body.scrollHeight, 15000);
                 const step = 800;
                 for (let y = 0; y < maxScroll; y += step) {
@@ -841,25 +832,13 @@ export async function handleBrowserSessionAction(
                   await new Promise((r) => setTimeout(r, 40));
                 }
                 window.scrollTo(0, 0);
-              });
-              await new Promise((r) => setTimeout(r, 150));
-            }
-            screenshot = (await page.screenshot({
-              fullPage: isFull,
-              type: 'png',
-              encoding: 'base64',
-            })) as string;
-          } catch {
-            try {
-              screenshot = (await page.screenshot({
-                fullPage: false,
-                type: 'png',
-                encoding: 'base64',
-              })) as string;
-            } catch {}
+              }, undefined)
+              .catch(() => {});
+            await new Promise((r) => setTimeout(r, 150));
           }
+          // 全体を撮れなければ、いまの画面を撮る（大きすぎるときは、失敗のまま）
+          screenshot = (await captureScreenshot(page, { fullPage: isFull })) ?? (isFull ? await captureScreenshot(page, { fullPage: false }) : undefined);
         }
-        if (screenshot) screenshot = screenshotWithinLimit(screenshot);
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
         else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
@@ -881,6 +860,10 @@ export async function handleBrowserSessionAction(
         ...notices(),
       };
     }, session ? '。セッションは閉じました' : '');
+  } catch (err) {
+    // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）
+    if (session && mainFrameFailure.leftErrorPage()) await page.goto('about:blank').catch(() => {});
+    throw err;
   } finally {
     mainFrameFailure.stop();
     // ワンショット実行の場合は必ずクリーンアップ & セマフォ解放

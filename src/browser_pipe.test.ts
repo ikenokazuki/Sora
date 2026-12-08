@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { browserCdpMode, closeSharedBrowser, getBrowser, resolveChromiumPath } from './browser_engine.js';
+import { browserCdpMode, closeSharedBrowser, getBrowser, renderedHtml, resolveChromiumPath } from './browser_engine.js';
 
 // Bun 1.3.x ではポートのまま（browserCdpMode）。パイプの試験は、パイプを使う版（Bun 1.4.4 以上）だけで行う
 describe.skipIf(!resolveChromiumPath() || browserCdpMode() !== 'pipe')('ブラウザの CDP は、TCP のデバッグポートでなくパイプで繋ぐ', () => {
@@ -19,9 +19,11 @@ describe.skipIf(!resolveChromiumPath() || browserCdpMode() !== 'pipe')('ブラ�
     const context = await browser.createBrowserContext();
     try {
       const page = await context.newPage();
-      const big = await page.evaluate(() => `${'あ'.repeat(4_000_000)}終`);
-      expect(big.length).toBe(4_000_001);
-      expect(big.endsWith('ああ終')).toBe(true);
+      // CDP の返事の上限（4MB）を超えるのは、大きさを先に確かめた返事（描画した HTML）だけ
+      await page.setContent(`<body>${'あ'.repeat(4_000_000)}終</body>`);
+      const big = await renderedHtml(page);
+      expect(big.length).toBeGreaterThan(4_000_001);
+      expect(big).toContain('ああ終</body>');
 
       await page.setContent('<body style="margin:0"><div style="height:16000px;background:linear-gradient(red,blue)"></div></body>');
       const png = await page.screenshot({ fullPage: true, type: 'png' });

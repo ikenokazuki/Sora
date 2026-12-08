@@ -4,7 +4,7 @@ import { existsSync, readFileSync } from 'fs';
 import { promises as dnsPromises } from 'dns';
 import { detectMemoryLimitBytes } from './memory_limit.js';
 import { envBool, envInt, envPath, envRaw, envStr, type Env } from './config.js';
-import { ScrapeInputError } from './errors.js';
+import { errorMessage, ScrapeInputError } from './errors.js';
 import {
   browserProxyArgs,
   createProfileDir,
@@ -30,8 +30,8 @@ import { browserResolvesLocally, egressEndpointForSlot, getEgressGateway, isEgre
 import { getProxyConfig } from './net/proxy_config.js';
 import { HEADER_NAME, hasControlCharacter } from './net/egress_gateway.js';
 import { BodyTooLargeError, DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
-// CDP の大きすぎる通知を本体で読まない（puppeteer.launch が作る接続を差し替える。browser_cdp_transport.ts）
-import './browser_cdp_transport.js';
+// CDP の大きすぎる通知・返事を本体で読まない（puppeteer.launch が作る接続を差し替える。browser_cdp_transport.ts）
+import { CDP_REPLY_TOO_LARGE, largeReplies } from './browser_cdp_transport.js';
 
 // 判定の本体は net/ip_policy.ts に移した。ここからも、これまでどおり import できるようにしておく
 export { isBlockedHostname, isPrivateIp, isPrivateIpUint32, parseIpv4ToUint32 } from './net/ip_policy.js';
@@ -786,8 +786,68 @@ export function screenshotWithinLimit(data: string): string {
   throw new BodyTooLargeError(`スクリーンショット（base64 で ${data.length} バイト）が、上限（${renderedHtmlSettings.maxBytes / (1024 * 1024)}MB）を超えています`);
 }
 
+// スクリーンショットの CDP の返事は、base64 の上限まで読む（撮る前に、範囲の画素の予算も確かめる。captureScreenshot）
+largeReplies.set('{"method":"Page.captureScreenshot"', () => renderedHtmlSettings.maxBytes + REPLY_ENVELOPE_BYTES);
+
+/**
+ * スクリーンショット（base64 の PNG）を撮る、ただ 1 つの場所。撮る範囲は、ページから切り離した世界で決める（selector は、その要素の箱。
+ * fullPage は、内容の全体。どちらでもなければ、いまの画面）。範囲の画素の数が予算（上限のバイト数と同じ数。1920 幅なら高さ 16,384 まで）を超えたら、
+ * 撮らずに BodyTooLargeError。撮ったものも、base64 の上限で確かめる（予算の内でも、乱数のような画素は上限を超える。CDP の返事も、その上限で切る）。
+ * 大きすぎるとき（BodyTooLargeError）のほか、撮れなかったら（要素が無い・見えない・撮影の失敗）undefined
+ */
+export async function captureScreenshot(page: Page, target: { selector: string } | { fullPage: boolean }): Promise<string | undefined> {
+  try {
+    const area = await isolatedRealm(page).evaluate(
+      ([selector, fullPage]: [string, boolean]) => {
+        const scale = window.devicePixelRatio || 1;
+        const offset = () => ({ x: window.visualViewport?.pageLeft ?? window.scrollX, y: window.visualViewport?.pageTop ?? window.scrollY });
+        if (selector) {
+          const el = document.querySelector(selector);
+          if (!el || el.getClientRects().length === 0) return null;
+          el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          const rect = el.getBoundingClientRect();
+          const { x, y } = offset();
+          return { x: rect.x + x, y: rect.y + y, width: rect.width, height: rect.height, scale };
+        }
+        if (fullPage) {
+          const root = document.scrollingElement ?? document.documentElement;
+          return { x: 0, y: 0, width: root.scrollWidth, height: root.scrollHeight, scale };
+        }
+        return { ...offset(), width: window.innerWidth, height: window.innerHeight, scale };
+      },
+      ['selector' in target ? target.selector : '', 'fullPage' in target && target.fullPage] as [string, boolean],
+    );
+    if (!area || !(area.width > 0 && area.height > 0)) return undefined;
+    const pixels = Math.ceil(area.width * area.scale) * Math.ceil(area.height * area.scale);
+    if (pixels > renderedHtmlSettings.maxBytes) {
+      incrementSecurityCounter('sora_response_size_abort_total');
+      throw new BodyTooLargeError(`スクリーンショットの範囲（${Math.ceil(area.width)}×${Math.ceil(area.height)}）が、画素の予算（${renderedHtmlSettings.maxBytes} 画素）を超えるので、撮りませんでした`);
+    }
+    const { x, y, width, height } = area;
+    // 要素と全体は、測った範囲だけを撮る（ページは、測ったあとに大きくなれる）。いまの画面の大きさは、Sora が決めている
+    const data = await page.screenshot('selector' in target || target.fullPage ? { encoding: 'base64', clip: { x, y, width, height }, captureBeyondViewport: true } : { encoding: 'base64' });
+    return screenshotWithinLimit(data);
+  } catch (error) {
+    if (error instanceof BodyTooLargeError) throw error;
+    if (errorMessage(error)?.includes(CDP_REPLY_TOO_LARGE)) throw new BodyTooLargeError(`スクリーンショットが、上限（${renderedHtmlSettings.maxBytes / (1024 * 1024)}MB）を超えています`);
+    return undefined;
+  }
+}
+
 /** ページの中で作った HTML と、その大きさ。上限を超えたら、html は送らない */
 type MeasuredHtml = { bytes: number; html?: string };
+
+/** CDP の返事の、値のほかの部分（id・sessionId・型の名前など）に見込む大きさ（バイト） */
+const REPLY_ENVELOPE_BYTES = 64 * 1024;
+
+/**
+ * 別の世界で大きさを測ってから、上限の内の HTML・文を返す関数。CDP の返事の上限（4MB）を、測った上限まで広げる
+ * （JSON にすると、1 バイトが最大 6 字になる。\u0001 など）。先頭は、puppeteer が書く Runtime.callFunctionOn の命令と、この関数の字
+ */
+function measured<F extends (arg: never) => unknown>(fn: F): F {
+  largeReplies.set(`{"method":"Runtime.callFunctionOn","params":{"functionDeclaration":${JSON.stringify(fn.toString()).slice(0, -1)}`, () => 6 * renderedHtmlSettings.maxBytes + REPLY_ENVELOPE_BYTES);
+  return fn;
+}
 
 /** 上限を超えた HTML は、静的な取得で本文が上限を超えたときと同じく、失敗にする（CDP には大きさの上限が無く、本文の予算にも数えないので、本体へ送らない） */
 function takeMeasuredHtml(measured: MeasuredHtml): string {
@@ -805,23 +865,23 @@ export const isolatedRealm = (page: Page): Realm => (page.mainFrame() as unknown
 
 /** 題名（title）か本文の文（body の innerText）。HTML と同じく、別の世界で大きさを測り、上限（renderedHtmlSettings）を超えたら、本体へ送らずに BodyTooLargeError */
 export async function pageText(page: Page, what: 'title' | 'bodyText'): Promise<string> {
-  const measured = await isolatedRealm(page).evaluate(([which, max]: [string, number]): MeasuredHtml => {
+  const text = await isolatedRealm(page).evaluate(measured(([which, max]: [string, number]): MeasuredHtml => {
     const html = which === 'title' ? document.title : (document.body?.innerText ?? '');
     const bytes = new Blob([html]).size;
     return bytes > max ? { bytes } : { bytes, html };
-  }, [what, renderedHtmlSettings.maxBytes] as [string, number]);
-  return takeMeasuredHtml(measured);
+  }), [what, renderedHtmlSettings.maxBytes] as [string, number]);
+  return takeMeasuredHtml(text);
 }
 
 /** page.content() と同じ HTML。大きさはページの中で測り、上限（renderedHtmlSettings）を超えたら、本体へ送らずに BodyTooLargeError */
 export async function renderedHtml(page: Page): Promise<string> {
-  const measured = await isolatedRealm(page).evaluate((max: number): MeasuredHtml => {
+  const html = await isolatedRealm(page).evaluate(measured((max: number): MeasuredHtml => {
     let html = '';
     for (const node of Array.from(document.childNodes)) html += node === document.documentElement ? document.documentElement.outerHTML : new XMLSerializer().serializeToString(node);
     const bytes = new Blob([html]).size;
     return bytes > max ? { bytes } : { bytes, html };
-  }, renderedHtmlSettings.maxBytes);
-  return takeMeasuredHtml(measured);
+  }), renderedHtmlSettings.maxBytes);
+  return takeMeasuredHtml(html);
 }
 
 /**
@@ -831,11 +891,11 @@ export async function renderedHtml(page: Page): Promise<string> {
  * 剪定に失敗したら undefined。写しが上限（renderedHtmlSettings）を超えたら、本体へ送らずに BodyTooLargeError
  */
 export async function pruneInvisibleElements(page: Page): Promise<string | undefined> {
-  let measured: MeasuredHtml | undefined;
+  let pruned: MeasuredHtml | undefined;
   try {
     if (page.isClosed()) return;
-    measured = await isolatedRealm(page)
-      .evaluate((max: number): MeasuredHtml | undefined => {
+    pruned = await isolatedRealm(page)
+      .evaluate(measured((max: number): MeasuredHtml | undefined => {
         try {
           const root = document.documentElement.cloneNode(true) as HTMLElement;
           const allElements = Array.from(document.body?.querySelectorAll('*') ?? []);
@@ -878,8 +938,8 @@ export async function pruneInvisibleElements(page: Page): Promise<string | undef
           const bytes = new Blob([html]).size;
           return bytes > max ? { bytes } : { bytes, html };
         } catch {}
-      }, renderedHtmlSettings.maxBytes)
+      }), renderedHtmlSettings.maxBytes)
       .catch(() => undefined);
   } catch {}
-  return measured && takeMeasuredHtml(measured);
+  return pruned && takeMeasuredHtml(pruned);
 }
