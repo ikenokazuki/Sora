@@ -31,6 +31,7 @@
  *   page.evaluate(…)・page['evaluate'](…)・page[KEY](…)（KEY の型が文字列の literal なら、その値で）・page.evaluate.bind/call/apply(…)・
  *   値としての page.evaluate・const { evaluate } = page。
  *   キーが literal の型でない x[k] は、呼んでいるか、受け手の型がその名前の欄を持つときに kind 'computed'（property は undefined）で返す。
+ *   receiver は受け手の式（型を宣言した場所で絞るとき: p.checker.getTypeAtLocation(s.receiver)）。
  *   例: p.methodCalls(['send']).filter((s) => /CDPSession/.test(s.receiverType)).map((s) => ts.isCallExpression(s.node) && s.node.arguments[0] && p.stringValues(s.node.arguments[0]))
  *       // CDP のメソッド名（定数で渡しても値になる。undefined なら literal でない名前なので落とす）
  *
@@ -89,6 +90,8 @@ export interface MethodSite extends Place {
   property: string | undefined;
   /** 受け手の型の字（checker.typeToString） */
   receiverType: string;
+  /** 受け手の式（分割代入なら、その分割の形）。型の宣言の場所を見るときに使う（checker.getTypeAtLocation(receiver)） */
+  receiver: ts.Node;
 }
 export interface ExportedFunction {
   /** 宣言したファイル */
@@ -394,7 +397,7 @@ function build(globs: readonly string[]): Project {
     const typeText = (n: ts.Node) => checker.typeToString(checker.getTypeAtLocation(n));
     const push = (access: ts.Node, receiver: ts.Node, property: string | undefined, computedKey = false) => {
       const { kind, node } = classify(climb(access));
-      out.push({ ...place(node), kind: computedKey ? 'computed' : kind === 'new' ? 'call' : kind, property, receiverType: typeText(receiver) });
+      out.push({ ...place(node), kind: computedKey ? 'computed' : kind === 'new' ? 'call' : kind, property, receiverType: typeText(receiver), receiver });
     };
     for (const name of names) {
       for (const n of byName.get(name) ?? []) {
@@ -402,7 +405,7 @@ function build(globs: readonly string[]): Project {
         if (ts.isPropertyAccessExpression(p) && p.name === n) push(p, p.expression, name);
         else if (ts.isElementAccessExpression(p) && p.argumentExpression === n) push(p, p.expression, name);
         else if (ts.isBindingElement(p) && (p.propertyName ?? p.name) === n && ts.isObjectBindingPattern(p.parent)) {
-          out.push({ ...place(p), kind: 'value', property: name, receiverType: typeText(p.parent) });
+          out.push({ ...place(p), kind: 'value', property: name, receiverType: typeText(p.parent), receiver: p.parent });
         }
       }
     }
