@@ -179,24 +179,24 @@ export class McpSessionManager {
    * まず、1 人の上限が全体より小さいとき（strict）、その利用者の分（登録済み＋作成中）が上限に達していたら、その利用者の、最も長く使われていない
    * セッションを閉じる（ほかの利用者のものは閉じない）。1 人の上限が全体と同じとき（standard）は、ここでは閉じない（全体の決まりで、使用中のものを守る）。
    * 次に、全体（登録済み＋作成中）が上限に達していたら、最も長く使われていないセッションを閉じて空ける。ただし直近まで使われていたものと、要求を処理している最中のものは守る。
-   * 空けられなければ false（呼び出し側が 503 を返す）。
+   * 空けられなければ、その理由: 'tenant'（その利用者の分が、すべて処理の途中か作成中。呼び出し側が 429 を返す）、'total'（全体。503）。空けられたら undefined。
    */
-  private makeRoomForSession(tenantId: string): boolean {
+  private makeRoomForSession(tenantId: string): 'tenant' | 'total' | undefined {
     const perTenant = this.perTenantLimit();
     const ownCount = () => [...this.sessions.values()].filter((entry) => entry.state.tenantId === tenantId).length + (this.pendingByTenant.get(tenantId) ?? 0);
     while (perTenant < this.maxSessions && ownCount() >= perTenant) {
       const oldest = this.oldestSession((entry) => entry.state.tenantId === tenantId);
-      if (oldest === undefined) return false; // 作成中の分だけで埋まっている
+      if (oldest === undefined) return 'tenant'; // 処理の途中か作成中の分だけで埋まっている
       this.closeSession(oldest.id);
       incrementSecurityCounter('sora_mcp_session_tenant_limit_total');
     }
     while (this.sessions.size + this.pendingInitializations >= this.maxSessions) {
       const oldest = this.oldestSession(() => true);
-      if (oldest === undefined || Date.now() - oldest.lastActive < this.minIdleBeforeEvictMs) return false;
+      if (oldest === undefined || Date.now() - oldest.lastActive < this.minIdleBeforeEvictMs) return 'total';
       this.closeSession(oldest.id);
       incrementSecurityCounter('sora_mcp_session_evicted_total');
     }
-    return true;
+    return undefined;
   }
 
   /** Route HTTP requests to their session without sharing activation state. */
@@ -256,16 +256,17 @@ export class McpSessionManager {
     const isInit = messages.some((m) => m && m.method === 'initialize');
 
     if (isInit) {
-      // セッションは数 MB を保持するので、無制限に作らせない（未認証の連続 initialize によるメモリ枯渇の防止）
-      if (!this.makeRoomForSession(tenantId)) {
+      // セッションは数 MB を保持するので、無制限に作らせない（未認証の連続 initialize によるメモリ枯渇の防止）。
+      // その利用者の分が、すべて処理の途中なら 429（セッションなしの単発の要求の、利用者ごとの上限と同じ）。全体なら 503
+      const full = this.makeRoomForSession(tenantId);
+      if (full) {
         incrementSecurityCounter('sora_mcp_session_rejected_total');
+        const message = full === 'tenant'
+          ? 'Too many active MCP sessions for this user, and all of them are handling a request. Retry after the running requests finish.'
+          : 'Too many active MCP sessions. Retry later.';
         return new Response(
-          JSON.stringify({
-            jsonrpc: '2.0',
-            error: { code: -32000, message: 'Too many active MCP sessions. Retry later.' },
-            id: null,
-          }),
-          { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '5' } },
+          JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }),
+          { status: full === 'tenant' ? 429 : 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '5' } },
         );
       }
       this.pendingInitializations++;

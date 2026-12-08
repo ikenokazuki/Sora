@@ -170,7 +170,8 @@ describe('MCP セッション数の上限（利用者ごと）', () => {
   test('1 人の initialize を並行に大量に送っても、その利用者のセッションは上限を超えない。ほかの利用者は作れる', async () => {
     const manager = newManager({ maxSessions: 20, tenantSharePercent: 10, minIdleBeforeEvictMs: 60_000 }); // 1 人 2 個
     const results = await Promise.all(Array.from({ length: 10 }, () => initialize(manager, 'name:alice')));
-    for (const r of results) expect([200, 503]).toContain(r.status);
+    // 作成中の自分の分で埋まっていれば、その利用者だけを 429 で断る（全体の 503 ではない）
+    for (const r of results) expect([200, 429]).toContain(r.status);
     expect(manager.getActiveSessionCount()).toBeLessThanOrEqual(2);
     expect((await initialize(manager, 'name:bob')).status).toBe(200);
   });
