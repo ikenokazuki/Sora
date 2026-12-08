@@ -103,15 +103,17 @@ export const seinoAdapter: TrackingCarrierAdapter = {
         });
       }
 
+      // 状態の欄の無いページ（保守のページなど）は、照会結果のページではない。「荷物なし」（上の「見当りません」）にせず照会の失敗にする
       if (events.length === 0) {
         return {
           carrier,
           carrierName: seinoAdapter.name,
           trackingNumber: num,
-          status: 'not_found',
-          statusText: '該当するお荷物情報が見つかりませんでした',
+          status: 'error',
+          statusText: '西濃運輸の照会結果のページを読めませんでした',
           events: [],
           trackingUrl,
+          error: 'Unexpected page: no tracking result',
         };
       }
 

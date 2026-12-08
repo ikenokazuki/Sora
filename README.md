@@ -2257,7 +2257,7 @@ WebページやX(Twitter)の投稿に含まれる画像URLを取得し、AIが�
   - クエリパラメータ: `?noCache=true` (キャッシュバイパス)
 
 - **主な返却項目**:
-  - `status`: 統一ステータス（`delivered` / `in_transit` / `registered` / `returned` / `not_found` / `error` / `unknown`）。`error` は照会の失敗（HTTP エラー・通信失敗など）で、`not_found`（該当なし）とは区別します。不在で持ち戻った荷物（佐川の「ご不在」など）は再配達待ちなので `in_transit` です。
+  - `status`: 統一ステータス（`delivered` / `in_transit` / `registered` / `returned` / `not_found` / `error` / `unknown`）。`error` は照会の失敗（HTTP エラー・通信失敗・保守のページなど照会結果でないページ）で、`not_found`（該当なし）とは区別します。不在で持ち戻った荷物（佐川の「ご不在」など）は再配達待ちなので `in_transit` です。
   - `events`: 追跡履歴（`date`・`status`・`location`）。
   - `details`: 取れた範囲の詳細。`origin`（発送元・引受営業所）、`originPhone`（その営業所の電話番号）、`destination`（お届け先・配達営業所）、`destinationPhone`（その営業所の電話番号）、`deliveryDate`（お届け予定日時または配達完了日時。形式は運送会社の表記のまま）、`serviceType`（サービス種別）。電話番号は運送会社が公開しているときだけ入り、表記も運送会社のままです（今は佐川急便のみ）。
   - `trackingUrl`: 公式追跡ページの URL。

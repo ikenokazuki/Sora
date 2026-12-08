@@ -365,3 +365,12 @@ export async function scrapeFedexByBrowser(num: string, trackingUrl: string, con
     trackingUrl, details: { serviceType: 'FedEx Express/Ground', retrieval: 'scrape' },
   };
 }
+
+/** 試験だけが使う: 覚えたトークンと取得中のトークンを消す（取得の失敗のキャッシュの検査が、トークンの取得も毎回尋ね、あとのファイルに残さない） */
+export function resetFedexTokenForTest(): void {
+  cachedToken = null;
+  tokenExpiresAt = 0;
+  cachedTokenFor = null;
+  tokenFlightPromise = null;
+  tokenFlightFor = null;
+}

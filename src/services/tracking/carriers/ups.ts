@@ -113,7 +113,9 @@ export const upsAdapter: TrackingCarrierAdapter = {
           if (trackRes.ok) {
             const data = await readJsonWithLimit(trackRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
             const shipment = data?.trackResponse?.shipment?.[0];
-            const pkg = shipment?.package?.[0];
+            // 荷物の照会の答え（trackResponse.shipment）の無い 200 は、読めなかった答え（「荷物なし」にせず、下の退避先へ）
+            if (!shipment) throw new Error('UPS track API: unexpected response (no trackResponse.shipment)');
+            const pkg = shipment.package?.[0];
             // 見つからない番号は、200 で荷物の無い shipment と warnings（"Tracking Information Not Found" など）を返す
             if (!pkg) {
               return {
@@ -121,7 +123,7 @@ export const upsAdapter: TrackingCarrierAdapter = {
                 carrierName: upsAdapter.name,
                 trackingNumber: num,
                 status: 'not_found',
-                statusText: `UPS: ${shipment?.warnings?.[0]?.message || 'tracking information not found'}`,
+                statusText: `UPS: ${shipment.warnings?.[0]?.message || 'tracking information not found'}`,
                 events: [],
                 trackingUrl,
               };

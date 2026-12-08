@@ -196,7 +196,8 @@ import {
 import { errorMessage, ResourceBusyError } from '../../../errors.js';
 
 const DHL_POSITIVE = /delivered|in transit|trouble|held|exception|配達完了|配達中/i;
-const DHL_NO_RESULT = /no results?|shipment .* not found|not found/i;
+/** 荷物が無いという DHL の知らせ。ただの「not found」（見つからないページ・保守のページ）は荷物の答えではないので数えない */
+const DHL_NO_RESULT = /no results?\b|(?:shipment|tracking|waybill)\b[^\n]{0,80}\bnot found/i;
 const DHL_READY = [
   /DELIVERED/i, /IN TRANSIT/i, /TROUBLE/i, /no result/i, /Track & Trace/i,
 ];

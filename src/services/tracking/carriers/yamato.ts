@@ -142,15 +142,17 @@ export const yamatoAdapter: TrackingCarrierAdapter = {
         }
       });
 
+      // 状態の欄も履歴も無いページ（保守のページなど）は、照会結果のページではない。「荷物なし」にせず照会の失敗にする（自動判別では照会できなかった会社に数える）
       if (events.length === 0 && !stateTitle) {
         return {
           carrier,
           carrierName: yamatoAdapter.name,
           trackingNumber: num,
-          status: 'not_found',
-          statusText: '該当する荷物情報が見つかりませんでした',
+          status: 'error',
+          statusText: 'ヤマト運輸の照会結果のページを読めませんでした',
           events: [],
           trackingUrl,
+          error: 'Unexpected page: no tracking result',
         };
       }
 
