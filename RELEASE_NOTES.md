@@ -146,6 +146,7 @@
 - **荷物の追跡で、UPS・FedEx・DHL の "Undelivered"・"not delivered" などの文を配達完了にしていたのを直しました**（配達完了として 24 時間キャッシュしていました）。
 - **荷物の追跡の配達完了は、描いたページ全体の文でなく、状態の見出しの 1 行で決めます**（UPS・FedEx・DHL のブラウザでの追跡）。"will be delivered"・"cannot be delivered"・"unable to be delivered"・"not successfully delivered"・"scheduled to be delivered"・"is being delivered" などの文と、進み具合の表示の段の名前（"Delivered"）を、配達完了（24 時間キャッシュ）にしません。
 - **ヤマト・日本郵便・西濃・福山が照会結果と関係のないページ（保守のページなど）を返したとき、`not_found` にせず照会の失敗（`error`）にします。** 自動判別では、照会できなかった会社（`unknown` の会社も）に数え、確度 `weak`（1 分）にします。UPS の API の `shipment` の無い 200 と、DHL のページのただの "not found" も `not_found` にしません。
+- **国の情報の百度の熱搜（`baidu_hot`）が TopHub の写しだけで答えたときは、`partial`（`gaps` つき。共有のキャッシュは 1 分）にします**（これまでは 15 分の成功。微博の写し・GDACS の RSS と同じ扱い）。
 
 ## 先に気づく変更（運用者）
 
