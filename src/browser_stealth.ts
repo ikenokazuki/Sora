@@ -25,7 +25,7 @@ import { hasSensitiveRequestCredentials } from './security/credential_scope.js';
 import { markTenantStateUsed } from './security/tenant_state.js';
 import { enrichTimeTreeHtml, waitForTimeTreeResponses } from './timetree.js';
 import { envInt } from './config.js';
-import { errorMessage } from './errors.js';
+import { BlockedDestinationError, errorMessage } from './errors.js';
 import { limits } from './security/limits.js';
 
 export const PORT = envInt('PORT');
@@ -359,7 +359,8 @@ export function throwIfNetworkFailure(error: unknown, url: string): void {
   const code = /net::(ERR_[A-Z0-9_]+)/.exec(typeof error === 'string' ? error : (errorMessage(error) ?? ''))?.[1];
   if (!code) return;
   const blocked = BLOCKED_NAVIGATION[code];
-  throw new Error(blocked ? `${blocked}: ${new URL(url).hostname}` : `ブラウザでページを開けませんでした（net::${code}）: ${url}`);
+  if (blocked) throw new BlockedDestinationError(`${blocked}: ${new URL(url).hostname}`);
+  throw new Error(`ブラウザでページを開けませんでした（net::${code}）: ${url}`);
 }
 
 /** 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 404」の画面を出したもの）。HTTP の状態を返さない browser_action は、失敗にする */

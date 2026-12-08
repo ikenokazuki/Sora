@@ -96,7 +96,7 @@ describe('混み合い以外の失敗は、これまでどおり', () => {
     expect(res.headers.get('retry-after')).toBeNull();
     expect(await res.json()).toMatchObject({ code: 'SCRAPE_ERROR' });
 
-    spies.push(spyOn(scraper, 'executeBrowserActions').mockRejectedValue(new Error('navigation timeout of 30000 ms exceeded')));
+    spies.push(spyOn(scraper, 'executeBrowserActions').mockRejectedValue(Object.assign(new Error('navigation timeout of 30000 ms exceeded'), { name: 'TimeoutError' })));
     const timeout = await appFor(browserRoutes).request('/browser/action', post({ url: 'https://example.com/' }));
     expect(timeout.status).toBe(408);
     expect(timeout.headers.get('retry-after')).toBeNull();

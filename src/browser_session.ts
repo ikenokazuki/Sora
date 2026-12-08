@@ -23,7 +23,7 @@ import {
 import { envBool } from './config.js';
 import { validateHostIpDns } from './net/precheck.js';
 import { convertPage } from './html_convert.js';
-import { errorMessage, ScrapeInputError } from './errors.js';
+import { AccessDeniedError, BlockedDestinationError, errorMessage, ScrapeInputError } from './errors.js';
 import { isolationLevel, type Limits, limits } from './security/limits.js';
 import { browserResolvesLocally } from './net/egress.js';
 import { deniesHost } from './net/precheck.js';
@@ -200,7 +200,7 @@ function settleAfterUse(session: BrowserSession, lim: Readonly<Limits>): void {
 /** strict では、tenant の無い（legacy）セッションを使えない（所有者を決められないので、ほかの呼び出しと区別できない） */
 function assertSessionsAllowed(tenantId: string): void {
   if (tenantId === DEFAULT_SESSION_TENANT && isolationLevel() === 'strict') {
-    throw new Error('Forbidden: SORA_ISOLATION=strict では、利用者を決める鍵が無い呼び出し（legacy）は、ブラウザセッションを使えません');
+    throw new AccessDeniedError('Forbidden: SORA_ISOLATION=strict では、利用者を決める鍵が無い呼び出し（legacy）は、ブラウザセッションを使えません');
   }
 }
 
@@ -296,7 +296,7 @@ async function createBrowserSession(options: BrowserSessionOptions, tenantId: st
  */
 function useExistingSession(existing: BrowserSession, options: BrowserSessionOptions, needScreenshot: boolean): BrowserSession {
   if (!verifySessionAccess(existing, { ownerToken: options.ownerToken, tenantId: options.tenantId })) {
-    throw new Error('Forbidden: You do not have permission to access this browser session');
+    throw new AccessDeniedError('Forbidden: You do not have permission to access this browser session');
   }
   if (needScreenshot && existing.blockMedia) {
     existing.blockMedia = false;
@@ -598,7 +598,7 @@ export async function handleBrowserSessionAction(
   if (options.closeSession && options.sessionId && !options.url && actions.length === 0 && !wantsExtract) {
     const existing = sessionRegistry.get(options.tenantId, options.sessionId);
     if (existing && !verifySessionAccess(existing, { ownerToken: options.ownerToken, tenantId: options.tenantId })) {
-      throw new Error('Forbidden: You do not have permission to access this browser session');
+      throw new AccessDeniedError('Forbidden: You do not have permission to access this browser session');
     }
     const closed = await closeBrowserSession(options.sessionId, options.tenantId);
     return {
@@ -784,7 +784,7 @@ export async function handleBrowserSessionAction(
       // 初期 URL が指定されている場合、ページ遷移を実行
       if (targetUrl) {
         if (!envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK') && deniesHost(new URL(targetUrl).hostname)) {
-          throw new Error(`Access to private or blocked host is forbidden: ${options.url}`);
+          throw new BlockedDestinationError(`Access to private or blocked host is forbidden: ${options.url}`);
         }
         // 比べるのは、正規化した URL（toBrowserUrl。page.url() と同じ形）。末尾の / などの違いだけで読み直して、ページの状態を失わない
         if (page.url() !== targetUrl) {

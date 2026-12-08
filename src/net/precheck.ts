@@ -1,4 +1,5 @@
 import { promises as dnsPromises } from 'dns';
+import { BlockedDestinationError } from '../errors.js';
 import { envBool } from '../config.js';
 import { trimMap } from '../security/bounded_map.js';
 import { limits } from '../security/limits.js';
@@ -71,7 +72,7 @@ export async function validateHostIpDns(hostname: string, options: { failClosed?
 
   const cleanHost = hostname.toLowerCase().trim().replace(/^\[|\]$/g, '');
   if (deniesHost(cleanHost)) {
-    throw new Error(`プライベートネットワークまたは安全でないホストへのアクセスは遮断されています: ${hostname}`);
+    throw new BlockedDestinationError(`プライベートネットワークまたは安全でないホストへのアクセスは遮断されています: ${hostname}`);
   }
 
   const now = Date.now();
@@ -84,7 +85,7 @@ export async function validateHostIpDns(hostname: string, options: { failClosed?
   if (addresses.length === 0) {
     if (options.failClosed) {
       countPrecheckDenied('dns');
-      throw new Error(`名前を解決できないため、宛先の IP を確かめられず、遮断されました: ${hostname}`);
+      throw new BlockedDestinationError(`名前を解決できないため、宛先の IP を確かめられず、遮断されました: ${hostname}`);
     }
     return [];
   }
@@ -92,7 +93,7 @@ export async function validateHostIpDns(hostname: string, options: { failClosed?
     if (deniesHost(addr.address)) {
       // 解決した IP は、呼び出し側に返さない（Sora を使って、内部の名前を引けないように）。運用者が見られるよう、サーバーのログにだけ書く
       console.warn(`[Sora] 内部の IP に解決された宛先を遮断しました: ${hostname} -> ${addr.address}`);
-      throw new Error(`DNS Rebinding 攻撃（プライベート IP への解決）が検知されたため遮断されました: ${hostname}`);
+      throw new BlockedDestinationError(`DNS Rebinding 攻撃（プライベート IP への解決）が検知されたため遮断されました: ${hostname}`);
     }
   }
   const result = addresses.map((a) => a.address);

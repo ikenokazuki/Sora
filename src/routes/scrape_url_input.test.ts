@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
-import { ResourceBusyError, ScrapeInputError } from '../errors.js';
+import { BlockedDestinationError, ResourceBusyError, ScrapeInputError } from '../errors.js';
 import * as scraper from '../scraper.js';
 import { scrapeRoutes } from './scrape.js';
 
@@ -47,8 +47,9 @@ describe('/scrape/stream の error イベントは、/scrape と同じ分類で 
   });
 
   test('時間切れは 408（TIMEOUT）、遮断は 403・retryable: false（SSRF_BLOCKED）', async () => {
-    expect(await errorEvent(new Error('Navigation timeout'))).toMatchObject({ code: 'TIMEOUT', status: 408, retryable: true });
-    expect(await errorEvent(new Error('セキュリティ上の理由で遮断しました'))).toMatchObject({ code: 'SSRF_BLOCKED', status: 403, retryable: false });
+    // 種類で分ける（文は見ない。routes/error_classification.test.ts）
+    expect(await errorEvent(Object.assign(new Error('Navigation timeout'), { name: 'TimeoutError' }))).toMatchObject({ code: 'TIMEOUT', status: 408, retryable: true });
+    expect(await errorEvent(new BlockedDestinationError('セキュリティ上の理由で遮断しました'))).toMatchObject({ code: 'SSRF_BLOCKED', status: 403, retryable: false });
   });
 
   test('入力の誤りは 400・retryable: false（INVALID_INPUT）', async () => {
