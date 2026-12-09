@@ -1,11 +1,47 @@
-import { describe, expect, test } from 'bun:test';
-import { dbGetTenantCookies, dbSaveTenantCookies } from './db.js';
-import { closeHttpSession, getOrCreateHttpSession } from './http_fetcher.js';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { dbDeleteTenantSession, dbGetTenantCookies, dbSaveTenantCookies } from './db.js';
+import { closeHttpSession, fetchWithSafeRedirects, getOrCreateHttpSession } from './http_fetcher.js';
 
 /** 失敗したら true。`expect().rejects` は使わない（Bun で、待ちが長引くことがある） */
 const fails = (promise: Promise<unknown>) => promise.then(() => false, () => true);
 
 const profile = 'chrome_142';
+
+/** 転送の k 段目のホスト（k ≥ 1。127.0.1.1 から。最初のホストは 127.0.0.1） */
+const hop = (k: number) => `127.0.${1 + Math.floor((k - 1) / 250)}.${((k - 1) % 250) + 1}`;
+const prevAllow = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+let server: ReturnType<typeof Bun.serve>;
+beforeAll(() => {
+  process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+  server = Bun.serve({
+    hostname: '0.0.0.0',
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url);
+      const headers = new Headers();
+      if (url.pathname === '/set') headers.append('set-cookie', `c${url.searchParams.get('i')}=v; Path=/`);
+      // 覚えの字数の上限（64K 字）を超える量（2,000 字の値を 40 個）
+      if (url.pathname === '/big') for (let i = 0; i < 40; i++) headers.append('set-cookie', `b${i}=${'x'.repeat(2000)}; Path=/`);
+      // /hop: n 段の転送（段ごとに別のホスト）。転送先は、同じ名前の Cookie を 2 つの Path で出す（名前 → 値で引くと、1 つにまとまる）
+      const k = Number(url.searchParams.get('k') ?? 0);
+      const n = Number(url.searchParams.get('n') ?? 0);
+      if (k > 0) {
+        headers.append('set-cookie', `s=r${k}; Path=/`);
+        headers.append('set-cookie', `s=d${k}; Path=/hop`);
+      }
+      if (k < n) {
+        headers.set('location', `http://${hop(k + 1)}:${server.port}/hop/x?k=${k + 1}&n=${n}`);
+        return new Response(null, { status: 302, headers });
+      }
+      return new Response('ok', { headers });
+    },
+  });
+});
+afterAll(() => {
+  server.stop(true);
+  if (prevAllow === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+  else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prevAllow;
+});
 
 describe('セッションの池: 同じキー（tenant・ドメイン）の最初の取得が同時に来たとき', () => {
   test('全員が同じセッションを受け、池に残るのもそれ', async () => {
@@ -19,16 +55,17 @@ describe('セッションの池: 同じキー（tenant・ドメイン）の最�
     }
   });
 
-  test('受けたセッションのどれに付いた Cookie も、閉じるときに保存される（池の外に取り残されない）', async () => {
-    const domain = 'pool-cookies.example';
+  test('同時の取得のどれが受けた Cookie も、閉じるときに保存される（池の外に取り残されない）', async () => {
+    const tenant = 'name:pool-cookies';
     try {
-      const sessions = await Promise.all(Array.from({ length: 4 }, () => getOrCreateHttpSession(domain, profile, undefined, 'tenantP')));
-      for (const [i, session] of sessions.entries()) session.setCookie(`c${i}`, 'v', `https://${domain}`);
-      await closeHttpSession(domain, 'tenantP');
-      const saved = (dbGetTenantCookies('tenantP', domain) ?? []).map((cookie) => cookie.name).sort();
+      const got = await Promise.all(Array.from({ length: 4 }, (_, i) => fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/set?i=${i}`, 20_000, 0, undefined, undefined, tenant)));
+      for (const { response } of got) await response.text();
+      await closeHttpSession('127.0.0.1', tenant);
+      const saved = (dbGetTenantCookies(tenant, '127.0.0.1') ?? []).map((cookie) => cookie.name).sort();
       expect(saved).toEqual(['c0', 'c1', 'c2', 'c3']);
     } finally {
-      await closeHttpSession(domain, 'tenantP');
+      await closeHttpSession('127.0.0.1', tenant);
+      dbDeleteTenantSession(tenant, '127.0.0.1', `http://127.0.0.1:${server.port}`);
     }
   });
 
@@ -91,6 +128,76 @@ describe('セッションの池: 同じキー（tenant・ドメイン）の最�
       expect(second).not.toBe(first);
     } finally {
       await closeHttpSession(domain, 'tenantP');
+    }
+  });
+});
+
+describe('池のセッションを閉じる手間（Cookie を出したホストは応答のときに覚え、閉じるときは引くだけ）', () => {
+  /** 閉じる間に、イベントループが止まってよい時間（ミリ秒）と、伸びを比べるときの下限（タイマーのぶれ） */
+  const BUDGET_MS = 250;
+  const FLOOR_MS = 25;
+  /** 1 つの池のセッションが覚える、Cookie を出したホストの数（http_fetcher.ts の COOKIE_SETTER_HOSTS_MAX） */
+  const SETTER_HOSTS = 16;
+
+  /** n 段の転送を 1 つの池のセッションで受けて、閉じる。閉じる間に、イベントループが止まった最長の時間（ミリ秒） */
+  const closeStall = async (n: number, tenant: string): Promise<number> => {
+    const { response } = await fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/hop/x?k=0&n=${n}`, 60_000, n, undefined, undefined, tenant);
+    await response.text();
+    let longest = 0;
+    let last = performance.now();
+    const tick = setInterval(() => {
+      const now = performance.now();
+      longest = Math.max(longest, now - last);
+      last = now;
+    }, 1);
+    try {
+      last = performance.now();
+      await closeHttpSession('127.0.0.1', tenant);
+      longest = Math.max(longest, performance.now() - last);
+    } finally {
+      clearInterval(tick);
+    }
+    return longest;
+  };
+  const rowsOf = (tenant: string, n: number) => ['127.0.0.1', ...Array.from({ length: n }, (_, i) => hop(i + 1))].map((host) => (dbGetTenantCookies(tenant, host) ?? []).map((c) => `${c.name}=${c.value} ${c.path}`).sort());
+
+  test('ホストと Cookie を倍にしても、閉じる間に止まる時間は、ほぼ線形で予算の中。Cookie は出したホストの行にだけ入る（同じ名前・違う Path も。覚えの上限より先のホストは、どの行にも入れない）', async () => {
+    const stalls: number[] = [];
+    const problems: string[] = [];
+    for (const n of [100, 200]) {
+      const tenant = `name:close-cost-${n}`;
+      try {
+        stalls.push(await closeStall(n, tenant));
+        // 最初のホスト（出していない）には無い。覚えた分のホストは、自分が出した 2 つだけ。それより先のホストは、保存しない
+        const want = ['127.0.0.1', ...Array.from({ length: n }, (_, i) => hop(i + 1))].map((_, i) => (i === 0 || i > SETTER_HOSTS ? [] : [`s=d${i} /hop`, `s=r${i} /`]));
+        rowsOf(tenant, n).forEach((row, i) => {
+          if (JSON.stringify(row) !== JSON.stringify(want[i])) problems.push(`n=${n} ${i === 0 ? '127.0.0.1' : hop(i)} の行: ${JSON.stringify(row)}（期待 ${JSON.stringify(want[i])}）`);
+        });
+      } finally {
+        await closeHttpSession('127.0.0.1', tenant);
+        for (const host of ['127.0.0.1', ...Array.from({ length: n }, (_, i) => hop(i + 1))]) dbDeleteTenantSession(tenant, host, '');
+      }
+    }
+    const [small, big] = stalls;
+    if (big >= BUDGET_MS) problems.unshift(`n=200 で ${Math.round(big)} ms 止まった（予算 ${BUDGET_MS} ms）`);
+    // 倍の大きさで、線形なら 2 倍。3 倍を超えたら、線形より速く伸びている
+    if (Math.max(big, FLOOR_MS) > 3 * Math.max(small, FLOOR_MS)) problems.unshift(`n=100 で ${Math.round(small)} ms、n=200 で ${Math.round(big)} ms（線形より速く伸びる）`);
+    expect(problems.slice(0, 8)).toEqual([]);
+  }, 120_000);
+
+  test('覚えの字数の上限を超えた Cookie は、出したホストの行にも保存しない（上限までのものは保存する）', async () => {
+    const tenant = 'name:close-cost-big';
+    try {
+      const { response } = await fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/big`, 20_000, 0, undefined, undefined, tenant);
+      await response.text();
+      await closeHttpSession('127.0.0.1', tenant);
+      const saved = (dbGetTenantCookies(tenant, '127.0.0.1') ?? []).map((c) => c.name);
+      expect(saved.length).toBeGreaterThan(0);
+      expect(saved.length).toBeLessThan(40);
+      expect(saved).toEqual(Array.from({ length: saved.length }, (_, i) => `b${i}`));
+    } finally {
+      await closeHttpSession('127.0.0.1', tenant);
+      dbDeleteTenantSession(tenant, '127.0.0.1', '');
     }
   });
 });

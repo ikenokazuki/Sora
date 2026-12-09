@@ -7,7 +7,7 @@ import { closeSharedBrowser, resolveChromiumPath } from './browser_engine.js';
 import { dbGetTenantCookies, dbSaveTenantCookies, type PersistedCookie } from './db.js';
 import { scrapeUrl } from './scraper.js';
 import { project } from './test_fixtures/ast_calls.js';
-import { BRIEF_MS, cookieSite, HOST2, HOST3, HOST4, hopUrl, KEEP_ROW } from './test_fixtures/cookie_roundtrip_child.js';
+import { BRIEF_MS, cookieSite, HOST2, HOST3, HOST4, hopUrl, KEEP_ROW, SAME_NAME } from './test_fixtures/cookie_roundtrip_child.js';
 
 /**
  * 保存した Cookie（domain_cookies_v2）の属性と範囲の往復の検査（v5 の前の 3〜5 回目の再監査と同じ種類）。
@@ -20,6 +20,7 @@ import { BRIEF_MS, cookieSite, HOST2, HOST3, HOST4, hopUrl, KEEP_ROW } from './t
  *    どのパス・スキームに送るかと、サイトが 1 つを消したあとに保存し直した行を見る。
  *    書く側は、127.0.0.1 から B（HOST3。前から行 KEEP_ROW を持つ）への転送も受ける。B が出したホストだけの Cookie は B の行にだけ入り、
  *    B の前からの行は残り（B は消していない）、B のページが読む別のホスト（HOST4）の Cookie は、どの行にも入らない。
+ *    転送の元と先は、同じ名前の Cookie を 2 つの Path に出す（SAME_NAME）。それぞれの行には、自分が出した 2 つだけが、そのまま入る。
  * 静的な取得は、子プロセス（test_fixtures/cookie_roundtrip_child.ts。https はテスト用の CA）、ブラウザは本物の Chromium（http の 127.0.0.1。
  * Chromium は、ループバックの http も secure の Cookie を受けて送る）。
  * 見ないもの: ブラウザが戻した Cookie を、ほかのホスト（サブドメイン）に送らないこと（127.0.0.1 にはサブドメインが無い。CDP の setCookie に
@@ -110,19 +111,20 @@ const EXPECT_ROW: Record<string, (c: PersistedCookie | undefined, at: { briefSet
   // 書いたときは短い期限つき（保存の前に切れていれば無い）。読むときには切れていて、戻さず、保存し直さない
   brief: (c, at) => (at.resaved || c === undefined ? c === undefined : c.expiresAtMs !== undefined && c.expiresAtMs <= at.briefSetAt + BRIEF_MS + 2000),
   dom: (c) => c !== undefined && !c.domain?.startsWith('.'),
+  [SAME_NAME.name]: (c) => c !== undefined, // 中身（2 つの Path）は rowProblems が見る
 };
 
 /** 読む側が送る Cookie（名前の順） */
 const EXPECT_SENT: Record<'static' | 'browser', Seen> = {
   static: {
-    'https 127.0.0.1 /app/x': 'dom=1 exp=1 ho=1 pk=1 sec=1 ss=1',
-    'https 127.0.0.1 /other': 'dom=1 exp=1 ho=1 sec=1 ss=1',
-    'http 127.0.0.1 /other': 'dom=1 exp=1 ho=1 ss=1',
+    'https 127.0.0.1 /app/x': 'dom=1 exp=1 ho=1 pk=1 sec=1 sn=a ss=1',
+    'https 127.0.0.1 /other': 'dom=1 exp=1 ho=1 sec=1 sn=a ss=1',
+    'http 127.0.0.1 /other': 'dom=1 exp=1 ho=1 sn=a ss=1',
     [`http ${HOST2} /x`]: '',
   },
   browser: {
-    'http 127.0.0.1 /app/x': 'dom=1 exp=1 ho=1 pk=1 sec=1 ss=1',
-    'http 127.0.0.1 /other': 'dom=1 exp=1 ho=1 sec=1 ss=1',
+    'http 127.0.0.1 /app/x': 'dom=1 exp=1 ho=1 pk=1 sec=1 sn=a ss=1',
+    'http 127.0.0.1 /other': 'dom=1 exp=1 ho=1 sec=1 sn=a ss=1',
   },
 };
 
@@ -133,6 +135,8 @@ function rowProblems(label: string, rows: Row, at: { briefSetAt: number; resaved
     const c = main.find((x) => x.name === name);
     if (!ok(c, at)) problems.push(`${label} 行の ${name}: ${JSON.stringify(c)}`);
   }
+  const sameName = (list: PersistedCookie[]) => list.filter((c) => c.name === SAME_NAME.name).map((c) => `${c.value} ${c.path}`).sort();
+  if (JSON.stringify(sameName(main)) !== JSON.stringify(SAME_NAME.a)) problems.push(`${label} 行の ${SAME_NAME.name}（期待 ${JSON.stringify(SAME_NAME.a)}）: ${JSON.stringify(sameName(main))}`);
   const unknown = main.filter((c) => !(c.name in EXPECT_ROW));
   if (unknown.length > 0) problems.push(`${label} 行の知らない Cookie: ${JSON.stringify(unknown)}`);
   if ((rows[HOST2] ?? []).length > 0) problems.push(`${label} ${HOST2} の行（唯一の Cookie を消した）: ${JSON.stringify(rows[HOST2])}`);
@@ -142,8 +146,9 @@ function rowProblems(label: string, rows: Row, at: { briefSetAt: number; resaved
 /** 転送先 B の行（前からの keep と、B が出した hop）と、B のページが読んだ別のホストの行（無い） */
 function hopProblems(label: string, rows: Row): string[] {
   const problems: string[] = [];
-  const names = (rows[HOST3] ?? []).map((c) => c.name).sort();
-  if (names.join(' ') !== 'hop keep') problems.push(`${label} 転送先 ${HOST3} の行（期待 hop と、前からの ${KEEP_ROW[0].name}）: ${JSON.stringify(rows[HOST3])}`);
+  const row = (rows[HOST3] ?? []).map((c) => `${c.name}=${c.value} ${c.path}`).sort();
+  const want = ['hop=1 /', `${KEEP_ROW[0].name}=${KEEP_ROW[0].value} /`, ...SAME_NAME.b.map((r) => `${SAME_NAME.name}=${r}`)].sort();
+  if (JSON.stringify(row) !== JSON.stringify(want)) problems.push(`${label} 転送先 ${HOST3} の行（期待 ${JSON.stringify(want)}。hop・同じ名前の 2 つと、前からの ${KEEP_ROW[0].name}）: ${JSON.stringify(row)}`);
   if ((rows[HOST4] ?? []).length > 0) problems.push(`${label} ページが読んだ別のホスト ${HOST4} の行（保存しない）: ${JSON.stringify(rows[HOST4])}`);
   return problems;
 }

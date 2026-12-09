@@ -52,8 +52,6 @@ export interface UniversalHttpSession {
   fetch(url: string, init?: any): Promise<any>;
   setCookie(name: string, value: string, urlOrDomain?: string | URL): void;
   getAllCookies(): Array<{ name: string; value: string; domain?: string }>;
-  /** その URL への要求に付ける Cookie（名前 → 値）。wreq-js だけ（ホストだけの Cookie に domain を付けないので、どのホストのものかを、これで確かめる） */
-  getCookies?(url: string): Record<string, string>;
   close(): Promise<void>;
 }
 
@@ -215,6 +213,13 @@ export function pickProxyUrl(): string | undefined {
 // ==========================================
 const HTTP_SESSION_TTL_MS = 5 * 60 * 1000; // 非アクティブ5分でクローズ
 const MAX_HTTP_SESSIONS = 50; // 同時保持上限
+/**
+ * 1 つの池のセッションが覚える、ホストだけの Cookie を出したホストの数（最初のホストのほか）と、閉じるときに Cookie を書く行（ホスト）の数（同じ）。
+ * 覚えの字数（名前・Path・値・ホスト）の上限。どちらも、超えた分は覚えず、どの行にも保存しない（出していないホストの行に入れない）。
+ * 閉じる手間は、ジャーの Cookie の数 ×（この数 + 1）と、この数 + 1 回の行の書き込みまで
+ */
+const COOKIE_SETTER_HOSTS_MAX = 16;
+const COOKIE_SETTER_CHARS_MAX = 64 * 1024;
 
 interface PooledHttpSession {
   session: UniversalHttpSession;
@@ -233,8 +238,14 @@ interface PooledHttpSession {
   restored: Array<{ jarKey: string; row: PersistedCookie }>;
   /** 戻した直後のジャーの Cookie（JSON）。閉じるときに、これと違うもの（サーバーが出した・付け直したもの）だけを、行に書く */
   restoredJar: ReadonlySet<string>;
-  /** このセッションで要求を送ったホスト（転送先も。小文字）。閉じるときに、domain の無い Cookie（wreq-js のホストだけの Cookie）を、出したホストの行に入れる */
-  hosts: Set<string>;
+  /**
+   * 応答の Set-Cookie で、Cookie を出した（消した）ホスト（転送の各段も。rememberCookieSetters）。名前と Path（cookieKey）→ ホスト（小文字）→ 値（消したものは null）。
+   * 閉じるときに、domain の無い Cookie（wreq-js のホストだけの Cookie）を、これで引いて、出したホストの行に入れる（転送先が出した Cookie を、最初のホストの行に入れない）
+   */
+  setters: Map<string, Map<string, string | null>>;
+  /** setters に入れたホスト（最初のホストを除く。COOKIE_SETTER_HOSTS_MAX まで）と、字数（COOKIE_SETTER_CHARS_MAX まで） */
+  setterHosts: Set<string>;
+  setterChars: number;
   lastUsed: number;
   /** いまこのセッションを使っている取得の数（acquireHttpSession）。1 以上のものは、池の上限でも、期限でも閉じない */
   inUse: number;
@@ -482,31 +493,31 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
     try {
       // このセッションが変えたもの（サイトが出した・付け直した・消した Cookie）だけを、いまの行に重ねて保存する。戻したまま変わっていない Cookie は書かない
       // （ジャーには secure・期限などを戻せないので、写しで書くと属性が外れる。http と https の別のセッションやブラウザが、同じ行に書いた新しい値も、古い写しで上書きしない）
-      const jar = pooled.session.getAllCookies();
       const own = pooled.domain.toLowerCase();
-      // domain の無い Cookie（wreq-js のホストだけの Cookie）は、訪れたホストのうち、その Cookie を送るホストのもの（転送先が出した Cookie を、最初のホストの行に入れない）
-      const hostsOf = (c: { name: string; value: string; domain?: string; path?: string }): string[] => {
+      // 戻したまま変わっていない Cookie（unchanged）は、最初のホストのもの
+      const jar = pooled.session.getAllCookies().map((c) => ({ c, unchanged: pooled.restoredJar.has(JSON.stringify(c)) }));
+      // domain の無い Cookie（wreq-js のホストだけの Cookie）は、応答で、その名前・Path・値を出したホストのもの（setters を引くだけ。転送先が出した Cookie を、
+      // 最初のホストの行に入れない。同じ名前で Path の違うものも分ける）。どのホストが出したか分からないもの（覚えの上限を超えたなど）は、どの行にも入れない
+      const hostsOf = (c: { name: string; value: string; domain?: string; path?: string }, unchanged: boolean): string[] => {
         if (c.domain) return [c.domain];
-        const sent = [...pooled.hosts].filter((h) => {
-          try {
-            return pooled.session.getCookies?.(`https://${h}${c.path?.startsWith('/') ? c.path : '/'}`)?.[c.name] === c.value;
-          } catch {
-            return false;
-          }
-        });
-        return sent.length > 0 ? sent : [own];
+        const hosts = [...(pooled.setters.get(cookieKey(c)) ?? [])].flatMap(([host, value]) => (value === c.value ? [host] : []));
+        return unchanged && !hosts.includes(own) ? [...hosts, own] : hosts;
       };
-      const inJar = new Set(jar.filter((c) => c.domain || hostsOf(c).includes(own)).map(cookieKey));
+      const inJar = new Set(jar.filter(({ c, unchanged }) => c.domain || hostsOf(c, unchanged).includes(own)).map(({ c }) => cookieKey(c)));
       const changes = new Map<string, Map<string, PersistedCookie | null>>();
       const change = (domain: string, cookie: PersistedCookie, keep: boolean) => {
         const d = domain.toLowerCase();
-        if (!changes.has(d)) changes.set(d, new Map());
+        // 書く行（ホスト）は、最初のホストのほか COOKIE_SETTER_HOSTS_MAX まで（Domain の属性つきの Cookie のホストも数える）
+        if (!changes.has(d)) {
+          if (d !== own && changes.size - (changes.has(own) ? 1 : 0) >= COOKIE_SETTER_HOSTS_MAX) return;
+          changes.set(d, new Map());
+        }
         changes.get(d)!.set(cookieKey(cookie), keep ? cookie : null);
       };
       // 戻した行は、変わっていなくても保存し直す（保存した時刻を新しくする。使っている行が、期限で消えない）
-      if (pooled.restored.length > 0) changes.set(pooled.domain.toLowerCase(), new Map());
+      if (pooled.restored.length > 0) changes.set(own, new Map());
       for (const { jarKey, row } of pooled.restored) if (!inJar.has(jarKey)) change(row.domain || pooled.domain, row, false);
-      for (const c of jar) if (!pooled.restoredJar.has(JSON.stringify(c))) for (const host of hostsOf(c)) change(host, c as PersistedCookie, true);
+      for (const { c, unchanged } of jar) if (!unchanged) for (const host of hostsOf(c, false)) change(host, c as PersistedCookie, true);
       for (const [d, list] of changes) {
         const row = new Map((dbGetTenantCookies(pooled.tenantId, d) ?? []).map((c) => [cookieKey(c), c]));
         for (const [key, cookie] of list) {
@@ -588,6 +599,34 @@ export async function getOrCreateHttpSession(
 }
 
 /**
+ * 応答の Set-Cookie から、Cookie を出した（消した）ホストを覚える（閉じるときに closePooledHttpSession が引く）。Cookie の形は、代わりのセッションと同じ読み方（parseSetCookie）。
+ * 新しいホストは COOKIE_SETTER_HOSTS_MAX まで、字数は COOKIE_SETTER_CHARS_MAX まで。超えた分は覚えず、前の値の覚えも外す（古い値で、出していないホストの行に入れない）
+ */
+function rememberCookieSetters(pooled: PooledHttpSession, url: string, setCookies: readonly string[]): void {
+  const target = new URL(url);
+  const host = target.hostname.toLowerCase();
+  const own = host === pooled.domain.toLowerCase();
+  for (const line of setCookies) {
+    const cookie = parseSetCookie(line, target);
+    if (!cookie) continue;
+    const key = cookieKey(cookie);
+    const value = cookie.expiresAtMs !== undefined && cookie.expiresAtMs <= Date.now() ? null : cookie.value;
+    const byHost = pooled.setters.get(key) ?? new Map<string, string | null>();
+    const size = (v: string | null | undefined) => (v === undefined ? 0 : key.length + host.length + (v?.length ?? 0));
+    const before = byHost.get(host);
+    const chars = pooled.setterChars - size(before) + size(value);
+    if (chars > COOKIE_SETTER_CHARS_MAX || (!own && !pooled.setterHosts.has(host) && pooled.setterHosts.size >= COOKIE_SETTER_HOSTS_MAX)) {
+      if (byHost.delete(host)) pooled.setterChars -= size(before);
+      continue;
+    }
+    byHost.set(host, value);
+    pooled.setters.set(key, byHost);
+    pooled.setterChars = chars;
+    if (!own) pooled.setterHosts.add(host);
+  }
+}
+
+/**
  * 池のセッションを、使っている印を付けて受け取る（release で外す。外すまで、池の上限でも期限でも閉じない）。
  * 受け取ってから印を付けるまでの間に、ほかの取得の追い出しで閉じられていたら、取り直す（続けば、池が使っている最中のもので埋まっているので断る）
  */
@@ -605,11 +644,12 @@ async function acquireHttpSession(domain: string, browser: BrowserProfile, proxy
       pooled.inUse--;
       if (httpSessionPool.get(key) === pooled) refreshHttpSessionTimer(pooled);
     };
-    // 要求を送るホスト（転送先も）を覚える（閉じるときに、ホストだけの Cookie を、出したホストの行に入れる）
+    // 応答ごと（転送の各段も）に、Cookie を出したホストを覚える（閉じるときに、ホストだけの Cookie を、出したホストの行に入れる）
     const session: UniversalHttpSession = {
-      fetch: (url, init) => {
-        pooled.hosts.add(new URL(url).hostname.toLowerCase());
-        return pooled.session.fetch(url, init);
+      fetch: async (url, init) => {
+        const res = await pooled.session.fetch(url, init);
+        rememberCookieSetters(pooled, url, res?.headers?.getSetCookie?.() ?? []);
+        return res;
       },
       setCookie: (name, value, urlOrDomain) => pooled.session.setCookie(name, value, urlOrDomain),
       getAllCookies: () => pooled.session.getAllCookies(),
@@ -653,7 +693,7 @@ async function createPooledHttpSession(
     restoredJar = new Set(session.getAllCookies().map((c) => JSON.stringify(c)));
   } catch {}
 
-  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored, restoredJar, hosts: new Set([domain.toLowerCase()]), lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0) };
+  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored, restoredJar, setters: new Map(), setterHosts: new Set(), setterChars: 0, lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0) };
   clearTimeout(pooled.timer);
   httpSessionPool.set(key, pooled);
   refreshHttpSessionTimer(pooled);
