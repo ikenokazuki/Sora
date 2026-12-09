@@ -434,14 +434,17 @@ const NAMED = new Set<Scenario>([
   ...[...Object.values(CAPS), ...Object.values(INSTANCES), ...Object.values(DROPS)].flatMap((r) => ('share' in r ? [r.share] : [])),
 ]);
 
+/** 型検査器の組を作る試験（最初の 1 つが組を作る。ふだん 2〜4 秒、負荷の高いときに 10 倍ほど）の上限 */
+const AST_TIMEOUT_MS = 120_000;
+
 describe('全体の上限と、項目を閉じる場所の一覧（型検査器で数える）', () => {
   test('全体の上限の比べは、すべて CAPS にある（割合の場面か理由）。CAPS のどの行も、ちょうど 1 か所に当たる', () => {
     expect(tableProblems(CAPS, capSites())).toEqual([]);
-  });
+  }, AST_TIMEOUT_MS);
 
   test('割合の場面の行のクラスを作る場所は、すべて INSTANCES にある', () => {
     expect(tableProblems(INSTANCES, instanceSites())).toEqual([]);
-  });
+  }, AST_TIMEOUT_MS);
 
   test('池の項目を閉じる・外す場所は、すべて DROPS にある。guard の行は、その条件の字が、場所を囲む if・先に抜ける if にある', () => {
     const sites = dropSites();
@@ -452,7 +455,7 @@ describe('全体の上限と、項目を閉じる場所の一覧（型検査器�
       if (row && 'reason' in row && !row.reason) problems.push(`理由が空: ${key}`);
     }
     expect(problems).toEqual([]);
-  });
+  }, AST_TIMEOUT_MS);
 });
 
 /** 止めておける応答（gate を開けるまで返さない） */
@@ -521,38 +524,44 @@ describe('場面: 利用者 B が 1 つを使っている最中に、ほかの�
     test('B の転送の途中に、ほかの利用者が 60 個のホストのセッションを作っても（宛先に届かない取得でも作られる）、B の次の段は同じセッションで続く', async () => {
       ran.add('static-pool');
       holdB = gate();
-      const b = fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/r1`, 10_000, 5, undefined, undefined, 'name:pool-b')
+      arrivals = 0;
+      const b = fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/r1`, 60_000, 5, undefined, undefined, 'name:pool-b')
         .then(async ({ response }) => `ok ${response.status} ${await response.text()}`, (e: Error) => `error: ${e.message}`);
-      await Bun.sleep(50);
+      await arrived(1);
       // 127.0.0.2〜61 の閉じたポート（すぐ断られる）。セッションは、宛先の検査と接続の前に作られる
       for (let i = 2; i < 62; i++) await fetchWithSafeRedirects(`http://127.0.0.${i}:1/`, 2000, 0, undefined, undefined, 'name:pool-a').catch(() => {});
       holdB.open();
-      expect(await within(b, 5000)).toBe('ok 200 final page');
+      expect(await within(b, 20_000)).toBe('ok 200 final page');
       await closeHttpSession('127.0.0.1', 'name:pool-b');
-    }, 30_000);
+      for (let i = 2; i < 62; i++) await closeHttpSession(`127.0.0.${i}`, 'name:pool-a');
+    }, 120_000);
 
     test('池の全部が使っている最中なら、新しい取得は閉じずに断る（ResourceBusyError。REST の /scrape は 429 と Retry-After）。使い終われば、また作れる', async () => {
       ran.add('static-pool');
       holdB = gate();
       holdOthers = gate();
       const status = (p: ReturnType<typeof fetchWithSafeRedirects>) => p.then(async ({ response }) => `${response.status} ${await response.text()}`, (e: Error) => `error: ${e.message}`);
-      const b = status(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/r1`, 10_000, 5, undefined, undefined, 'name:pool-b'));
+      arrivals = 0;
+      const b = status(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/r1`, 60_000, 5, undefined, undefined, 'name:pool-b'));
       // ほかの利用者 49 人が、1 つずつ使っている最中（全体で 50）
-      const others = Array.from({ length: 49 }, (_, i) => status(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/hold`, 10_000, 0, undefined, undefined, `name:pool-hold-${i}`)));
-      await Bun.sleep(300);
-      const refused = await within(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/x`, 2000, 0, undefined, undefined, 'name:pool-c').then(() => undefined, (e: unknown) => e), 5000);
-      expect(refused).toBeInstanceOf(ResourceBusyError);
-      const rest = await within(Promise.resolve(app.request('/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://127.0.0.1:${server.port}/rest`, mode: 'fast' }) })), 5000);
-      expect(rest.status).toBe(429);
-      expect(rest.headers.get('retry-after')).toBeTruthy();
-      holdB.open();
-      holdOthers.open();
-      expect(await within(b, 5000)).toBe('200 final page');
-      expect(new Set(await within(Promise.all(others), 5000))).toEqual(new Set(['200 final page']));
+      const others = Array.from({ length: 49 }, (_, i) => status(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/hold`, 60_000, 0, undefined, undefined, `name:pool-hold-${i}`)));
+      try {
+        await arrived(50);
+        const refused = await within(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/x`, 20_000, 0, undefined, undefined, 'name:pool-c').then(() => undefined, (e: unknown) => e), 20_000);
+        expect(refused).toBeInstanceOf(ResourceBusyError);
+        const rest = await within(Promise.resolve(app.request('/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://127.0.0.1:${server.port}/rest`, mode: 'fast' }) })), 20_000);
+        expect(rest.status).toBe(429);
+        expect(rest.headers.get('retry-after')).toBeTruthy();
+      } finally {
+        holdB.open();
+        holdOthers.open();
+      }
+      expect(await within(b, 20_000)).toBe('200 final page');
+      expect(new Set(await within(Promise.all(others), 20_000))).toEqual(new Set(['200 final page']));
       // 使い終わったセッションは、追い出してよい（新しい取得は作れる）
-      expect((await fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/x`, 2000, 0, undefined, undefined, 'name:pool-c')).response.status).toBe(200);
+      expect((await fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/x`, 20_000, 0, undefined, undefined, 'name:pool-c')).response.status).toBe(200);
       for (const tenant of ['name:pool-b', 'name:pool-c', ...Array.from({ length: 49 }, (_, i) => `name:pool-hold-${i}`)]) await closeHttpSession('127.0.0.1', tenant);
-    }, 30_000);
+    }, 120_000);
 
     test('strict: 1 人（認証の無い REST の legacy）が自分の割合まで使っている最中なら、その人の次の取得は 429。ほかの利用者は、まだ取れる', async () => {
       ran.add('static-pool-share');
@@ -564,23 +573,24 @@ describe('場面: 利用者 B が 1 つを使っている最中に、ほかの�
       // 呼び出し側の Cookie が違えば、池のキーが分かれる（宛先は 1 つで足りる）
       const cookies = Array.from({ length: share }, (_, i) => [{ name: 'k', value: String(i), domain: '127.0.0.1', path: '/' }]);
       const status = (p: ReturnType<typeof fetchWithSafeRedirects>) => p.then(async ({ response }) => `${response.status} ${await response.text()}`, (e: Error) => `error: ${e.message}`);
-      const a = cookies.map((c) => status(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/hold`, 10_000, 0, undefined, c, 'legacy')));
+      arrivals = 0;
+      const a = cookies.map((c) => status(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/hold`, 60_000, 0, undefined, c, 'legacy')));
       try {
-        await Bun.sleep(300);
-        const rest = await within(Promise.resolve(app.request('/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://127.0.0.1:${server.port}/share-a`, mode: 'fast' }) })), 5000);
+        await arrived(share);
+        const rest = await within(Promise.resolve(app.request('/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://127.0.0.1:${server.port}/share-a`, mode: 'fast' }) })), 20_000);
         expect(rest.status).toBe(429);
         expect(rest.headers.get('retry-after')).toBeTruthy();
-        const b = await within(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/share-b`, 2000, 0, undefined, undefined, 'name:share-b'), 5000);
+        const b = await within(fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/share-b`, 20_000, 0, undefined, undefined, 'name:share-b'), 20_000);
         expect(b.response.status).toBe(200);
         await b.response.text();
       } finally {
         holdOthers.open();
       }
-      expect(new Set(await within(Promise.all(a), 5000))).toEqual(new Set(['200 final page']));
+      expect(new Set(await within(Promise.all(a), 20_000))).toEqual(new Set(['200 final page']));
       for (const c of cookies) await closeHttpSession('127.0.0.1', 'legacy', credentialScopeFor(undefined, c));
       await closeHttpSession('127.0.0.1', 'legacy');
       await closeHttpSession('127.0.0.1', 'name:share-b');
-    }, 30_000);
+    }, 120_000);
 
     test('strict: 池が全体で満杯（ほかは全部使っている最中）で、A が割合の分を持ち 1 つだけ使っていないとき、A の次の取得は、それを閉じて空いた枠で通る。ほかの利用者の使っていないものは閉じない', async () => {
       ran.add('static-pool-share');

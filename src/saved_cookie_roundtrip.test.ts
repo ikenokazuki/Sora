@@ -213,13 +213,21 @@ describe('保存した Cookie の往復（書く側 × 読む側）', () => {
     const writeBrowser = async () => {
       const tenant = 'name:cookie-writer-browser';
       dbSaveTenantCookies(tenant, HOST3, KEEP_ROW);
-      // 127.0.0.1 から B への転送（B がホストだけの Cookie を出し、別のホストのスクリプトを読む。B は前から行を持つ）
-      await open(tenant, hopUrl(`http://127.0.0.1:${plain.port}`, plain3.port, plain4.port));
-      await open(tenant, `http://${HOST2}:${plain2.port}/set-only`);
-      await open(tenant, `http://127.0.0.1:${plain.port}/set`);
-      const briefSetAt = Date.now();
-      await open(tenant, `http://127.0.0.1:${plain.port}/app/logout`);
-      await open(tenant, `http://${HOST2}:${plain2.port}/logout`);
+      let briefSetAt = 0;
+      // 127.0.0.1（と転送先 B）の順と、HOST2 の順は、書く行が重ならないので、同時に（それぞれの順の中は、前の訪問の行を戻して進む）
+      await Promise.all([
+        (async () => {
+          await open(tenant, `http://127.0.0.1:${plain.port}/set`);
+          briefSetAt = Date.now();
+          // 127.0.0.1 から B への転送（B がホストだけの Cookie を出し、別のホストのスクリプトを読む。B は前から行を持つ）
+          await open(tenant, hopUrl(`http://127.0.0.1:${plain.port}`, plain3.port, plain4.port));
+          await open(tenant, `http://127.0.0.1:${plain.port}/app/logout`);
+        })(),
+        (async () => {
+          await open(tenant, `http://${HOST2}:${plain2.port}/set-only`);
+          await open(tenant, `http://${HOST2}:${plain2.port}/logout`);
+        })(),
+      ]);
       return { rows: rowsOf(tenant), briefSetAt };
     };
     const written: Record<string, { rows: Row; briefSetAt: number }> = Object.fromEntries(await Promise.all(writers.map(async (w) => [w, w === 'browser' ? await writeBrowser() : await child(['write', ...(w === 'native' ? ['--no-wreq'] : [])])] as const)));
@@ -240,8 +248,8 @@ describe('保存した Cookie の往復（書く側 × 読む側）', () => {
       const site = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: cookieSite(mine) });
       try {
         for (const [host, list] of Object.entries(rows)) dbSaveTenantCookies(tenant, host, list);
-        await open(tenant, `http://127.0.0.1:${site.port}/app/x`);
-        await open(tenant, `http://127.0.0.1:${site.port}/other`);
+        // 送る Cookie を見る 2 つ（どちらも Cookie を変えない）は同時に。消す訪問は、そのあと
+        await Promise.all([open(tenant, `http://127.0.0.1:${site.port}/app/x`), open(tenant, `http://127.0.0.1:${site.port}/other`)]);
         await open(tenant, `http://127.0.0.1:${site.port}/app/drop`);
       } finally {
         site.stop(true);
@@ -264,5 +272,6 @@ describe('保存した Cookie の往復（書く側 × 読む側）', () => {
       }
     }
     expect(problems).toEqual([]);
-  }, 60_000);
+    // 上限は、負荷の高いとき（平均負荷 30 前後）に 60 秒を超えた 1 回の 3 倍。ふだんは 15〜20 秒
+  }, 180_000);
 });
