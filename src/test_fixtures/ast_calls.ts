@@ -39,6 +39,9 @@
  *   組の全部のモジュールの export から、名前が pattern に合う関数（呼べる値）を、宣言ごとに 1 つ返す。
  *   function・export { x }・export { x as y }・export * from・export const x = <どんな式でも、型が呼べるもの>・export したクラスの static メソッド（name は 'Class.method'）。
  *   exports に、その関数を取り出せる export（ファイル・名前・static なら member）を全部並べる。
+ *   p.exportedFunctions(pattern, { local: true }) は、export していないものも足す（7 回目の再監査 C N5）: 組のファイルの最上位の、
+ *   export していない関数（function・呼べる値の const）と、クラスの static でないメソッド・export していないクラスの static メソッド（name は 'Class.method'）。
+ *   これらの exports は空（モジュールから取り出せない。呼ぶ側を通して確かめる）。関数の中の関数・オブジェクトの欄の関数は数えない。
  *   例: for (const f of p.exportedFunctions(/^parse[A-Z]/)) { const e = f.exports[0]; const mod = await import(`${REPO_ROOT}/${e.file}`); const fn = e.member ? mod[e.name][e.member] : mod[e.name]; }
  *
  * - p.moduleStores(files): Store[]
@@ -123,7 +126,7 @@ export interface Project {
   files: string[];
   references(target: Target): Site[];
   methodCalls(names: Iterable<string>): MethodSite[];
-  exportedFunctions(pattern: RegExp): ExportedFunction[];
+  exportedFunctions(pattern: RegExp, options?: { local?: boolean }): ExportedFunction[];
   moduleStores(files: readonly string[]): Store[];
   stringValues(expr: ts.Expression): string[] | undefined;
 }
@@ -422,7 +425,7 @@ function build(globs: readonly string[]): Project {
     return out.sort(byPlace);
   }
 
-  function exportedFunctions(pattern: RegExp): ExportedFunction[] {
+  function exportedFunctions(pattern: RegExp, { local = false }: { local?: boolean } = {}): ExportedFunction[] {
     const found = new Map<ts.Symbol, ExportedFunction>();
     const callable = (s: ts.Symbol, d: ts.Node) => {
       const t = checker.getTypeOfSymbolAtLocation(s, d);
@@ -459,6 +462,29 @@ function build(globs: readonly string[]): Project {
         if (!pattern.test(exp.name) && !pattern.test(localName)) continue;
         if (!(ts.isFunctionDeclaration(d) || ((ts.isVariableDeclaration(d) || ts.isExportAssignment(d)) && callable(s, d)))) continue;
         add(s, d, localName, { file: rel(sf), name: exp.name });
+      }
+    }
+    if (local) {
+      const addLocal = (s: ts.Symbol | undefined, d: ts.Node, name: string) => {
+        if (!s || found.has(s)) return;
+        const sf = d.getSourceFile();
+        found.set(s, { file: rel(sf), name, line: sf.getLineAndCharacterOfPosition(d.getStart(sf)).line + 1, node: d, exports: [] });
+      };
+      for (const sf of roots) {
+        for (const st of sf.statements) {
+          if (ts.isFunctionDeclaration(st) && st.name && pattern.test(st.name.text)) addLocal(checker.getSymbolAtLocation(st.name), st, st.name.text);
+          if (ts.isVariableStatement(st)) {
+            for (const d of st.declarationList.declarations) {
+              const s = ts.isIdentifier(d.name) ? checker.getSymbolAtLocation(d.name) : undefined;
+              if (s && pattern.test(s.name) && callable(s, d)) addLocal(s, d, s.name);
+            }
+          }
+          const cls = ts.isClassDeclaration(st) ? st : undefined;
+          for (const m of cls?.members ?? []) {
+            const ms = m.name && checker.getSymbolAtLocation(m.name);
+            if (ms && (ts.isMethodDeclaration(m) || ts.isPropertyDeclaration(m)) && pattern.test(ms.name) && callable(ms, m)) addLocal(ms, m, `${cls?.name?.text ?? 'default'}.${ms.name}`);
+          }
+        }
       }
     }
     return [...found.values()].sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
