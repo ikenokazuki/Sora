@@ -13,7 +13,7 @@ import { findAwaLyrics } from './services/lyrics_awa.js';
 import { findLinkcoreLyrics } from './services/lyrics_linkcore.js';
 import { searchArtist, searchMusic, searchSong } from './services/music.js';
 import { recognizeSong } from './services/song_recognition.js';
-import { defaultXDetailProvider } from './services/x_detail.js';
+import { defaultXDetailProvider, enrichRealtimeItemsWithXDetail } from './services/x_detail.js';
 import * as yahoo from './services/yahoo.js';
 import { attachVideoTranscripts, getYoutubeChannel, getYoutubeExcerpt, getYoutubePage, getYoutubeTranscript } from './services/youtube.js';
 import { project } from './test_fixtures/ast_calls.js';
@@ -58,8 +58,10 @@ const PLAYER = { playabilityStatus: { status: 'OK' }, videoDetails: { videoId: V
 const WATCH = `<html><body><script>var ytInitialPlayerResponse = ${JSON.stringify({ ...PLAYER, microformat: { playerMicroformatRenderer: { publishDate: '2026-01-01', category: 'Education' } } })};</script></body></html>`;
 const FEED = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/"><title>テストの局</title>`
   + `<entry><yt:videoId>${VID}</yt:videoId><title>テストの動画</title><published>2026-01-01T00:00:00+00:00</published><media:group><media:description>説明</media:description></media:group></entry></feed>`;
-const REALTIME = (n = 3) => ({ timeline: { head: { totalResultsAvailable: 1234 }, entry: Array.from({ length: n }, (_, i) => ({
-  id: `19000000000000000${10 + i}`, screenName: 'someone', displayText: `作り物の話題 その ${i + 1}`, createdAt: Math.floor(Date.now() / 1000) - 60 * i, url: `https://x.com/someone/status/19000000000000000${10 + i}` })) } });
+/** Yahoo が途中で切った形の長い投稿（全文を FxTwitter から補う）だけを返す検索語 */
+const LONG_POST = '作り物の長い投稿';
+const REALTIME = (n = 3, text = (i: number) => `作り物の話題 その ${i + 1}`) => ({ timeline: { head: { totalResultsAvailable: 1234 }, entry: Array.from({ length: n }, (_, i) => ({
+  id: `19000000000000000${10 + i}`, screenName: 'someone', displayText: text(i), createdAt: Math.floor(Date.now() / 1000) - 60 * i, url: `https://x.com/someone/status/19000000000000000${10 + i}` })) } });
 /** 日付の付いた検索語（主の検索語が失敗すると、日付を外した検索語に緩める） */
 const DATED = '作り物の話題 12月8日';
 const YAHOO_VIDEO_PAGE = `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { initialState: { domainState: { videoAlgo: { items: [
@@ -97,13 +99,16 @@ const UPSTREAMS: Array<{ name: string; match: (u: URL) => boolean; ok: (u: URL) 
   { name: 'yt-feed', match: (u) => u.hostname === 'www.youtube.com' && u.pathname === '/feeds/videos.xml', ok: () => new Response(FEED, { headers: { 'content-type': 'application/atom+xml' } }) },
   { name: 'fxtwitter', match: (u) => u.pathname.startsWith('/2/status/'), ok: (u) => Response.json({ tweet: { id: u.pathname.split('/').at(-1), text: TWEET, author: { name: 'Someone', screen_name: 'someone' } } }) },
   { name: 'yahoo-trends', match: (u) => u.hostname === 'search.yahoo.co.jp' && u.pathname === '/realtime', ok: () => html(`<html><body><div id="atkey"><a href="/realtime/search?p=x"><span>1</span><h1>作り物のトレンド</h1></a></div></body></html>`) },
-  { name: 'yahoo-realtime', match: (u) => u.hostname === 'search.yahoo.co.jp' && u.pathname.startsWith('/realtime/api/'), ok: () => Response.json(REALTIME()) },
+  { name: 'yahoo-realtime', match: (u) => u.hostname === 'search.yahoo.co.jp' && u.pathname.startsWith('/realtime/api/'), ok: (u) => Response.json(u.searchParams.get('p') === LONG_POST ? REALTIME(1, () => `${LONG_POST}${'。続きの文'.repeat(60)}`) : REALTIME()) },
   { name: 'yahoo-web', match: (u) => u.hostname === 'search.yahoo.co.jp' && u.pathname === '/search', ok: (u) => {
     const p = u.searchParams.get('p') ?? '';
     if (p.includes('site:linkco.re')) return html(lyricsVia === 'linkcore' ? serp([{ url: 'https://linkco.re/AbCd1234', title: `R by ${ARTIST} | TuneCore Japan` }]) : serp([]));
     if (p.includes('site:s.awa.fm')) return html(lyricsVia === 'awa' ? serp([{ url: `https://s.awa.fm/track/${AWA_ID}`, title: `”AWA の歌” by ${ARTIST} - トラック・歌詞情報` }]) : serp([]));
     // 日付の付いた検索語は、その日の記事（緩めた検索語の答えと違う記事。緩めた答えを見分けられるように）
     if (p === DATED) return html(serp([{ url: 'https://news.example/d1', title: '作り物の記事 12月8日' }, { url: 'https://news.example/d2', title: '作り物の記事 12月8日 その 2' }]));
+    // 歌手の名前を含む検索語は、題名に歌手の名前のある記事（X の検索の固有名詞の判定が、歌手の名前を固有名詞に選ぶ）。x.com に絞ると、歌手の公式アカウント
+    if (p === `${ARTIST} site:x.com`) return html(serp([{ url: 'https://x.com/test_band', title: `${ARTIST} (@test_band) / X` }]));
+    if (p.includes(ARTIST)) return html(serp([{ url: 'https://news.example/b1', title: `${ARTIST} の作り物の記事` }]));
     return html(serp([{ url: 'https://news.example/a1', title: '作り物の記事 1' }, { url: 'https://news.example/a2', title: '作り物の記事 2' }]));
   } },
   { name: 'lrclib', match: (u) => u.hostname === 'lrclib.net', ok: () => Response.json([]) },
@@ -244,6 +249,22 @@ const searchDeep: Driver = {
   label: 'search_deep（日付の付いた検索語）', call: (noCache) => integratedSearch({ query: DATED, limit: 2, includeRealtime: false, tenantId: TENANT, maxChars: 2000, noCache }),
   ok: (r) => !r.degraded && r.results?.length === 2 && r.results.every((x: any) => /\/d[12]$/.test(String(x.url)) && String(x.content ?? x.markdown ?? '').includes(ARTICLE_MARK)), skip: { page: PAGE_STATES_DECIDED },
 };
+/** X の投稿に無い 2 語（固有名詞の候補が 2 つ）の検索語。X の検索が固有名詞を判定する枝（Web の題名・語ごとの総件数・公式アカウントの探索）を通り、歌手の名前を選ぶ */
+const ANCHORED = `作り物の催し ${ARTIST}`;
+const realtimeAnchored: Driver = {
+  label: 'リアルタイム検索（固有名詞の判定の枝）', call: (noCache) => searchRealtimeCached({ query: ANCHORED, verbose: true, noCache }), ok: (r) => r.anchorTerm === ARTIST,
+};
+const searchDeepAnchored: Driver = {
+  label: 'search_deep（X の検索の固有名詞の判定の枝）', call: (noCache) => integratedSearch({ query: ANCHORED, limit: 1, includeRealtime: true, tenantId: TENANT, maxChars: 500, verbose: true, noCache }),
+  ok: (r) => r.realtime?.anchorTerm === ARTIST,
+};
+const realtimeLongPost: Driver = {
+  label: 'リアルタイム検索（投稿の全文を補う）', call: (noCache) => searchRealtimeCached({ query: LONG_POST, noCache }), ok: (r) => r.data?.items?.[0]?.text === TWEET,
+};
+const searchDeepLongPost: Driver = {
+  label: 'search_deep（X の投稿の全文を補う）', call: (noCache) => integratedSearch({ query: LONG_POST, limit: 1, includeRealtime: true, tenantId: TENANT, maxChars: 500, noCache }),
+  ok: (r) => r.realtime?.items?.some((x: any) => x.text === TWEET),
+};
 const searchDeepWide: Driver = {
   label: 'search_deep（X の検索・動画つき）', breakerClosed: true,
   call: (noCache) => integratedSearch({ query: '作り物の話題', limit: 2, includeRealtime: true, videos: 1, tenantId: TENANT, maxChars: 2000, noCache }),
@@ -291,7 +312,7 @@ const SITES: Record<string, Driver[]> = {
     searchWebPlain, searchDeep,
   ],
   'src/services/yahoo.ts fetchRealtimeTermTotals': [
-    { label: '語ごとの X の総件数', call: () => yahoo.fetchRealtimeTermTotals(['作り物']), ok: (r) => r['作り物'] === 1234 },
+    { label: '語ごとの X の総件数', call: (noCache) => yahoo.fetchRealtimeTermTotals(['作り物'], undefined, { noCache }), ok: (r) => r['作り物'] === 1234 },
   ],
   'src/services/x_detail.ts fetchStatus': [
     { label: 'X の投稿の詳細（FxTwitter）', call: () => defaultXDetailProvider.fetchStatus(STATUS), ok: (r) => r?.text === TWEET },
@@ -318,12 +339,24 @@ const NO_CACHE: Record<string, Driver[] | string> = {
   'src/scraper.ts#scrapeBatchUrls': [{ label: 'scrape の urls', call: (noCache) => scrapeBatchUrls({ urls: ['https://news.example/a1', `https://x.com/someone/status/${STATUS}`], mode: 'fast', tenantId: TENANT, noCache } as never), ok: () => true }],
   'src/scraper.ts#mapSiteUrl': SITES['src/scraper.ts finish'] as Driver[],
   'src/scraper.ts#crawlSiteUrl': [{ label: 'crawl_site', call: (noCache) => crawlSiteUrl({ url: 'https://news.example/a1', maxPages: 2, tenantId: TENANT, noCache }), ok: () => true }],
-  'src/scraper.ts#integratedSearch': [searchDeep, searchDeepWide],
+  'src/scraper.ts#integratedSearch': [searchDeep, searchDeepWide, searchDeepAnchored, searchDeepLongPost],
   'src/search_web_formats.ts#buildSearchWebCacheKey': KEY_ONLY,
   'src/search_web_formats.ts#searchWebForRest': [searchWebPlain, searchWebFormats],
   'src/search_web_formats.ts#searchWebWithFormats': [{ label: 'search_web（MCP）', call: (noCache) => searchWebWithFormats({ query: DATED, formats: ['markdown'], limit: 2, noCache } as never, TENANT), ok: () => true }],
   'src/services/yahoo.ts#yahooWebSearchFlightKey': KEY_ONLY,
   'src/services/yahoo.ts#searchYahooWeb': SITES['src/services/yahoo.ts searchYahooWeb'] as Driver[],
+  'src/services/yahoo.ts#buildRealtimeSearchCacheKey': KEY_ONLY,
+  'src/services/yahoo.ts#buildYahooRealtimeQuery': 'X の検索語を作るだけ（上流を呼ばない）',
+  'src/services/yahoo.ts#searchYahooRealtime': [{ label: 'X の検索（固有名詞の判定の枝）',
+    call: (noCache) => yahoo.searchYahooRealtime({ query: ANCHORED, verbose: true, noCache, anchorHints: yahoo.createWebAnchorHints(ANCHORED, { noCache }) }), ok: (r) => r.anchorTerm === ARTIST }],
+  'src/services/yahoo.ts#createWebAnchorHints': [{ label: '固有名詞の判定材料（Web の題名・公式アカウントの投稿）', call: async (noCache) => {
+    const hints = yahoo.createWebAnchorHints(ANCHORED, { noCache });
+    return [await hints.webTitles(), await hints.officialPosts(ARTIST)];
+  }, ok: ([titles, posts]) => titles.length > 0 && posts.length > 0 }],
+  'src/services/yahoo.ts#findOfficialXHandle': [{ label: '公式の X アカウントの探索', call: (noCache) => yahoo.findOfficialXHandle(ARTIST, [], { noCache }), ok: (r) => r === 'test_band' }],
+  'src/services/yahoo.ts#fetchRealtimeTermTotals': SITES['src/services/yahoo.ts fetchRealtimeTermTotals'] as Driver[],
+  'src/services/x_detail.ts#enrichRealtimeItemsWithXDetail': [{ label: 'X の投稿の全文を補う',
+    call: (noCache) => enrichRealtimeItemsWithXDetail([{ id: STATUS, text: `${LONG_POST}${'。続きの文'.repeat(60)}` }], LONG_POST, defaultXDetailProvider, { noCache }), ok: (r) => r.items[0]?.text === TWEET }],
   'src/services/yahoo.ts#fetchTweetsForUrlOrUser': [{ label: 'X の投稿の本文（scrape の近道）', call: (noCache) => yahoo.fetchTweetsForUrlOrUser(`https://x.com/someone/status/${STATUS}`, { noCache }), ok: (r) => String(r?.content).includes(TWEET) }],
   'src/services/lyrics.ts#getLyrics': [lyricsLinkcore, lyricsAwa],
   'src/services/lyrics_linkcore.ts#findLinkcoreLyrics': [{ label: 'LinkCore の歌詞', before: () => { lyricsVia = 'linkcore'; }, call: (noCache) => findLinkcoreLyrics(ARTIST, SONG, {}, { noCache }), ok: () => true }],
@@ -342,7 +375,7 @@ const NO_CACHE: Record<string, Driver[] | string> = {
   'src/yahoo_search_cache.ts#searchNewsCached': SITES['src/yahoo_search_cache.ts searchNewsCached'] as Driver[],
   'src/yahoo_search_cache.ts#searchChiebukuroCached': SITES['src/yahoo_search_cache.ts searchChiebukuroCached'] as Driver[],
   'src/yahoo_search_cache.ts#suggestKeywordsCached': SITES['src/yahoo_search_cache.ts suggestKeywordsCached'] as Driver[],
-  'src/yahoo_search_cache.ts#searchRealtimeCached': SITES['src/yahoo_search_cache.ts searchRealtimeCached'] as Driver[],
+  'src/yahoo_search_cache.ts#searchRealtimeCached': [...SITES['src/yahoo_search_cache.ts searchRealtimeCached'] as Driver[], realtimeAnchored, realtimeLongPost],
   'src/services/poi.ts#searchOpenPoi': '場所の検索（get_place・/places）。データの側の入口で、ただ 1 つのキャッシュ（座標の解決の geocodeAddress）に noCache をそのまま渡す（poi.ts の geocode の呼び出し）',
 };
 /** データの側（src/data_cache_failure_sweep.test.ts と、国の情報の提供元）の入口。ここでは見ない */

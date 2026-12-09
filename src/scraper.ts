@@ -2253,7 +2253,7 @@ async function integratedSearchTracked(options: {
   const fetchOfficialPosts = (handle: string): Promise<any[]> => {
     let posts = officialPostsByHandle.get(handle);
     if (!posts) {
-      posts = searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false })
+      posts = searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false, noCache })
         .then((r) => {
           if (r.partial || r.throttled) degraded.add('realtime'); // 429 で止めた・一部が失敗した（投げずに返る）。主の X の検索と同じく、欠けた印を付ける
           return r.items;
@@ -2276,6 +2276,7 @@ async function integratedSearchTracked(options: {
         sort: realtimeSort,
         detailEnrichment: false,
         focus: realtimeFocus,
+        noCache,
         ...(realtimeAnchor ? { anchor: realtimeAnchor } : {}),
         maxItems: realtimeLimit,
         // 上限を既定より上げた時は、取得（Yahoo の1回の最大は40件）も増やす
@@ -2283,7 +2284,7 @@ async function integratedSearchTracked(options: {
         anchorHints: {
           webTitles: async () => (await webItemsForAnchor()).map((i: any) => String(i?.title || '')),
           officialPosts: async (anchor) => {
-            const handle = officialAccountId || await findOfficialXHandle(anchor, await webItemsForAnchor());
+            const handle = officialAccountId || await findOfficialXHandle(anchor, await webItemsForAnchor(), { noCache });
             anchorOfficialHandle = handle;
             return handle ? fetchOfficialPosts(handle) : [];
           },
@@ -2595,7 +2596,7 @@ async function integratedSearchTracked(options: {
   if (includeRealtime && !officialAccountId && realtimeMcpRes?.anchorTerm) {
     const anchoredHandle = anchorOfficialHandle
       ?? (targetOfficialHandle
-        ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults).catch((e: unknown) => {
+        ? await findOfficialXHandle(realtimeMcpRes.anchorTerm, searchResults, { noCache }).catch((e: unknown) => {
           if (!(e instanceof ResourceBusyError)) throw e;
           busyHit = true; // 公式の探索の断りは、見つからない扱いにして握るが、degraded で知らせ、共有のキャッシュには入れない
           degraded.add('realtime');
@@ -2648,7 +2649,7 @@ async function integratedSearchTracked(options: {
         merged,
         query,
         defaultXDetailProvider,
-        { verbose: options.verbose === true },
+        { verbose: options.verbose === true, noCache },
       ).catch((e: unknown) => {
         if (!(e instanceof ResourceBusyError)) throw e;
         // 投稿の全文の取得（FxTwitter）の順番・予算の断りは、補わない投稿のまま返すが、degraded で知らせ、キャッシュに入れない
