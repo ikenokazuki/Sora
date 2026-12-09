@@ -83,8 +83,24 @@ check(memoryError instanceof ConvertLimitError && memoryError.reason === 'memory
 // 6. 監視を外しても（上限を巨大にしても）、コンテナのメモリが尽きたとき、カーネルが選ぶのは変換の子で、この確認は生き残る。
 //    リンクと画像の多い 1,000 万字（子は 3GB ほど要り、GC で減らない。500 万字で 1.5GB）を、1GB のコンテナで変換する。文章だけの記事は、
 //    子の中の GC で 1GB に収まる回があり（1,000 万字でも）、尽きずに変換が終わって、この確認が時々落ちた。止めた理由は crashed だけを通す
-const backstop = await convertPage({ html: densePage(10_000_000), url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 100_000, hardMs: 120_000 }) }).catch((e: unknown) => e);
+//    止めたのはカーネル（メモリが尽きたときの OOM killer は SIGKILL を送る）で、ほかの異常終了（ページに固有の落ち方・終了コード・起動の失敗）では
+//    ないことも確かめる。止め方は、本体の記録（html_convert.ts の logKilled が書く、child_runner.ts の crashed の detail）にしか無いので、その行を見る
+//    （文言は src/html_convert.test.ts が、本物の子を SIGKILL で止めて確かめる）
+const KERNEL_KILLED = 'crashed: done の前にシグナル SIGKILL で終わりました';
+const warned: string[] = [];
+const realWarn = console.warn;
+console.warn = (...args: unknown[]) => {
+  warned.push(args.map(String).join(' '));
+  realWarn(...args);
+};
+let backstop: unknown;
+try {
+  backstop = await convertPage({ html: densePage(10_000_000), url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 100_000, hardMs: 120_000 }) }).catch((e: unknown) => e);
+} finally {
+  console.warn = realWarn;
+}
 check(backstop instanceof ConvertLimitError && backstop.reason === 'crashed', `カーネルに止められた変換の子が、勝手に終わったものとして扱われない: ${backstop instanceof Error ? String(backstop) : '変換が終わった（コンテナのメモリが尽きなかった）'}`);
+check(warned.some((line) => line.includes(KERNEL_KILLED)), `変換の子が、カーネル（SIGKILL）でなく別の理由で終わった: ${warned.filter((line) => line.includes('[Sora/変換]')).at(-1) ?? '止めた記録が無い'}`);
 
 // 7. 止めたあと: 子が残らず、順番は手放され、本体のメモリは小さいまま、次の変換が動く
 await Bun.sleep(300);
