@@ -1,6 +1,7 @@
 import * as cheerio from 'cheerio';
 import type { TrackingEvent, TrackingStatus } from '../types.js';
 import { BodyTooLargeError } from '../../../net/safe_transport.js';
+import { cleanTrackingNumber } from '../normalization.js';
 
 export interface RenderedTrackPage {
   title: string;
@@ -180,7 +181,20 @@ export function pageStatus(bodyText: string): { status: TrackingStatus; headline
 }
 
 const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec';
-const DATE_RES = [
+/**
+ * ページの字（描いたページの body の innerText）に、尋ねた番号が出ているか。空白・ハイフンで区切った形（1Z 999 AA1 …）も数え、前後に英数字が
+ * 続く形（もっと長い番号の一部）は数えない。番号の出ていないページ（保守の知らせなど）は、日付と状態の語があっても、この荷物の答えではない。
+ * 手間は字の長さ×番号の長さに比例する。番号は 64 字まで（実在の番号は 35 字まで。長い番号は数えず、案内に戻る）
+ */
+export function mentionsTrackingNumber(text: string, trackingNumber: string): boolean {
+  const num = cleanTrackingNumber(trackingNumber);
+  if (!num || num.length > 64) return false;
+  const body = [...num].map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]?');
+  return new RegExp(`(?<![0-9A-Z])${body}(?![0-9A-Z])`, 'i').test(text);
+}
+
+/** 履歴の行の日付の形（試験が、形ごとの見本で関係のないページを作る） */
+export const DATE_RES = [
   new RegExp(`\\b(?:${MONTHS})\\s+\\d{1,2},?\\s+\\d{4}\\b`),
   /\b\d{4}\/\d{1,2}\/\d{1,2}\b/,
   /\b\d{1,2}\/\d{1,2}\/\d{4}\b/,

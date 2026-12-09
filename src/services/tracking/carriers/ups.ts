@@ -212,6 +212,7 @@ export const upsAdapter: TrackingCarrierAdapter = {
 import {
   extractDatedEvents,
   looksLikeChallenge,
+  mentionsTrackingNumber,
   pageStatus,
   renderTrackingPage,
   saysDelivered,
@@ -264,6 +265,8 @@ export async function scrapeUpsByBrowser(num: string, trackingUrl: string, conte
       trackingUrl, details: { serviceType: 'UPS International', retrieval: 'scrape' },
     };
   }
+  // 尋ねた番号の出ていないページ（保守の知らせなど）は、日付と状態の語があっても、この荷物の答えにしない（案内に戻る）
+  if (!mentionsTrackingNumber(page.bodyText, num)) return undefined;
   return {
     carrier: 'ups', carrierName: upsAdapter.name, trackingNumber: num,
     status: parsed.status, statusText: parsed.statusText, events: parsed.events,

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { resolveChromiumPath } from '../../../browser_engine.js';
 import * as browserTrack from './browser_track.js';
 import {
-  extractDatedEvents, findStatusHeadline, looksLikeChallenge, scopedBodyText, statusFromText,
+  extractDatedEvents, findStatusHeadline, looksLikeChallenge, mentionsTrackingNumber, scopedBodyText, statusFromText,
 } from './browser_track.js';
 import { trackPackage } from '../../tracking.js';
 import { parseUpsTrackPage } from './ups.js';
@@ -112,7 +112,8 @@ describe('ブラウザで読んだ追跡ページは、要素の区切りを行�
     let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
     beforeEach(() => {
       for (const k of KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
-      render = spyOn(browserTrack, 'renderTrackingPage').mockImplementation(async (url) => ({ title: 'Detailed Tracking', finalUrl: url, bodyText: 'Delivered', html: LONG_FEDEX }));
+      // 本物のページと同じく、尋ねた番号を（区切って）出す
+      render = spyOn(browserTrack, 'renderTrackingPage').mockImplementation(async (url) => ({ title: 'Detailed Tracking', finalUrl: url, bodyText: 'TRACKING ID\n1234 5678 9012 345\nDelivered', html: LONG_FEDEX }));
       fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => new Response('not found', { status: 404 })) as never);
     });
     afterEach(() => {
@@ -125,6 +126,23 @@ describe('ブラウザで読んだ追跡ページは、要素の区切りを行�
       const r = await trackPackage({ trackingNumber: '123456789012345', carrier: 'auto', noCache: true });
       expect([r.carrier, r.status, r.events.length]).toEqual(['fedex', 'delivered', 2]);
     });
+
+    test('尋ねた番号の出ていないページは、配達済みのページでも荷物の答えにしない（保守の知らせなど。案内に戻る）', async () => {
+      render.mockImplementation(async (url) => ({ title: 'Detailed Tracking', finalUrl: url, bodyText: 'TRACKING ID\n9999 5678 9012 345\nDelivered', html: LONG_FEDEX }));
+      const r = await trackPackage({ trackingNumber: '123456789012345', carrier: 'fedex', noCache: true });
+      expect([r.status, r.verification?.level, r.events.length]).toEqual(['unknown', 'none', 0]);
+    });
+  });
+
+  test('ページに尋ねた番号が出ているか（区切りの空白・ハイフンも数え、長い番号の一部は数えない）', () => {
+    expect(mentionsTrackingNumber('Tracking Number: 1Z 999 AA1 01 2345 6784', '1Z999AA10123456784')).toBe(true);
+    expect(mentionsTrackingNumber('追跡番号 1z999aa10123456784', '1Z999AA10123456784')).toBe(true);
+    expect(mentionsTrackingNumber('Waybill: 1234-5678-90', '1234567890')).toBe(true);
+    expect(mentionsTrackingNumber('Reference 991234567890', '1234567890')).toBe(false);
+    expect(mentionsTrackingNumber('2026/12/10 01:00 - 05:00 maintenance', '1234567890')).toBe(false);
+    expect(mentionsTrackingNumber('a.b', 'a.b')).toBe(true);
+    expect(mentionsTrackingNumber('ab', 'a.b')).toBe(false);
+    expect(mentionsTrackingNumber('1'.repeat(65), '1'.repeat(65))).toBe(false);
   });
 });
 
