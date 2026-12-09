@@ -22,7 +22,8 @@ import { enclosingName, type Project, project, REPO_ROOT } from './test_fixtures
 
 /** 混み合いを扱う部品（投げ直す・429 にする・印を付けて呼んだ側へ知らせる）。ファイル → 関数の名前。同じ名前の別の関数は数えない */
 const GUARD_HELPERS: Record<string, readonly string[]> = {
-  'src/routes/utils.ts': ['busyResponse', 'busyEventFields'],
+  // failureResponse は、先に busyResponse を返す（混み合いは 429。断った宛先・時間切れは 403・408）
+  'src/routes/utils.ts': ['busyResponse', 'busyEventFields', 'failureResponse'],
   'src/services/country_intel/provider_http.ts': ['rethrowIfBusy'],
   'src/services/yahoo.ts': ['rethrowBusy'],
   'src/services/social/index.ts': ['noteBusy'],
