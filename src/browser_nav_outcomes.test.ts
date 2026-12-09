@@ -177,7 +177,7 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     if (entry.startsWith('scrape:')) {
       const mode = entry === 'scrape:browser' ? { mode: 'browser' as const } : entry === 'scrape:renderJs' ? { renderJs: true } : {};
       const formats = shot ? { formats: ['markdown' as const, 'screenshot' as const] } : {};
-      const result = await within(40_000, scrapeUrl({ tenantId: `name:${row}`, url, ...mode, ...formats })).catch((e: Error) => e);
+      const result = await within(120_000, scrapeUrl({ tenantId: `name:${row}`, url, ...mode, ...formats })).catch((e: Error) => e);
       const writes = setToCache.mock.calls.filter(([key]) => String(key).includes(`r=${row}`)).map(([, , ttl]) => ttl ?? cache.CACHE_TTL_DEFAULT);
       if (result instanceof Error) {
         if (stays || outcome === 'latePush') fail(`元のページが残るのに失敗した（${result.message.slice(0, 120)}）`);
@@ -240,7 +240,8 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       }),
     );
     expect(violations.sort()).toEqual([]);
-  }, 120_000);
+    // 時間: 軽い負荷で約 30 秒。load average 14（6 CPU）で 46〜94 秒、全件の試験（同じく 15）では 120 秒を超えた。その 3 倍を超える
+  }, 360_000);
 
   test('セッションの url が開けず、Chrome が誤りの画面を確定する前に goto が失敗を返しても、次の呼び出しは誤りの画面を返さない', async () => {
     // goto が、Chrome の誤りの画面の確定（と失敗の知らせ）より先に失敗を返す競争を、毎回起こす偽（本物の移動は、そのまま続く）
@@ -266,7 +267,8 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       goto.mockRestore();
       await post({ sessionId, closeSession: true });
     }
-  }, 30_000);
+    // 単独で約 3 秒。負荷の下の 3 倍を超える
+  }, 90_000);
 });
 
 /**
@@ -296,4 +298,5 @@ test('ページを移動させる呼び出しは、どれも上の表の入口�
   // 見張ると書いた場所は、同じ関数で watchMainFrameFailure を呼ぶ
   const watchers = new Set(p.references({ file: 'src/browser_stealth.ts', name: 'watchMainFrameFailure' }).filter((r) => r.kind === 'call' || r.kind === 'alias-call').map((r) => r.at));
   expect(Object.entries(NAVIGATIONS).filter(([key, [watched]]) => watched && !watchers.has(sites.find((s) => matches(key, s))?.at ?? '')).map(([key]) => key)).toEqual([]);
-});
+  // 型の検査器を作って型を引く: 単独で約 10 秒。負荷の下では 20 秒を超える組み立てに、型の検査が足される。その 3 倍を超える
+}, 300_000);
