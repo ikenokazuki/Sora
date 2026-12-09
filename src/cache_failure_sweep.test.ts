@@ -27,17 +27,17 @@ import { searchChiebukuroCached, searchImageCached, searchNewsCached, searchReal
  * 検索・取得・メディアの範囲（SEARCH_CACHE_SCOPE）のキャッシュへの書き込みは、上流の失敗の結果を、上流が戻ったあとも返し続けない（v5 の前の 5 回目の再監査）。
  * 書き込みの場所は、型検査器で数え（src/test_fixtures/cache_write_sites.ts。別名・名前空間・ほかのファイルから呼ぶ包み・モジュールの置き場（Yahoo の結果の覚えなど）も）、
  * どれも下の SITES のどれかの駆動（公開の関数を、上流だけを作り物にして呼ぶ）に結び付いていないと落ちる（6 回目の再監査 C CHECK-B）。
- * 駆動ごとに、健全な 1 回で使った上流と、その呼び出しの回数を数え、その 1 つずつを、503・時間切れ・関係のない HTML・関係のない JSON にして呼び（全部の呼び出し）、
- * さらに k 回目の呼び出しだけを 503・時間切れにして呼び（6 回目の再監査 C CHECK-C。主の検索語だけの失敗など）、上流を戻して、もう 1 回呼ぶ。
+ * 駆動ごとに、健全な 1 回で使った上流と、その呼び出しの回数を数え、その 1 つずつを、503・時間切れ・関係のない HTML・関係のない JSON・本文の途中で切れる接続にして呼び（全部の呼び出し）、
+ * さらに k 回目の呼び出しだけを 503・時間切れ・本文の途中の切断にして呼び（6 回目の再監査 C CHECK-C。主の検索語だけの失敗など。7 回目 N4）、上流を戻して、もう 1 回呼ぶ。
  * 2 回目が完全な答えでなければ、1 回目の結果に失敗・欠けの印があり、かつ、その範囲の短い時間（既定 1 分）を過ぎたら完全な答えに戻ることを求める。
  * noCache を受け取る入口（型検査器で数える）は、noCache: true で 2 回呼び、2 回目も 1 回目が呼んだ上流を同じ回数以上呼ぶことを求める（6 回目の再監査 C F-D・E M5）。
  * 同梱の Yahoo のバイナリは起動しない（callYahooMcp を作り物にする）。外への通信は無い（fetch・fetchWithSafeRedirects・ブラウザの取得を作り物にする）。
  */
 
-const MODES = ['503', 'timeout', 'html', 'json'] as const;
+const MODES = ['503', 'timeout', 'html', 'json', 'bodyerr'] as const;
 type Mode = (typeof MODES)[number];
 /** k 回目の呼び出しだけを失敗にするときの形 */
-const NTH_MODES: readonly Mode[] = ['503', 'timeout'];
+const NTH_MODES: readonly Mode[] = ['503', 'timeout', 'bodyerr'];
 const UNRELATED_HTML = '<!doctype html><html><head><title>Service Unavailable</title></head><body><h1>ただいまメンテナンス中です</h1><p>しばらくしてから、もう一度お試しください。</p></body></html>';
 const UNRELATED_JSON = '{"status":"maintenance","message":"try again later"}';
 
@@ -85,8 +85,9 @@ let lyricsVia: 'linkcore' | 'awa' = 'linkcore';
 const html = (body: string) => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
 /** 上流の名前と、健全な応答 */
 const UPSTREAMS: Array<{ name: string; match: (u: URL) => boolean; ok: (u: URL) => Response }> = [
-  { name: 'page', match: (u) => u.hostname === 'news.example', ok: (u) => (u.pathname === '/robots.txt' ? new Response('User-agent: *\nAllow: /\n')
-    : u.pathname === '/sitemap.xml' ? new Response(`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['a1', 'a2', 'a3'].map((p) => `<url><loc>https://news.example/${p}</loc></url>`).join('')}</urlset>`, { headers: { 'content-type': 'application/xml' } })
+  // サイトマップは robots.txt だけが知らせる（robots.txt の失敗で、サイトマップの無い答えになる）
+  { name: 'page', match: (u) => u.hostname === 'news.example', ok: (u) => (u.pathname === '/robots.txt' ? new Response('User-agent: *\nAllow: /\nSitemap: https://news.example/wp-sitemap.xml\n')
+    : u.pathname === '/wp-sitemap.xml' ? new Response(`<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${['a1', 'a2', 'a3'].map((p) => `<url><loc>https://news.example/${p}</loc></url>`).join('')}</urlset>`, { headers: { 'content-type': 'application/xml' } })
       : /sitemap/.test(u.pathname) ? new Response('not found', { status: 404 }) : html(ARTICLE(u.pathname))) },
   { name: 'image', match: (u) => u.hostname === 'img.example', ok: () => new Response(PNG, { headers: { 'content-type': 'image/png' } }) },
   { name: 'yt-player', match: (u) => u.hostname === 'www.youtube.com' && u.pathname === '/youtubei/v1/player', ok: () => Response.json(PLAYER) },
@@ -137,6 +138,8 @@ const failsNow = (name: string, n: number) => failing?.upstream === name && (fai
 function failure(mode: Mode): Response {
   if (mode === 'timeout') throw new DOMException('The operation timed out.', 'TimeoutError');
   if (mode === '503') return new Response('Service Unavailable', { status: 503 });
+  // ヘッダーは 200 で届き、本文の途中で接続が切れる
+  if (mode === 'bodyerr') return new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('<')); c.error(new TypeError('socket connection was closed unexpectedly')); } }), { headers: { 'content-type': 'text/html; charset=utf-8' } });
   return mode === 'html' ? html(UNRELATED_HTML) : new Response(UNRELATED_JSON, { headers: { 'content-type': 'application/json' } });
 }
 function respond(href: string): Response {

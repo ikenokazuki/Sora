@@ -96,6 +96,58 @@ describe('map_site の上限', () => {
   }, 60_000);
 });
 
+describe('map_site: robots.txt・サイトマップの一時的な失敗は、サイトマップが無いのと同じにしない（7 回目の再監査 N4）', () => {
+  // サイトマップは robots.txt だけが知らせる。cut は、ヘッダーの 200 と本文の頭を送ったあと、接続を切る（取得の部品が、本文の読み込みで connection reset の誤りを投げる）
+  const cut = () => {
+    let sent = false;
+    return new Response(new ReadableStream({ async pull(c) {
+      if (!sent) {
+        sent = true;
+        c.enqueue(new TextEncoder().encode('<?xml version="1.0"?><urlset'));
+        return;
+      }
+      await Bun.sleep(20);
+      c.error(new Error('cut'));
+    } }), { headers: { 'content-type': 'application/xml' } });
+  };
+  const robotsOk = () => new Response(`User-agent: *\nSitemap: ${origin}/wp-sitemap.xml\n`);
+  const sitemapOk = () => urlset(['a', 'b', 'c', 'd'].map((p) => `${origin}/${p}`));
+  const site = (robots: () => Response, sitemap = sitemapOk) => (path: string) =>
+    path === '/robots.txt' ? robots() : path === '/wp-sitemap.xml' ? sitemap() : path === '/' ? html('root', ['/x']) : notFound();
+  const mapCached = async () => {
+    const set = spyOn(cache, 'setToCache');
+    try {
+      const result = await map({ noCache: false });
+      return { result, ttls: set.mock.calls.filter(([key]) => String(key).includes('map:v')).map(([, , ttl]) => ttl) };
+    } finally {
+      set.mockRestore();
+    }
+  };
+
+  test('robots.txt の 503・429・本文の途中の切断、サイトマップの本文の途中の切断: 警告を付け、1 分だけ置く', async () => {
+    const cases = {
+      'robots 503': site(() => new Response('busy', { status: 503 })),
+      'robots 429': site(() => new Response('slow down', { status: 429 })),
+      'robots の本文の切断': site(cut),
+      'サイトマップの本文の切断': site(robotsOk, cut),
+    };
+    const got: Record<string, unknown> = {};
+    for (const [label, handle] of Object.entries(cases)) {
+      cache.clearCache();
+      handler = handle;
+      const { result, ttls } = await mapCached();
+      got[label] = { source: result.source, warning: result.warnings?.some((w) => w.includes('robots.txt・サイトマップの取得の失敗')) ?? false, ttls };
+    }
+    expect(got).toEqual(Object.fromEntries(Object.keys(cases).map((label) => [label, { source: 'links', warning: true, ttls: [cache.CACHE_TTL_EMPTY] }])));
+  }, 60_000);
+
+  test('robots.txt の 404 は、robots.txt が無い（本当の答え。警告なし・いつもの時間）', async () => {
+    handler = site(notFound);
+    const { result, ttls } = await mapCached();
+    expect({ source: result.source, warnings: result.warnings, ttls }).toEqual({ source: 'links', warnings: undefined, ttls: [cache.CACHE_TTL_DEFAULT] });
+  }, 60_000);
+});
+
 const crawl = (extra: Record<string, unknown> = {}) => crawlSiteUrl({ url: `${origin}/`, tenantId: 'name:crawl-warn', maxPages: 5, maxDepth: 1, noCache: true, ...extra });
 
 describe('crawl の上限', () => {

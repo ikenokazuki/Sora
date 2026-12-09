@@ -1320,7 +1320,7 @@ export interface SitemapContext {
   fetched: number;
   /** 打ち切った上限（警告に書く） */
   cuts?: Set<MapCut>;
-  /** サイトマップの取得が上流の失敗（5xx・429・時間切れ・接続の誤り）で読めなかった（無いのとは違う。警告を付け、短くだけ置く） */
+  /** robots.txt・サイトマップの取得が上流の失敗（5xx・429・時間切れ・接続の誤り）で読めなかった（無いのとは違う。警告を付け、短くだけ置く） */
   failed?: boolean;
 }
 
@@ -1336,8 +1336,8 @@ const MAP_CUT_REASONS: Record<MapCut, (lim: Readonly<Limits>) => string> = {
   time: () => `サイトマップの本文の読み込みは ${SITEMAP_TIMEOUT_MS / 1000} 秒まで`,
   deadline: (lim) => `全体の時間は ${Math.round(lim.mapDeadlineMs / 1000)} 秒まで`,
 };
-/** サイトマップか、代わりに読んだページの取得が、上流の失敗で読めなかったときの警告 */
-const MAP_UPSTREAM_FAILED_WARNING = 'サイトマップか、代わりに読んだページの取得に失敗した（HTTP の 5xx・429・時間切れ・接続の誤り）ので、一覧に含まれていない URL があることがあります';
+/** robots.txt・サイトマップの取得が上流の失敗で読めなかったか、代わりに読んだページが読めなかったときの警告 */
+const MAP_UPSTREAM_FAILED_WARNING = 'robots.txt・サイトマップの取得の失敗（HTTP の 5xx・429・時間切れ・接続の誤り）か、代わりに読んだページを読めなかった（HTTP の誤りなど）ので、一覧に含まれていない URL があることがあります';
 const mapCutWarning = (cuts: ReadonlySet<MapCut>, lim: Readonly<Limits>): string =>
   `サイトマップの取得が上限に達したので、一覧に含まれていない URL があることがあります（${[...cuts].map((cut) => MAP_CUT_REASONS[cut](lim)).join('・')}）`;
 
@@ -1377,7 +1377,8 @@ export async function fetchSitemapEntries(
       if (error instanceof ResourceBusyError) throw error; // 順番・予算の断りは、読めなかったことにしない（mapSiteUrl が投げ直す）
       if (error instanceof BodyTooLargeError) noteMapCut(ctx, 'size');
       else if (error instanceof BodyTimeoutError) noteMapCut(ctx, 'time');
-      else noteAmplificationLimit();
+      else if (ctx.signal.aborted) noteAmplificationLimit(); // 全体の時間の期限（finish が deadline を付ける）・クライアントの切断
+      else ctx.failed = true; // 本文の途中で切れた接続など（無いサイトマップではない）
       return [];
     }
     const xml = new TextDecoder().decode(body);
@@ -1544,6 +1545,8 @@ async function mapSiteTracked(options: MapSiteOptions): Promise<MapSiteResult> {
 
   try {
     const robotsRes = await fetchWithSafeRedirects(`${origin}/robots.txt`, ROBOTS_TIMEOUT_MS, 5, undefined, undefined, tenantId, ctx.signal);
+    // robots.txt だけが知らせるサイトマップを、取れなかったかもしれない（404・410 などは、robots.txt が無い。本当の答え）
+    if (robotsRes.response.status >= 500 || robotsRes.response.status === 429) ctx.failed = true;
     if (robotsRes.response.ok) {
       const robotsText = new TextDecoder().decode(await readBodyWithLimit(robotsRes.response, ROBOTS_MAX_BYTES, { timeoutMs: ROBOTS_TIMEOUT_MS, signal: ctx.signal }));
       const found: string[] | null = robotsText.match(/^Sitemap:\s*(https?:\/\/[^\r\n]+)/gim);
@@ -1562,6 +1565,7 @@ async function mapSiteTracked(options: MapSiteOptions): Promise<MapSiteResult> {
     // 順番・予算の断り（本文の予算・出口のゲートウェイの上限）は、投げ直す（REST では 429）。握ると、断られた利用者の欠けた結果が、
     // 共有のキャッシュのキーに入り、余裕のある別の利用者にも返る（scrapeUrl と同じ扱い）。サイトマップの取得も同じ
     if (error instanceof ResourceBusyError) throw error;
+    if (!(error instanceof BodyTooLargeError)) ctx.failed = true; // 時間切れ・接続の誤り（大きすぎる robots.txt は、いつも同じ答え）
   }
 
   // 日付で絞る前に limit 件で切ると、先頭の古い URL だけが残って新しい URL が落ちる。日付の指定があるときは多めに読み、絞ってから limit 件で切る
