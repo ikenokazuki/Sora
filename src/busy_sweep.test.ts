@@ -23,6 +23,7 @@ import { resetHtsDataForTest } from './services/hts_data.js';
 import { setHtsModelForTest } from './services/hts_model.js';
 import { resetProviderHttpState } from './services/country_intel/provider_http.js';
 import * as yahoo from './services/yahoo.js';
+import * as geocoding from './services/geocoding.js';
 import { trackingPageUrl } from './services/tracking/page.js';
 import { DATA_URI_PREFIX, signatureUri } from './services/shazam_signature.js';
 import { toneBursts } from './test_fixtures/audio.js';
@@ -219,6 +220,8 @@ beforeEach(() => {
       if (error) throw error;
       return { finalUrl: url, response: upstream(url) };
     }) as never),
+    // 共有の地名検索は、Nominatim の前に 1.1 秒の間隔を待つ（回ごとに待つと、1 行で数秒）。同じ作り方の、待たない地名検索で呼ぶ（順番・予算の源は同じ）
+    spyOn(geocoding, 'geocodeAddress').mockImplementation((query, options) => geocoding.createGeocoder({ sleep: async () => {} })(query, options)),
     spyOn(yahoo, 'callYahooMcp').mockImplementation((async (tool: string) => {
       // 本物の callYahooMcp と同じに、先に Yahoo の順番・予算（yahooGate.admit）を通る。そのあとの同梱バイナリの代わりに、空の答えを返す
       (await yahoo.yahooGate.admit())();
