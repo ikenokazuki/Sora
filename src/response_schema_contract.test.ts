@@ -26,6 +26,7 @@ import { fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
 import { setHtsModelForTest } from './services/hts_model.js';
 import { missingExampleKeys } from '../scripts/schema-notation/readme_examples.js';
 import { createAddressContext, setAddressContextForTest } from './services/address_context.js';
+import type { AddressBuilder } from './services/address_data.js';
 import { createTestAddressData, settleAddressData } from './test_fixtures/address/builders.js';
 import { FakeUpstream, sampleUpstream } from './test_fixtures/address/harness.js';
 
@@ -154,9 +155,9 @@ const FAILURE_CASES: Record<string, Array<[string, unknown?]>> = {
   'GET /gov/diet-minutes': [['/gov/diet-minutes?keyword=%E4%BA%88%E7%AE%97']],
   'POST /geo/elevation': [['/geo/elevation', { lat: 35.676, lon: 139.745 }], ['/geo/elevation', { address: '東京都千代田区永田町1-7-1' }]],
   'GET /geo/elevation': [['/geo/elevation?lat=35.676&lon=139.745']],
-  // 施設の検索: 地名の座標化（Nominatim）・OpenPOI・住所の付与（住所の手元のデータの構築）
+  // 施設の検索: 地名の座標化（Nominatim）・OpenPOI・住所の付与（住所の手元のデータの構築。POST だけ。GET は同じ処理で、構築が重い）
   'POST /geo/poi': [['/geo/poi', { query: 'カフェ', center: '原宿', withAddress: true, noCache: true }]],
-  'GET /geo/poi': [['/geo/poi?query=%E3%82%AB%E3%83%95%E3%82%A7&lat=35.676&lon=139.745&withAddress=true&noCache=true']],
+  'GET /geo/poi': [['/geo/poi?query=%E3%82%AB%E3%83%95%E3%82%A7&lat=35.676&lon=139.745&noCache=true']],
   // 住所の 3 つは、呼ばれたときに住所の手元のデータを作る（アドレス・ベース・レジストリ・郵便番号・国土数値情報の取得）
   'POST /geo/postal-code': [['/geo/postal-code', { zipcode: '100-0014' }], ['/geo/postal-code', { address: '東京都千代田区永田町1-7-1' }]],
   'GET /geo/postal-code': [['/geo/postal-code?zipcode=1000014']],
@@ -185,7 +186,9 @@ const failureModes: Record<string, () => Response> = {
 /** 住所の手元のデータの作り物の取得元（千代田区・札幌市中央区。番地・地番・国土数値情報まで） */
 const addressUp = sampleUpstream({ numbers: true, mlit: true });
 /** OpenPOI の作り物（永田町の施設 1 件） */
-const openPoi = (url: URL) => (url.hostname === 'api.openpoiapi.com' ? Response.json({ count: 1, results: [{ name: '作り物のカフェ', lat: 35.676, lng: 139.745, category: 'cafe', licenses: ['ODbL'], attributions: ['作り物'] }] }) : undefined);
+const openPoi = (url: URL) => (url.hostname === 'api.openpoiapi.com' ? Response.json({ count: 1, results: [{ name: '作り物のカフェ', address: '東京都千代田区永田町1-7-1', lat: 35.676, lng: 139.745, category: 'cafe', licenses: ['ODbL'], attributions: ['作り物'] }] }) : undefined);
+/** いま構築している住所のデータの一式（構築は 1 つずつ。その間の取得は、一式ごとにまとめて壊す） */
+let buildingJob = '';
 const dataUpstream = async (url: URL, init?: RequestInit) => externalApiFixtureResponse(url) ?? egov(url) ?? kokkai(url) ?? gsi(url) ?? transit(url) ?? openPoi(url)
   ?? (addressUp.routes.has(url.href) ? addressUp.fetchFn(url.href, init) : undefined) ?? carriers(url, init);
 
@@ -232,7 +235,7 @@ describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI �
           const asked: string[] = [];
           fetchSpy.mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
             const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-            const key = `${(init?.method ?? 'GET').toUpperCase()} ${raw}`;
+            const key = buildingJob ? `address ${buildingJob}` : `${(init?.method ?? 'GET').toUpperCase()} ${raw}`;
             asked.push(key);
             if (broken?.key === key) return failureModes[broken.mode]();
             return (await dataUpstream(new URL(raw), init)) ?? new Response('no fixture', { status: 599 });
@@ -241,7 +244,17 @@ describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI �
           resetFedexTokenForTest();
           // 住所の手元のデータは、回ごとに空から作る（取得元を壊した回の構築を、次の回に持ち越さない）。取得は、上の fetch を通す
           const viaFetch = Object.assign(new FakeUpstream(), { fetchFn: (url: string, init?: RequestInit) => globalThis.fetch(url, init) });
-          setAddressContextForTest(createAddressContext(createTestAddressData(mkdtempSync(join(addressRoot, 'a-')), { up: viaFetch }).data));
+          const wrap = (inner: AddressBuilder): AddressBuilder => ({
+            run: async (job) => {
+              buildingJob = JSON.stringify(job);
+              try {
+                await inner.run(job);
+              } finally {
+                buildingJob = '';
+              }
+            },
+          });
+          setAddressContextForTest(createAddressContext(createTestAddressData(mkdtempSync(join(addressRoot, 'a-')), { up: viaFetch, wrap }).data));
           const res = await app.request(path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
           const json = res.status === 200 ? await res.json() : undefined;
           await settleAddressData();
@@ -249,9 +262,11 @@ describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI �
         };
         const healthy = await call();
         expect({ route, path, status: healthy.status }).toEqual({ route, path, status: 200 });
-        for (const key of [...new Set(healthy.asked)]) {
-          // 住所の手元のデータの取得元は、どの壊れ方も、その一式の構築の失敗（unavailable）になる。回ごとに空から作って重いので、503 だけ
-          const modes = addressUp.routes.has(key.slice(key.indexOf(' ') + 1)) ? ['503'] : Object.keys(failureModes);
+        // 住所の手元のデータは、構築の一式（job）ごとに、その取得をまとめて 503 で壊す。どの壊れ方も、その一式の構築の失敗（unavailable）になり、
+        // 回ごとに空から作って重いため
+        const keys = [...new Set(healthy.asked)];
+        for (const key of keys) {
+          const modes = key.startsWith('address ') ? ['503'] : Object.keys(failureModes);
           for (const mode of modes) {
             const broken = await call({ key, mode });
             if (broken.json === undefined) continue;
