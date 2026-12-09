@@ -939,7 +939,7 @@ export async function scrapeUrl(options: {
       return fetchWithStealthBrowser(
         url,
         timeoutMs,
-        options.clipSelector,
+        wantsScreenshot ? options.clipSelector : undefined, // clipSelector は、formats に screenshot があるときだけ使う（無ければ撮らない）
         options.cookies,
         'networkidle2',
         wantsScreenshot,

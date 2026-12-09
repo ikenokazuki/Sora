@@ -2,7 +2,7 @@ import { Hono, type Context } from 'hono';
 import { executeBrowserActions } from '../scraper.js';
 import { BrowserActionRequestSchema } from '../types.js';
 import { extractAuthToken } from '../auth.js';
-import { busyResponse, formatError } from './utils.js';
+import { busyResponse, failureClass, formatError } from './utils.js';
 import { errorMessage, ScrapeInputError } from '../errors.js';
 import { BrowserHttpError } from '../browser_stealth.js';
 
@@ -52,12 +52,8 @@ export const handleBrowserAction = async (c: Context) => {
     if (err instanceof ScrapeInputError) return formatError(c, msg, 'INVALID_INPUT', 400, false);
     // サイトが本文の無い HTTP の誤りを返した（4xx は、やり直しても同じ）
     if (err instanceof BrowserHttpError) return formatError(c, msg, 'BROWSER_ERROR', 500, (err.status ?? 500) >= 500);
-    const isForbidden = msg.includes('Forbidden') || msg.includes('permission');
-    const isSecurity = isForbidden || msg.includes('private or blocked') || msg.includes('遮断');
-    const isTimeout = msg.includes('timeout') || msg.includes('タイムアウト');
-    const code = isForbidden ? 'FORBIDDEN' : isSecurity ? 'SSRF_BLOCKED' : isTimeout ? 'TIMEOUT' : 'BROWSER_ERROR';
-    const status = isSecurity ? 403 : isTimeout ? 408 : 500;
-    return formatError(c, msg, code, status, !isSecurity);
+    const { code, status, retryable } = failureClass(err) ?? { code: 'BROWSER_ERROR', status: 500, retryable: true };
+    return formatError(c, msg, code, status, retryable);
   }
 };
 

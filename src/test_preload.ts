@@ -1,3 +1,4 @@
+import { plugin } from 'bun';
 import { afterAll } from 'bun:test';
 import { closeSharedBrowser } from './browser_engine.js';
 
@@ -17,6 +18,17 @@ if (!process.env.SORA_LIVE_TESTS) {
 
 // bun test は終了時に puppeteer の終了処理を回避するため、共有 Chromium を閉じないテストファイルが
 // 孤児プロセスを残す（1ファイルにつき約 150〜700MB）。ファイルごとに閉じて、次のファイルが必要なら再起動する。
+// Bun 1.4.4 では、preload の afterAll は全部のファイルのあとに 1 回だけ動く（ファイルごとではない）。テストファイルは 1 つずつ
+// 読み込んで動かすので、次のテストファイルを読み込むとき（前のファイルの afterAll のあと）に閉じ、最後のファイルの分は afterAll で閉じる
+plugin({
+  name: 'sora-close-browser-per-test-file',
+  setup(build) {
+    build.onLoad({ filter: /\.test\.ts$/ }, async ({ path }) => {
+      await closeSharedBrowser();
+      return { contents: await Bun.file(path).text(), loader: 'ts' };
+    });
+  },
+});
 afterAll(async () => {
   await closeSharedBrowser();
 });

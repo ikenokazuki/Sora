@@ -17,19 +17,15 @@ import {
   CrawlRequestSchema,
   MapRequestSchema,
 } from '../types.js';
-import { busyEventFields, busyResponse, dropNullFields, formatError, quotaBody, quotaResponse } from './utils.js';
+import { busyEventFields, busyResponse, dropNullFields, failureClass, formatError, quotaBody, quotaResponse } from './utils.js';
 import { errorMessage, QuotaExceededError, ScrapeInputError } from '../errors.js';
 import { checkQuota } from '../security/quota.js';
 
 export const scrapeRoutes = new Hono();
 
-/** 取得系の失敗を HTTP ステータスとエラーコードに分類する（/scrape・/map・/crawl で同じ規則を使う） */
-function classifyFetchError(msg: string, fallbackCode: string) {
-  const isSecurity = msg.includes('セキュリティ上の理由') || msg.includes('遮断') || msg.includes('DNS Rebinding') || msg.includes('Forbidden');
-  const isTimeout = msg.includes('timeout') || msg.includes('タイムアウト') || msg.includes('timed out');
-  const code = isSecurity ? 'SSRF_BLOCKED' : isTimeout ? 'TIMEOUT' : fallbackCode;
-  const status = isSecurity ? 403 : isTimeout ? 408 : 500;
-  return { code, status: status as 403 | 408 | 500, retryable: !isSecurity };
+/** 取得系の失敗を HTTP ステータスとエラーコードに分類する（/scrape・/map・/crawl で同じ規則を使う。例外の種類で決める: failureClass） */
+function classifyFetchError(err: unknown, fallbackCode: string): { code: string; status: 403 | 408 | 500; retryable: boolean } {
+  return failureClass(err) ?? { code: fallbackCode, status: 500, retryable: true };
 }
 
 /** verbose は、本文の指定を優先し、無ければ ?verbose=true を使う（/scrape・/scrape/stream・/scrape/batch で同じ） */
@@ -93,7 +89,7 @@ scrapeRoutes.post('/scrape', async (c) => {
     if (busy) return busy;
     const msg = errorMessage(err) || 'Scrape failed';
     if (err instanceof ScrapeInputError) return formatError(c, msg, 'INVALID_INPUT', 400, false);
-    const { code, status, retryable } = classifyFetchError(msg, 'SCRAPE_ERROR');
+    const { code, status, retryable } = classifyFetchError(err, 'SCRAPE_ERROR');
     return formatError(c, msg, code, status, retryable);
   }
 });
@@ -138,7 +134,7 @@ scrapeRoutes.post('/scrape/stream', async (c) => {
     } catch (err) {
       // /scrape と同じ分類（/crawl/stream と同じく code・status・retryable を持つ）
       const msg = errorMessage(err) || 'Scrape failed';
-      const fields = busyEventFields(err) ?? (err instanceof ScrapeInputError ? { code: 'INVALID_INPUT', status: 400, retryable: false } : classifyFetchError(msg, 'SCRAPE_ERROR'));
+      const fields = busyEventFields(err) ?? (err instanceof ScrapeInputError ? { code: 'INVALID_INPUT', status: 400, retryable: false } : classifyFetchError(err, 'SCRAPE_ERROR'));
       await stream.writeSSE({ event: 'error', data: JSON.stringify({ error: msg, ...fields }) });
     }
   });
@@ -174,9 +170,9 @@ scrapeRoutes.post('/scrape/batch', async (c) => {
     if (overQuota) return overQuota;
     const msg = errorMessage(err) || 'Batch scrape failed';
     if (err instanceof ScrapeInputError) return formatError(c, msg, 'INVALID_INPUT', 400, false);
-    const isSecurity = msg.includes('セキュリティ上の理由') || msg.includes('遮断') || msg.includes('DNS Rebinding') || msg.includes('Forbidden');
-    const code = isSecurity ? 'SSRF_BLOCKED' : 'BATCH_SCRAPE_ERROR';
-    return formatError(c, msg, code, isSecurity ? 403 : 500, !isSecurity);
+    // 一括は、これまでどおり、断った宛先だけを分ける（時間切れは 500）
+    const blocked = failureClass(err)?.status === 403;
+    return formatError(c, msg, blocked ? 'SSRF_BLOCKED' : 'BATCH_SCRAPE_ERROR', blocked ? 403 : 500, !blocked);
   }
 });
 
@@ -194,7 +190,7 @@ scrapeRoutes.post('/map', async (c) => {
     const busy = busyResponse(c, err);
     if (busy) return busy;
     const msg = errorMessage(err) || 'Map failed';
-    const { code, status, retryable } = classifyFetchError(msg, 'MAP_ERROR');
+    const { code, status, retryable } = classifyFetchError(err, 'MAP_ERROR');
     return formatError(c, msg, code, status, retryable);
   }
 });
@@ -216,7 +212,7 @@ scrapeRoutes.post('/crawl', async (c) => {
     if (overQuota) return overQuota;
     const msg = errorMessage(err) || 'Crawl failed';
     if (err instanceof ScrapeInputError) return formatError(c, msg, 'INVALID_INPUT', 400, false);
-    const { code, status, retryable } = classifyFetchError(msg, 'CRAWL_ERROR');
+    const { code, status, retryable } = classifyFetchError(err, 'CRAWL_ERROR');
     return formatError(c, msg, code, status, retryable);
   }
 });
@@ -268,7 +264,7 @@ scrapeRoutes.post('/crawl/stream', async (c) => {
     } catch (err) {
       // 失敗してもストリームを黙って閉じない。/scrape/stream と同じく error イベントで知らせる
       const msg = errorMessage(err) || 'Crawl failed';
-      const { code, status, retryable } = classifyFetchError(msg, 'CRAWL_ERROR');
+      const { code, status, retryable } = classifyFetchError(err, 'CRAWL_ERROR');
       await stream.writeSSE({
         event: 'error',
         data: JSON.stringify({ error: msg, ...(busyEventFields(err) ?? (err instanceof QuotaExceededError ? quotaBody(err) : { code, status, retryable })) }),

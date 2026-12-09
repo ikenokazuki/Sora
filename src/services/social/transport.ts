@@ -91,7 +91,7 @@ export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
     async readPage(url, timeoutMs, signal) {
       const { getBrowser, browserSemaphore, pageText, recordBrowserUsage, renderedHtml, toBrowserUrl } = await import('../../browser_engine.js');
       const target = toBrowserUrl(url); // ブラウザで開くのは http・https だけ。枠もブラウザも使う前に断る
-      const { applyStealthEvasions } = await import('../../browser_stealth.js');
+      const { applyStealthEvasions, watchMainFrameFailure } = await import('../../browser_stealth.js');
       const { setupPageSecurity } = await import('../../browser_engine.js');
       // ブラウザの枠の下で開く（呼んだ利用者の枠として数える。待っている間に中止されたら、待ちから外れる）
       const lease = await browserSemaphore.acquire(tenantId, { signal });
@@ -103,11 +103,14 @@ export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
           const page = await context.newPage();
           await applyStealthEvasions(page);
           await setupPageSecurity(page, true);
+          const failure = watchMainFrameFailure(page);
           await page.goto(target, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
           if (signal.aborted) throw signal.reason;
           // HTML は、大きさの上限つきで読む（超えたら BodyTooLargeError。呼び出し側は、ブラウザの描画の失敗として扱う）
           const html = await renderedHtml(page);
-          return { finalUrl: page.url(), html, title: await pageText(page, 'title') };
+          const title = await pageText(page, 'title');
+          // 開けなかったページ（Chrome の誤りの画面・途中で切れた文書・あとの移動の失敗）は、描画の失敗にする
+          return { finalUrl: failure.check(target, 'fail'), html, title };
         } finally {
           await context.close().catch(() => undefined);
         }

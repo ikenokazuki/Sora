@@ -834,18 +834,19 @@ export async function captureScreenshot(page: Page, target: { selector: string }
   }
 }
 
-/** ページの中で作った HTML と、その大きさ。上限を超えたら、html は送らない */
+/** ページの中で作った HTML と、その大きさ（CDP が送る JSON の文字列のバイト数。measured）。上限を超えたら、html は送らない */
 type MeasuredHtml = { bytes: number; html?: string };
 
 /** CDP の返事の、値のほかの部分（id・sessionId・型の名前など）に見込む大きさ（バイト） */
 const REPLY_ENVELOPE_BYTES = 64 * 1024;
 
 /**
- * 別の世界で大きさを測ってから、上限の内の HTML・文を返す関数。CDP の返事の上限（4MB）を、測った上限まで広げる
- * （JSON にすると、1 バイトが最大 6 字になる。\u0001 など）。先頭は、puppeteer が書く Runtime.callFunctionOn の命令と、この関数の字
+ * 別の世界で大きさを測ってから、上限の内の HTML・文を返す関数。CDP の返事の上限（4MB）を、上限（renderedHtmlSettings）と包みの分まで広げる。
+ * 大きさは、CDP が送る形（JSON の文字列）で測る（ASCII でない字と制御文字は \uXXXX の 6 バイト、" と \ は 2 バイト。UTF-8 のバイト数より小さくならない）。
+ * 測る式は、関数ごとに書く（関数はページから切り離した世界に写して動かすので、外の関数を呼べない）。先頭は、puppeteer が書く Runtime.callFunctionOn の命令と、この関数の字
  */
 function measured<F extends (arg: never) => unknown>(fn: F): F {
-  largeReplies.set(`{"method":"Runtime.callFunctionOn","params":{"functionDeclaration":${JSON.stringify(fn.toString()).slice(0, -1)}`, () => 6 * renderedHtmlSettings.maxBytes + REPLY_ENVELOPE_BYTES);
+  largeReplies.set(`{"method":"Runtime.callFunctionOn","params":{"functionDeclaration":${JSON.stringify(fn.toString()).slice(0, -1)}`, () => renderedHtmlSettings.maxBytes + REPLY_ENVELOPE_BYTES);
   return fn;
 }
 
@@ -853,7 +854,7 @@ function measured<F extends (arg: never) => unknown>(fn: F): F {
 function takeMeasuredHtml(measured: MeasuredHtml): string {
   if (measured.html !== undefined) return measured.html;
   incrementSecurityCounter('sora_response_size_abort_total');
-  throw new BodyTooLargeError(`ブラウザで描画したページの HTML（${measured.bytes} バイト）が、本文の上限（${renderedHtmlSettings.maxBytes / (1024 * 1024)}MB）を超えています`);
+  throw new BodyTooLargeError(`ブラウザで描画したページの HTML（CDP で送る形で ${measured.bytes} バイト）が、本文の上限（${renderedHtmlSettings.maxBytes / (1024 * 1024)}MB）を超えています`);
 }
 
 /**
@@ -867,7 +868,8 @@ export const isolatedRealm = (page: Page): Realm => (page.mainFrame() as unknown
 export async function pageText(page: Page, what: 'title' | 'bodyText'): Promise<string> {
   const text = await isolatedRealm(page).evaluate(measured(([which, max]: [string, number]): MeasuredHtml => {
     const html = which === 'title' ? document.title : (document.body?.innerText ?? '');
-    const bytes = new Blob([html]).size;
+    const ascii = html.replace(/[^\x20-\x7e]/g, '').length;
+    const bytes = 2 + 6 * (html.length - ascii) + ascii + (ascii - html.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, '').length); // CDP が送る JSON の文字列の大きさ（measured）
     return bytes > max ? { bytes } : { bytes, html };
   }), [what, renderedHtmlSettings.maxBytes] as [string, number]);
   return takeMeasuredHtml(text);
@@ -878,7 +880,8 @@ export async function renderedHtml(page: Page): Promise<string> {
   const html = await isolatedRealm(page).evaluate(measured((max: number): MeasuredHtml => {
     let html = '';
     for (const node of Array.from(document.childNodes)) html += node === document.documentElement ? document.documentElement.outerHTML : new XMLSerializer().serializeToString(node);
-    const bytes = new Blob([html]).size;
+    const ascii = html.replace(/[^\x20-\x7e]/g, '').length;
+    const bytes = 2 + 6 * (html.length - ascii) + ascii + (ascii - html.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, '').length); // CDP が送る JSON の文字列の大きさ（measured）
     return bytes > max ? { bytes } : { bytes, html };
   }), renderedHtmlSettings.maxBytes);
   return takeMeasuredHtml(html);
@@ -935,7 +938,8 @@ export async function pruneInvisibleElements(page: Page): Promise<string | undef
             } catch {}
           }
           const html = `<!DOCTYPE html>${root.outerHTML}`;
-          const bytes = new Blob([html]).size;
+          const ascii = html.replace(/[^\x20-\x7e]/g, '').length;
+          const bytes = 2 + 6 * (html.length - ascii) + ascii + (ascii - html.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, '').length); // CDP が送る JSON の文字列の大きさ（measured）
           return bytes > max ? { bytes } : { bytes, html };
         } catch {}
       }), renderedHtmlSettings.maxBytes)

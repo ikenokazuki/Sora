@@ -23,7 +23,7 @@ import {
 import { envBool } from './config.js';
 import { validateHostIpDns } from './net/precheck.js';
 import { convertPage } from './html_convert.js';
-import { errorMessage, ScrapeInputError } from './errors.js';
+import { AccessDeniedError, BlockedDestinationError, errorMessage, ScrapeInputError } from './errors.js';
 import { isolationLevel, type Limits, limits } from './security/limits.js';
 import { browserResolvesLocally } from './net/egress.js';
 import { deniesHost } from './net/precheck.js';
@@ -200,7 +200,7 @@ function settleAfterUse(session: BrowserSession, lim: Readonly<Limits>): void {
 /** strict では、tenant の無い（legacy）セッションを使えない（所有者を決められないので、ほかの呼び出しと区別できない） */
 function assertSessionsAllowed(tenantId: string): void {
   if (tenantId === DEFAULT_SESSION_TENANT && isolationLevel() === 'strict') {
-    throw new Error('Forbidden: SORA_ISOLATION=strict では、利用者を決める鍵が無い呼び出し（legacy）は、ブラウザセッションを使えません');
+    throw new AccessDeniedError('Forbidden: SORA_ISOLATION=strict では、利用者を決める鍵が無い呼び出し（legacy）は、ブラウザセッションを使えません');
   }
 }
 
@@ -296,7 +296,7 @@ async function createBrowserSession(options: BrowserSessionOptions, tenantId: st
  */
 function useExistingSession(existing: BrowserSession, options: BrowserSessionOptions, needScreenshot: boolean): BrowserSession {
   if (!verifySessionAccess(existing, { ownerToken: options.ownerToken, tenantId: options.tenantId })) {
-    throw new Error('Forbidden: You do not have permission to access this browser session');
+    throw new AccessDeniedError('Forbidden: You do not have permission to access this browser session');
   }
   if (needScreenshot && existing.blockMedia) {
     existing.blockMedia = false;
@@ -598,7 +598,7 @@ export async function handleBrowserSessionAction(
   if (options.closeSession && options.sessionId && !options.url && actions.length === 0 && !wantsExtract) {
     const existing = sessionRegistry.get(options.tenantId, options.sessionId);
     if (existing && !verifySessionAccess(existing, { ownerToken: options.ownerToken, tenantId: options.tenantId })) {
-      throw new Error('Forbidden: You do not have permission to access this browser session');
+      throw new AccessDeniedError('Forbidden: You do not have permission to access this browser session');
     }
     const closed = await closeBrowserSession(options.sessionId, options.tenantId);
     return {
@@ -766,6 +766,16 @@ export async function handleBrowserSessionAction(
 
   // 移動が通信の段階で失敗したら（最初の url・goto のあとの移動・アクションの移動）、Chrome の誤りの画面を本文にせず、scrape と同じ誤りにする
   const mainFrameFailure = watchMainFrameFailure(page);
+  /** この呼び出しで、移動が失敗した（最初の goto が失敗したか、check が投げた）。セッションのページを空のページに戻す */
+  let navigationFailed = false;
+  const checkNavigation = (url: string) => {
+    try {
+      return mainFrameFailure.check(url, 'fail');
+    } catch (error) {
+      navigationFailed = true;
+      throw error;
+    }
+  };
   try {
     // 操作の途中で呼び出しが返らないときも、全体の時間に猶予を足した時点で打ち切る（回り続けるページで、枠を握り続けない）
     return await runWithBrowserDeadline(lim.browserActionTotalMs + browserDeadlineSettings.graceMs, closeHung, async () => {
@@ -774,12 +784,13 @@ export async function handleBrowserSessionAction(
       // 初期 URL が指定されている場合、ページ遷移を実行
       if (targetUrl) {
         if (!envBool('SORA_FETCH_ALLOW_PRIVATE_NETWORK') && deniesHost(new URL(targetUrl).hostname)) {
-          throw new Error(`Access to private or blocked host is forbidden: ${options.url}`);
+          throw new BlockedDestinationError(`Access to private or blocked host is forbidden: ${options.url}`);
         }
         // 比べるのは、正規化した URL（toBrowserUrl。page.url() と同じ形）。末尾の / などの違いだけで読み直して、ページの状態を失わない
         if (page.url() !== targetUrl) {
           await throttleDomain(targetUrl);
           await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: Math.max(1, Math.min(timeoutMs, deadline - Date.now())) }).catch((error: unknown) => {
+            navigationFailed = true;
             throwIfNetworkFailure(error, targetUrl); // Sora の守りが断った宛先は、/scrape と同じ文（REST は 403 SSRF_BLOCKED）
             throw error;
           });
@@ -792,7 +803,7 @@ export async function handleBrowserSessionAction(
       // アクションの実行
       const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
       // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）
-      mainFrameFailure.check(targetUrl ?? finalUrl, 'fail');
+      checkNavigation(targetUrl ?? finalUrl);
 
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
 
@@ -842,6 +853,8 @@ export async function handleBrowserSessionAction(
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
         else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
+      // 読み取り・撮影の間に移動して、開けなかった（撮影の前のスクロールで移るページなど）なら、失敗にする。返す url も、ここで確かめたもの
+      const url = checkNavigation(targetUrl ?? finalUrl);
 
       // closeSession は、抽出まで済ませてから閉じる
       if (options.closeSession && session) await closeBrowserSession(session.id, session.tenantId);
@@ -849,7 +862,7 @@ export async function handleBrowserSessionAction(
         source: 'browser',
         sessionId: session?.id,
         sessionClosed: options.closeSession === true,
-        url: finalUrl,
+        url,
         title,
         content,
         html,
@@ -861,8 +874,11 @@ export async function handleBrowserSessionAction(
       };
     }, session ? '。セッションは閉じました' : '');
   } catch (err) {
-    // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）
-    if (session && mainFrameFailure.leftErrorPage()) await page.goto('about:blank').catch(() => {});
+    // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）。
+    // 誤りの画面の確定と失敗の知らせは、goto の失敗より遅れることがあるので、印（leftErrorPage）を待たずに戻し、戻らなければもう 1 回
+    if (session && (navigationFailed || mainFrameFailure.leftErrorPage())) {
+      for (let attempt = 0; attempt < 2 && (attempt === 0 || page.url() !== 'about:blank'); attempt++) await page.goto('about:blank').catch(() => {});
+    }
     throw err;
   } finally {
     mainFrameFailure.stop();

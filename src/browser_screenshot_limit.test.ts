@@ -109,6 +109,12 @@ describe.skipIf(!resolveChromiumPath())('スクリーンショットの範囲の
     expect(captures()).toBe(0);
   }, 60_000);
 
+  test('scrape の clipSelector は、formats に screenshot が無ければ使わない（予算を超える要素でも、本文を返し、撮らない）', async () => {
+    const result = await within(30_000, scrapeUrl({ tenantId: 'name:shot-clip-only', url, mode: 'browser', noCache: true, formats: ['markdown'], clipSelector: '#big' }));
+    expect([result.contentStatus, result.content.includes('本文です'), result.screenshot]).toEqual(['body', true, undefined]);
+    expect(captures()).toBe(0);
+  }, 40_000);
+
   test('browser_action（REST）の clipSelector の要素は、予算の内なら撮る', async () => {
     const res = await browserRoutes.request('/browser/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, extract: { markdown: false, clipSelector: '#small' } }) });
     const body = (await res.json()) as { screenshot?: string };

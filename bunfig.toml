@@ -1,3 +1,3 @@
 [test]
-# 各テストファイルの終了時に共有 Chromium を閉じる（src/test_preload.ts）
+# 共有 Chromium を、テストファイルごとに閉じる（次のファイルを読み込むときと、最後に。src/test_preload.ts）
 preload = ["./src/test_preload.ts"]

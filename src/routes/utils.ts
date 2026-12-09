@@ -1,5 +1,7 @@
 import type { Context } from 'hono';
-import { QuotaExceededError, ResourceBusyError, WatchLimitError } from '../errors.js';
+import { BrowserDeadlineError } from '../browser_deadline.js';
+import { AccessDeniedError, BlockedDestinationError, QuotaExceededError, ResourceBusyError, WatchLimitError } from '../errors.js';
+import { BodyTimeoutError } from '../net/safe_transport.js';
 
 /**
  * JSON の本文の最上位で null の項目を、指定なしとして取り除く（None・nil を「未指定」として送るクライアント向け）。
@@ -93,4 +95,16 @@ export function watchLimitResponse(c: Context, err: unknown): Response | undefin
   const tooFrequent = err.code === 'WATCH_TOO_FREQUENT';
   if (tooFrequent) c.header('Retry-After', String(err.retryAfterSec));
   return formatError(c, err.message, err.code, 429, tooFrequent, tooFrequent ? { limit: err.limit, retryAfterSec: err.retryAfterSec } : { limit: err.limit, current: err.current });
+}
+
+/**
+ * 取得・ブラウザの失敗の REST のコードを、例外の種類で決める（文は見ない。文には呼び出し側の URL が入り、URL の語で 403・408 に変わっていた）。
+ * 断った宛先は 403 SSRF_BLOCKED・権限が無いものは 403 FORBIDDEN（どちらもやり直しても同じ）、時間切れは 408 TIMEOUT。ほかは undefined
+ */
+export function failureClass(err: unknown): { code: 'SSRF_BLOCKED' | 'FORBIDDEN' | 'TIMEOUT'; status: 403 | 408; retryable: boolean } | undefined {
+  if (err instanceof BlockedDestinationError) return { code: 'SSRF_BLOCKED', status: 403, retryable: false };
+  if (err instanceof AccessDeniedError) return { code: 'FORBIDDEN', status: 403, retryable: false };
+  // puppeteer の時間切れと、AbortSignal.timeout で止めた fetch は、名前が TimeoutError
+  const timeout = err instanceof BodyTimeoutError || err instanceof BrowserDeadlineError || (err as { name?: unknown } | null)?.name === 'TimeoutError';
+  return timeout ? { code: 'TIMEOUT', status: 408, retryable: true } : undefined;
 }

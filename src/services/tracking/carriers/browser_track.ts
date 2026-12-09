@@ -40,6 +40,7 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
       const page = await context.newPage();
       await stealth.applyStealthEvasions(page);
       if (typeof engine.setupPageSecurity === 'function') await engine.setupPageSecurity(page, true);
+      const failure = stealth.watchMainFrameFailure(page);
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: Math.min(20000, timeoutMs) });
       const deadline = Date.now() + timeoutMs;
       let bodyText = '';
@@ -68,7 +69,8 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
       } catch {
         title = '';
       }
-      return { title, finalUrl: page.url(), bodyText, html };
+      // 開けなかったページ（Chrome の誤りの画面・途中で切れた文書・あとの移動の失敗）は、goto の失敗と同じに投げる
+      return { title, finalUrl: failure.check(url, 'fail'), bodyText, html };
     } finally {
       await context.close().catch(() => undefined);
     }

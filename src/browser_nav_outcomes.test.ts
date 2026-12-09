@@ -1,27 +1,43 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import type { GoToOptions } from 'puppeteer-core';
+import { Page } from 'puppeteer-core/internal/api/Page.js';
 import { closeSharedBrowser, resolveChromiumPath } from './browser_engine.js';
 import * as stealth from './browser_stealth.js';
 import * as cache from './cache.js';
 import { browserRoutes } from './routes/browser.js';
 import { scrapeUrl } from './scraper.js';
+import { project } from './test_fixtures/ast_calls.js';
 import { within } from './test_fixtures/wait.js';
 
 /**
  * 種類の検査「移動の失敗を成功として返さない」（v5 の前の 5 回目の再監査。3 回続けて、別の入口・別の行き先で見つかった）。
  * 入口（scrape の browser・auto・renderJs、browser_action の 1 回きり・セッションの最初と次・navigate のアクション）×
- * 主のフレームの行き先（つながらない・名前を引けない・本文の無い 404/500・本文のある 404・ダウンロード・204）を、直接と JavaScript の移動の両方で、
+ * 主のフレームの行き先（つながらない・名前を引けない・本文の無い 404/500・本文のある 404・ダウンロード・204・文書が確定したあとで本文が切れる
+ * （Content-Length に足りない・chunked の終わりが無い）・空のページ（JavaScript の移動だけ）・Sora の撮影の前のスクロールで移る）を、直接と JavaScript の移動の両方で、
  * 本物の Chromium で回す。決まりは 1 つ:
  * - 開けなかったら、失敗か unavailable（scrape）。browser_action は失敗（本文のある 404 は、サイトが返したページなので成功）
  * - 成功の url が、Chrome の誤りの画面（chrome-error://）や空のページ（about:）にならない
  * - 開けなかった結果を、長く（1 分を超えて）キャッシュしない
  * - セッションは止まったままにならない（次の呼び出しが 200 で、url を渡せばまた開ける）
  * JavaScript の移動がダウンロード・204 なら、ページは元のまま（元のページの本文が正しい答え）
+ * 入口の一覧は手で書くが、ページを移動させる呼び出し（goto など）は、下の試験が src から数え、この表の入口か、理由のある例外に当たることを求める
  */
 
-type Outcome = 'refused' | 'unresolved' | 'empty404' | 'empty500' | 'body404' | 'download' | 'noContent';
-const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent'];
+type Outcome = 'refused' | 'unresolved' | 'empty404' | 'empty500' | 'body404' | 'download' | 'noContent' | 'truncated' | 'chunkCut' | 'aboutBlank' | 'lateNav';
+const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent', 'truncated', 'chunkCut', 'aboutBlank', 'lateNav'];
 const ENTRIES = ['scrape:browser', 'scrape:auto', 'scrape:renderJs', 'action:oneShot', 'action:session', 'action:navigate'] as const;
 type Entry = (typeof ENTRIES)[number];
+/** 行（入口 × 行き先）の、直接（false）と JavaScript の移動（true）。時間の予算のため、同じ経路の重なる行は回さない */
+function variants(entry: Entry, outcome: Outcome): boolean[] {
+  // 空のページへは、JavaScript でしか移れない（url は http・https だけ）
+  if (outcome === 'aboutBlank') return entry === 'scrape:renderJs' ? [] : [true];
+  // 撮影の前のスクロールで移るページは、画像を撮る入口だけ（auto は、静的に取れた本文を返し、撮れなかった画像を省く）
+  if (outcome === 'lateNav') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false] : [];
+  // chunked の切れは、Content-Length の切れと同じ経路（主のフレームの失敗）。代表の入口だけ
+  if (outcome === 'chunkCut') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false, true] : [];
+  // renderJs は mode: "browser" と同じ経路（scraper.ts の browserRequested）なので、直接の行き先だけ
+  return entry === 'scrape:renderJs' ? [false] : [false, true];
+}
 
 const FILLER = '本文です。'.repeat(60);
 const html = (body: string, status = 200) => new Response(`<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
@@ -32,6 +48,9 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
   let server: ReturnType<typeof Bun.serve>;
   let base = '';
   let refused = '';
+  /** 文書を送り始めてから切る（Content-Length に足りない・chunked の終わりが無い）。Chromium は途中まで描いたページを残す */
+  let cut: Bun.TCPSocketListener<undefined>;
+  let cutBase = '';
   let setToCache: ReturnType<typeof spyOn<typeof cache, 'setToCache'>>;
   let turnstile: ReturnType<typeof spyOn<typeof stealth, 'bypassCloudflareTurnstile'>>;
 
@@ -44,12 +63,29 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     const closed = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('x') });
     refused = `http://127.0.0.1:${closed.port}/gone`;
     closed.stop(true);
+    const head = Buffer.from(`<!doctype html><html><head><title>t</title></head><body><main><h1>見出し</h1><p>${FILLER}</p>`);
+    cut = Bun.listen({
+      hostname: '127.0.0.1',
+      port: 0,
+      socket: {
+        data(socket, data) {
+          const chunked = data.toString().split('\r\n')[0]?.includes('/chunked');
+          const framing = chunked ? 'transfer-encoding: chunked' : `content-length: ${head.length * 2}`;
+          socket.write(`HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\n${framing}\r\nconnection: close\r\n\r\n`);
+          socket.write(chunked ? Buffer.concat([Buffer.from(`${head.length.toString(16)}\r\n`), head, Buffer.from('\r\n')]) : head);
+          setTimeout(() => socket.end(), 50);
+        },
+      },
+    });
+    cutBase = `http://127.0.0.1:${cut.port}`;
     server = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
       fetch: (req) => {
         const { pathname, searchParams } = new URL(req.url);
         if (pathname === '/ok') return html(`<main><h1>見出し</h1><p>${FILLER}</p></main>`);
+        // 高いページ。Sora の自動スクロール（8 画面）では届かず、全体の撮影の前のスクロールで届く位置で、つながらない宛先へ移る
+        if (pathname === '/lateNav') return html(`<main style="height:12000px"><h1>見出し</h1><p>${FILLER}</p></main><script>addEventListener('scroll', () => { if (scrollY > 9500) location.href = ${JSON.stringify(refused)}; });</script>`);
         if (pathname === '/empty404') return new Response(null, { status: 404 });
         if (pathname === '/empty500') return new Response(null, { status: 500 });
         if (pathname === '/body404') return html(`<main><h1>見つかりません</h1><p>${'そのページはありません。'.repeat(30)}</p></main>`, 404);
@@ -64,6 +100,7 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
   });
   afterAll(async () => {
     server.stop(true);
+    cut.stop(true);
     for (const key of keys) {
       if (saved[key] === undefined) delete process.env[key];
       else process.env[key] = saved[key];
@@ -84,6 +121,9 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
   const target = (outcome: Outcome, row: string): string => {
     if (outcome === 'refused') return `${refused}?r=${row}`;
     if (outcome === 'unresolved') return `http://sora-nonexistent.invalid/?r=${row}`;
+    if (outcome === 'truncated') return `${cutBase}/length?r=${row}`;
+    if (outcome === 'chunkCut') return `${cutBase}/chunked?r=${row}`;
+    if (outcome === 'aboutBlank') return 'about:blank';
     return `${base}/${outcome}?r=${row}`;
   };
   const post = (body: unknown) => browserRoutes.request('/browser/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -98,12 +138,15 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     const bad: string[] = [];
     const fail = (why: string) => bad.push(`${row}: ${why}`);
     const realUrl = (u: unknown) => typeof u === 'string' && /^https?:/.test(u);
+    // 撮影の前のスクロールで移るページは、画像を求めたときだけ移る
+    const shot = outcome === 'lateNav';
 
     // auto の直接の行き先のうち、静的な取得が答えるもの（ファイルのダウンロード）は、ブラウザの移動ではない（静的な取得が、届いたファイルを読む）
     const staticFile = entry === 'scrape:auto' && !viaJs && outcome === 'download';
     if (entry.startsWith('scrape:')) {
       const mode = entry === 'scrape:browser' ? { mode: 'browser' as const } : entry === 'scrape:renderJs' ? { renderJs: true } : {};
-      const result = await within(40_000, scrapeUrl({ tenantId: `name:${row}`, url, ...mode })).catch((e: Error) => e);
+      const formats = shot ? { formats: ['markdown' as const, 'screenshot' as const] } : {};
+      const result = await within(40_000, scrapeUrl({ tenantId: `name:${row}`, url, ...mode, ...formats })).catch((e: Error) => e);
       const writes = setToCache.mock.calls.filter(([key]) => String(key).includes(`r=${row}`)).map(([, , ttl]) => ttl ?? cache.CACHE_TTL_DEFAULT);
       if (result instanceof Error) {
         if (stays) fail(`元のページが残るのに失敗した（${result.message.slice(0, 120)}）`);
@@ -131,12 +174,13 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       // 本文の無い 404 は、やり直しても同じ（500 はやり直せる）
       if (status !== 200 && outcome.startsWith('empty') && body.retryable !== (outcome === 'empty500')) fail(`${what}: ${outcome} の retryable が ${body.retryable}`);
     };
-    if (entry === 'action:oneShot') await judge('1 回きり', await post({ url }), asPage);
+    const extract = shot ? { extract: { markdown: true, screenshot: true } } : {};
+    if (entry === 'action:oneShot') await judge('1 回きり', await post({ url, ...extract }), asPage);
     if (entry === 'action:navigate') await judge('navigate', await post({ url: `${base}/ok?r=${row}`, actions: [{ type: 'navigate', url }] }), asPage);
     if (entry === 'action:session') {
       const sessionId = `sess_${row.replace(/[^a-z0-9]/gi, '').slice(-40)}`;
       try {
-        await judge('セッションの最初', await post({ url, sessionId, createSession: true }), asPage);
+        await judge('セッションの最初', await post({ url, sessionId, createSession: true, ...extract }), asPage);
         // 次の呼び出し（移動しない）は止まらない。url を渡せば、また開ける
         const next = await read(await post({ sessionId, extract: { markdown: true } }));
         if (next.status !== 200) fail(`セッションの次の呼び出しが ${next.status}（${next.body.error ?? ''}）`.slice(0, 200));
@@ -151,8 +195,7 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
   }
 
   test('どの入口・どの行き先でも、開けなかったページを成功にしない', async () => {
-    // renderJs は mode: "browser" と同じ経路（scraper.ts の browserRequested）なので、直接の行き先だけ回す（時間の予算）
-    const rows = ENTRIES.flatMap((entry) => OUTCOMES.flatMap((outcome) => (entry === 'scrape:renderJs' ? [false] : [false, true]).map((viaJs) => [entry, outcome, viaJs] as const)));
+    const rows = ENTRIES.flatMap((entry) => OUTCOMES.flatMap((outcome) => variants(entry, outcome).map((viaJs) => [entry, outcome, viaJs] as const)));
     const violations: string[] = [];
     // ブラウザの枠（既定で 1〜5。足りなければ待つ）を並べて使う。行ごとに別の URL なので、並べても互いのキャッシュに当たらない
     const queue = [...rows];
@@ -163,4 +206,56 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     );
     expect(violations.sort()).toEqual([]);
   }, 120_000);
+
+  test('セッションの最初の url が開けず、Chrome が誤りの画面を確定する前に goto が失敗を返しても、次の呼び出しは誤りの画面を返さない', async () => {
+    // goto が、Chrome の誤りの画面の確定（と失敗の知らせ）より先に失敗を返す競争を、毎回起こす偽（本物の移動は、そのまま続く）
+    const realGoto = Page.prototype.goto;
+    const goto = spyOn(Page.prototype, 'goto').mockImplementation(function (this: Page, url: string, options?: GoToOptions) {
+      const navigation = realGoto.call(this, url, options);
+      if (!url.startsWith(refused)) return navigation;
+      navigation.catch(() => {});
+      return Promise.reject(new Error(`net::ERR_CONNECTION_REFUSED at ${url}`));
+    });
+    const sessionId = 'sess_navrace';
+    try {
+      const first = await post({ url: `${refused}?r=race`, sessionId, createSession: true });
+      expect(first.status).not.toBe(200);
+      await Bun.sleep(300); // 誤りの画面が確定するまで
+      const next = await post({ sessionId, extract: { markdown: true } });
+      const body = (await next.json()) as { url?: string; error?: string };
+      expect([next.status, body.url?.startsWith('chrome-error:'), body.error]).toEqual([200, false, undefined]);
+    } finally {
+      goto.mockRestore();
+      await post({ sessionId, closeSession: true });
+    }
+  }, 30_000);
+});
+
+/**
+ * ページを移動させる呼び出し（puppeteer の型の受け手）の場所 → [同じ関数で watchMainFrameFailure を作るか, 上の表のどの入口で確かめるか、または確かめない理由]。
+ * 鍵は「ファイル 囲む関数 呼び出しの一部の字」で、どれも 1 か所だけに当たること
+ */
+const NAVIGATIONS: Record<string, [watched: boolean, reason: string]> = {
+  'src/browser_stealth.ts renderWithStealthBrowser page.goto(url,': [true, '表: scrape:browser・scrape:auto・scrape:renderJs（goto の直後と、読み取り・撮影のあとに確かめる）'],
+  'src/browser_session.ts handleBrowserSessionAction page.goto(targetUrl,': [true, '表: action:oneShot・action:session'],
+  'src/browser_session.ts runActionsOnPage page.goto(navigateTo,': [false, '表: action:navigate（runActionsOnPage は、handleBrowserSessionAction の watchMainFrameFailure の中で動く）'],
+  "src/browser_session.ts handleBrowserSessionAction page.goto('about:blank')": [true, 'セッションのページを空のページに戻す（開けなかった呼び出しの後片付け。本文を読まない）'],
+  'src/browser_stealth.ts bypassCloudflareTurnstile page.waitForNavigation(': [false, '確認の枠をクリックしたあとの移動を待つだけ。browser_action の中で動き、そこで watchMainFrameFailure が確かめる'],
+  "src/services/social/transport.ts openWeiboSession page.goto('https://m.weibo.cn/',": [false, 'Cookie を受け取るためだけに開く（ページの本文を読まない）'],
+  'src/services/social/transport.ts readPage page.goto(target,': [true, '読み取りのあとに確かめる（開けなければ描画の失敗）'],
+  'src/services/tracking/carriers/browser_track.ts renderTrackingPage page.goto(url,': [true, '読み取りのあとに確かめる（開けなければ goto の失敗と同じに投げる）'],
+};
+
+test('ページを移動させる呼び出しは、どれも上の表の入口か、理由のある例外（NAVIGATIONS）に当たり、見張ると書いたものは同じ関数で watchMainFrameFailure を作る', () => {
+  const p = project();
+  const sites = p
+    .methodCalls(['goto', 'reload', 'goBack', 'goForward', 'waitForNavigation'])
+    .filter((s) => s.kind === 'computed' || p.checker.getTypeAtLocation(s.receiver).getSymbol()?.declarations?.some((d) => d.getSourceFile().fileName.includes('/puppeteer-core/')));
+  const matches = (key: string, s: (typeof sites)[number]) => key.startsWith(`${s.at} `) && s.text.includes(key.slice(s.at.length + 1));
+  expect(sites.filter((s) => !Object.keys(NAVIGATIONS).some((key) => matches(key, s))).map((s) => `${s.at} :${s.line} [${s.kind}] ${s.text.slice(0, 70)}`)).toEqual([]);
+  // 当たる場所の無くなった例外・広すぎる例外は直す
+  expect(Object.keys(NAVIGATIONS).map((key) => [key, sites.filter((s) => matches(key, s)).length]).filter(([, n]) => n !== 1)).toEqual([]);
+  // 見張ると書いた場所は、同じ関数で watchMainFrameFailure を呼ぶ
+  const watchers = new Set(p.references({ file: 'src/browser_stealth.ts', name: 'watchMainFrameFailure' }).filter((r) => r.kind === 'call' || r.kind === 'alias-call').map((r) => r.at));
+  expect(Object.entries(NAVIGATIONS).filter(([key, [watched]]) => watched && !watchers.has(sites.find((s) => matches(key, s))?.at ?? '')).map(([key]) => key)).toEqual([]);
 });
