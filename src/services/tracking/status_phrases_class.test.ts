@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import ts from 'typescript';
 import { REPO_ROOT, enclosingName, project } from '../../test_fixtures/ast_calls.js';
+import { trackingPageLangs, trackingStatusTerms } from '../../test_fixtures/tracking_vocabulary.js';
+import { statusFromText } from './carriers/browser_track.js';
 
 /**
  * 種類の検査「配達済みでない文・ページを、配達済み（24 時間キャッシュ）にする」（再監査 5〜6 回目）。
@@ -8,6 +10,8 @@ import { REPO_ROOT, enclosingName, project } from '../../test_fixtures/ast_calls
  *    delivered の文の表で呼び、どれも配達済みにしない。配達済みの文は配達済みにする。
  * 2. 描いた追跡ページを読む関数を全部（同じ所の、export した parse〜Page）、輸送中のページの形（進み具合の表示に「Delivered」の段がある・
  *    「will be delivered」の文・配達できなかった知らせ）で呼び、配達済みにしない。配達済みのページは配達済みにする
+ * 3. （再監査 7 回目）状態の語（statusFromText が状態に数える語。コードから数える）の全部を、運送会社の URL が求める言語ごとに、
+ *    進み具合の表示の段にしたページで呼び、どの段も見出しにしない（「配達済み」の段で配達済みにしない）。3 字・2 字の日本語の見出しも読む
  */
 
 const NOT_DELIVERED = [
@@ -118,5 +122,74 @@ describe('描いた追跡ページの状態（ページを読む関数の全部�
   test('進み具合の表示と予定の文だけのページは、輸送中（日付の行の Departed）にする', async () => {
     const statuses = await Promise.all(found.pages.map(async (f) => (await load(f))(...args(f, IN_TRANSIT_PAGES['進み具合の表示（大文字の段）と予定の文']))));
     expect(statuses.map((r) => (r as { status?: string } | undefined)?.status)).toEqual(found.pages.map(() => 'in_transit'));
+  });
+});
+
+/**
+ * 言語ごとの輸送中のページの部品（ほかの段の名前 2 つ・状態の語でない段の名前・見出し・日付つきの履歴）と、配達済みの見出し。
+ * 運送会社の URL が求める言語は、全部ここに要る
+ */
+const LOCALES: Record<string, { stages: [string, string]; other: string; transit: string; history: string; delivered: string; date: string }> = {
+  en: { stages: ['Label Created', 'On the Way'], other: 'Shipment Ready', transit: 'In Transit', history: 'December 1, 2026 10:00 Departed from Facility, Louisville', delivered: 'Delivered', date: 'December 1, 2026 10:00' },
+  ja: { stages: ['受付', '輸送中'], other: 'ラベル作成済み', transit: '輸送中', history: '2026/12/01 10:00 出発 東京', delivered: '配達済み', date: '2026/12/01 10:00' },
+};
+const TERMS = trackingStatusTerms();
+const LANGS = [...new Set(['en', ...Object.values(trackingPageLangs()).flat()])];
+
+describe('進み具合の表示の段の名前（状態の語の全部・運送会社の URL が求める言語の全部）', () => {
+  const args = (f: Found, html: string) => f.params.map((name) => (name === 'html' ? html : name === 'finalUrl' ? 'https://tracking.example/track' : 'Tracking'));
+  const statusOf = async (f: Found, html: string) => ((await load(f))(...args(f, html)) as { status?: string } | undefined)?.status;
+
+  test('URL が求める言語ごとに、ページの部品と、配達済みの語を含む状態の語がある', () => {
+    expect(LANGS.filter((lang) => !LOCALES[lang])).toEqual([]);
+    expect(LANGS.filter((lang) => !TERMS.some((t) => t.lang === lang && t.status === 'delivered'))).toEqual([]);
+    expect(TERMS.filter((t) => t.lang === 'ja' && t.status === 'delivered').length).toBeGreaterThanOrEqual(5);
+    expect(LANGS.filter((lang) => statusFromText(LOCALES[lang].other) !== 'unknown')).toEqual([]);
+  });
+
+  test('状態の語のどれを段にしても、段を見出しにしない（段ごとの要素・1 行の表示）', async () => {
+    const wrong: string[] = [];
+    for (const lang of LANGS) {
+      const { stages: [a, b], other, transit, history } = LOCALES[lang];
+      for (const { term, status: termStatus } of TERMS.filter((t) => t.lang === lang)) {
+        const pages: Record<string, string> = {
+          段ごと: page(`<ol><li>${a}</li><li>${b}</li><li>${term}</li></ol><h2>${transit}</h2><table><tr><td>${history}</td></tr></table>`),
+          '1 行': page(`<div>${a} › ${b} › ${term}</div><h2>${transit}</h2><table><tr><td>${history}</td></tr></table>`),
+        };
+        // 状態の語でない段の名前（UPS の日本語の「ラベル作成済み」など、知らない名前）が混ざった 1 行も、配達済みの見出しにしない
+        if (termStatus === 'delivered') pages['知らない段つきの 1 行'] = page(`<div>${other} › ${b} › ${term}</div><h2>${transit}</h2><table><tr><td>${history}</td></tr></table>`);
+        for (const f of found.pages) {
+          for (const [shape, html] of Object.entries(pages)) {
+            const status = await statusOf(f, html);
+            if (status !== 'in_transit') wrong.push(`${f.at}: ${lang} ${shape}の段「${term}」で ${status}`);
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test('3 字・2 字の日本語の見出し（輸送中・配達中・受付など）を読み、あとの文の「お届け済み」で配達済みにしない', async () => {
+    const short = TERMS.filter((t) => t.lang === 'ja' && t.term.length <= 3 && t.status !== 'delivered');
+    expect(short.map((t) => t.term)).toContain('配達中');
+    const wrong: string[] = [];
+    for (const { term } of short) {
+      const html = page(`<h2>${term}</h2><p>お届け済みのお荷物の受取方法は変更できません</p><table><tr><td>${LOCALES.ja.history}</td></tr></table>`);
+      for (const f of found.pages) {
+        const status = await statusOf(f, html);
+        if (status !== statusFromText(term)) wrong.push(`${f.at}: 見出し「${term}」で ${status}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test('配達済みの見出しのページは、言語ごとに配達済みにする', async () => {
+    const wrong: string[] = [];
+    for (const lang of LANGS) {
+      const { delivered, date } = LOCALES[lang];
+      const html = page(`<h1>${delivered}</h1><table><tr><td>${date}</td><td>${delivered}</td></tr></table>`);
+      for (const f of found.pages) if ((await statusOf(f, html)) !== 'delivered') wrong.push(`${f.at}: ${lang}`);
+    }
+    expect(wrong).toEqual([]);
   });
 });

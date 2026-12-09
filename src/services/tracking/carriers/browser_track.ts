@@ -120,23 +120,30 @@ export function saysDelivered(text: string): boolean {
   return /delivered/i.test(text.replace(NOT_DELIVERED, ''));
 }
 
+/**
+ * 状態を言う語（英語の配達済みは saysDelivered）。statusFromText は上から順に当てる。どの語も、進み具合の表示の段の名前にも数える
+ * （下の STAGE_RE はここから作る。段の名前に無い語を足すと、進み具合の最後の段「配達済み」などが見出しになり、配達済みを 24 時間キャッシュする）
+ */
+const STATUS_TERMS: ReadonlyArray<readonly [TrackingStatus, RegExp]> = [
+  ['delivered', /配達完了|お届け完了|お届け済み|配達済み|配達済|受取完了|受取済/],
+  ['in_transit', /out for delivery|with delivery courier|配達中|持出中/i],
+  ['returned', /return to sender|returned|返送|返品/i],
+  ['registered', /label created|shipment information received|shipping label.*created|受付|引受|集荷|pre-shipment|order processed/i],
+  ['in_transit', /in transit|on the way|arrived|departed|processed|picked up|at (local )?facility|clearance|customs|delay|exception|held|輸送中|通過|中継|発送|出発|到着|通関|遅延|保留|保管中/i],
+];
+
 /** 英語＋日本語の配送状態キーワード判定。not_found は呼び出し側の各社マーカーで先に判定する。 */
 export function statusFromText(text: string): TrackingStatus {
   const t = text.replace(/\s+/g, ' ');
   if (!t) return 'unknown';
-  if (saysDelivered(t) || /配達完了|お届け完了|お届け済み|配達済み|配達済|受取完了|受取済/.test(t)) return 'delivered';
-  if (/out for delivery|with delivery courier|配達中|持出中/i.test(t)) return 'in_transit';
-  if (/return to sender|returned|返送|返品/i.test(t)) return 'returned';
-  if (/label created|shipment information received|shipping label.*created|受付|引受|集荷|pre-shipment|order processed/i.test(t)) return 'registered';
-  if (/in transit|on the way|arrived|departed|processed|picked up|at (local )?facility|clearance|customs|delay|exception|held|輸送中|通過|中継|発送|出発|到着|通関|遅延|保留|保管中/i.test(t)) return 'in_transit';
-  return 'unknown';
+  if (saysDelivered(t)) return 'delivered';
+  return STATUS_TERMS.find(([, re]) => re.test(t))?.[0] ?? 'unknown';
 }
 
-/** 進み具合の表示（段の名前を並べたもの）に出る段の名前。今の段は色でしか分からないので、字からは状態に数えない */
+/** 進み具合の表示（段の名前を並べたもの）に出る段の名前（状態の語の全部と、状態に数えない段）。今の段は色でしか分からないので、字からは状態に数えない */
 const STAGES = [
-  'label created', 'shipment information sent', 'shipment information received', 'order processed', 'shipped', 'picked up',
-  'we have your package', 'on the way', 'in transit', 'out for delivery', 'delivered', 'arriving', 'ready for pickup',
-  '受付', '集荷', '発送', '輸送中', '配達中', '配達完了', 'お届け完了',
+  'shipment information sent', 'shipped', 'we have your package', 'delivered', 'arriving', 'ready for pickup',
+  ...STATUS_TERMS.map(([, re]) => re.source),
 ];
 const STAGE_RE = new RegExp(STAGES.join('|'), 'gi');
 /** 段の名前だけの行（区切りの記号・空白を除いて、段の名前しか残らない）。段の数も返す */
@@ -146,8 +153,9 @@ function stageLabels(line: string): number {
 }
 
 /**
- * 状態の見出し: 本文の行のうち、状態を言っている最初の行（statusFromText が unknown でない、4〜160 字の行）。
+ * 状態の見出し: 本文の行のうち、状態を言っている最初の行（statusFromText が unknown でない、160 字までの行。日本語の 2〜3 字の見出し「輸送中」も読む）。
  * 進み具合の表示は飛ばす: 段の名前を 2 つ以上並べた 1 行と、段の名前だけの行が 2 行以上続くところ（「Label Created / On the Way / Delivered」など）。
+ * 配達済みの語のほかの段の名前（輸送中など）も並べた行は、知らない段の名前が混ざった進み具合の表示として、配達済みの見出しにしない。
  * 状態は、この 1 行だけで決める（ページ全体の字に当てると、「will be delivered」・段の名前の「Delivered」などで配達済みになる）
  */
 export function findStatusHeadline(bodyText: string): string | undefined {
@@ -155,9 +163,12 @@ export function findStatusHeadline(bodyText: string): string | undefined {
   const stages = lines.map(stageLabels);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.length < 4 || line.length > 160) continue;
+    if (line.length > 160) continue;
     if (stages[i] >= 2 || (stages[i] === 1 && (stages[i - 1] > 0 || stages[i + 1] > 0))) continue;
-    if (statusFromText(line) !== 'unknown') return line;
+    const status = statusFromText(line);
+    if (status === 'unknown') continue;
+    if (status === 'delivered' && (line.match(STAGE_RE) ?? []).some((m) => statusFromText(m) !== 'delivered')) continue;
+    return line;
   }
   return undefined;
 }
