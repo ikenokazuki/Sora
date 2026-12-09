@@ -3,7 +3,7 @@ import { trackPackage, cleanTrackingNumber } from '../services/tracking.js';
 import { isValidTrackingPage, renderTrackingPage } from '../services/tracking/page.js';
 import { TrackingRequestSchema, CARRIER_CODES } from '../types.js';
 import { errorMessage } from '../errors.js';
-import { busyResponse, formatError, quotaResponse } from './utils.js';
+import { busyResponse, failureResponse, formatError, quotaResponse } from './utils.js';
 import { isolationLevel } from '../security/limits.js';
 import { chargeQuota } from '../security/quota.js';
 import { LEGACY_TENANT_ID } from '../security/tenant_context.js';
@@ -23,7 +23,7 @@ trackingRoutes.post('/tracking', async (c) => {
     const result = await trackPackage(parseResult.data, { tenantId: c.get('tenant')?.tenantId ?? 'legacy' });
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || '荷物追跡に失敗しました', 'TRACKING_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || '荷物追跡に失敗しました', 'TRACKING_ERROR', 500);
   }
 });
 
@@ -56,7 +56,7 @@ trackingRoutes.get('/tracking/:carrier/:number', async (c) => {
 
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || '荷物追跡に失敗しました', 'TRACKING_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || '荷物追跡に失敗しました', 'TRACKING_ERROR', 500);
   }
 });
 
@@ -106,6 +106,6 @@ trackingRoutes.get('/tracking/:number', async (c) => {
 
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || '荷物追跡に失敗しました', 'TRACKING_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || '荷物追跡に失敗しました', 'TRACKING_ERROR', 500);
   }
 });

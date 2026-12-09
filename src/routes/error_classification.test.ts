@@ -16,6 +16,7 @@ import * as scraper from '../scraper.js';
 import { project, REPO_ROOT } from '../test_fixtures/ast_calls.js';
 import { within } from '../test_fixtures/wait.js';
 import { browserRoutes } from './browser.js';
+import { mediaRoutes } from './media.js';
 import { scrapeRoutes } from './scrape.js';
 import * as utils from './utils.js';
 
@@ -365,3 +366,78 @@ test('時間・期限の理由を持つ誤りの種類は、どれも本物の�
   const covered = new Set(REAL_TIMEOUTS.map((row) => row.produces));
   expect([...found].filter((name) => !covered.has(name))).toEqual([]);
 });
+
+// ---- 経路の catch の 500 は、種類での分類を通す（v5 の前の 7 回目の再監査 E 9）----
+/**
+ * /media/inspect-image は、断った宛先を 500 MEDIA_ERROR で返していた（/scrape・/map・/crawl は 403 SSRF_BLOCKED）。
+ * 検査: src/routes の formatError のうち、状態が 500 になりうるもの（引数を省く・型に 500 を含む）を型検査器で全部数え、囲む catch（または、誤りを引数で
+ * 受け取る関数）が、受けた誤りを分類（failureResponse・failureClass、それを呼ぶ src/routes の関数）に渡していることを求める。
+ * 渡さない場所は CATCH_500_ALLOWED に、場所ごとに理由を書く（当たらない行は落ちる）
+ */
+const CATCH_500_ALLOWED: Array<{ at: string; anchor: string; why: string }> = [
+  { at: 'src/routes/hts_archive.ts (top)', anchor: 'could not be decompressed', why: '保存した gzip の解凍の失敗（取得・ブラウザの誤りは届かない。catch は誤りを受け取らない）' },
+];
+
+test('src/routes の 500 の応答は、受けた誤りを種類で分類してから返す（断った宛先は 403・時間切れは 408）', () => {
+  const p = project();
+  const declOf = (e: ts.Expression) => {
+    const sym = p.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e);
+    return sym && sym.flags & ts.SymbolFlags.Alias ? p.checker.getAliasedSymbol(sym).valueDeclaration : sym?.valueDeclaration;
+  };
+  // 分類する関数: failureResponse・failureClass と、それを呼ぶ src/routes の関数（classifyFetchError など）
+  const classifiers = new Set<ts.Node | undefined>(['failureResponse', 'failureClass'].flatMap((name) => p.references({ file: 'src/routes/utils.ts', name }).filter((s) => s.kind === 'call')
+    .flatMap((s) => [declOf((s.node as ts.CallExpression).expression), s.file.startsWith('src/routes/') ? ts.findAncestor(s.node, ts.isFunctionDeclaration) : undefined])));
+  classifiers.delete(undefined);
+  /** block の中で、誤り（記号 err）を分類する関数に渡しているか */
+  const classifies = (block: ts.Node, err: ts.Symbol) => {
+    let hit = false;
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && classifiers.has(declOf(n.expression)) && n.arguments.some((a) => ts.isIdentifier(a) && p.checker.getSymbolAtLocation(a) === err)) hit = true;
+      if (!hit) ts.forEachChild(n, visit);
+    };
+    visit(block);
+    return hit;
+  };
+  const sites = p.references({ file: 'src/routes/utils.ts', name: 'formatError' }).filter((s) => s.kind === 'call' && s.file.startsWith('src/routes/'));
+  const bad: string[] = [];
+  const used = new Set<(typeof CATCH_500_ALLOWED)[number]>();
+  for (const site of sites) {
+    const call = site.node as ts.CallExpression;
+    const status = call.arguments[3];
+    const statusType = status && p.checker.getTypeAtLocation(status);
+    const may500 = !status || (statusType!.isUnion() ? statusType!.types : [statusType!]).some((t) => !t.isNumberLiteral() || t.value === 500);
+    if (!may500) continue;
+    const handler = ts.findAncestor(call, (n) => ts.isCatchClause(n) || ts.isFunctionLike(n));
+    const err = handler && ts.isCatchClause(handler) ? handler.variableDeclaration && p.checker.getSymbolAtLocation(handler.variableDeclaration.name)
+      : handler && ts.isFunctionLike(handler) ? handler.parameters.map((param) => p.checker.getSymbolAtLocation(param.name)).find((sym) => sym && /^err(or)?$/.test(sym.name)) : undefined;
+    const body = handler && (ts.isCatchClause(handler) ? handler.block : (handler as ts.FunctionLikeDeclaration).body);
+    if (err && body && classifies(body, err)) continue;
+    const allowed = CATCH_500_ALLOWED.find((a) => a.at === site.at && site.text.includes(a.anchor));
+    if (allowed) {
+      used.add(allowed);
+      continue;
+    }
+    const line = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart()).line + 1;
+    bad.push(`${site.file}:${line} ${site.at}: ${site.text.replace(/\s+/g, ' ').slice(0, 90)}`);
+  }
+  expect(bad).toEqual([]);
+  // 当たらない許可の行は落ちる
+  expect(CATCH_500_ALLOWED.filter((a) => !used.has(a)).map((a) => `${a.at} ${a.anchor}`)).toEqual([]);
+  // 列挙が崩れて、何も数えなくなったら気づく（2026-12-09 は 50 か所ほど）
+  expect(sites.length).toBeGreaterThan(40);
+});
+
+// 本物の経路（REST → inspectImage → 静的な取得の宛先の検査）。内部の IP の宛先は、つなぐ前に断る（外へは出ない）
+test('/media/inspect-image の断った宛先は、/scrape と同じ 403 SSRF_BLOCKED・やり直せない', async () => {
+  const prev = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+  delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+  try {
+    const app = new Hono().route('/', mediaRoutes);
+    const res = await app.request('/media/inspect-image', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'http://10.0.0.1/a.png' }) });
+    const body = (await res.json()) as { code?: string; retryable?: boolean };
+    expect([res.status, body.code, body.retryable]).toEqual([403, 'SSRF_BLOCKED', false]);
+  } finally {
+    if (prev !== undefined) process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prev;
+  }
+});
+

@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { BrowserDeadlineError } from '../browser_deadline.js';
-import { AccessDeniedError, BlockedDestinationError, QuotaExceededError, ResourceBusyError, WatchLimitError } from '../errors.js';
+import { AccessDeniedError, BlockedDestinationError, errorMessage, QuotaExceededError, ResourceBusyError, WatchLimitError } from '../errors.js';
 import { ConvertLimitError } from '../html_convert.js';
 import { BodyTimeoutError } from '../net/safe_transport.js';
 import { PdfParseLimitError } from '../pdf.js';
@@ -112,4 +112,15 @@ export function failureClass(err: unknown): { code: 'SSRF_BLOCKED' | 'FORBIDDEN'
     || ((err instanceof PdfParseLimitError || err instanceof ConvertLimitError) && err.reason === 'time')
     || (err as { name?: unknown } | null)?.name === 'TimeoutError';
   return timeout ? { code: 'TIMEOUT', status: 408, retryable: true } : undefined;
+}
+
+/**
+ * 経路の catch で、500 などの経路ごとの失敗にする前に呼ぶ: 混み合いは 429（busyResponse）、断った宛先・権限が無いは 403、時間切れは 408（failureClass）。
+ * ほかは undefined（呼び出し側が、これまでどおりの失敗を返す）
+ */
+export function failureResponse(c: Context, err: unknown): Response | undefined {
+  const busy = busyResponse(c, err);
+  if (busy) return busy;
+  const failure = failureClass(err);
+  return failure && formatError(c, errorMessage(err) || failure.code, failure.code, failure.status, failure.retryable);
 }
