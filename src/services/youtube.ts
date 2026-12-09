@@ -760,7 +760,8 @@ export async function getYoutubeChannel(options: YoutubeChannelOptions, deps: Yo
   const key = `youtube:channel:${cacheKeyDigest<YoutubeChannelOptions, 'limit' | 'noCache'>({ url: 'channelId' in ref ? ref.channelId : ref.pagePath.toLowerCase() })}`;
   let record: YoutubeChannelResult | null = options.noCache ? null : getFromCache<YoutubeChannelResult>(key);
   if (!record) {
-    const looked = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookupChannel(ref, options.noCache === true, deps)); // 合流は利用者ごと
+    // 合流は利用者ごと。noCache の呼び出しは、ハンドルの対応のキャッシュを読む取得とまとめない
+    const looked = await runWithSingleFlight(`${key}:${currentCaller()}${options.noCache ? ':nocache' : ''}`, () => lookupChannel(ref, options.noCache === true, deps));
     if (!options.noCache && looked.ttlMs > 0) setToCache(key, looked.record, looked.ttlMs);
     record = looked.record;
   }
