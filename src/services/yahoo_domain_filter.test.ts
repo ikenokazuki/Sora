@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test';
 import { clearYahooSearchCache } from '../retrieval/yahoo_cache.js';
 import { buildSearchWebCacheKey } from '../search_web_formats.js';
 import { normalizeDomainList, resetYahooBreaker, resetYahooCallGate, resetYahooWebPressure, searchYahooWeb, yahooWebSearchFlightKey } from './yahoo.js';
@@ -9,6 +9,13 @@ beforeEach(() => {
   resetYahooBreaker();
   resetYahooCallGate();
   process.env.SORA_YAHOO_MIN_INTERVAL_MS = '0';
+});
+
+// ファイルの終わりに戻す（あとのファイルに残さない）
+const SAVED_MIN_INTERVAL = process.env.SORA_YAHOO_MIN_INTERVAL_MS;
+afterAll(() => {
+  if (SAVED_MIN_INTERVAL === undefined) delete process.env.SORA_YAHOO_MIN_INTERVAL_MS;
+  else process.env.SORA_YAHOO_MIN_INTERVAL_MS = SAVED_MIN_INTERVAL;
 });
 
 const item = { title: 'ライブ予定', url: 'https://example.com/live', snippet: '予定一覧' };

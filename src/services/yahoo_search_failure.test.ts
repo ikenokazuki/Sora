@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test, beforeEach } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import * as yahooModule from './yahoo.js';
 import { searchYahooWeb, resetYahooWebPressure, resetYahooBreaker, resetYahooCallGate, yahooWebSearchFlightKey } from './yahoo.js';
 import { setYahooSearchCache, clearYahooSearchCache, getYahooFreshCache } from '../retrieval/yahoo_cache.js';
@@ -9,6 +9,13 @@ beforeEach(() => {
   resetYahooBreaker();
   resetYahooCallGate();
   process.env.SORA_YAHOO_MIN_INTERVAL_MS = '0';
+});
+
+// ファイルの終わりに戻す（あとのファイルに残さない）
+const SAVED_MIN_INTERVAL = process.env.SORA_YAHOO_MIN_INTERVAL_MS;
+afterAll(() => {
+  if (SAVED_MIN_INTERVAL === undefined) delete process.env.SORA_YAHOO_MIN_INTERVAL_MS;
+  else process.env.SORA_YAHOO_MIN_INTERVAL_MS = SAVED_MIN_INTERVAL;
 });
 
 const err429 = {

@@ -2709,21 +2709,24 @@ describe('Sora REST & MCP Endpoints', () => {
 
   it('SORA_BROWSER_ALLOW_EVALUATE=false should block arbitrary script execution via evaluate', async () => {
     process.env.SORA_BROWSER_ALLOW_EVALUATE = 'false';
-    const res = await app.request('/browser/action', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        url: 'https://example.com',
-        actions: [{ type: 'evaluate', script: '1+1' }],
-      }),
-    });
+    try {
+      const res = await app.request('/browser/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          url: 'https://example.com',
+          actions: [{ type: 'evaluate', script: '1+1' }],
+        }),
+      });
 
-    const json = (await res.json()) as any;
-    expect(res.status).toBe(200);
-    expect(json.actionOutputs).toBeDefined();
-    expect(json.actionOutputs[0].result).toBeUndefined();
-    expect(json.actionOutputs[0].error).toContain('evaluate is disabled');
-    delete process.env.SORA_BROWSER_ALLOW_EVALUATE;
+      const json = (await res.json()) as any;
+      expect(res.status).toBe(200);
+      expect(json.actionOutputs).toBeDefined();
+      expect(json.actionOutputs[0].result).toBeUndefined();
+      expect(json.actionOutputs[0].error).toContain('evaluate is disabled');
+    } finally {
+      delete process.env.SORA_BROWSER_ALLOW_EVALUATE;
+    }
   });
 
   it('POST /scrape/stream should return SSE stream with progress and done events', async () => {

@@ -151,7 +151,10 @@ describe('HTS classification model (zeiban): fetch and load', () => {
 describe('HTS classification model: test double', () => {
   it('uses the classifier a test installs, without fetching anything', async () => {
     setHtsModelForTest(() => ({ codes: ['6912004400'], scores: [0], htsRelease: 'r', hsCode: { code: '6912004400', description: '' }, sixDigit: '691200', confidenceScore: 1, sixDigitConfidence: 1, dutyRate: { general: '', special: '', other: '' }, alternates: [], questions: [] }));
-    expect((await classifyHts({ name: 'x' })).codes).toEqual(['6912004400']);
-    setHtsModelForTest(undefined);
+    try {
+      expect((await classifyHts({ name: 'x' })).codes).toEqual(['6912004400']);
+    } finally {
+      setHtsModelForTest(undefined);
+    }
   });
 });
