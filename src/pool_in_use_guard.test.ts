@@ -212,6 +212,7 @@ const DROPS: Record<string, Handling> = {
   'src/browser_session.ts handleBrowserSessionAction :: closeBrowserSession(options.sessionId, options.tenantId)': { reason: '持ち主が、自分のセッションを閉じる要求（closeSession。持ち主を確かめたあと）' },
   'src/browser_session.ts handleBrowserSessionAction :: closeBrowserSession(existing.id, tenantId)': { guard: 'existing.inUse === 0' },
   'src/browser_session.ts handleBrowserSessionAction :: closeBrowserSession(session.id, session.tenantId)': { reason: '持ち主の closeSession。この呼び出しが、抽出まで済ませてから閉じる' },
+  'src/browser_session.ts handleBrowserSessionAction :: closeBrowserSession(created.id, created.tenantId)': { guard: 'created.inUse === 0' },
   'src/browser_session.ts closeHung :: closeBrowserSession(session.id, session.tenantId)': { reason: 'この呼び出しが使っているセッションが、時間の上限を超えた（使っているのは、この呼び出し自身）' },
   // ブラウザのプロセスの池（browser_pool.ts・browser_engine.ts）
   'src/browser_pool.ts release :: this.handles.delete(handle.key)': { forwards: true },
