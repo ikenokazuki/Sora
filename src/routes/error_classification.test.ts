@@ -155,9 +155,9 @@ describe('REST の誤りのコードは、例外の種類で決まり、URL の�
 
   test('断った宛先・権限が無い・時間切れは、種類で 403・408（呼び出し側の中止・時間でない上限は、ふつうの失敗）', async () => {
     // 静的な取得の本物の誤り（返事をしない 127.0.0.1 のサーバーへ、wreq-js で取る）: 時間切れと、呼び出し側の中止
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Promise<Response>(() => {}) });
     const prev = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
     process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
-    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Promise<Response>(() => {}) });
     let real: { timeout: unknown; abort: unknown };
     try {
       const url = `http://127.0.0.1:${server.port}/`;
@@ -312,8 +312,9 @@ describe('本物の経路: 時間切れは REST で 408 TIMEOUT・やり直せ�
         seen.push(err);
         return realFailureClass(err);
       });
-      const loosen = row.tighten?.();
+      let loosen: (() => void) | undefined;
       try {
+        loosen = row.tighten?.();
         if (row.body(base).mode === 'browser') usedBrowser = true;
         const app = new Hono().route('/', scrapeRoutes);
         const res = await within(20_000, Promise.resolve(app.request(row.path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...row.body(base), noCache: true }) })));
