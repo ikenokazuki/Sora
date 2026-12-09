@@ -2270,9 +2270,10 @@ export function parseYahooVideoHtml(html: string): any[] {
   const json = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
   const items = json ? JSON.parse(json)?.props?.initialState?.domainState?.videoAlgo?.items : undefined;
   if (!Array.isArray(items)) throw new Error('Yahoo video search page has no results data');
-  return items.map((item: any) => {
+  const out = items.flatMap((item: any) => {
+    if (typeof item?.refererUrl !== 'string' || !item.refererUrl) return []; // 動画の URL の無い項目は読めない
     const summary = stripYahooTags(item.summary ?? '');
-    return {
+    return [{
       id: item.id,
       title: stripYahooTags(item.title ?? ''),
       url: item.refererUrl,
@@ -2282,8 +2283,11 @@ export function parseYahooVideoHtml(html: string): any[] {
       upload_date: item.uploadDate,
       uploader: item.uploader,
       source: item.source,
-    };
+    }];
   });
+  // 項目はあるのに 1 つも読めないページは、形の変化（0 件の答えにしない）
+  if (items.length > 0 && out.length === 0) throw new Error('Yahoo video search page has results the parser cannot read');
+  return out;
 }
 
 /**

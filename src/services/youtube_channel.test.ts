@@ -130,10 +130,17 @@ describe('getYoutubeChannel', () => {
     expect(description.length).toBe(500);
   });
 
-  test('skips an entry without a usable video id, and returns found: true with no videos for an empty feed', async () => {
+  test('skips an entry without a usable video id, fails a feed whose entries are all unreadable, and returns found: true with no videos for an empty feed', async () => {
     const id = cid();
-    const odd = feedXml(id, [{ n: 1 }]).replace(`<yt:videoId>${vid(1)}</yt:videoId>`, '<yt:videoId>short</yt:videoId>');
-    expect((await getYoutubeChannel({ url: id }, fakeChannel({ feed: odd }).deps)).videos).toEqual([]);
+    const odd = feedXml(id, [{ n: 1 }, { n: 2 }]).replace(`<yt:videoId>${vid(1)}</yt:videoId>`, '<yt:videoId>short</yt:videoId>');
+    expect((await getYoutubeChannel({ url: id }, fakeChannel({ feed: odd }).deps)).videos?.map((v) => v.videoId)).toEqual([vid(2)]);
+    // 項目はあるのに 1 つも読めないフィードは形の変化: 動画の無いチャンネルにせず、失敗にする（キャッシュしない。7 回目の再監査 N5）
+    const allOdd = cid();
+    const bad = feedXml(allOdd, [{ n: 1 }]).replace(`<yt:videoId>${vid(1)}</yt:videoId>`, '<yt:videoId>short</yt:videoId>');
+    const failing = fakeChannel({ feed: bad });
+    await expect(getYoutubeChannel({ url: allOdd }, failing.deps)).rejects.toThrow(/YouTube request failed: unexpected feed/);
+    await expect(getYoutubeChannel({ url: allOdd }, failing.deps)).rejects.toThrow(/YouTube request failed/);
+    expect(failing.calls).toHaveLength(2);
     const empty = cid();
     const r = await getYoutubeChannel({ url: empty }, fakeChannel({ feed: feedXml(empty, []) }).deps);
     expect(r).toMatchObject({ found: true, channelId: empty, videos: [] });

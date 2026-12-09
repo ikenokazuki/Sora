@@ -126,6 +126,8 @@ function parseGovLawList(json: any): LawSearchResultItem[] {
       category: (rev.category || info.law_type || info.LawType) ? String(rev.category || info.law_type || info.LawType) : undefined,
     });
   }
+  // 一覧はあるのに法令を 1 つも読めない答えは、形の変化（0 件にしない）
+  if (list.length > 0 && items.length === 0) throw new Error('e-Gov 法令APIの応答の法令を読めません');
   return items;
 }
 

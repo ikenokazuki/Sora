@@ -720,6 +720,8 @@ function parseChannelFeed(xml: string): { title?: string; videos: ChannelVideo[]
       ...(typeof rawViews === 'string' && /^\d+$/.test(rawViews) ? { views: Number(rawViews) } : {}),
     }];
   });
+  // 項目はあるのに 1 つも読めないフィードは、形の変化（動画の無いチャンネルにしない）
+  if (Array.isArray(entries) && entries.length > 0 && videos.length === 0) throw new Error('unexpected feed (no readable entry)');
   const title = clean(feedStr((feed as FeedNode).title))?.trim();
   return { ...(title ? { title } : {}), videos };
 }
