@@ -4,6 +4,7 @@ import { extractText } from 'unpdf';
 import { ResourceBusyError } from './errors.js';
 import { safeTruncateMarkdown } from './enrichment.js';
 import { parsePdfToMarkdown, PdfParseLimitError, pdfChildLimits, pdfExtractParams, pdfQueuePolicy, pdfSlots, resetPdfWarnings } from './pdf.js';
+import { failureClass } from './routes/utils.js';
 import { runAsCaller } from './security/caller.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './security/metrics.js';
 import { makeBombPdf, makePdf } from './test_fixtures/pdf.js';
@@ -310,6 +311,7 @@ describe('別プロセスでの解析（重い・悪意のある PDF が、本�
     expect(error).toBeInstanceOf(PdfParseLimitError);
     expect(error).toMatchObject({ reason: 'time' });
     expect((error as Error).message).toContain('タイムアウト');
+    expect(failureClass(error)).toEqual({ code: 'TIMEOUT', status: 408, retryable: true });
     expect(Date.now() - started).toBeLessThan(5000);
     expect(pdfSlots.activeCount).toBe(0);
   });

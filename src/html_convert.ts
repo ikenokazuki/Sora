@@ -120,7 +120,7 @@ export interface ConvertOptions {
 
 /**
  * 別プロセスの変換を、上限のために止めた（または、勝手に終わった・約束を破った）ときの失敗。reason = 止めた理由。
- * 時間のときは、文に「タイムアウト」を入れる（REST で 408 に分類される）
+ * 時間のときは、文に「タイムアウト」を入れる（REST の 408 は、文でなく reason 'time' で決まる: failureClass）
  */
 export class ConvertLimitError extends Error {
   constructor(
@@ -271,7 +271,7 @@ function readChildLine(raw: string): ChildLineVerdict<ChildFinal> {
   return { violation: '結果の形が正しくありません' };
 }
 
-/** 止めた（止まった）理由の言い回し。time は「タイムアウト」を含める（REST で 408 に分類される） */
+/** 止めた（止まった）理由の言い回し。time は「タイムアウト」を含める（REST の 408 は、文でなく reason 'time' で決まる: failureClass） */
 function killedMessage(reason: ChildKillReason, childLimits: ChildLimits): string {
   switch (reason) {
     case 'time':
