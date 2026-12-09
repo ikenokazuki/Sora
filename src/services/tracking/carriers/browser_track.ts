@@ -89,13 +89,14 @@ export function looksLikeChallenge(title: string, bodyText: string): boolean {
 }
 
 /**
- * header/footer/nav/script/style を除いた本文テキスト。キーワード判定の誤爆を抑える。ブロックの要素（段落・行など）ごとに改行し、
+ * head/header/footer/nav/script/style を除いた本文テキスト。キーワード判定の誤爆を抑える。ブロックの要素（段落・行など）ごとに改行し、
  * 表のセルは空白で区切る（状態の行と日付つきの履歴は、行ごとに読む。1 行につぶすと、300 字を超えるページで何も読めない）
  */
 export function scopedBodyText(html: string): string {
   try {
     const $ = cheerio.load(html);
-    $('script, style, noscript, header, footer, nav, [role="navigation"], [role="contentinfo"]').remove();
+    // head（title）も除く。残すと title の字が本文の 1 行目につながり（「TrackingNot delivered」）、語の境目が消える
+    $('head, script, style, noscript, header, footer, nav, [role="navigation"], [role="contentinfo"]').remove();
     $('br').replaceWith('\n');
     $('td, th').after(' ');
     $('p, div, li, tr, h1, h2, h3, h4, h5, h6, dt, dd, table, section, article, main').after('\n');
@@ -105,12 +106,16 @@ export function scopedBodyText(html: string): string {
   }
 }
 
-/** 否定の delivered（undelivered・not delivered・could not be delivered・wasn't delivered・never delivered） */
-const NEGATED_DELIVERED = /\b(?:un|not\s+(?:yet\s+)?(?:been\s+|be\s+)?|never\s+(?:been\s+)?)delivered|n['’]t\s+(?:yet\s+)?(?:been\s+|be\s+)?delivered/gi;
+/**
+ * 配達済みと言っていない delivered。否定（undelivered・not delivered・not successfully delivered・never delivered・wasn't delivered）と、
+ * be・being の後の delivered（will be delivered・cannot be delivered・unable to be delivered・failed to be delivered・scheduled to be delivered・
+ * is being delivered。どれも、まだ届いていない）。been の後（has been delivered）は配達済み
+ */
+const NOT_DELIVERED = /\b(?:un|(?:not|never)\s+(?:yet\s+)?(?:been\s+|be\s+)?(?:\w+ly\s+)?)delivered|n['’]t\s+(?:yet\s+)?(?:been\s+|be\s+)?(?:\w+ly\s+)?delivered|\b(?:be|being)\s+(?:\w+ly\s+)?delivered/gi;
 
-/** 英語の文が「配達済み」と言っているか。否定の delivered（undelivered など）は数えない（配達済みにして 24 時間キャッシュしない） */
+/** 英語の文が「配達済み」と言っているか。否定・未来・進行の delivered（undelivered・will be delivered など）は数えない（配達済みにして 24 時間キャッシュしない） */
 export function saysDelivered(text: string): boolean {
-  return /delivered/i.test(text.replace(NEGATED_DELIVERED, ''));
+  return /delivered/i.test(text.replace(NOT_DELIVERED, ''));
 }
 
 /** 英語＋日本語の配送状態キーワード判定。not_found は呼び出し側の各社マーカーで先に判定する。 */
@@ -125,21 +130,40 @@ export function statusFromText(text: string): TrackingStatus {
   return 'unknown';
 }
 
-const HEADLINE_TERMS = [
-  'delivered', 'out for delivery', 'in transit', 'on the way', 'exception', 'delay',
-  '配達完了', 'お届け完了', '配達中', '持出中', '輸送中', '通関', '集荷', '引受',
+/** 進み具合の表示（段の名前を並べたもの）に出る段の名前。今の段は色でしか分からないので、字からは状態に数えない */
+const STAGES = [
+  'label created', 'shipment information sent', 'shipment information received', 'order processed', 'shipped', 'picked up',
+  'we have your package', 'on the way', 'in transit', 'out for delivery', 'delivered', 'arriving', 'ready for pickup',
+  '受付', '集荷', '発送', '輸送中', '配達中', '配達完了', 'お届け完了',
 ];
+const STAGE_RE = new RegExp(STAGES.join('|'), 'gi');
+/** 段の名前だけの行（区切りの記号・空白を除いて、段の名前しか残らない）。段の数も返す */
+function stageLabels(line: string): number {
+  const found = line.match(STAGE_RE) ?? [];
+  return line.replace(STAGE_RE, '').replace(/[\s>›»→|・/,.:\-–—]+/g, '') === '' ? found.length : 0;
+}
 
-/** 状態キーワードを含む先頭行を statusText 証拠として抜き出す。 */
+/**
+ * 状態の見出し: 本文の行のうち、状態を言っている最初の行（statusFromText が unknown でない、4〜160 字の行）。
+ * 進み具合の表示は飛ばす: 段の名前を 2 つ以上並べた 1 行と、段の名前だけの行が 2 行以上続くところ（「Label Created / On the Way / Delivered」など）。
+ * 状態は、この 1 行だけで決める（ページ全体の字に当てると、「will be delivered」・段の名前の「Delivered」などで配達済みになる）
+ */
 export function findStatusHeadline(bodyText: string): string | undefined {
-  const lowerTerms = HEADLINE_TERMS.map((t) => t.toLowerCase());
-  for (const rawLine of bodyText.split('\n')) {
-    const line = rawLine.replace(/\s+/g, ' ').trim();
+  const lines = bodyText.split('\n').map((raw) => raw.replace(/\s+/g, ' ').trim());
+  const stages = lines.map(stageLabels);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     if (line.length < 4 || line.length > 160) continue;
-    const lower = line.toLowerCase();
-    if (lowerTerms.some((t) => lower.includes(t))) return line;
+    if (stages[i] >= 2 || (stages[i] === 1 && (stages[i - 1] > 0 || stages[i + 1] > 0))) continue;
+    if (statusFromText(line) !== 'unknown') return line;
   }
   return undefined;
+}
+
+/** 描いた追跡ページの状態。状態の見出しの 1 行だけで決める（見出しが無ければ unknown） */
+export function pageStatus(bodyText: string): { status: TrackingStatus; headline: string | undefined } {
+  const headline = findStatusHeadline(bodyText);
+  return { status: headline ? statusFromText(headline) : 'unknown', headline };
 }
 
 const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec';

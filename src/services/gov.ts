@@ -106,7 +106,9 @@ async function fetchGovApiJson(url: string): Promise<any> {
 /** e-Gov 法令レスポンス JSON を LawSearchResultItem 配列に正規化 */
 function parseGovLawList(json: any): LawSearchResultItem[] {
   if (!json) return [];
-  const list: any[] = Array.isArray(json) ? json : json?.items || json?.laws || (json?.law_info ? [json] : []);
+  const list: any[] | undefined = Array.isArray(json) ? json : Array.isArray(json.items) ? json.items : Array.isArray(json.laws) ? json.laws : json.law_info ? [json] : undefined;
+  // 0 件は 404 で返る。法令の一覧の欄の無い 200 の JSON（{"message": …} など）は、上流の失敗（0 件にしてキャッシュしない）
+  if (!list) throw new Error('e-Gov 法令APIの応答に法令の一覧がありません');
   const items: LawSearchResultItem[] = [];
 
   for (const entry of list) {
@@ -547,7 +549,12 @@ export async function searchDietMinutes(options: {
     throw new Error('国会会議録 API のレスポンスのパースに失敗しました');
   }
 
-  const speechRecords: any[] = json?.speechRecord || [];
+  // 0 件でも numberOfRecords は返る。件数の欄の無い 200 の JSON（誤りの知らせなど）と、件数があるのに発言の一覧の無い答えは、上流の失敗（0 件にしてキャッシュしない）
+  const totalHits = Number(json?.numberOfRecords);
+  if (json?.numberOfRecords === undefined || json?.numberOfRecords === null || !Number.isFinite(totalHits) || (totalHits > 0 && !Array.isArray(json?.speechRecord))) {
+    throw new Error('国会会議録 API の応答に件数・発言の一覧がありません');
+  }
+  const speechRecords: any[] = Array.isArray(json.speechRecord) ? json.speechRecord : [];
   const items: DietSpeechRecord[] = speechRecords.map((r: any) => ({
     speechId: r.speechID || r.speechId || '',
     issueId: r.issueID || r.issueId,
@@ -568,7 +575,7 @@ export async function searchDietMinutes(options: {
 
   const result: DietMinutesSearchResult = {
     count: items.length,
-    totalHits: Number(json?.numberOfRecords ?? items.length),
+    totalHits,
     items,
     source: 'kokkai-ndl',
   };

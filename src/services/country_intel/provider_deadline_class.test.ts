@@ -7,9 +7,10 @@ import { researchCountryContext } from './report.js';
 import { defaultCountryIntelProviderIds } from './runtime.js';
 
 /**
- * 種類の検査「締め切りで、集めた項目を捨てる」（再監査 3〜5 回目）。既定の提供元を全部（runtime.ts の一覧から）、偽の上流で回す。
- * 最初の取得は答え、あとの取得は中止されるまで答えない。どの提供元も、次のどちらか:
- * - SINGLE_REQUEST: 普段の実行で上流に 1 回しか尋ねない（試験が、本当に 1 回かを確かめる）
+ * 種類の検査「締め切りで、集めた項目を捨てる」（再監査 3〜6 回目）。既定の提供元を全部（runtime.ts の一覧から）、偽の上流で回す。
+ * 最初の取得は答え、あとの取得は中止されるまで答えない（hang）か、頭だけ返して本文の途中で止まる（body。中止しても止まったまま。
+ * 提供元は、本文も自分の締め切りの signal で読む）。どの提供元も、次のどちらか:
+ * - SINGLE_REQUEST: 普段の実行で上流に 1 回しか尋ねない（試験が、本当に 1 回かを確かめる。query・topics・social のある依頼でも）
  * - CHAIN: 最初の答えには項目が無く（一覧・Cookie）、次の 1 回が項目を持つ（最初だけ答えて、あとが失敗すると 0 件であることを確かめる）
  * - それ以外: 時間の上限より前に切り上げ、集めた項目を partial で返し、欠けに時間切れを書き、共有のキャッシュに入れない
  * 新しい提供元は、PROVIDER_UPSTREAMS（src/test_fixtures/country_intel_upstreams.ts）に偽の上流を足すまで落ちる
@@ -40,14 +41,24 @@ const CHAIN: Record<string, string> = {
 const TIMEOUT_MS = 800;
 const CUT = '実行の時間内に';
 
-type Mode = 'healthy' | 'hang' | 'fail';
+type Mode = 'healthy' | 'hang' | 'body' | 'fail';
 
 /** 取得が中止されるまで答えない */
 const hang = (init?: RequestInit) => new Promise<Response>((_, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal?.reason)));
+/** 頭（200）は返し、本文は途中で止まる（閉じない。取得の中止でも止まったまま） */
+const stalledBody = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('[{"items": [{"title": ')); } }), { headers: { 'content-type': 'application/json' } });
+
+/** SINGLE_REQUEST の提供元に、部品の依頼に足して回す欄（検索語・話題・SNS の指定で、尋ねる数が増えないか） */
+const REQUEST_VARIANTS: Array<Record<string, unknown>> = [
+  { query: 'earthquake' },
+  { topics: ['politics', 'economy', 'disasters', 'media_activity', 'social_observations'] },
+  { includeSocial: true, social: { platforms: ['weibo', 'threads', 'instagram', 'facebook'], queries: [{ platform: 'weibo', query: '地震' }, { platform: 'threads', query: 'earthquake' }], lookbackHours: 72 } },
+  { query: 'earthquake', topics: ['economy'], includeSocial: true, social: { lookbackHours: 168 } },
+];
 
 /** 1 つの提供元を、報告の実行口（researchCountryContext）で回す。最初の取得は、提供元の実行（run）ごとに数え直す（やり直し・2 回目の検索も同じ形） */
-async function runProvider(id: string, mode: Mode, override?: (url: string) => Response | undefined) {
-  const fixture = PROVIDER_UPSTREAMS[id];
+async function runProvider(id: string, mode: Mode, override?: (url: string) => Response | undefined, extra: Record<string, unknown> = {}) {
+  const fixture = { ...PROVIDER_UPSTREAMS[id], request: { ...PROVIDER_UPSTREAMS[id].request, ...extra } };
   let requests = 0;
   let first = true;
   const fetch = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -58,7 +69,7 @@ async function runProvider(id: string, mode: Mode, override?: (url: string) => R
       first = false;
       return fixture.healthy(url, init);
     }
-    return mode === 'fail' ? new Response('unavailable', { status: 503 }) : hang(init);
+    return mode === 'fail' ? new Response('unavailable', { status: 503 }) : mode === 'body' ? stalledBody() : hang(init);
   };
   return runReport(id, fixture.create(fetch), fixture, () => { first = true; }).then((result) => ({ ...result, requests }));
 }
@@ -103,7 +114,9 @@ describe('締め切りで集めた項目を捨てない（既定の提供元の�
       const healthy = await runProvider(id, 'healthy');
       expect({ status: healthy.run?.status, itemCount: (healthy.run?.itemCount ?? 0) > 0 }).toEqual({ status: 'success', itemCount: true });
       if (SINGLE_REQUEST[id]) {
-        expect({ id, requests: healthy.requests }).toEqual({ id, requests: 1 });
+        const counts = [healthy.requests];
+        for (const extra of REQUEST_VARIANTS) counts.push((await runProvider(id, 'healthy', undefined, extra)).requests);
+        expect({ id, requests: counts }).toEqual({ id, requests: counts.map(() => 1) });
         return;
       }
       // 1 回だけ尋ねる提供元は SINGLE_REQUEST に理由を書いて挙げる（ここで落ちたら、表に足す）
@@ -113,14 +126,17 @@ describe('締め切りで集めた項目を捨てない（既定の提供元の�
         expect({ id, itemCount: chained.run?.itemCount }).toEqual({ id, itemCount: 0 });
         return;
       }
-      const cut = await runProvider(id, 'hang');
-      expect({
-        id,
-        status: cut.run?.status,
-        collected: (cut.run?.itemCount ?? 0) > 0,
-        cutoffGap: Boolean(cut.run?.gaps?.some((gap) => gap.reason.includes(CUT))),
-        cachedPartial: cut.sets.filter((value) => value.status === 'partial').length,
-      }).toEqual({ id, status: 'partial', collected: true, cutoffGap: true, cachedPartial: 0 });
+      for (const mode of ['hang', 'body'] as const) {
+        const cut = await runProvider(id, mode);
+        expect({
+          id,
+          mode,
+          status: cut.run?.status,
+          collected: (cut.run?.itemCount ?? 0) > 0,
+          cutoffGap: Boolean(cut.run?.gaps?.some((gap) => gap.reason.includes(CUT))),
+          cachedPartial: cut.sets.filter((value) => value.status === 'partial').length,
+        }).toEqual({ id, mode, status: 'partial', collected: true, cutoffGap: true, cachedPartial: 0 });
+      }
     });
   }
 });

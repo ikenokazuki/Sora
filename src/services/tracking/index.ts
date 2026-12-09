@@ -186,11 +186,11 @@ export async function trackPackageAuto(
     };
   }
 
-  // 2. 単一の Strong Winner。照会できなかった候補があれば、その会社にも同じ番号の荷物があるかもしれない（競合を確かめていない）ので、
-  // 判定の確度は weak にする（短くだけキャッシュする）
+  // 2. 単一の Strong Winner。照会できなかった候補（error。読めないページも含む）・確かめられなかった候補（unknown。公式ページの URL だけ）が
+  // あれば、その会社にも同じ番号の荷物があるかもしれない（競合を確かめていない）ので、判定の確度は weak にする（短くだけキャッシュする）
   if (strongResults.length === 1) {
     const winner = strongResults[0];
-    const unchecked = allAttemptedResults.some((a) => a.result.status === 'error');
+    const unchecked = allAttemptedResults.some((a) => a.result.status === 'error' || a.result.status === 'unknown');
     return {
       ...winner.result,
       resolvedCarrier: {

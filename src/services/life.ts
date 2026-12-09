@@ -319,10 +319,13 @@ export async function fetchWeatherForecast(options: WeatherForecastOptions): Pro
   }
 
   const forecastData: any = await readJsonWithLimit(forecastRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS });
-  // 概況は添え物。取れない（つながらない・HTTP の誤り・JSON でない）ときは、どれも予報だけを返して warnings で知らせる
-  const overviewData: any = overviewRes?.ok
+  // 概況は添え物。取れない（つながらない・HTTP の誤り・JSON でない・本文の欄が無い）ときは、どれも予報だけを返して warnings で知らせる
+  const overviewJson: any = overviewRes?.ok
     ? await readJsonWithLimit(overviewRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: JMA_TIMEOUT_MS }).catch(nullUnlessBusy)
     : null;
+  const overviewData: any = typeof overviewJson?.text === 'string' || typeof overviewJson?.headlineText === 'string' ? overviewJson : null;
+  // 予報の欄（短期予報の timeSeries）の無い 200 の JSON は、上流の失敗（予報の 0 日を 1 時間キャッシュしない）
+  if (!Array.isArray(forecastData) || !Array.isArray(forecastData[0]?.timeSeries)) throw new Error('JMA Weather API returned an unexpected forecast shape');
 
   const shortForecast = forecastData[0];
   const weeklyForecast = forecastData[1];

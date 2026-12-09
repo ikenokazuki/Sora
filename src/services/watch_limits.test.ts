@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { closeDb, dbClaimWatchCheck, dbCountWatchTargets, dbGetWatchTarget, dbReleaseWatchCheck, getDb } from '../db.js';
+import { closeDb, dbClaimWatchCheck, dbCountWatchTargets, dbGetWatchTarget, dbReleaseWatchCheck, getDb, setDbOpenHookForTest } from '../db.js';
+import { installWatchSeqGuard } from '../test_fixtures/watch_seq_guard.js';
 import * as enrichment from '../enrichment.js';
 import { ResourceBusyError, WatchLimitError } from '../errors.js';
 import { STANDARD_LIMITS, STRICT_LIMITS } from '../security/limits.js';
@@ -19,6 +20,15 @@ const BOB = 'name:bob';
 let directory: string;
 let previousPath: string | undefined;
 
+// 前回値（last_hash）を確認の順番（stored_seq）を進めずに書く書き込みを、試験の DB の TRIGGER で止める（src/services/watch_order.test.ts）
+beforeAll(() => {
+  closeDb();
+  setDbOpenHookForTest(installWatchSeqGuard);
+});
+afterAll(() => {
+  setDbOpenHookForTest(undefined);
+  closeDb();
+});
 beforeEach(() => {
   closeDb();
   previousPath = process.env.SORA_DB_PATH;

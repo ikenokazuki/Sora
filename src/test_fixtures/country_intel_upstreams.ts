@@ -4,6 +4,8 @@ import type { CountryIntelProvider } from '../services/country_intel/provider_re
 import { ProviderHttpError, ProviderNetworkError } from '../services/country_intel/provider_registry.js';
 import type { CountrySource } from '../services/country_intel/types.js';
 import type { SocialPost, SocialService } from '../services/social/index.js';
+import { fetchWeiboHotComments, type WeiboHttp } from '../services/social/weibo.js';
+import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit, readTextWithLimit } from '../net/safe_transport.js';
 import { createGdeltExportProvider } from '../services/country_intel/providers/gdelt_files.js';
 import { createGdacsProvider } from '../services/country_intel/providers/gdacs.js';
 import { createUsgsProvider } from '../services/country_intel/providers/usgs.js';
@@ -228,7 +230,7 @@ export const PROVIDER_UPSTREAMS: Record<string, ProviderUpstreamFixture> = {
       : json([{ url: `https://mastodon.example/@a/${tag(url)}`, content: '<p>Japan status</p>', account: { acct: 'a' }, created_at: recent().toISOString() }]),
   },
   // サービスは social/index.ts の createSocialService に倣う: 検索の取得の失敗は投げる（Weibo の検索と同じ）。
-  // コメントの補完は失敗を握り、投稿を comments.state: failed で返す（enrichWeiboPost と同じ）
+  // コメントの補完は本物の fetchWeiboHotComments で読む（失敗は投稿ごとに comments.state: failed。enrichWeiboPost と同じ）
   social_posts: {
     request: JAPAN_SOCIAL,
     create: (fetch) => {
@@ -236,26 +238,34 @@ export const PROVIDER_UPSTREAMS: Record<string, ProviderUpstreamFixture> = {
         async search(input: { platform: SocialPost['platform']; query: string }, ctx: { signal: AbortSignal }) {
           const res = await fetch(`social:${input.platform}:${input.query}`, { signal: ctx.signal });
           if (!res.ok) return { status: 'unavailable', platform: input.platform, query: input.query, searchMode: 'native_latest', items: [], matchedInWindow: 0, unknownTime: 0, excluded: 0, failures: ['HTTP ' + res.status], warnings: [] };
-          const ids = (await res.json()) as string[];
+          // 本文は、本番の取得器と同じく、呼び出しの signal の下で読む（本文の途中で止まる上流でも、締め切りで切れる）
+          const ids = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10_000, signal: ctx.signal })) as string[];
           const items = ids.map((id) => socialPost(input.platform, id));
           return { status: 'ok', platform: input.platform, query: input.query, searchMode: 'native_latest', items, matchedInWindow: items.length, unknownTime: 0, excluded: 0, failures: [], warnings: [] };
         },
-        async enrichWeiboTop(items: SocialPost[], _limit: number, ctx: { signal: AbortSignal }) {
+        async enrichWeiboTop(items: SocialPost[], limit: number, ctx: { signal: AbortSignal }) {
+          // コメントは本物の読み口（fetchWeiboHotComments）で読む。HTTP は本番の作り（createProdWeiboHttp）と同じく、JSON でない本文で投げる
+          const http: WeiboHttp = {
+            async getJson(url, _headers, _cookies, timeoutMs, signal) {
+              const res = await fetch(url, { signal });
+              const body = await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs, signal });
+              try {
+                return { status: res.status, data: JSON.parse(body) };
+              } catch {
+                throw new Error('Weibo non-JSON response status=' + res.status);
+              }
+            },
+          };
           return Promise.all(items.map(async (post) => {
-            try {
-              const res = await fetch('social:weibo-comments:' + post.id, { signal: ctx.signal });
-              if (!res.ok) throw new Error('HTTP ' + res.status);
-              return { ...post, comments: { state: 'fetched' as const, order: 'hotflow_sample', items: (await res.json()) as never } };
-            } catch (error) {
-              return { ...post, comments: { state: 'failed' as const, order: 'hotflow_sample', items: [], reason: String(error).slice(0, 120) } };
-            }
+            const r = await fetchWeiboHotComments(http, post.id, limit, ctx.signal);
+            return { ...post, comments: { state: r.state, order: 'hotflow_sample', items: r.comments, ...(r.reason ? { reason: r.reason } : {}) } };
           }));
         },
         async fetch() { throw new Error('unused: the fixture request has no social.urls'); },
       };
       return createSocialPostsProvider({ service: service as unknown as SocialService });
     },
-    healthy: (url) => json(url.startsWith('social:weibo-comments:') ? [{ id: 'c1', author: 'fan', text: 'nice', postId: '1' }] : ['1']),
+    healthy: (url) => json(url.startsWith('https://m.weibo.cn/comments/hotflow') ? { ok: 1, data: { data: [{ id: 'c1', user: { screen_name: 'fan' }, text: 'nice' }] } } : ['1']),
   },
   worldbank: {
     request: { region: 'South Korea' },

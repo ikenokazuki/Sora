@@ -155,6 +155,20 @@ export const japanPostAdapter: TrackingCarrierAdapter = {
 
       const events: TrackingEvent[] = [];
       const historyTable = $('table[summary="履歴情報"]');
+      // 照会結果の表も履歴の表も無いページ（保守のページなど）は、照会結果のページではない。「荷物なし」にせず照会の失敗にする
+      if (historyTable.length === 0 && $('table[summary="照会結果"]').length === 0) {
+        return {
+          carrier,
+          carrierName: japanPostAdapter.name,
+          trackingNumber: num,
+          status: 'error',
+          statusText: '日本郵便の照会結果のページを読めませんでした',
+          events: [],
+          trackingUrl,
+          postal: postalMeta,
+          error: 'Unexpected page: no tracking result',
+        };
+      }
 
       historyTable.find('tr').each((_, tr) => {
         const tds = $(tr).find('td');

@@ -130,16 +130,18 @@ export function createBaiduHotProvider(fetchFn?: ProviderFetch): CountryIntelPro
       // JSON API優先、HTML、TopHubミラーの順に救済する。各段の取得失敗は次段へ進む。中断だけは即時送出。
       let entries: BaiduHotEntry[] = [];
       let lastError: unknown;
+      let viaMirror = false;
       const stages: Array<() => Promise<BaiduHotEntry[]>> = [
         async () => jsonHotEntries(await fetchText(BAIDU_HOT_API_URL, 5000)),
         async () => parseBaiduHotHtml(await fetchText(BAIDU_HOT_URL, 5000)),
         async () => parseTopHubBaiduHtml(await fetchText(BAIDU_HOT_TOPHUB_URL, 8000)),
       ];
-      for (const stage of stages) {
+      for (const [index, stage] of stages.entries()) {
         try {
           const found = await stage();
           if (found.length) {
             entries = found;
+            viaMirror = index === stages.length - 1;
             break;
           }
         } catch (e) {
@@ -161,6 +163,8 @@ export function createBaiduHotProvider(fetchFn?: ProviderFetch): CountryIntelPro
         const detail: EvidenceDetail = { evidenceId: evidence.id, providerId: 'baidu_hot', providerItemId: 'hot-' + String(entry.rank), sourceRecordUrl: entry.url, contentKind: 'excerpt', language: 'zh', blocks: [{ index: entry.rank, text: excerpt.slice(0, 2000) }], structuredData: { rank: entry.rank, hotIndex: entry.hotIndex, tag: entry.tag }, retrievedAt: at, timeBasis: 'provider_publication', geographyBasis: 'unknown', sourceStatus: 'unverified', contentTruncated: excerpt.length > 2000 };
         return { evidence, detail, areas: ['media_activity'] as readonly string[] };
       });
+      // 第三者の写し（TopHub）だけの答えは、熱度・説明が無く、順位もリンクの順。weibo_hot の写し・gdacs の RSS と同じく partial（共有のキャッシュには短くだけ入る）
+      if (viaMirror) return { items, coverage: ['media_activity'], status: 'partial' as const, gaps: [{ area: 'media_activity', reason: '百度の熱搜の API とページの取得に失敗したため、TopHub の写し（熱度・説明なし、順位はリンクの順）から返します' }] };
       return { items, coverage: ['media_activity'] };
     },
   };

@@ -89,6 +89,9 @@ const PAGES: Array<{ match: (u: URL) => boolean; ok: (u: URL) => Response }> = [
   { match: (u) => u.hostname === 'api.fxtwitter.com', ok: (u) => Response.json({ tweet: { id: u.pathname.split('/').at(-1), text: '作り物の投稿', author: { name: 'Someone', screen_name: 'someone' } } }) },
   { match: (u) => u.hostname === 'search.yahoo.co.jp' && u.pathname === '/realtime', ok: () => html('<div id="atkey"><a href="/realtime/search?p=x"><span>1</span><h1>作り物のトレンド</h1></a></div>') },
   { match: (u) => u.hostname === 'laws.e-gov.go.jp' && u.pathname.startsWith('/api/2/law_data/'), ok: () => Response.json(lawDataFixture) },
+  // 法令の検索（キーワード・法令名）と国会会議録は、本物の形の一覧を返す（一覧の欄の無い 200 の JSON は、上流の失敗として 500 になる）
+  { match: (u) => u.hostname === 'laws.e-gov.go.jp' && (u.pathname === '/api/2/keyword' || u.pathname === '/api/2/laws'), ok: () => Response.json({ items: [{ law_info: { law_id: '140AC0000000045', law_type: 'Act', law_num: '明治四十年法律第四十五号' }, revision_info: { law_title: '刑法', law_revision_id: '140AC0000000045_20250601_000000000000000' } }] }) },
+  { match: (u) => u.hostname === 'kokkai.ndl.go.jp' && u.pathname === '/api/speech', ok: () => Response.json({ numberOfRecords: 1, numberOfReturn: 1, startRecord: 1, speechRecord: [{ speechID: '100000000X00120260101_001', issueID: '100000000X00120260101', session: 220, nameOfHouse: '衆議院', nameOfMeeting: '外務委員会', issue: '第1号', date: '2026-01-01', speaker: '作り物の議員', speech: '作り物の発言です。外交について。', speechURL: 'https://kokkai.ndl.go.jp/txt/100000000X00120260101/1' }] }) },
   { match: (u) => u.hostname === 'cyberjapandata2.gsi.go.jp', ok: () => Response.json({ elevation: 12.3, hsrc: '5m（レーザ）' }) },
   { match: (u) => u.hostname === 'msearch.gsi.go.jp', ok: () => Response.json([{ geometry: { coordinates: [139.745, 35.676] }, properties: { title: '東京都千代田区永田町一丁目' } }]) },
   { match: (u) => u.hostname === 'nominatim.openstreetmap.org', ok: () => Response.json([{ display_name: '原宿, 渋谷区, 東京都', lat: '35.670', lon: '139.702', address: { 'ISO3166-2-lvl4': 'JP-13' } }]) },
@@ -401,7 +404,7 @@ const REST: Record<string, Case> = {
   'GET /tracking/:number': {
     path: '/tracking/123456789014?noCache=true',
     upstream: (u) => (u.hostname === 'trackings.post.japanpost.jp' || u.hostname === 'corp.fukutsu.co.jp' ? new Response('unavailable', { status: 503 }) : undefined),
-    inResult: { doc: '荷物追跡の自動判別（その候補を `status: "error"`。ほかの会社が見つけたときは `resolvedCarrier.confidence` を `weak`）', marker: /\[busy-sweep\]|"confidence":"weak"/ },
+    inResult: { doc: '荷物追跡の自動判別（その候補を `status: "error"`。ほかの会社が見つけたときは `resolvedCarrier.confidence` を `weak`）', marker: /\[busy-sweep\]/ },
   },
   'POST /intelligence/country': { body: { region: 'JP', noCache: true }, inResult: { doc: '国の情報（その提供元を `PROVIDER_BUSY`。記事の本文の補いは `limitations` の `article_enrichment_busy`、出典の候補の確かめは `source_verification_busy`）', marker: /PROVIDER_BUSY|article_enrichment_busy|source_verification_busy/ } },
   'GET /intelligence/context/:contextId': { path: '/intelligence/context/00000000-0000-4000-8000-000000000000', none: '保存した結果を読むだけ', free: { status: 404, why: '保存した結果が無い（読むだけの経路）' } },

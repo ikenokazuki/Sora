@@ -1776,6 +1776,7 @@ export const LawSearchResultSchema = z.object({
   count: z.number().describe('検索ヒット法令件数'),
   items: z.array(LawSearchResultItemSchema).describe('ヒットした法令一覧'),
   source: z.literal('e-gov').describe('ソース ("e-gov")'),
+  warnings: z.array(z.string()).optional().describe('欠けの知らせ (法令名の検索に失敗し、法令名が一致する法令が一覧に無いことがある。1 分だけキャッシュ)'),
   ...CACHE_META_SHAPE,
 });
 

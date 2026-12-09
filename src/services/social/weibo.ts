@@ -138,7 +138,9 @@ export async function fetchWeiboHotComments(http: WeiboHttp, numericId: string, 
       WEIBO_PWA_HEADERS, [], 10000, signal);
     if (status === 429) throw new WeiboRateLimitedError();
     if (data?.ok !== 1) return { comments: [], state: 'failed', reason: 'comments ok=' + String(data?.ok) };
-    const list = Array.isArray(data?.data?.data) ? data.data.data : [];
+    // ok:1 なのにコメントの一覧の欄が無い答えは、読めなかった（コメント 0 件にしない）
+    if (!Array.isArray(data?.data?.data)) return { comments: [], state: 'failed', reason: 'comments list missing' };
+    const list = data.data.data;
     const comments = list.slice(0, limit).map((c: any): SocialComment => ({
       id: String(c?.id ?? ''),
       ...(c?.user?.screen_name ? { author: String(c.user.screen_name) } : {}),
