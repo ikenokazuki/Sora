@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { SessionRegistry, type RegistrySession } from './browser_session_registry.js';
+import { dbGetTenantCookies } from './db.js';
 import { ResourceBusyError } from './errors.js';
 import { closeHttpSession, credentialScopeFor, fetchWithSafeRedirects } from './http_fetcher.js';
 import { app } from './index.js';
@@ -28,7 +29,7 @@ import { createProviderHttpGate } from './services/country_intel/provider_http.j
  *    「A だけで上限まで取りに行くと、A は自分の割合で断られ（か待たされ）、B はまだ 1 つ取れる」場面か、利用者の池でない理由を書く。
  *    場面の行のクラスは、作る場所（new）も全部数えて INSTANCES に書く（割合はインスタンスの方針で決まるものがある）。
  * 3. 項目を閉じる・外す場所（DROPS）: 使っている数（++・-- で数える欄。名前で）を値に持つ、長く生きる Map・Set を池とみなし、
- *    その delete・clear と、値の型の close・retire などの呼び出しを数える。場所ごとに、使っている最中の扱い（場所を囲む if・先に抜ける if の条件の字 guard、
+ *    その delete・clear と、値の型（クラス・interface）と値の欄の型（項目が持つセッション・プロセスなど）の close・retire などの呼び出しを数える。場所ごとに、使っている最中の扱い（場所を囲む if・先に抜ける if の条件の字 guard、
  *    動かす場面、閉じる関数の呼び出しへ forwards、理由）を書く。forwards の行は、囲む関数の呼び出し・参照（別名・値も）を、さらに数える。
  *    選び方の形（last〜・values().next()・reduce）によらず、時刻のタイマー・期限・削除が入る。
  * 4. 場面: 利用者 B が 1 つを使っている最中に、ほかの利用者が上限まで埋める。B のものは閉じない（ほかの利用者を 429 で断るか、使っていないものだけを外す）。
@@ -138,7 +139,7 @@ describe('上限のある池・登録簿の、項目を外す場所の一覧', (
 type Row = { share: Scenario } | { reason: string };
 /** 全体の上限の比べ（「ファイル 関数 :: 比べの式」）→ 割合の場面か、利用者の池でない理由 */
 const CAPS: Record<string, Row> = {
-  'src/http_fetcher.ts evictOldestHttpSessionIfNeeded :: httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS': { share: 'static-pool-share' },
+  'src/http_fetcher.ts evictOldestHttpSessionIfNeeded :: httpSessionPool.size + creatingOthers < MAX_HTTP_SESSIONS': { share: 'static-pool-share' },
   'src/browser_cdp_transport.ts sent :: this.#largeId >= OWN_ID_BASE': { reason: '大きい返事を許した命令に付け替える ID の折り返し（ID の番号の範囲）。池の上限でなく、何も閉じない' },
   'src/browser_cdp_transport.ts #keep :: this.#size > cdpBufferStats.highWater': { reason: '溜めた量の最大の記録（試験が読む統計）。池の上限でなく、何も閉じない' },
   'src/mcp.ts makeRoomForSession :: this.sessions.size + this.pendingInitializations >= this.maxSessions': { share: 'mcp-share' },
@@ -189,13 +190,18 @@ const DROPS: Record<string, Handling> = {
   'src/http_fetcher.ts evictOldestHttpSessionIfNeeded :: closePooledHttpSession(oldest) #1': { share: 'static-pool-share' },
   'src/http_fetcher.ts evictOldestHttpSessionIfNeeded :: closePooledHttpSession(oldest) #2': { share: 'static-pool' },
   'src/http_fetcher.ts closeHttpSession :: closePooledHttpSession(pooled)': { forwards: true },
+  'src/http_fetcher.ts closePooledHttpSession :: pooled.session.close()': { forwards: true },
+  'src/http_fetcher.ts fetchWithSafeRedirects :: throwaway.close()': { reason: '取得ごとの使い捨てのセッション（池に入らない。この取得だけが使う）を、取得の終わりに閉じる' },
   // MCP のセッション（mcp.ts）
   'src/mcp.ts closeSession :: this.sessions.delete(id)': { forwards: true },
+  'src/mcp.ts closeSession :: this.sessions.get(id)?.transport.close()': { forwards: true },
   'src/mcp.ts makeRoomForSession :: this.closeSession(oldest.id) #1': { share: 'mcp-sessions' },
   'src/mcp.ts makeRoomForSession :: this.closeSession(oldest.id) #2': { share: 'mcp-sessions' },
   'src/mcp.ts onsessionclosed :: this.sessions.delete(closedSessionId)': { reason: 'クライアントが自分のセッションを閉じた（DELETE）。持ち主の操作' },
   'src/mcp.ts cleanupStaleSessions :: this.sessions.delete(id)': { guard: 'session.inFlight === 0' },
+  'src/mcp.ts cleanupStaleSessions :: session.transport.close()': { guard: 'session.inFlight === 0' },
   'src/mcp.ts clearAllSessions :: this.sessions.clear()': { forwards: true },
+  'src/mcp.ts clearAllSessions :: session.transport.close()': { forwards: true },
   // ブラウザセッションの登録簿（browser_session_registry.ts・browser_session.ts）
   'src/browser_session_registry.ts reserve :: this.sessions.delete(sessionKey(evicted.tenantId, evicted.id))': { share: 'registry-share' },
   'src/browser_session_registry.ts remove :: this.sessions.delete(key)': { forwards: true },
@@ -216,6 +222,7 @@ const DROPS: Record<string, Handling> = {
   'src/browser_pool.ts rotateIfWorn :: this.retire()': { guard: '!idle' },
   'src/browser_pool.ts rotateIfWorn :: this.close()': { guard: '!idle' },
   'src/browser_pool.ts retire :: this.close()': { reason: 'retire の中（retire を呼ぶ場所は、それぞれの行が扱う）' },
+  'src/browser_pool.ts closeBrowser :: browser.close()': { reason: 'closeBrowser の中（呼ぶのは close と、起動の途中で役目を終えたとき〔受け取る取得はまだ無い〕。close を呼ぶ場所は、それぞれの行が扱う）' },
   'src/browser_pool.ts step :: existing.retire()': { guard: 'existing && !existing.retired' },
   'src/browser_pool.ts step :: victim.retire()': { share: 'browser-process-pool' },
   'src/browser_pool.ts closeAll :: handle.retire()': { forwards: true },
@@ -358,6 +365,11 @@ function dropSites(): Array<{ key: string; node: ts.Node }> {
   const found: Array<{ base: string; node: ts.Node }> = [];
   const add = (node: ts.Node, text: string) => found.push({ base: `${node.getSourceFile().fileName.slice(REPO_ROOT.length + 1)} ${enclosing(node).name} :: ${squash(text)}`, node });
   const valueClasses = new Set<ts.Node>();
+  /** 型（合併は 1 つずつ。undefined・null を除く）を宣言したクラス・interface */
+  const ownersOf = (type: ts.Type): ts.Node[] => {
+    const t = checker.getNonNullableType(type);
+    return (t.isUnion() ? t.types : [t]).flatMap((x) => (checker.getApparentType(x).getSymbol()?.declarations ?? []).filter((d) => ts.isClassDeclaration(d) || ts.isInterfaceDeclaration(d)));
+  };
   for (const m of p.methodCalls(['delete', 'clear'])) {
     if (m.kind === 'value' || !ts.isCallExpression(m.node)) continue;
     const callee = m.node.expression;
@@ -365,9 +377,14 @@ function dropSites(): Array<{ key: string; node: ts.Node }> {
     const value = poolValue(callee.expression);
     if (!value) continue;
     add(m.node, m.text);
-    for (const d of checker.getApparentType(value).getSymbol()?.declarations ?? []) if (ts.isClassDeclaration(d)) valueClasses.add(d);
+    // 値の型（クラス・interface）と、値の欄の型（池の項目が持つセッション・プロセスなど。interface でも）
+    for (const d of ownersOf(value)) valueClasses.add(d);
+    for (const prop of checker.getPropertiesOfType(checker.getApparentType(value))) {
+      const decl = prop.valueDeclaration ?? prop.declarations?.[0];
+      if (decl) for (const d of ownersOf(checker.getTypeOfSymbolAtLocation(prop, decl))) valueClasses.add(d);
+    }
   }
-  // 値の型（クラス）の、閉じるメソッドの呼び出し
+  // 値の型・値の欄の型（クラス・interface）の、閉じるメソッドの呼び出し
   for (const m of p.methodCalls(['close', 'retire', 'dispose', 'destroy', 'kill', 'terminate', 'shutdown', 'stop'])) {
     const callee = ts.isCallExpression(m.node) ? m.node.expression : m.node;
     const name = ts.isPropertyAccessExpression(callee) ? callee.name : ts.isElementAccessExpression(callee) ? callee.argumentExpression : undefined;
@@ -465,6 +482,12 @@ describe('場面: 利用者 B が 1 つを使っている最中に、ほかの�
     let server: ReturnType<typeof Bun.serve>;
     let holdB = gate();
     let holdOthers = gate();
+    /** 止めた要求（/r1・/hold）が届いた数。届いた取得は、セッションを使っている最中（決まった時間を待たずに、これを待つ。負荷が高くても同じに動く） */
+    let arrivals = 0;
+    const arrived = async (n: number) => {
+      for (const end = Date.now() + 60_000; arrivals < n && Date.now() < end;) await Bun.sleep(10);
+      expect(arrivals).toBe(n);
+    };
     beforeAll(() => {
       process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
       server = Bun.serve({
@@ -473,10 +496,16 @@ describe('場面: 利用者 B が 1 つを使っている最中に、ほかの�
         async fetch(req) {
           const path = new URL(req.url).pathname;
           if (path === '/r1') {
+            arrivals++;
             await holdB.opened;
             return new Response(null, { status: 302, headers: { Location: '/r2' } });
           }
-          if (path === '/hold') await holdOthers.opened;
+          if (path === '/hold') {
+            arrivals++;
+            await holdOthers.opened;
+          }
+          // 閉じたセッションは、受けた Cookie を保存する（閉じたかどうかを、保存した行で見る）
+          if (path === '/quick') return new Response('final page', { headers: { 'Set-Cookie': 'q=1; Path=/' } });
           return new Response('final page');
         },
       });
@@ -552,6 +581,38 @@ describe('場面: 利用者 B が 1 つを使っている最中に、ほかの�
       await closeHttpSession('127.0.0.1', 'legacy');
       await closeHttpSession('127.0.0.1', 'name:share-b');
     }, 30_000);
+
+    test('strict: 池が全体で満杯（ほかは全部使っている最中）で、A が割合の分を持ち 1 つだけ使っていないとき、A の次の取得は、それを閉じて空いた枠で通る。ほかの利用者の使っていないものは閉じない', async () => {
+      ran.add('static-pool-share');
+      process.env.SORA_ISOLATION = 'strict';
+      holdOthers = gate();
+      arrivals = 0;
+      const share = Math.floor((50 * limits().staticSessionTenantSharePercent) / 100);
+      const ck = (tenant: string, i: number) => [{ name: 'k', value: `${tenant}-${i}`, domain: '127.0.0.1', path: '/' }];
+      const url = (path: string) => `http://127.0.0.1:${server.port}${path}`;
+      // 使っている最中: ほかの利用者（1 人は割合まで）で 50 - 割合 - 1 個、A で 割合 - 1 個。使っていない: A と C の 1 つずつ（全体で 50）
+      const held: Array<[string, number]> = [];
+      for (let i = 0; i < 50 - share - 1; i++) held.push([`name:fill-${Math.floor(i / share)}`, i % share]);
+      for (let i = 0; i < share - 1; i++) held.push(['name:share-a', i]);
+      const holding = held.map(([t, i]) => fetchWithSafeRedirects(url('/hold'), 60_000, 0, undefined, ck(t, i), t).then(({ response }) => response.text(), (e: Error) => `error: ${e.message}`));
+      let next = '';
+      try {
+        await arrived(held.length);
+        await (await fetchWithSafeRedirects(url('/quick'), 20_000, 0, undefined, ck('name:share-a', 99), 'name:share-a')).response.text();
+        await (await fetchWithSafeRedirects(url('/quick'), 20_000, 0, undefined, undefined, 'name:share-c')).response.text();
+        next = await within(fetchWithSafeRedirects(url('/next'), 20_000, 0, undefined, ck('name:share-a', 100), 'name:share-a')
+          .then(async ({ response }) => `${response.status} ${await response.text()}`, (e: Error) => `${e.constructor.name}: ${e.message}`), 20_000);
+      } finally {
+        holdOthers.open();
+      }
+      expect(next).toBe('200 final page');
+      // C の使っていないセッションは、まだ閉じていない（閉じると、受けた Cookie q を行に保存する）
+      expect(dbGetTenantCookies('name:share-c', '127.0.0.1')).toBeUndefined();
+      expect(new Set(await within(Promise.all(holding), 20_000))).toEqual(new Set(['final page']));
+      for (const [t, i] of [...held, ['name:share-a', 99], ['name:share-a', 100]] as Array<[string, number]>) await closeHttpSession('127.0.0.1', t, credentialScopeFor(undefined, ck(t, i)));
+      await closeHttpSession('127.0.0.1', 'name:share-c');
+      expect(dbGetTenantCookies('name:share-c', '127.0.0.1')?.map((c) => `${c.name}=${c.value}`)).toEqual(['q=1']);
+    }, 120_000);
   });
 
   test('ブラウザセッションの登録簿（全体の上限）: ほかの利用者は断られ、B の使用中のセッションは残る', () => {

@@ -458,22 +458,25 @@ function oldestIdleHttpSession(match: (p: PooledHttpSession) => boolean): Pooled
  * 新しいセッションの空きを作る（Cookie は保存して閉じる）。使っている最中のセッション（ほかの利用者の転送の途中のものも）は閉じない。
  * まず、1 人の上限が全体より小さいとき（strict）、その利用者の分（池＋作成の途中）が上限なら、その利用者の、使っていないもののうち一番古いものを閉じる。
  * 全部が使っている最中なら断る（ほかの利用者の分は使わせない。MCP のセッション・ブラウザセッションの登録簿と同じ）。
- * 次に、全体が上限なら、使っていないもののうち一番古いものを閉じる。全部が使っている最中なら、閉じずに断る
+ * 次に、全体が上限なら、使っていないもののうち一番古いものを閉じる。全部が使っている最中なら、閉じずに断る。
+ * 作成の途中のものは、作ろうとしているこのキー（key）を除いて数える（自分の割合のために閉じるのを待つ間に、getOrCreateHttpSession が、このキーを作成の途中に入れる。
+ * 数えると、空けた枠を使わずに断ったり、ほかの利用者の使っていないものまで閉じたりする）
  */
-async function evictOldestHttpSessionIfNeeded(tenantId: string): Promise<void> {
+async function evictOldestHttpSessionIfNeeded(tenantId: string, key: string): Promise<void> {
   const perTenant = httpSessionTenantCap();
   if (perTenant < MAX_HTTP_SESSIONS) {
     // 作成の途中のものも数える（同時に作ると、全員が「まだ空きがある」と読んで、上限を超える）
     let own = 0;
     for (const p of httpSessionPool.values()) if (p.tenantId === tenantId) own++;
-    for (const c of httpSessionCreating.values()) if (c.tenantId === tenantId) own++;
+    for (const [k, c] of httpSessionCreating) if (k !== key && c.tenantId === tenantId) own++;
     if (own >= perTenant) {
       const oldest = oldestIdleHttpSession((p) => p.tenantId === tenantId);
       if (!oldest) throw httpSessionPoolBusyError(perTenant);
       await closePooledHttpSession(oldest);
     }
   }
-  if (httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS) return;
+  const creatingOthers = httpSessionCreating.size - (httpSessionCreating.has(key) ? 1 : 0);
+  if (httpSessionPool.size + creatingOthers < MAX_HTTP_SESSIONS) return;
   const oldest = oldestIdleHttpSession(() => true);
   if (!oldest) throw httpSessionPoolBusyError();
   await closePooledHttpSession(oldest);
@@ -628,9 +631,10 @@ function rememberCookieSetters(pooled: PooledHttpSession, url: string, setCookie
 
 /**
  * 池のセッションを、使っている印を付けて受け取る（release で外す。外すまで、池の上限でも期限でも閉じない）。
- * 受け取ってから印を付けるまでの間に、ほかの取得の追い出しで閉じられていたら、取り直す（続けば、池が使っている最中のもので埋まっているので断る）
+ * 受け取ってから印を付けるまでの間に、ほかの取得の追い出しで閉じられていたら、取り直す（続けば、池が使っている最中のもので埋まっているので断る）。
+ * 渡すのは、要求と Cookie を読むことだけ（閉じるのは池だけ）
  */
-async function acquireHttpSession(domain: string, browser: BrowserProfile, proxyUrl: string | undefined, tenantId: string, scope: string | undefined, plainHttp: boolean): Promise<{ session: UniversalHttpSession; release: () => void }> {
+async function acquireHttpSession(domain: string, browser: BrowserProfile, proxyUrl: string | undefined, tenantId: string, scope: string | undefined, plainHttp: boolean): Promise<{ session: Pick<UniversalHttpSession, 'fetch' | 'getAllCookies'>; release: () => void }> {
   const key = poolKeyFor(tenantId, domain, scope, plainHttp);
   for (let attempt = 0; attempt < 3; attempt++) {
     await getOrCreateHttpSession(domain, browser, proxyUrl, tenantId, scope, plainHttp);
@@ -645,15 +649,13 @@ async function acquireHttpSession(domain: string, browser: BrowserProfile, proxy
       if (httpSessionPool.get(key) === pooled) refreshHttpSessionTimer(pooled);
     };
     // 応答ごと（転送の各段も）に、Cookie を出したホストを覚える（閉じるときに、ホストだけの Cookie を、出したホストの行に入れる）
-    const session: UniversalHttpSession = {
+    const session: Pick<UniversalHttpSession, 'fetch' | 'getAllCookies'> = {
       fetch: async (url, init) => {
         const res = await pooled.session.fetch(url, init);
         rememberCookieSetters(pooled, url, res?.headers?.getSetCookie?.() ?? []);
         return res;
       },
-      setCookie: (name, value, urlOrDomain) => pooled.session.setCookie(name, value, urlOrDomain),
       getAllCookies: () => pooled.session.getAllCookies(),
-      close: () => pooled.session.close(),
     };
     return { session, release };
   }
@@ -670,7 +672,7 @@ async function createPooledHttpSession(
   scope: string | undefined,
   plainHttp: boolean,
 ): Promise<UniversalHttpSession> {
-  await evictOldestHttpSessionIfNeeded(tenantId);
+  await evictOldestHttpSessionIfNeeded(tenantId, key);
 
   const session = await createHttpSession(browser, proxyUrl);
 
@@ -766,7 +768,7 @@ function isUnforwardedHeader(lowerName: string): boolean {
 }
 
 /** 取得に使うセッションを開く（1 回の取得の中で、最初と、転送でスキーム〔http・https〕が変わったときに呼ばれる） */
-type SessionOpener = (domain: string, browser: BrowserProfile, proxyUrl: string | undefined, credentialScope: string | undefined, plainHttp: boolean) => Promise<UniversalHttpSession>;
+type SessionOpener = (domain: string, browser: BrowserProfile, proxyUrl: string | undefined, credentialScope: string | undefined, plainHttp: boolean) => Promise<Pick<UniversalHttpSession, 'fetch' | 'getAllCookies'>>;
 
 /**
  * 安全な HTTP リダイレクト追跡フェッチ
