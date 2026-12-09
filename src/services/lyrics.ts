@@ -150,7 +150,7 @@ async function lookup(title: string, artist: string | undefined, deps: LyricsDep
 
   // AWA と TuneCore は、どちらも Web 検索（Yahoo）で入口を見つける。検索が使えなければ、もう一方も引かない
   const sources: Array<{ source: 'awa' | 'tunecore'; run: () => Promise<AwaOutcome | LinkcoreOutcome> }> = [
-    { source: 'awa', run: () => findAwaLyrics(artist, title, deps.awa) },
+    { source: 'awa', run: () => findAwaLyrics(artist, title, deps.awa, { noCache }) },
     { source: 'tunecore', run: () => findLinkcoreLyrics(artist, title, deps.linkcore, { noCache }) },
   ];
   let unregistered: Candidate | undefined;

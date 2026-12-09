@@ -499,7 +499,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 | 遅いページに引きずられたくない | `scrapeDeadlineMs` | opt-in（運用者が `SORA_SEARCH_SCRAPE_DEADLINE_MS` を設定していなければ無効）。半数のページが揃ってから 5 秒待っても終わらないページ、または上限に達したページを打ち切り、`deadlineExceeded: true` とスニペット代替で返す。遅いが本文のあるページも落ちるため、待ち時間を優先する場合のみ指定 |
 | 不足していれば追加取得したい | `adaptiveScrape` / `scrapeBudget` | 根拠が不足している間だけ候補を追加で取得（opt-in） |
 | 足りているかを知りたい | 応答の `contextSufficiency` | 常に付与（`scrapeContent: true`）。`partial` の `reasons`（`unmentioned:語` / `unanswered:語` / `few-success`）を見て、`responseMode: "full"` での再取得や追加調査を判断できます。`no_gap_detected` は十分の保証ではありません |
-| 欠けた部分があるかを知りたい | 応答の `degraded` | X の検索の失敗・一部の失敗（`realtime`）、制限中・失敗の Web 検索の古い結果か空（`web`）、動画の検索・読み取りの失敗（`videos`）があるときだけ付きます。この応答は 1 分だけキャッシュするので、少し待つか `noCache: true` で取り直せます |
+| 欠けた部分があるかを知りたい | 応答の `degraded` | X の検索の失敗・一部の失敗（`realtime`）、制限中・失敗の Web 検索の古い結果か空、検索語の失敗のあとに緩めた検索語の答え（`web`）、動画の検索・読み取りの失敗（`videos`）があるときだけ付きます。この応答は 1 分だけキャッシュするので、少し待つか `noCache: true` で取り直せます |
 
 まず既定のまま呼び、`contextSufficiency` が `partial` / `insufficient` のときだけ追加の手を打つ使い方を想定しています。
 
@@ -1452,7 +1452,7 @@ URL またはピンポイント CSS セレクタの内容を、`POST /watch/chec
   - 単一ターゲット: `{ "id": "wt_abc123" }`
   - 全ターゲット一括: `{}`
   - 差分検知時に Webhook（SSRF 保護済み）へペイロード送信。応答の `webhookSent` は、送信の結果を待って、2xx で受け取られたときだけ `true`、送れなかったとき（つながらない・2xx 以外・SSRF 保護で止めた）は `false`。Webhook の無い監視、差分の無い確認、結果を保存しなかった確認（下の `Not saved: …`。DB に書けなかったときも）では付かない。
-  - ページそのものを読めなかったとき（HTTP の状態が 400 以上、TikTok の確認の画面）は、確認の失敗です。前回値を変えず、Webhook も送りません（一時的な 503 を「変化」と言わず、戻ったときも変化と言いません）。画像などのファイル（`scrape` が種類と大きさを本文にするもの）は、これまでどおり、その文を比べます（大きさの変化は変化です）。`id` を指定した確認は 502（`WATCH_PAGE_UNAVAILABLE`、`retryable: true`）、一括の確認はその対象の結果に `errorCode: "WATCH_PAGE_UNAVAILABLE"` を付けます。知らない `id`（別の利用者の `id` も）の確認は 404（`WATCH_NOT_FOUND`）です。
+  - ページそのものを読めなかったとき（HTTP の状態が 400 以上、TikTok の確認の画面）と、`scrape` が上流の一時的な失敗で欠けた結果（`warnings` の付いた結果。YouTube・TikTok の字幕や動画のページの失敗、X の投稿の代わりのページなど。動画の情報・字幕を読めなかった YouTube・TikTok の結果も）は、確認の失敗です。前回値を変えず、Webhook も送りません（一時的な 503 を「変化」と言わず、戻ったときも変化と言いません）。画像などのファイル（`scrape` が種類と大きさを本文にするもの）は、これまでどおり、その文を比べます（大きさの変化は変化です）。`id` を指定した確認は 502（`WATCH_PAGE_UNAVAILABLE`、`retryable: true`）、一括の確認はその対象の結果に `errorCode: "WATCH_PAGE_UNAVAILABLE"` を付けます。知らない `id`（別の利用者の `id` も）の確認は 404（`WATCH_NOT_FOUND`）です。
   - Sora の側の混み合い（ブラウザの枠・本文の予算・外への接続の上限）で断られた確認は、`id` を指定すると 429（`Retry-After` つき）です。一括の確認は 200 のままで、その対象の結果に `errorCode`（`RESOURCE_BUSY`・`BROWSER_BUSY`）と `retryAfterSec` を付け、ほかの対象の確認を続けます。
   - 登録のとき（前回値がまだ無いとき）から読めないページ（公開前のページ・その時の誤り）は、誤りの文でなく空の前回値を置きます（登録の応答は `initialError` が `WATCH_PAGE_UNAVAILABLE`）。読めるようになった最初の確認は、変化（`changed: true`・Webhook）です。
   - 同じウォッチの確認が重なったときは、後に始めた確認（新しいページを見ている）の結果を残します。先に始めた確認は、後に始めた確認がもう結果を保存していたら、前回値を書き換えず、Webhook も送りません。応答は見た内容のまま（`changed` は、確認を始めたときの前回値との比較）で、`diffSummary` に `Not saved: …` を書き添えます。後に始めた確認は、先に終わった確認が保存した前回値と比べて保存します（変化なら Webhook）。前回値が元に戻った場合（A→B→A）も、同じ変化を 2 回知らせません。

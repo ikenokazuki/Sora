@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { project, type Place } from './test_fixtures/ast_calls.js';
+import ts from 'typescript';
+import { project, REPO_ROOT, type Place } from './test_fixtures/ast_calls.js';
 
 /**
  * 種類の検査の共通の部品 src/test_fixtures/ast_calls.ts の試験（v5 の前の 6 回目の再監査）。
@@ -47,6 +48,13 @@ describe('references: export した関数を、どの形で呼んでも・参照
     const p = fixtures();
     expect(p.references({ file: `${DIR}/target.ts`, name: 'Thing' }).map(label)).toEqual(['construct new new']);
     expect(p.references({ global: 'fetch' }).map(label)).toEqual(['(top) value globalThis.fetch', 'fetchShapes call fetch(url)', 'fetchShapes alias-call get(url)', 'fetchShapes call-apply fetch.call(globalThis, url)']);
+  });
+
+  test('export していない関数は、宣言の節（declaration）で指す（別名・ほかの関数の中からの呼び出しも）', () => {
+    const p = fixtures();
+    const sf = p.program.getSourceFile(`${REPO_ROOT}/${DIR}/local.ts`)!;
+    const declaration = sf.statements.find((s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === 'local')!;
+    expect(p.references({ declaration }).map(label).sort()).toEqual(['caller alias-call alias', 'caller call direct', 'caller value local', 'viaArrow call local(key)'].sort());
   });
 
   test('名前が同じだけの別の関数・欄（control.ts）は数えない。無い export は投げる', () => {

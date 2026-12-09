@@ -74,8 +74,9 @@ export function parseAwaTrackPage(html: string): AwaTrackPage | undefined {
   };
 }
 
-const defaultSearch: NonNullable<AwaDeps['search']> = (query) =>
-  searchYahooWeb({ query, includeDomains: ['s.awa.fm'], disableFallback: true });
+/** noCache: Web 検索の結果の覚えも読まない（get_lyrics の noCache） */
+const defaultSearch = (noCache: boolean): NonNullable<AwaDeps['search']> => (query) =>
+  searchYahooWeb({ query, includeDomains: ['s.awa.fm'], disableFallback: true, noCache });
 
 /** 曲のページの、ヘッダーまでと、本文の読み込みの、それぞれの時間の上限（ミリ秒） */
 const PAGE_TIMEOUT_MS = 10_000;
@@ -108,8 +109,8 @@ async function findSeeds(artist: string, title: string, search: NonNullable<AwaD
   return { seeds: [], unavailable: false };
 }
 
-export async function findAwaLyrics(artist: string, title: string, deps: AwaDeps = {}): Promise<AwaOutcome> {
-  const search = deps.search ?? defaultSearch;
+export async function findAwaLyrics(artist: string, title: string, deps: AwaDeps = {}, options: { noCache?: boolean } = {}): Promise<AwaOutcome> {
+  const search = deps.search ?? defaultSearch(options.noCache === true);
   const fetchPage = deps.fetchPage ?? defaultFetchPage;
 
   const { seeds, unavailable } = await findSeeds(artist, title, search);

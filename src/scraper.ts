@@ -271,15 +271,25 @@ function markHttpError(result: ScrapeResult, status: number | undefined): Scrape
 }
 
 const TIKTOK_UNREADABLE_NOTE = 'TikTok の確認の画面のまま、動画のデータを読めませんでした。時間をおいて再試行してください。';
+/** TikTok の字幕の取得に失敗した結果の警告（字幕の無い動画とは限らない。scrape は 1 分だけ残し、ウォッチは確認の失敗にする） */
+const TIKTOK_CAPTION_FAILED_WARNING = 'TikTok から字幕を取得できませんでした（一時的な失敗のことがあります）。字幕の無い動画とは限りません';
+/** 動画の近道（字幕と説明文から本文を作る）の結果の siteName */
+const VIDEO_SHORTCUT_SITES: ReadonlySet<string | undefined> = new Set(['YouTube', 'TikTok']);
 
 /**
- * ページそのものを読めなかった（markUnreadable を当てた: HTTP の状態が 400 以上・TikTok の確認の画面）ときは、その理由（本文の頭の 1 行）。
+ * ページそのものを読めなかった、または上流の失敗で欠けた結果（scrape が 1 分だけ残すもの）なら、その理由。ウォッチは、これを中身の変化でなく確認の失敗にする。
+ * - HTTP の状態が 400 以上・TikTok の確認の画面（markUnreadable を当てた。本文の頭の 1 行）
+ * - 結果が欠けていることを知らせる警告（COMPLETE_RESULT_WARNINGS のほか。X の投稿の代わりのページ・動画のページや字幕の取得の失敗・ブラウザの代わりなど）
+ * - 動画（YouTube・TikTok）の情報・字幕を読めなかった結果（unavailable）
  * 同じ unavailable でも、画像などのファイル（種類と大きさを本文にする）と、本文の無いページは undefined（中身は、その文のまま比べられる）
  */
-export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' | 'content'>): string | undefined {
+export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' | 'content' | 'warnings' | 'siteName'>): string | undefined {
+  const incomplete = result.warnings?.find((w) => !COMPLETE_RESULT_WARNINGS.has(w));
+  if (incomplete) return incomplete;
   if (result.contentStatus !== 'unavailable') return undefined;
   const head = (result.content ?? '').split('\n', 1)[0];
-  return /^HTTP \d{3} が返ったため、本文として扱いません。$/.test(head) || head === TIKTOK_UNREADABLE_NOTE ? head : undefined;
+  if (/^HTTP \d{3} が返ったため、本文として扱いません。$/.test(head) || head === TIKTOK_UNREADABLE_NOTE) return head;
+  return VIDEO_SHORTCUT_SITES.has(result.siteName) ? `${result.siteName} の動画の情報・字幕を読めませんでした` : undefined;
 }
 
 // ==========================================
@@ -874,7 +884,7 @@ export async function scrapeUrl(options: {
     // X (Twitter) アカウントURL/ポストURLのインテリジェント・バイパス (未ログイン遮断回避)
     // ページそのものやブラウザでの描画を求められたときは、YouTube と同じく通常の取得に任せる
     if (!wantsPage && isXUrl(url) && /^\/[a-zA-Z0-9_]+/.test(new URL(url).pathname)) {
-      const tweetRes = await fetchTweetsForUrlOrUser(url, { contextTitle: options.contextTitle, snippet: options.snippet });
+      const tweetRes = await fetchTweetsForUrlOrUser(url, { contextTitle: options.contextTitle, snippet: options.snippet, noCache: options.noCache });
       if (tweetRes) {
         const stats = calculateContentStats(tweetRes.content);
         const truncatedContent = safeTruncateMarkdown(tweetRes.content, maxChars);
@@ -1134,9 +1144,9 @@ export async function scrapeUrl(options: {
     if (tiktokVideo && !((browserRes.status ?? 0) >= 400)) {
       const page = await getTiktokPage(browserRes.html, url, { title: browserRes.title });
       if (page) {
-        const video = videoPageResult(url, page, 'TikTok', maxChars);
+        const video = videoPageResult(url, page.captionFailed ? { ...page, warnings: [TIKTOK_CAPTION_FAILED_WARNING] } : page, 'TikTok', maxChars);
         result = await finalizeScrapeResult({ ...video, ...withBrowserWarnings(video.warnings) }, finalizeOpts);
-        cacheResult(result, page.captionFailed ? CACHE_TTL_EMPTY : scrapeCacheTtl(result)); // 字幕の取得の失敗は、取り直せるように短くだけ残す
+        cacheResult(result); // 字幕の取得の失敗（警告つき）は、取り直せるように短くだけ残す（scrapeCacheTtl）
         return result;
       }
     }
@@ -1310,6 +1320,8 @@ export interface SitemapContext {
   fetched: number;
   /** 打ち切った上限（警告に書く） */
   cuts?: Set<MapCut>;
+  /** サイトマップの取得が上流の失敗（5xx・429・時間切れ・接続の誤り）で読めなかった（無いのとは違う。警告を付け、短くだけ置く） */
+  failed?: boolean;
 }
 
 const noteAmplificationLimit = () => incrementSecurityCounter('sora_amplification_limit_hit_total');
@@ -1324,6 +1336,8 @@ const MAP_CUT_REASONS: Record<MapCut, (lim: Readonly<Limits>) => string> = {
   time: () => `サイトマップの本文の読み込みは ${SITEMAP_TIMEOUT_MS / 1000} 秒まで`,
   deadline: (lim) => `全体の時間は ${Math.round(lim.mapDeadlineMs / 1000)} 秒まで`,
 };
+/** サイトマップか、代わりに読んだページの取得が、上流の失敗で読めなかったときの警告 */
+const MAP_UPSTREAM_FAILED_WARNING = 'サイトマップか、代わりに読んだページの取得に失敗した（HTTP の 5xx・429・時間切れ・接続の誤り）ので、一覧に含まれていない URL があることがあります';
 const mapCutWarning = (cuts: ReadonlySet<MapCut>, lim: Readonly<Limits>): string =>
   `サイトマップの取得が上限に達したので、一覧に含まれていない URL があることがあります（${[...cuts].map((cut) => MAP_CUT_REASONS[cut](lim)).join('・')}）`;
 
@@ -1350,7 +1364,10 @@ export async function fetchSitemapEntries(
 
   try {
     const { response } = await fetchWithSafeRedirects(sitemapUrl, SITEMAP_TIMEOUT_MS, 5, undefined, undefined, ctx.tenantId, ctx.signal);
-    if (!response.ok) return [];
+    if (!response.ok) {
+      if (response.status >= 500 || response.status === 429) ctx.failed = true; // 404 などは、サイトマップが無い（本当の答え）
+      return [];
+    }
 
     // 本文は上限まで（超えたら、このサイトマップは読めなかったことにする）
     let body: Uint8Array;
@@ -1410,6 +1427,7 @@ export async function fetchSitemapEntries(
     return entries;
   } catch (error) {
     if (error instanceof ResourceBusyError) throw error;
+    ctx.failed = true; // 時間切れ・接続の誤り（無いサイトマップではない）
     return [];
   }
 }
@@ -1555,7 +1573,7 @@ async function mapSiteTracked(options: MapSiteOptions): Promise<MapSiteResult> {
     if (entries.length > 0) {
       const filteredEntries = filterSitemapEntriesByDate(entries, options.since, options.until);
       const links = filteredEntries.map((e) => e.url).slice(0, limit);
-      return finish({ url, links, count: links.length, source: 'sitemap' });
+      return finish({ url, links, count: links.length, source: 'sitemap' }, ctx.failed ? [MAP_UPSTREAM_FAILED_WARNING] : []);
     }
   }
 
@@ -1586,7 +1604,11 @@ async function mapSiteTracked(options: MapSiteOptions): Promise<MapSiteResult> {
 
   return finish(
     { url, links: internalLinks.slice(0, limit), count: Math.min(internalLinks.length, limit), source: 'links' },
-    scraped.warnings?.includes(BROWSER_FALLBACK_WARNING) ? [BROWSER_FALLBACK_WARNING] : [],
+    [
+      ...(scraped.warnings?.includes(BROWSER_FALLBACK_WARNING) ? [BROWSER_FALLBACK_WARNING] : []),
+      // サイトマップの失敗・読めなかったページ（HTTP の誤りの画面など）から作った一覧は、欠けていることがある
+      ...(ctx.failed || (scraped.contentStatus === 'unavailable' && unreadablePageReason(scraped) !== undefined) ? [MAP_UPSTREAM_FAILED_WARNING] : []),
+    ],
   );
 }
 
@@ -2270,7 +2292,7 @@ async function integratedSearchTracked(options: {
       })
     : Promise.resolve(null);
   const webParsedRes = await webSearchPromise;
-  if (webParsedRes?.stale || webParsedRes?.throttled || webParsedRes?.failed) degraded.add('web');
+  if (webParsedRes?.stale || webParsedRes?.throttled || webParsedRes?.failed || webParsedRes?.partial) degraded.add('web');
 
   const searchResults = Array.isArray(webParsedRes?.items)
     ? webParsedRes.items

@@ -206,7 +206,11 @@ export function parseShazamResponse(body: unknown): ShazamMatch | null {
   const key = idOf(t?.key) ?? str(t?.key);
   const title = str(t?.title);
   const artist = str(t?.subtitle);
-  if (!t || !key || !title || !artist) return null;
+  if (!t || !key || !title || !artist) {
+    // 当たりがあるのに曲を読めない答え（形の変わった答え）は、「当たらなかった」にせず失敗にする（見つからない答えをキャッシュしない）
+    if (b.matches.length > 0) throw new Error('Shazam request failed: a match without a readable track');
+    return null;
+  }
   const meta: Record<string, string | undefined> = {};
   for (const section of Array.isArray(t.sections) ? t.sections : []) {
     if (section?.type !== 'SONG') continue;

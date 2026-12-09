@@ -20,7 +20,7 @@ const ARTIST = 'テスト楽団';
 const SONG = '作り物の歌';
 
 const serp = (items: Array<{ url: string; title: string }>) => `<html><head><title>「q」の検索結果 - Yahoo!検索</title></head><body>${items
-  .map((i) => `<a href="${i.url}" class="sw-Card__titleInner"><br/><h3 class="t"><span>${i.title}</span></h3></a><p class="sw-Card__summary">s</p>`).join('')}</body></html>`;
+  .map((i) => `<a href="${i.url}" class="sw-Card__titleInner"><br/><h3 class="t"><span>${i.title}</span></h3></a><p class="sw-Card__summary">s</p>`).join('') || '<p>一致する情報は見つかりませんでした</p>'}</body></html>`;
 const release = (rid: string, withLyrics: boolean, siblings: string[] = [], song = SONG) => `<!DOCTYPE html><html><head><title>R by ${ARTIST} | TuneCore Japan</title></head><body>`
   + siblings.map((s) => `<a href="https://linkco.re/${s}?lang=ja">x</a>`).join('')
   + `<div class="trackList_block"><div class="list_song_title"><p>${song}</p></div><div class="list_song_artistname">${ARTIST}</div>`

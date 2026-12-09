@@ -15,7 +15,8 @@
  *
  * - p.references(target): Site[]
  *   export した関数（クラス）を「宣言したファイル＋export の名前」で指し、それを呼ぶ・参照する場所を全部返す。
- *   target は { file: 'src/cache.ts', name: 'setToCache' }、または大域の { global: 'fetch' }（globalThis.fetch も同じものとして数える）。
+ *   target は { file: 'src/cache.ts', name: 'setToCache' }、または大域の { global: 'fetch' }（globalThis.fetch も同じものとして数える）、
+ *   または組のプログラムの宣言の節 { declaration }（export していない関数・変数。キーを引数で受け取る包みの呼び出しを、ほかのファイルまでたどるときなど）。
  *   kind: 'call'（f(…)・ns.f(…)・x['f'](…)・f<T>(…)・f?.(…)・f`…`）／'new'／'call-apply'（f.call(…)・f.apply(…)）／'bind'（f.bind(…)）／
  *   'value'（それ以外の参照: 引数として渡す・欄に入れる・返す・別名に入れる）／'alias-call'（別名を通した呼び出し）。
  *   たどる別名: import { f as g }・import * as ns・import g from（export default f）・export { f as g }・export * from・
@@ -109,7 +110,7 @@ export interface Store {
   node: ts.VariableDeclaration;
   writes: Write[];
 }
-export type Target = { file: string; name: string } | { global: string };
+export type Target = { file: string; name: string } | { global: string } | { declaration: ts.Declaration };
 
 export interface Project {
   program: ts.Program;
@@ -342,6 +343,12 @@ function build(globs: readonly string[]): Project {
   }
 
   function targetSymbol(target: Target): ts.Symbol {
+    if ('declaration' in target) {
+      const name = ts.getNameOfDeclaration(target.declaration);
+      const s = name && checker.getSymbolAtLocation(name);
+      if (!s) throw new Error('ast_calls: 宣言の記号が見つからない（名前のある関数・変数・欄の宣言を渡す）');
+      return resolveAlias(s)!;
+    }
     if ('global' in target) {
       const s = checker.resolveName(target.global, undefined, ts.SymbolFlags.Value, false);
       if (!s) throw new Error(`ast_calls: 大域の ${target.global} が見つからない`);
@@ -357,7 +364,7 @@ function build(globs: readonly string[]): Project {
   function references(target: Target): Site[] {
     const s = targetSymbol(target);
     const decls = new Set(s.declarations ?? []);
-    const names = new Set([s.name, 'global' in target ? target.global : target.name]);
+    const names = new Set([s.name, 'global' in target ? target.global : 'name' in target ? target.name : s.name]);
     for (const d of decls) {
       const name = ts.getNameOfDeclaration(d);
       if (name && ts.isIdentifier(name)) names.add(name.text);

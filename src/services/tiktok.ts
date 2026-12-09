@@ -60,11 +60,13 @@ export function parseTikTokVideoUrl(input: string): { user: string; videoId: str
 export function parseWebVtt(vtt: string): Array<{ startMs: number; text: string }> {
   if (!/^\uFEFF?WEBVTT(?:[ \t\r\n]|$)/.test(vtt)) throw new Error('caption is not WebVTT');
   const cues: Array<{ startMs: number; text: string }> = [];
-  for (const block of vtt.replace(/\r/g, '').split(/\n{2,}/)) {
+  // 頭（WEBVTT の行のある最初の塊）のあとの塊は、NOTE・STYLE・REGION のほかは字幕の行。時刻の行を読めない塊があれば、形の変わった本文として投げる（字幕の無い動画にしない）
+  for (const block of vtt.replace(/\r/g, '').split(/\n{2,}/).slice(1)) {
+    if (!block.trim() || /^(?:NOTE|STYLE|REGION)(?:[ \t\n]|$)/.test(block.trimStart())) continue;
     const lines = block.split('\n');
     const at = lines.findIndex((line) => line.includes('-->'));
     const m = at >= 0 ? lines[at].match(/^\s*(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})\s*-->/) : null;
-    if (!m) continue;
+    if (!m) throw new Error('caption is WebVTT, but a cue has no readable timing');
     const text = stripTags(lines.slice(at + 1).join(' ')).replace(/\s+/g, ' ').trim();
     if (text) cues.push({ startMs: ((Number(m[1] ?? 0) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 + Number(m[4]), text });
   }
