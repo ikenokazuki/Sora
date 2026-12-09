@@ -45,9 +45,12 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: Math.min(20000, timeoutMs) });
       const deadline = Date.now() + timeoutMs;
       let bodyText = '';
+      /** 最後に本文を読み始めた文書（読んだあとで別の文書へ移ったら、失敗にする） */
+      let readFrom = '';
       for (;;) {
         if (signal?.aborted) throw signal.reason ?? new DOMException('aborted', 'AbortError');
         try {
+          readFrom = failure.document();
           bodyText = await engine.pageText(page, 'bodyText'); // ページから切り離した世界で、上限つきで読む
         } catch (error) {
           bodyText = '';
@@ -70,8 +73,8 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
       } catch {
         title = '';
       }
-      // 開けなかったページ（Chrome の誤りの画面・途中で切れた文書・あとの移動の失敗）は、goto の失敗と同じに投げる
-      return { title, finalUrl: failure.check(url, 'fail'), bodyText, html };
+      // 開けなかったページ（Chrome の誤りの画面・途中で切れた文書・あとの移動の失敗・読んだあとで別の文書へ移った）は、goto の失敗と同じに投げる
+      return { title, finalUrl: failure.check(url, 'fail', readFrom), bodyText, html };
     } finally {
       await context.close().catch(() => undefined);
     }

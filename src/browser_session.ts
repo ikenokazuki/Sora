@@ -768,9 +768,9 @@ export async function handleBrowserSessionAction(
   const mainFrameFailure = watchMainFrameFailure(page);
   /** この呼び出しで、移動が失敗した（最初の goto が失敗したか、check が投げた）。セッションのページを空のページに戻す */
   let navigationFailed = false;
-  const checkNavigation = (url: string) => {
+  const checkNavigation = (url: string, readFrom?: string) => {
     try {
-      return mainFrameFailure.check(url, 'fail');
+      return mainFrameFailure.check(url, 'fail', readFrom);
     } catch (error) {
       navigationFailed = true;
       throw error;
@@ -802,10 +802,11 @@ export async function handleBrowserSessionAction(
 
       // アクションの実行
       const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
-      // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）
-      checkNavigation(targetUrl ?? finalUrl);
-
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
+      // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）。
+      // 返す url は、本文を読む文書のもの（読んだあとで別の文書へ移ったら、最後の確かめで失敗にする）
+      const readFrom = mainFrameFailure.document();
+      const url = checkNavigation(targetUrl ?? finalUrl);
 
       // データの抽出
       let content: string | undefined;
@@ -821,7 +822,7 @@ export async function handleBrowserSessionAction(
         const rawHtml = (await pruneInvisibleElements(page)) || (await renderedHtmlOrEmpty(page));
         if (rawHtml) {
           // strict と要素の多いページは、別プロセスで変換する（html_convert.ts）
-          const { markdown } = (await convertPage({ html: rawHtml, url: finalUrl, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;
+          const { markdown } = (await convertPage({ html: rawHtml, url, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;
           content = safeTruncateMarkdown(markdown, maxChars);
         }
       }
@@ -853,8 +854,8 @@ export async function handleBrowserSessionAction(
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
         else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
-      // 読み取り・撮影の間に移動して、開けなかった（撮影の前のスクロールで移るページなど）なら、失敗にする。返す url も、ここで確かめたもの
-      const url = checkNavigation(targetUrl ?? finalUrl);
+      // 読み取り・撮影の間に移動して、開けなかった・別の文書になった（撮影の前のスクロールで移るページなど）なら、失敗にする
+      checkNavigation(targetUrl ?? finalUrl, readFrom);
 
       // closeSession は、抽出まで済ませてから閉じる
       if (options.closeSession && session) await closeBrowserSession(session.id, session.tenantId);
