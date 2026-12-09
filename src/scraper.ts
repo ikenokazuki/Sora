@@ -34,6 +34,7 @@ import {
   computeAnswerability,
   extractQueryHighlightDetails,
 } from './enrichment.js';
+import { currentCaller } from './security/caller.js';
 import { bypassesSharedCache, isSensitiveHeaderName } from './security/credential_scope.js';
 import { type Limits, limits as currentLimits } from './security/limits.js';
 import { getFromTenantCache, setToTenantCache } from './security/tenant_cache.js';
@@ -1202,8 +1203,9 @@ export async function scrapeUrl(options: {
   // Credential-scoped requests must not share in-flight results either.
   if (!useSharedCache) return (await tracked()).value;
   // 取得の途中でまとめるのも、同じ tenant の中だけ（別の tenant が、状態で見える内容を受け取らない）。
-  // まとめられた呼び出しは取得を走らせないので、先の取得が状態を使ったなら、ここで自分の範囲にも印を付ける（外側のキャッシュが、共有のキーに置かない）
-  const { value, used } = await runWithSingleFlight(ownKey, tracked);
+  // まとめられた呼び出しは取得を走らせないので、先の取得が状態を使ったなら、ここで自分の範囲にも印を付ける（外側のキャッシュが、共有のキーに置かない）。
+  // public の取得は、呼んでいる利用者の分として数える（resourceTenant）ので、まとめるのも呼んでいる利用者ごと（先の利用者の混み合いを渡さない）
+  const { value, used } = await runWithSingleFlight(`${ownKey}:${currentCaller()}`, tracked);
   if (used) markTenantStateUsed();
   return value;
 }

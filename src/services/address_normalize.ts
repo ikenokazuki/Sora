@@ -392,7 +392,7 @@ export class AddressNormalizer {
     }
     // ABR の地番に位置参照が無く、点が町字の代表点のときは、同じ本番の街区の点で補う（地番の照合は変えない）。
     if (level >= 4 && result.metadata.chiban && (result.point?.level ?? 0) < 8 && !notes.pending && !notes.unavailable) {
-      result = await this.fillParcelPointFromMlit(result, deadline);
+      result = await this.fillParcelPointFromMlit(result, deadline, notes);
     }
     return shapeResult(input, postalCode, result, notes);
   }
@@ -435,8 +435,8 @@ export class AddressNormalizer {
     }
   }
 
-  /** 座標の無い地番に、国土交通省の街区の点を付ける。見つからない・取得できないときは、そのまま返す。 */
-  private async fillParcelPointFromMlit(result: LibraryResult, deadline: number): Promise<LibraryResult> {
+  /** 座標の無い地番に、国土交通省の街区の点を付ける。見つからない・取得できないときは、そのまま返す（構築を断られたときは notes に記録する）。 */
+  private async fillParcelPointFromMlit(result: LibraryResult, deadline: number, notes: Notes): Promise<LibraryResult> {
     const { chiban, city } = result.metadata;
     if (!chiban || !city) return result;
     try {
@@ -445,7 +445,9 @@ export class AddressNormalizer {
       const hit = lookupMlit(index, result.town ?? '', parcel);
       if (!hit) return result;
       return { ...result, point: { lat: hit.lat, lng: hit.lon, level: 7 }, metadata: { ...result.metadata, mlitPoint: true } };
-    } catch {
+    } catch (error) {
+      // 構築を断られた街区のデータは、取得に失敗したデータと同じに、ID と文を答えに付ける（代表点のままの答えを、完全な答えとして返さない）
+      if (error instanceof AddressBusyError) notes.unavailable = [{ artifact: error.artifact, message: error.message }];
       return result;
     }
   }

@@ -11,6 +11,7 @@ import { type Env, envStr } from '../../../config.js';
 import { cleanTrackingNumber } from '../normalization.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
+import { currentCaller } from '../../../security/caller.js';
 
 function determineStatus(text: string): TrackingResult['status'] {
   if (!text) return 'unknown';
@@ -29,57 +30,80 @@ let tokenFlightPromise: Promise<string | null> | null = null;
 /** 覚えたトークン・取得中のトークンを取った鍵（ID と秘密）。鍵が替わったら、前の鍵のトークンを使わない */
 let cachedTokenFor: string | null = null;
 let tokenFlightFor: string | null = null;
+/** 取得中のトークンを始めた利用者（外への接続は、その利用者の分として数える） */
+let tokenFlightOwner = '';
 let tokenFlightSeq = 0;
 
+/** 共有の取得を、自分の中止（signal）までだけ待つ（共有の取得そのものは止めない。ほかの利用者も待っている） */
+function waitUntilAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
+/**
+ * 同じ鍵の同時の要求は、トークンの取得を 1 回にまとめる。まとめた取得は、だれの中止（signal）でも止めず、自分の時間切れ（10 秒）だけを持つ。
+ * まとめた取得が、始めた利用者の混み合い（外への接続の上限・本文の予算）で断られたら、加わったほかの利用者にはその断りを渡さず、自分の取得でやり直す
+ */
 async function getFedExAccessToken(clientId: string, clientSecret: string, signal?: AbortSignal): Promise<string | null> {
   const now = Date.now();
   const credentials = clientId + '\n' + clientSecret;
   if (cachedToken && cachedTokenFor === credentials && tokenExpiresAt > now + 60000) {
     return cachedToken;
   }
-  if (tokenFlightPromise && tokenFlightFor === credentials) {
-    return tokenFlightPromise;
+  if (!tokenFlightPromise || tokenFlightFor !== credentials) {
+    const seq = ++tokenFlightSeq;
+    tokenFlightFor = credentials;
+    tokenFlightOwner = currentCaller();
+    tokenFlightPromise = (async () => {
+      const flightSignal = AbortSignal.timeout(10000);
+      try {
+        const res = await fetch('https://apis.fedex.com/oauth/token', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+          },
+          body: new URLSearchParams({
+            grant_type: 'client_credentials',
+            client_id: clientId,
+            client_secret: clientSecret,
+          }),
+          signal: flightSignal,
+        });
+
+        // 断られた鍵などは、呼び出し側が理由（HTTP の状態）を案内の文に書く
+        if (!res.ok) throw new Error(`token HTTP ${res.status}`);
+
+        const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal: flightSignal });
+        if (data.access_token) {
+          cachedToken = data.access_token;
+          cachedTokenFor = credentials;
+          const expiresIn = typeof data.expires_in === 'number' ? data.expires_in : 3600;
+          tokenExpiresAt = Date.now() + expiresIn * 1000;
+          return cachedToken;
+        }
+        return null;
+      } finally {
+        // あとから別の鍵の取得が始まっていたら、そちらを消さない
+        if (tokenFlightSeq === seq) {
+          tokenFlightPromise = null;
+          tokenFlightFor = null;
+        }
+      }
+    })();
   }
 
-  const seq = ++tokenFlightSeq;
-  tokenFlightFor = credentials;
-  tokenFlightPromise = (async () => {
-    try {
-      const res = await fetch('https://apis.fedex.com/oauth/token', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({
-          grant_type: 'client_credentials',
-          client_id: clientId,
-          client_secret: clientSecret,
-        }),
-        signal,
-      });
-
-      // 断られた鍵などは、呼び出し側が理由（HTTP の状態）を案内の文に書く
-      if (!res.ok) throw new Error(`token HTTP ${res.status}`);
-
-      const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
-      if (data.access_token) {
-        cachedToken = data.access_token;
-        cachedTokenFor = credentials;
-        const expiresIn = typeof data.expires_in === 'number' ? data.expires_in : 3600;
-        tokenExpiresAt = Date.now() + expiresIn * 1000;
-        return cachedToken;
-      }
-      return null;
-    } finally {
-      // あとから別の鍵の取得が始まっていたら、そちらを消さない
-      if (tokenFlightSeq === seq) {
-        tokenFlightPromise = null;
-        tokenFlightFor = null;
-      }
-    }
-  })();
-
-  return tokenFlightPromise;
+  const owner = tokenFlightOwner;
+  try {
+    return await waitUntilAborted(tokenFlightPromise, signal);
+  } catch (err) {
+    if (err instanceof ResourceBusyError && owner !== currentCaller()) return getFedExAccessToken(clientId, clientSecret, signal);
+    throw err;
+  }
 }
 
 /**

@@ -6,7 +6,7 @@ import { currentCaller, runAsCaller } from '../security/caller.js';
 import { TenantBudget } from '../security/tenant_budget.js';
 import type { QueuePolicy } from '../security/fair_queue.js';
 import { createTestAddressData, prebuild, settleAddressData } from '../test_fixtures/address/builders.js';
-import { CHIYODA_LG, sampleUpstream } from '../test_fixtures/address/harness.js';
+import { CHIYODA_LG, SAPPORO_LG, sampleUpstream } from '../test_fixtures/address/harness.js';
 import { createAddressContext } from './address_context.js';
 import { ADDRESS_SYSTEM_TENANT } from './address_data.js';
 import { AddressBusyError } from './address_errors.js';
@@ -85,6 +85,14 @@ describe('取れている範囲で答える呼び出し（続き）', () => {
     const result = await asUser(() => new AddressNormalizer(data).normalize('東京都千代田区永田町1-9-5'));
     expect(result).toMatchObject({ level: 3, numberSource: null, other: '9-5', incomplete: true });
     expect(result.unavailable).toEqual([{ artifact: `mlit:${CHIYODA_LG}`, message: expect.stringContaining('住所データの構築の順番') }]);
+  });
+
+  test('正規化: 座標の無い地番に付ける街区の点（国土交通省）の構築を断られたら、町字の代表点の答えに unavailable（断られた ID）を付ける', async () => {
+    const { data } = createTestAddressData(dir, { queuePolicy: noRoom, up: sampleUpstream({ numbers: true, mlit: true }) });
+    await prebuildAsSystem(data, { kind: 'master' }, { kind: 'city', lgCode: SAPPORO_LG }, { kind: 'num', lgCode: SAPPORO_LG });
+    const result = await asUser(() => new AddressNormalizer(data).normalize('札幌市中央区北1条西2丁目12-4'));
+    expect(result).toMatchObject({ numberSource: 'chiban', point: { level: 3 }, incomplete: true });
+    expect(result.unavailable).toEqual([{ artifact: `mlit:${SAPPORO_LG}`, message: expect.stringContaining('住所データの構築の順番') }]);
   });
 
   test('正規化: 番地・号（段B）を断られたら、街区（国土交通省）は頼まない（unavailable は番地・号だけ）', async () => {

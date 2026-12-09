@@ -86,10 +86,13 @@ describe('国の情報の SNS（social_posts）は、Weibo・Meta の取得の�
 
 describe('関税分類モデル・関税率表の用意の混み合い', () => {
   let restore: (() => void) | undefined;
+  /** 始める前の fetch（installExternalApiFixtures の戻しは、自分の包みが残っているときしか戻さないので、上に重ねた包みごと、ここで無条件に戻す） */
+  let originalFetch: typeof fetch | undefined;
   /** この利用者の、busyHosts への取得を、外への接続の上限で断る（'*' は全員） */
   let busyFor: string | undefined;
   let busyHosts = /^(github\.com|hts\.usitc\.gov)$/;
   beforeEach(() => {
+    originalFetch = globalThis.fetch;
     restore = installExternalApiFixtures();
     const inner = globalThis.fetch;
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
@@ -107,6 +110,7 @@ describe('関税分類モデル・関税率表の用意の混み合い', () => {
   });
   afterEach(() => {
     restore?.();
+    if (originalFetch) globalThis.fetch = originalFetch;
     busyFor = undefined;
     busyHosts = /^(github\.com|hts\.usitc\.gov)$/;
     setHtsModelForTest(undefined);
