@@ -203,7 +203,7 @@ groups:
 | 日次の上限（`SORA_AUTH_DAILY_LIMIT`）を超えて断った（429。一括・crawl の件数で断った分も） | `sora_quota_exceeded_total` |
 | ブラウザの枠・共有の外部資源の順番が混んでいて断った（429） | `sora_<資源>_busy_<理由>_total`（資源は `browser`・`geocoding`・`yahoo`・`country_intel`・`address`・`pdf`・`convert`・`egress`・`body`。理由は `tenant_queue_full`・`queue_full`・`queue_timeout`・`tenant_budget`。ブラウザは、ほかに `process_limit`・`session_limit`。`egress` は `connection_limit`〈出口のゲートウェイの接続が、その利用者の上限か全体の上限に達していて、静的な取得をしなかったか、接続のときにゲートウェイに断られた。または、静的な取得のセッション〔全体で 50 個〕がすべて使っている最中だった〉。`body` は `memory_limit`〈読み込み中の本文の量が、その利用者の上限〔64MB〕か全体の上限〔機械のメモリの 25%〕に達していて、読み込みを止めた〉） |
 | ウォッチの登録数・確認の間隔の上限 | `sora_watch_limit_exceeded_total`・`sora_watch_too_frequent_total` |
-| MCP セッションの上限 | `sora_mcp_session_rejected_total`（新しい接続を断った）・`sora_mcp_session_evicted_total`（全体の上限で、古い接続を閉じて空けた）・`sora_mcp_session_tenant_limit_total`（1 人の利用者の上限で、その利用者の古い接続を閉じた）・`sora_mcp_stateless_tenant_limit_total`（セッションなしの単発の要求を、1 人の利用者の同時数の上限〈セッションと同じ数〉で断った。429） |
+| MCP セッションの上限 | `sora_mcp_session_rejected_total`（新しい接続を断った。全体の上限は 503、1 人の利用者のセッションが全部処理の途中なら 429）・`sora_mcp_session_evicted_total`（全体の上限で、古い接続を閉じて空けた）・`sora_mcp_session_tenant_limit_total`（1 人の利用者の上限で、その利用者の古い接続を閉じた）・`sora_mcp_stateless_tenant_limit_total`（セッションなしの単発の要求を、1 人の利用者の同時数の上限〈セッションと同じ数〉で断った。429） |
 | ブラウザのページから来た REST 要求を、Host・Origin で断った | `sora_rest_origin_rejected_total` |
 | 出口のゲートウェイが断った（理由別） | `sora_egress_denied_<理由>_total`（理由は `port`・`private_ip`・`blocked_host`・`dns`・`bad_request`・`limit`・`tenant_limit`） |
 | URL の事前検査（取得の前に、内部の宛先を断る検査）が断った（理由別） | `sora_precheck_denied_<理由>_total`（理由は `private_ip`・`blocked_host`・`dns`。静的な取得〈リダイレクト先も〉・ブラウザのページの要求と遷移・`browser_action` の URL・webhook の宛先。静的な取得の分は、理由なしの合計 `sora_redirect_block_total` にも数えます） |

@@ -645,8 +645,11 @@ async function renderWithStealthBrowser(
             // 戻した行のホストは、サイトが Cookie を全部消していても、空で保存する（消えた Cookie を、次に戻さない）
             if (persistedCookies?.length && !cookiesByDomain.has(domain)) cookiesByDomain.set(domain, []);
             for (const [key, list] of cookiesByDomain) {
-              // 読み出し（dbGetTenantCookies）と同じテナントへ保存する。'legacy' 固定にすると他テナントへ漏れる
-              dbSaveTenantCookies(tenantId, key, list);
+              // 読み出し（dbGetTenantCookies）と同じテナントへ保存する。'legacy' 固定にすると他テナントへ漏れる。
+              // 戻した行（指定した URL のホスト）は、ブラウザが全部を知っているので、置き換える。ほかの行（転送先のホストなど）は戻していないので、
+              // ブラウザで変わった Cookie だけを重ねる（サイトが見ていない、前からの Cookie を消さない。静的な取得の保存と同じ）
+              const merged = key === domain.toLowerCase() ? list : [...new Map([...(dbGetTenantCookies(tenantId, key) ?? []), ...list].map((c) => [`${c.name}\n${c.path || '/'}`, c])).values()];
+              dbSaveTenantCookies(tenantId, key, merged);
             }
           } catch {}
 

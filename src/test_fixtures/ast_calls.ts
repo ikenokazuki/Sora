@@ -17,6 +17,7 @@
  *   export した関数（クラス）を「宣言したファイル＋export の名前」で指し、それを呼ぶ・参照する場所を全部返す。
  *   target は { file: 'src/cache.ts', name: 'setToCache' }、または大域の { global: 'fetch' }（globalThis.fetch も同じものとして数える）、
  *   または組のプログラムの宣言の節 { declaration }（export していない関数・変数。キーを引数で受け取る包みの呼び出しを、ほかのファイルまでたどるときなど）。
+ *   その名前の export が無ければ、そのファイルの最上位の、export していない関数・クラス・変数を指す（ファイルの中の呼び出しを数える）。
  *   kind: 'call'（f(…)・ns.f(…)・x['f'](…)・f<T>(…)・f?.(…)・f`…`）／'new'／'call-apply'（f.call(…)・f.apply(…)）／'bind'（f.bind(…)）／
  *   'value'（それ以外の参照: 引数として渡す・欄に入れる・返す・別名に入れる）／'alias-call'（別名を通した呼び出し）。
  *   たどる別名: import { f as g }・import * as ns・import g from（export default f）・export { f as g }・export * from・
@@ -356,7 +357,12 @@ function build(globs: readonly string[]): Project {
     }
     const sf = program.getSourceFile(resolve(REPO_ROOT, target.file));
     const mod = sf && checker.getSymbolAtLocation(sf);
-    const s = mod && checker.getExportsOfModule(mod).find((x) => x.name === target.name);
+    const exported = mod && checker.getExportsOfModule(mod).find((x) => x.name === target.name);
+    // export していない最上位の関数・クラス・変数
+    const local = sf?.statements
+      .flatMap((st) => (ts.isFunctionDeclaration(st) || ts.isClassDeclaration(st) ? [st.name] : ts.isVariableStatement(st) ? st.declarationList.declarations.map((d) => d.name) : []))
+      .find((n): n is ts.Identifier => !!n && ts.isIdentifier(n) && n.text === target.name);
+    const s = exported ?? (local && checker.getSymbolAtLocation(local));
     if (!s) throw new Error(`ast_calls: ${target.file} に export ${target.name} が無い（組のファイルか、名前を確かめる）`);
     return resolveAlias(s)!;
   }

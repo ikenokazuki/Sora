@@ -52,6 +52,8 @@ export interface UniversalHttpSession {
   fetch(url: string, init?: any): Promise<any>;
   setCookie(name: string, value: string, urlOrDomain?: string | URL): void;
   getAllCookies(): Array<{ name: string; value: string; domain?: string }>;
+  /** その URL への要求に付ける Cookie（名前 → 値）。wreq-js だけ（ホストだけの Cookie に domain を付けないので、どのホストのものかを、これで確かめる） */
+  getCookies?(url: string): Record<string, string>;
   close(): Promise<void>;
 }
 
@@ -231,6 +233,8 @@ interface PooledHttpSession {
   restored: Array<{ jarKey: string; row: PersistedCookie }>;
   /** 戻した直後のジャーの Cookie（JSON）。閉じるときに、これと違うもの（サーバーが出した・付け直したもの）だけを、行に書く */
   restoredJar: ReadonlySet<string>;
+  /** このセッションで要求を送ったホスト（転送先も。小文字）。閉じるときに、domain の無い Cookie（wreq-js のホストだけの Cookie）を、出したホストの行に入れる */
+  hosts: Set<string>;
   lastUsed: number;
   /** いまこのセッションを使っている取得の数（acquireHttpSession）。1 以上のものは、池の上限でも、期限でも閉じない */
   inUse: number;
@@ -399,8 +403,8 @@ export class NativeFetchSession implements UniversalHttpSession {
 }
 
 const httpSessionPool = new Map<string, PooledHttpSession>();
-/** 作成の途中のセッション（キーごと）。同じキーの最初の取得が同時に来ても、作るのは 1 つ */
-const httpSessionCreating = new Map<string, Promise<UniversalHttpSession>>();
+/** 作成の途中のセッション（キーごと。作る利用者も）。同じキーの最初の取得が同時に来ても、作るのは 1 つ */
+const httpSessionCreating = new Map<string, { tenantId: string; created: Promise<UniversalHttpSession> }>();
 
 function refreshHttpSessionTimer(pooled: PooledHttpSession): void {
   clearTimeout(pooled.timer);
@@ -412,23 +416,54 @@ function refreshHttpSessionTimer(pooled: PooledHttpSession): void {
   if (pooled.timer.unref) pooled.timer.unref();
 }
 
-/** 池の全部が使っている最中で、新しいセッションを作れないときの例外（REST では 429）。数え方は、出口のゲートウェイの接続の上限と同じ */
-function httpSessionPoolBusyError(): ResourceBusyError {
+/**
+ * 新しいセッションを作れないときの例外（REST では 429）。数え方は、出口のゲートウェイの接続の上限と同じ。
+ * perTenant: 1 人の利用者の分（割合）が、すべて使っている最中のとき
+ */
+function httpSessionPoolBusyError(perTenant?: number): ResourceBusyError {
   incrementSecurityCounter('sora_egress_busy_connection_limit_total');
-  return new ResourceBusyError(`静的な取得のセッションが、全体の上限（${MAX_HTTP_SESSIONS} 個）に達していて、すべて使っている最中です。実行中の取得が終わってから、もう一度試してください`, 'connection_limit', 5, 'egress');
+  return new ResourceBusyError(
+    perTenant === undefined
+      ? `静的な取得のセッションが、全体の上限（${MAX_HTTP_SESSIONS} 個）に達していて、すべて使っている最中です。実行中の取得が終わってから、もう一度試してください`
+      : `この利用者の静的な取得のセッションが、上限（${perTenant} 個）に達していて、すべて使っている最中です。実行中の取得が終わってから、もう一度試してください`,
+    'connection_limit', 5, 'egress');
+}
+
+/** 1 人の利用者が池に持てるセッションの数（全体 × 割合。切り捨て、最低 1。割合が 100%〔standard〕なら全体と同じ） */
+function httpSessionTenantCap(): number {
+  return Math.max(1, Math.floor((MAX_HTTP_SESSIONS * limits().staticSessionTenantSharePercent) / 100));
+}
+
+/** 使っていないセッション（match に合うもの）のうち、一番長く使われていないもの */
+function oldestIdleHttpSession(match: (p: PooledHttpSession) => boolean): PooledHttpSession | null {
+  let oldest: PooledHttpSession | null = null;
+  for (const p of httpSessionPool.values()) {
+    if (p.inUse === 0 && match(p) && (!oldest || p.lastUsed < oldest.lastUsed)) oldest = p;
+  }
+  return oldest;
 }
 
 /**
- * 池が上限なら、使っていないセッションのうち、一番長く使われていないものを閉じる（Cookie は保存する）。
- * 使っている最中のセッション（ほかの利用者の転送の途中のものも）は閉じない。全部が使っている最中なら、閉じずに断る（ブラウザセッションの登録簿と同じ）
+ * 新しいセッションの空きを作る（Cookie は保存して閉じる）。使っている最中のセッション（ほかの利用者の転送の途中のものも）は閉じない。
+ * まず、1 人の上限が全体より小さいとき（strict）、その利用者の分（池＋作成の途中）が上限なら、その利用者の、使っていないもののうち一番古いものを閉じる。
+ * 全部が使っている最中なら断る（ほかの利用者の分は使わせない。MCP のセッション・ブラウザセッションの登録簿と同じ）。
+ * 次に、全体が上限なら、使っていないもののうち一番古いものを閉じる。全部が使っている最中なら、閉じずに断る
  */
-async function evictOldestHttpSessionIfNeeded(): Promise<void> {
-  // 作成の途中のもの（ほかのキー）も数える（同時に作ると、全員が「まだ空きがある」と読んで、上限を超える）
-  if (httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS) return;
-  let oldest: PooledHttpSession | null = null;
-  for (const p of httpSessionPool.values()) {
-    if (p.inUse === 0 && (!oldest || p.lastUsed < oldest.lastUsed)) oldest = p;
+async function evictOldestHttpSessionIfNeeded(tenantId: string): Promise<void> {
+  const perTenant = httpSessionTenantCap();
+  if (perTenant < MAX_HTTP_SESSIONS) {
+    // 作成の途中のものも数える（同時に作ると、全員が「まだ空きがある」と読んで、上限を超える）
+    let own = 0;
+    for (const p of httpSessionPool.values()) if (p.tenantId === tenantId) own++;
+    for (const c of httpSessionCreating.values()) if (c.tenantId === tenantId) own++;
+    if (own >= perTenant) {
+      const oldest = oldestIdleHttpSession((p) => p.tenantId === tenantId);
+      if (!oldest) throw httpSessionPoolBusyError(perTenant);
+      await closePooledHttpSession(oldest);
+    }
   }
+  if (httpSessionPool.size + httpSessionCreating.size < MAX_HTTP_SESSIONS) return;
+  const oldest = oldestIdleHttpSession(() => true);
   if (!oldest) throw httpSessionPoolBusyError();
   await closePooledHttpSession(oldest);
 }
@@ -448,7 +483,20 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
       // このセッションが変えたもの（サイトが出した・付け直した・消した Cookie）だけを、いまの行に重ねて保存する。戻したまま変わっていない Cookie は書かない
       // （ジャーには secure・期限などを戻せないので、写しで書くと属性が外れる。http と https の別のセッションやブラウザが、同じ行に書いた新しい値も、古い写しで上書きしない）
       const jar = pooled.session.getAllCookies();
-      const inJar = new Set(jar.map(cookieKey));
+      const own = pooled.domain.toLowerCase();
+      // domain の無い Cookie（wreq-js のホストだけの Cookie）は、訪れたホストのうち、その Cookie を送るホストのもの（転送先が出した Cookie を、最初のホストの行に入れない）
+      const hostsOf = (c: { name: string; value: string; domain?: string; path?: string }): string[] => {
+        if (c.domain) return [c.domain];
+        const sent = [...pooled.hosts].filter((h) => {
+          try {
+            return pooled.session.getCookies?.(`https://${h}${c.path?.startsWith('/') ? c.path : '/'}`)?.[c.name] === c.value;
+          } catch {
+            return false;
+          }
+        });
+        return sent.length > 0 ? sent : [own];
+      };
+      const inJar = new Set(jar.filter((c) => c.domain || hostsOf(c).includes(own)).map(cookieKey));
       const changes = new Map<string, Map<string, PersistedCookie | null>>();
       const change = (domain: string, cookie: PersistedCookie, keep: boolean) => {
         const d = domain.toLowerCase();
@@ -458,7 +506,7 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
       // 戻した行は、変わっていなくても保存し直す（保存した時刻を新しくする。使っている行が、期限で消えない）
       if (pooled.restored.length > 0) changes.set(pooled.domain.toLowerCase(), new Map());
       for (const { jarKey, row } of pooled.restored) if (!inJar.has(jarKey)) change(row.domain || pooled.domain, row, false);
-      for (const c of jar) if (!pooled.restoredJar.has(JSON.stringify(c))) change(c.domain || pooled.domain, c as PersistedCookie, true);
+      for (const c of jar) if (!pooled.restoredJar.has(JSON.stringify(c))) for (const host of hostsOf(c)) change(host, c as PersistedCookie, true);
       for (const [d, list] of changes) {
         const row = new Map((dbGetTenantCookies(pooled.tenantId, d) ?? []).map((c) => [cookieKey(c), c]));
         for (const [key, cookie] of list) {
@@ -529,9 +577,9 @@ export async function getOrCreateHttpSession(
 
   // 同じキーの作成が途中なら、それを待つ（2 つ作ると、片方は池に入らず、そのセッションに付いた Cookie が取り残される）
   const creating = httpSessionCreating.get(key);
-  if (creating) return creating;
+  if (creating) return creating.created;
   const created = createPooledHttpSession(key, domain, browser, proxyUrl, tenantId, scope, split);
-  httpSessionCreating.set(key, created);
+  httpSessionCreating.set(key, { tenantId, created });
   try {
     return await created;
   } finally {
@@ -557,7 +605,17 @@ async function acquireHttpSession(domain: string, browser: BrowserProfile, proxy
       pooled.inUse--;
       if (httpSessionPool.get(key) === pooled) refreshHttpSessionTimer(pooled);
     };
-    return { session: pooled.session, release };
+    // 要求を送るホスト（転送先も）を覚える（閉じるときに、ホストだけの Cookie を、出したホストの行に入れる）
+    const session: UniversalHttpSession = {
+      fetch: (url, init) => {
+        pooled.hosts.add(new URL(url).hostname.toLowerCase());
+        return pooled.session.fetch(url, init);
+      },
+      setCookie: (name, value, urlOrDomain) => pooled.session.setCookie(name, value, urlOrDomain),
+      getAllCookies: () => pooled.session.getAllCookies(),
+      close: () => pooled.session.close(),
+    };
+    return { session, release };
   }
   throw httpSessionPoolBusyError();
 }
@@ -572,7 +630,7 @@ async function createPooledHttpSession(
   scope: string | undefined,
   plainHttp: boolean,
 ): Promise<UniversalHttpSession> {
-  await evictOldestHttpSessionIfNeeded();
+  await evictOldestHttpSessionIfNeeded(tenantId);
 
   const session = await createHttpSession(browser, proxyUrl);
 
@@ -595,7 +653,7 @@ async function createPooledHttpSession(
     restoredJar = new Set(session.getAllCookies().map((c) => JSON.stringify(c)));
   } catch {}
 
-  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored, restoredJar, lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0) };
+  const pooled: PooledHttpSession = { session, domain, tenantId, key, scope, plainHttp, restored, restoredJar, hosts: new Set([domain.toLowerCase()]), lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0) };
   clearTimeout(pooled.timer);
   httpSessionPool.set(key, pooled);
   refreshHttpSessionTimer(pooled);

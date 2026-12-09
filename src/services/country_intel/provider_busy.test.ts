@@ -315,7 +315,8 @@ describe('報告全体: 断られた提供元だけが欠ける。ほかの利�
   test('strict: 中国の報告（SNS あり。取得がいちばん多い）は、ほかの利用者が全体の枠を持っている間も、自分の待ちが 1 人の上限に届かない（配信は同時に 3 つまで）', async () => {
     process.env.SORA_ISOLATION = 'strict';
     globalThis.fetch = (async () => { await Bun.sleep(30); return new Response('not found', { status: 404 }); }) as unknown as typeof fetch;
-    const held = await Promise.all([0, 1, 2, 3].map(() => providerHttpGate.queue.acquire('name:other')));
+    // ほかの利用者が全体の枠（4）を持つ（strict では 1 人 2 枠までなので、2 人で）
+    const held = await Promise.all([0, 1, 2, 3].map((i) => providerHttpGate.queue.acquire(i < 2 ? 'name:other' : 'name:other2')));
     setTimeout(() => { for (const release of held) release(); }, 300);
     const admit = providerHttpGate.admit.bind(providerHttpGate);
     let peak = 0;

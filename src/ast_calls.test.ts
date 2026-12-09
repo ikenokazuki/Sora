@@ -57,6 +57,16 @@ describe('references: export した関数を、どの形で呼んでも・参照
     expect(p.references({ declaration }).map(label).sort()).toEqual(['caller alias-call alias', 'caller call direct', 'caller value local', 'viaArrow call local(key)'].sort());
   });
 
+  test('export していない最上位の関数は、ファイルの中の呼び出し・参照を数える（名前のないコールバックの中も）', () => {
+    expect(fixtures().references({ file: `${DIR}/local.ts`, name: 'closeEntry' }).map(label)).toEqual([
+      'viaTimer call timer',
+      'localShapes value closeEntry',
+      'localShapes call direct',
+      'localShapes alias-call alias',
+      'localShapes call-apply call',
+    ]);
+  });
+
   test('名前が同じだけの別の関数・欄（control.ts）は数えない。無い export は投げる', () => {
     const p = fixtures();
     expect(p.references({ file: `${DIR}/target.ts`, name: 'setThing' }).filter((s) => s.file.endsWith('control.ts'))).toEqual([]);

@@ -239,12 +239,28 @@ describe('水準（SORA_ISOLATION）の既定の値', () => {
 
   test('strict: 待てる数は 1 人 30・全体 120、待ち時間は 10 秒。予算は 1 分に 120 回（121 回目で断る）', async () => {
     process.env.SORA_ISOLATION = 'strict';
-    expect(providerHttpQueuePolicy()).toEqual({ perTenant: 30, total: 120, waitMs: 10_000, sharePercent: 100 });
+    expect(providerHttpQueuePolicy()).toEqual({ perTenant: 30, total: 120, waitMs: 10_000, sharePercent: 50 });
     const fetchFn = async () => ok();
     for (let i = 0; i < 120; i++) await runAsCaller('name:A', () => fetchProviderResponse(`https://x.example/${i}`, { timeoutMs: 5000, fetchFn }));
     const error = await busyOf(runAsCaller('name:A', () => fetchProviderResponse('https://x.example/over', { timeoutMs: 5000, fetchFn })));
     expect(error.reason).toBe('tenant_budget');
     await runAsCaller('name:B', () => fetchProviderResponse('https://x.example/b', { timeoutMs: 5000, fetchFn }));
+  });
+
+  test('strict: 1 人が同時に提供元へ出せるのは、枠（既定 4）の 50% の 2 件まで。3 件目は待ち、ほかの利用者はすぐ出る', async () => {
+    process.env.SORA_ISOLATION = 'strict';
+    const c = controlled();
+    const call = caller(createProviderHttpGate(), c.fetchFn);
+    const a = Array.from({ length: 3 }, (_, i) => call('name:A', `https://a.example/${i}`));
+    await tick();
+    expect(c.started).toEqual(['https://a.example/0', 'https://a.example/1']);
+    const b = call('name:B', 'https://b.example/0');
+    await tick();
+    expect(c.started).toEqual(['https://a.example/0', 'https://a.example/1', 'https://b.example/0']);
+    await c.finish('https://a.example/0');
+    expect(c.started).toContain('https://a.example/2');
+    for (const url of [...c.started]) await c.finish(url).catch(() => undefined);
+    await within(Promise.all([...a, b]).catch(() => undefined));
   });
 
   test('strict の予算の窓は 1 分: 45 秒では使い切ったまま（あと 15 秒）、61 秒たつと通る', async () => {
@@ -267,9 +283,9 @@ describe('水準（SORA_ISOLATION）の既定の値', () => {
     const fetchFn = async () => ok();
     for (let i = 0; i < 120; i++) await fetchProviderResponse(`https://x.example/${i}`, { timeoutMs: 5000, fetchFn });
     expect(providerHttpGate.budget.usedBy('legacy')).toBe(120);
-    // 順番: 同時数（4）を握ったまま、止まった取得を残す
+    // 順番: 同時数（4）を握ったまま、止まった取得を残す（strict では 1 人 2 枠までなので、2 人で）
     const stuck = () => new Promise<Response>(() => undefined);
-    for (let i = 0; i < 4; i++) runAsCaller('name:S', () => fetchProviderResponse(`https://stuck.example/${i}`, { timeoutMs: 60_000, fetchFn: stuck })).catch(() => undefined);
+    for (let i = 0; i < 4; i++) runAsCaller(i < 2 ? 'name:S' : 'name:T', () => fetchProviderResponse(`https://stuck.example/${i}`, { timeoutMs: 60_000, fetchFn: stuck })).catch(() => undefined);
     await tick();
     expect(providerHttpGate.queue.activeCount).toBe(4);
     resetProviderHttpState();

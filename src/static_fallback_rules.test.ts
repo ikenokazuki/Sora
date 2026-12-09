@@ -1,62 +1,79 @@
 import { describe, expect, test } from 'bun:test';
-import { Glob } from 'bun';
-import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
+import { project } from './test_fixtures/ast_calls.js';
 
 /**
  * wreq-js を読めないときの代わりのセッション（標準の fetch）が、本体（wreq-js）の決まりに従うことの検査（v5 の前の 4 回目・5 回目の再監査と同じ種類）。
  *
- * 1. src/**（テストを除く）の AST から、静的な取得のセッションに渡す設定（`createSession({...})` の欄）と、要求ごとの設定（`session.fetch(url, {...})` の欄）を
- *    全部数える。欄ごとに、下の OPTIONS に、両方のセッションで動かす場面か、守る必要の無い理由を書く。新しい欄は、OPTIONS に足すまで落ちる。
+ * 1. 型検査器（test_fixtures/ast_calls.ts）で、静的な取得のセッションに渡す設定（wreq-js の `createSession(…)` の欄）と、要求ごとの設定
+ *    （UniversalHttpSession の `fetch(url, …)` の欄）と、代わりのセッションが Bun の `fetch(url, …)` に渡す欄（http_fetcher.ts の中の大域の fetch）を
+ *    全部数える。欄は、オブジェクトの欄・`...(条件 ? { 欄 } : {})` の中の欄・変数を広げた `...x` と変数で渡した引数（その型の欄。型が any なら `...x` の字）。
+ *    欄ごとに、下の OPTIONS に、両方のセッションで動かす場面か、守る必要の無い理由を書く。新しい欄は、OPTIONS に足すまで落ちる。
  * 2. 場面は、同じ取得（fetchWithSafeRedirects）を、wreq-js ありと無しの子プロセスで 1 回ずつ動かし、決まりのとおりかを確かめる
- *    （運用者のプロキシを通る・直接つながない・名前を解決できなければつながない・運用者の選んだ root 以外で検証しない）。
+ *    （運用者のプロキシを通る・直接つながない・名前を解決できなければつながない・運用者の選んだ root 以外で検証しない・
+ *    root を選ばなくても、信頼されない証明書は通さない）。
  * Cookie の属性は src/saved_cookie_roundtrip.test.ts が、両方のセッションで確かめる。
  */
 
-const ROOT = `${import.meta.dir}/../`;
 const fixtures = join(import.meta.dir, 'test_fixtures');
 
-type Case = 'proxy' | 'proxy-list' | 'proxy-unresolvable-name' | 'proxy-socks5' | 'dns-fail-closed' | 'trust-store-untrusted' | 'trust-store-trusted';
+type Case = 'proxy' | 'proxy-list' | 'proxy-unresolvable-name' | 'proxy-socks5' | 'dns-fail-closed' | 'trust-store-untrusted' | 'trust-store-trusted' | 'untrusted-default';
 /** 「呼び出し 欄」→ 場面か、守る必要の無い理由 */
 const OPTIONS: Record<string, Case[] | { reason: string }> = {
   'createSession browser': { reason: 'TLS・HTTP/2 の名乗り（指紋）だけ。標準の fetch は持たず、安全の決まりではない' },
   'createSession os': { reason: '同上（名乗る OS）' },
   'createSession emulation': { reason: '同上（ヘッダーの順序と既定の Accept-Language。代わりのセッションは Accept-Language を自分で足す）' },
-  'createSession trustStore': ['trust-store-untrusted', 'trust-store-trusted'],
+  'createSession trustStore': ['trust-store-untrusted', 'trust-store-trusted', 'untrusted-default'],
   'createSession proxy': ['proxy', 'proxy-list', 'proxy-unresolvable-name', 'proxy-socks5', 'dns-fail-closed'],
   'session.fetch method': { reason: '標準の fetch に、そのまま渡す（NativeFetchSession.fetch の ...init）' },
   'session.fetch headers': { reason: '同上（Cookie と既定の User-Agent・Accept-Language だけを足す）' },
   'session.fetch redirect': { reason: '同上（manual。転送は fetchWithSafeRedirects がたどる）' },
   'session.fetch signal': { reason: '同上（時間切れ・中止）' },
+  'session.fetch ...init': { reason: '池のセッションの包み（acquireHttpSession）が、取得の側の欄（上の 4 行）を、そのまま渡す' },
+  // 代わりのセッション（NativeFetchSession）が Bun の fetch に渡す欄。TLS の検証を変える欄（tls など）は、ここに無いので落ちる
+  'fetch ...init': { reason: 'session.fetch の欄（上の行）を、そのまま渡す' },
+  'fetch headers': { reason: '取得の側の headers に、Cookie と既定の User-Agent・Accept-Language を足したもの' },
+  'fetch proxy': ['proxy', 'proxy-list', 'proxy-unresolvable-name', 'proxy-socks5', 'dns-fail-closed'],
 };
 
-/** 静的な取得のセッションに渡す設定の欄（オブジェクトの欄と、`...(条件 ? { 欄 } : {})` の中の欄） */
+/** 静的な取得のセッションに渡す設定の欄（「呼び出し 欄」） */
 function optionKeys(): string[] {
+  const p = project();
+  const { checker } = p;
   const keys: string[] = [];
-  for (const file of new Glob('src/**/*.ts').scanSync(ROOT)) {
-    if (/\.test\.ts$|\/test_fixtures\//.test(file)) continue;
-    const source = ts.createSourceFile(file, readFileSync(ROOT + file, 'utf8'), ts.ScriptTarget.Latest, true);
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node)) {
-        const callee = node.expression.getText();
-        const kind = /(^|\.)createSession$/.test(callee) ? 'createSession' : callee === 'session.fetch' ? 'session.fetch' : undefined;
-        const arg = kind === 'createSession' ? node.arguments[0] : kind ? node.arguments[1] : undefined;
-        if (kind && arg && ts.isObjectLiteralExpression(arg)) {
-          for (const prop of arg.properties) {
-            if (ts.isSpreadAssignment(prop)) {
-              const inner = (n: ts.Node) => {
-                if (!ts.isObjectLiteralExpression(n)) return void ts.forEachChild(n, inner);
-                for (const p of n.properties) if (p.name) keys.push(`${kind} ${p.name.getText()}`);
-              };
-              inner(prop.expression);
-            } else if (prop.name) keys.push(`${kind} ${prop.name.getText()}`);
-          }
-        }
+  /** 渡す値の欄。オブジェクトの欄、`...(条件 ? { 欄 } : {})` の中の欄、変数（広げたものも）はその型の欄（型が any なら字） */
+  const fields = (label: string, e: ts.Expression | undefined, spread: string) => {
+    if (!e) return;
+    if (ts.isParenthesizedExpression(e)) return fields(label, e.expression, spread);
+    if (ts.isConditionalExpression(e)) {
+      fields(label, e.whenTrue, spread);
+      fields(label, e.whenFalse, spread);
+      return;
+    }
+    if (ts.isObjectLiteralExpression(e)) {
+      for (const prop of e.properties) {
+        if (ts.isSpreadAssignment(prop)) fields(label, prop.expression, '...');
+        else if (prop.name) keys.push(`${label} ${prop.name.getText()}`);
       }
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
+      return;
+    }
+    const type = checker.getTypeAtLocation(e);
+    if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) return void keys.push(`${label} ${spread}${e.getText()}`);
+    for (const prop of checker.getPropertiesOfType(type)) keys.push(`${label} ${prop.name}`);
+  };
+  const args = (node: ts.Node) => (ts.isCallExpression(node) ? node.arguments : undefined);
+  // wreq-js のセッションを作る（mod.createSession）
+  for (const s of p.methodCalls(['createSession'])) if (s.kind !== 'value') fields('createSession', args(s.node)?.[0], '...');
+  // 静的な取得のセッションへの要求（UniversalHttpSession の fetch）
+  for (const s of p.methodCalls(['fetch'])) {
+    if (/UniversalHttpSession|NativeFetchSession/.test(s.receiverType) && s.kind !== 'value') fields('session.fetch', args(s.node)?.[1], '...');
+  }
+  // 代わりのセッションが使う Bun の fetch（http_fetcher.ts の中の大域の fetch。値として渡す・別名もここで落ちる）
+  for (const s of p.references({ global: 'fetch' })) {
+    if (s.file !== 'src/http_fetcher.ts') continue;
+    if (s.kind === 'call') fields('fetch', args(s.node)?.[1], '...');
+    else keys.push(`fetch (${s.kind}) ${s.text}`);
   }
   return [...new Set(keys)];
 }
@@ -85,6 +102,8 @@ const EXPECT: Record<Case, Expect | { wreq: Expect; native: Expect }> = {
   'trust-store-untrusted': { outcome: /^error/, target: 0 },
   // 標準の fetch は、選んだ root で検証できないので、https を断る（文で理由を言う）
   'trust-store-trusted': { wreq: { outcome: /^ok 200 from target$/, target: 1 }, native: { outcome: /^error: .*SORA_FETCH_TRUST_STORE/, target: 0 } },
+  // root を選ばない（既定）とき、どの root も信頼しない証明書（テスト用の CA）は、どちらのセッションでも通さない（検証をやめない）
+  'untrusted-default': { outcome: /^error/, target: 0 },
 };
 
 const CASE_ENV: Partial<Record<Case, Record<string, string>>> = {

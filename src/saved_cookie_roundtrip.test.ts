@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { Glob } from 'bun';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,16 +6,20 @@ import ts from 'typescript';
 import { closeSharedBrowser, resolveChromiumPath } from './browser_engine.js';
 import { dbGetTenantCookies, dbSaveTenantCookies, type PersistedCookie } from './db.js';
 import { scrapeUrl } from './scraper.js';
-import { BRIEF_MS, cookieSite, HOST2 } from './test_fixtures/cookie_roundtrip_child.js';
+import { project } from './test_fixtures/ast_calls.js';
+import { BRIEF_MS, cookieSite, HOST2, HOST3, HOST4, hopUrl, KEEP_ROW } from './test_fixtures/cookie_roundtrip_child.js';
 
 /**
  * 保存した Cookie（domain_cookies_v2）の属性と範囲の往復の検査（v5 の前の 3〜5 回目の再監査と同じ種類）。
  *
- * 1. src/**（テストを除く）の AST から、Cookie の行を読む・書く DB の関数（db.ts の中で domain_cookies_v2 を使う関数と、それを呼ぶ関数）の
- *    呼び出しを全部数える。場所ごとに、下の SITES に、書く側・読む側の名前か、属性を扱わない理由を書く。新しい場所は、SITES に足すまで落ちる。
+ * 1. Cookie の行を読む・書く DB の関数（db.ts の中で domain_cookies_v2 を使う関数と、それを呼ぶ関数）の呼び出し・参照を、型検査器
+ *    （test_fixtures/ast_calls.ts）で全部数える（別名の import・名前空間・値として渡す・別名に入れる形も）。場所ごとに、下の SITES に、
+ *    書く側・読む側の名前か、属性を扱わない理由を書く。新しい場所は、SITES に足すまで落ちる。
  * 2. 書く側（ブラウザ・静的な取得の wreq-js・代わりのセッション）× 読む側（同じ 3 つ）の全部の組で、同じ表（EXPECT_ROW・EXPECT_SENT）のとおりかを確かめる:
  *    書く側は、サイトの Cookie を受けて保存し、もう一度開いて（保存から戻して）サイトに消された Cookie を保存から外す。読む側は、その行を戻して、
  *    どのパス・スキームに送るかと、サイトが 1 つを消したあとに保存し直した行を見る。
+ *    書く側は、127.0.0.1 から B（HOST3。前から行 KEEP_ROW を持つ）への転送も受ける。B が出したホストだけの Cookie は B の行にだけ入り、
+ *    B の前からの行は残り（B は消していない）、B のページが読む別のホスト（HOST4）の Cookie は、どの行にも入らない。
  * 静的な取得は、子プロセス（test_fixtures/cookie_roundtrip_child.ts。https はテスト用の CA）、ブラウザは本物の Chromium（http の 127.0.0.1。
  * Chromium は、ループバックの http も secure の Cookie を受けて送る）。
  * 見ないもの: ブラウザが戻した Cookie を、ほかのホスト（サブドメイン）に送らないこと（127.0.0.1 にはサブドメインが無い。CDP の setCookie に
@@ -33,17 +36,10 @@ const SITES: Record<string, { writes: Jar[] } | { reads: Jar[] } | { reason: str
   'src/http_fetcher.ts closePooledHttpSession dbGetTenantCookies': { reason: '上の書く側（wreq・native）の一部。このセッションが変えた Cookie を、いまの行に重ねるために読む' },
   'src/browser_stealth.ts renderWithStealthBrowser dbGetTenantCookies': { reads: ['browser'] },
   'src/browser_stealth.ts renderWithStealthBrowser dbSaveTenantCookies': { writes: ['browser'] },
+  'src/browser_stealth.ts renderWithStealthBrowser dbGetTenantCookies #2': { reason: '上の書く側（browser）の一部。戻していない行（転送先など）に、ブラウザで変わった Cookie を重ねるために読む' },
   'src/browser_stealth.ts renderWithStealthBrowser dbDeleteTenantSession': { reason: 'エラーの画面・確認の画面のあと、そのホストの行を丸ごと消す（属性を書かない）' },
   'src/cache.ts sweepExpiredEntries dbPurgeStaleSavedState': { reason: '期限を過ぎた行を、全員ぶん丸ごと消す（属性を書かない）' },
 };
-
-function enclosingName(node: ts.Node): string {
-  for (let p: ts.Node | undefined = node.parent; p; p = p.parent) {
-    if ((ts.isFunctionDeclaration(p) || ts.isMethodDeclaration(p)) && p.name) return p.name.getText();
-    if ((ts.isArrowFunction(p) || ts.isFunctionExpression(p)) && ts.isVariableDeclaration(p.parent)) return p.parent.name.getText();
-  }
-  return '(top)';
-}
 
 const parse = (file: string) => ts.createSourceFile(file, readFileSync(ROOT + file, 'utf8'), ts.ScriptTarget.Latest, true);
 const calledName = (node: ts.CallExpression) => (ts.isIdentifier(node.expression) ? node.expression.text : ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : undefined);
@@ -73,20 +69,20 @@ function cookieRowFunctions(): Set<string> {
       }
     }
   }
-  // 中の共通の関数（saveSavedState・readSavedState）は外す（呼ぶのは db.ts の中だけ）
-  return new Set([...found].filter((name) => /^export /.test(source.text.slice(bodies.get(name)!.parent.getStart(), bodies.get(name)!.parent.getStart() + 7))));
+  return found;
 }
 
+/** db.ts の外から、その関数を呼ぶ・参照する場所（「ファイル 関数 呼ぶ関数」。呼び出しでない参照は、後ろに（種類）。同じ関数の中の 2 つ目からは ` #n`） */
 function cookieRowCalls(): string[] {
-  const fns = cookieRowFunctions();
+  const p = project();
   const sites: string[] = [];
-  for (const file of new Glob('src/**/*.ts').scanSync(ROOT)) {
-    if (file === 'src/db.ts' || /\.test\.ts$|\/test_fixtures\//.test(file)) continue;
-    const visit = (n: ts.Node) => {
-      if (ts.isCallExpression(n) && fns.has(calledName(n) ?? '')) sites.push(`${file} ${enclosingName(n)} ${calledName(n)}`);
-      ts.forEachChild(n, visit);
-    };
-    visit(parse(file));
+  for (const name of cookieRowFunctions()) {
+    for (const s of p.references({ file: 'src/db.ts', name })) {
+      if (s.file === 'src/db.ts') continue;
+      const key = `${s.at} ${name}${s.kind === 'call' || s.kind === 'alias-call' ? '' : ` (${s.kind})`}`;
+      const n = sites.filter((x) => x === key || x.startsWith(`${key} #`)).length;
+      sites.push(n === 0 ? key : `${key} #${n + 1}`);
+    }
   }
   return sites;
 }
@@ -143,6 +139,15 @@ function rowProblems(label: string, rows: Row, at: { briefSetAt: number; resaved
   return problems;
 }
 
+/** 転送先 B の行（前からの keep と、B が出した hop）と、B のページが読んだ別のホストの行（無い） */
+function hopProblems(label: string, rows: Row): string[] {
+  const problems: string[] = [];
+  const names = (rows[HOST3] ?? []).map((c) => c.name).sort();
+  if (names.join(' ') !== 'hop keep') problems.push(`${label} 転送先 ${HOST3} の行（期待 hop と、前からの ${KEEP_ROW[0].name}）: ${JSON.stringify(rows[HOST3])}`);
+  if ((rows[HOST4] ?? []).length > 0) problems.push(`${label} ページが読んだ別のホスト ${HOST4} の行（保存しない）: ${JSON.stringify(rows[HOST4])}`);
+  return problems;
+}
+
 function sentProblems(label: string, seen: Seen, kind: 'static' | 'browser'): string[] {
   return Object.entries(EXPECT_SENT[kind]).filter(([key, want]) => seen[key] !== want).map(([key, want]) => `${label} ${key}: ${JSON.stringify(seen[key])}（期待 ${JSON.stringify(want)}）`);
 }
@@ -171,22 +176,28 @@ describe('保存した Cookie の往復（書く側 × 読む側）', () => {
   const seen: Seen = {};
   let plain: ReturnType<typeof Bun.serve>;
   let plain2: ReturnType<typeof Bun.serve>;
+  let plain3: ReturnType<typeof Bun.serve>;
+  let plain4: ReturnType<typeof Bun.serve>;
   const dir = mkdtempSync(join(tmpdir(), 'sora-cookie-roundtrip-'));
   beforeAll(() => {
     process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     plain = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: cookieSite(seen) });
     plain2 = Bun.serve({ hostname: HOST2, port: 0, fetch: cookieSite(seen) });
+    plain3 = Bun.serve({ hostname: HOST3, port: 0, fetch: cookieSite(seen) });
+    plain4 = Bun.serve({ hostname: HOST4, port: 0, fetch: cookieSite(seen) });
   });
   afterAll(async () => {
     plain.stop(true);
     plain2.stop(true);
+    plain3.stop(true);
+    plain4.stop(true);
     rmSync(dir, { recursive: true, force: true });
     await closeSharedBrowser();
     if (prevAllow === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
     else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prevAllow;
   });
   const open = (tenantId: string, url: string) => scrapeUrl({ tenantId, url, mode: 'browser', noCache: true });
-  const rowsOf = (tenant: string): Row => ({ '127.0.0.1': dbGetTenantCookies(tenant, '127.0.0.1') ?? [], [HOST2]: dbGetTenantCookies(tenant, HOST2) ?? [] });
+  const rowsOf = (tenant: string): Row => Object.fromEntries(['127.0.0.1', HOST2, HOST3, HOST4].map((h) => [h, dbGetTenantCookies(tenant, h) ?? []]));
 
   test('どの組でも、属性（secure・path・httpOnly・sameSite・期限・ホスト）と、消した Cookie が、表のとおり', async () => {
     const roles = Object.values(SITES);
@@ -196,6 +207,9 @@ describe('保存した Cookie の往復（書く側 × 読む側）', () => {
     // 書く側（子の 2 つと、ここのブラウザを同時に）
     const writeBrowser = async () => {
       const tenant = 'name:cookie-writer-browser';
+      dbSaveTenantCookies(tenant, HOST3, KEEP_ROW);
+      // 127.0.0.1 から B への転送（B がホストだけの Cookie を出し、別のホストのスクリプトを読む。B は前から行を持つ）
+      await open(tenant, hopUrl(`http://127.0.0.1:${plain.port}`, plain3.port, plain4.port));
       await open(tenant, `http://${HOST2}:${plain2.port}/set-only`);
       await open(tenant, `http://127.0.0.1:${plain.port}/set`);
       const briefSetAt = Date.now();
@@ -205,7 +219,7 @@ describe('保存した Cookie の往復（書く側 × 読む側）', () => {
     };
     const written: Record<string, { rows: Row; briefSetAt: number }> = Object.fromEntries(await Promise.all(writers.map(async (w) => [w, w === 'browser' ? await writeBrowser() : await child(['write', ...(w === 'native' ? ['--no-wreq'] : [])])] as const)));
     const problems: string[] = [];
-    for (const [w, { rows, briefSetAt }] of Object.entries(written)) problems.push(...rowProblems(`書く側 ${w}:`, rows, { briefSetAt, resaved: false }));
+    for (const [w, { rows, briefSetAt }] of Object.entries(written)) problems.push(...rowProblems(`書く側 ${w}:`, rows, { briefSetAt, resaved: false }), ...hopProblems(`書く側 ${w}:`, rows));
 
     // brief が切れるまで待つ
     const latest = Math.max(...Object.values(written).map((w) => w.briefSetAt));
