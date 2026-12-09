@@ -242,7 +242,7 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     expect(violations.sort()).toEqual([]);
   }, 120_000);
 
-  test('セッションの最初の url が開けず、Chrome が誤りの画面を確定する前に goto が失敗を返しても、次の呼び出しは誤りの画面を返さない', async () => {
+  test('セッションの url が開けず、Chrome が誤りの画面を確定する前に goto が失敗を返しても、次の呼び出しは誤りの画面を返さない', async () => {
     // goto が、Chrome の誤りの画面の確定（と失敗の知らせ）より先に失敗を返す競争を、毎回起こす偽（本物の移動は、そのまま続く）
     const realGoto = Page.prototype.goto;
     const goto = spyOn(Page.prototype, 'goto').mockImplementation(function (this: Page, url: string, options?: GoToOptions) {
@@ -253,12 +253,15 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     });
     const sessionId = 'sess_navrace';
     try {
-      const first = await post({ url: `${refused}?r=race`, sessionId, createSession: true });
+      // 作ったセッション（作った呼び出しが失敗したら閉じる）で、開けない url へ移る
+      expect((await post({ url: `${base}/ok?r=race`, sessionId, createSession: true })).status).toBe(200);
+      const first = await post({ url: `${refused}?r=race`, sessionId });
       expect(first.status).not.toBe(200);
       await Bun.sleep(300); // 誤りの画面が確定するまで
       const next = await post({ sessionId, extract: { markdown: true } });
-      const body = (await next.json()) as { url?: string; error?: string };
-      expect([next.status, body.url?.startsWith('chrome-error:'), body.error]).toEqual([200, false, undefined]);
+      const body = (await next.json()) as { url?: string; error?: string; warnings?: string[] };
+      // 同じセッション（作り直していない）
+      expect([next.status, body.url?.startsWith('chrome-error:'), body.error, body.warnings]).toEqual([200, false, undefined, undefined]);
     } finally {
       goto.mockRestore();
       await post({ sessionId, closeSession: true });

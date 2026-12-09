@@ -658,6 +658,9 @@ export async function handleBrowserSessionAction(
   const warnings: string[] = [];
   const notices = () => (warnings.length > 0 ? { warnings } : {});
   let session: BrowserSession | undefined;
+  /** この呼び出しが作ったセッション。呼び出しが失敗したら、閉じる（失敗の応答は sessionId を返さないので、呼び出し側は閉じられない） */
+  let created: BrowserSession | undefined;
+  let callFailed = false;
   let page: Page;
   let browserInstance: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -720,7 +723,7 @@ export async function handleBrowserSessionAction(
       }
       if (existing) session = existing;
       else {
-        session = using = await createBrowserSession(options, tenantId, requestedId, needScreenshot, lim, warnings);
+        session = using = created = await createBrowserSession(options, tenantId, requestedId, needScreenshot, lim, warnings);
         // 続きのつもりの呼び出し（sessionId を指定し、createSession を頼んでいない）が、新しいセッションになった
         if (options.sessionId && !options.createSession) warnings.push(sessionRecreatedWarning(lim));
       }
@@ -875,6 +878,7 @@ export async function handleBrowserSessionAction(
       };
     }, session ? '。セッションは閉じました' : '');
   } catch (err) {
+    callFailed = true;
     // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）。
     // 誤りの画面の確定と失敗の知らせは、goto の失敗より遅れることがあるので、印（leftErrorPage）を待たずに戻し、戻らなければもう 1 回
     if (session && (navigationFailed || mainFrameFailure.leftErrorPage())) {
@@ -892,6 +896,8 @@ export async function handleBrowserSessionAction(
       }
     } else {
       endStatefulUse();
+      // 作った呼び出しが失敗したセッションは、残さない（5 分のあいだ利用者の枠を使い続けない）。同じ ID で待っていたほかの呼び出しが使っている最中なら、閉じない
+      if (callFailed && created && created.inUse === 0 && sessionRegistry.get(created.tenantId, created.id) === created) await closeBrowserSession(created.id, created.tenantId);
     }
   }
 }
