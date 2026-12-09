@@ -227,7 +227,6 @@ describe('確認の最中に、行が消されたり置き換えられたりし�
 
   test('確認の最中に消されたウォッチは、変化の Webhook を送らず、保存したとも答えない（本物の取得と、手元の Webhook の受け口）', async () => {
     const previousLocal = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
-    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     let version = 'one';
     let deleteDuringFetch = false;
     const hooks: unknown[] = [];
@@ -245,6 +244,7 @@ describe('確認の最中に、行が消されたり置き換えられたりし�
         return new Response(page(), { headers: { 'content-type': 'text/html' } });
       },
     });
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     try {
       const base = `http://127.0.0.1:${server.port}`;
       const { initialResult } = await registerWatchTarget({ tenantId: ALICE, id: 'gone', url: `${base}/page`, webhookUrl: `${base}/hook` });

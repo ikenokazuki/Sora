@@ -28,10 +28,10 @@ describe('public の tenant で読む取得', () => {
   });
 
   test('trade の商品ページの取得（check_product_compliance の url）', async () => {
-    const spy = spyOn(scraper, 'scrapeUrl').mockResolvedValue(page);
-    const warn = spyOn(console, 'warn').mockImplementation(() => {});
     // 関税分類モデルと判例の索引は、作り物にする（以前は、GitHub のリリースからモデルと索引を取りに行っていた）
     const restoreFixtures = installExternalApiFixtures();
+    const spy = spyOn(scraper, 'scrapeUrl').mockResolvedValue(page);
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
     setHtsModelForTest(fakeHtsModel([[/helmet/i, modelAnswer(['6506103045', '6506103030'])]]));
     try {
       await checkProductCompliance({ url: 'https://shop.example.com/p', productName: 'Helmet', description: 'A helmet', hasBattery: false }).catch(() => {});

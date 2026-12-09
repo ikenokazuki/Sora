@@ -257,8 +257,8 @@ describe.skipIf(!resolveChromiumPath())('handleBrowserSessionAction の全体の
 
   test('最初の URL への遷移の待ちも、残りの時間で切る（timeout が長くても）', async () => {
     const previous = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
-    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true'; // 手元のサーバーに行く
     const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Promise<Response>(() => {}) }); // 応答しない
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true'; // 手元のサーバーに行く
     try {
       const startedAt = performance.now();
       await expect(handleBrowserSessionAction({ url: `http://127.0.0.1:${server.port}/`, timeout: 30_000 }, { ...STRICT_LIMITS, browserActionTotalMs: 800 })).rejects.toThrow();

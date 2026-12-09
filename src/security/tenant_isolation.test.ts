@@ -37,7 +37,6 @@ describe('tenant isolation (P1-SEC-02)', () => {
 
   test('tenant cookie jars are isolated end-to-end', async () => {
     const prev = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
-    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     const seen: Array<string | undefined> = [];
     let n = 0;
     const { createServer } = await import('node:http');
@@ -52,6 +51,7 @@ describe('tenant isolation (P1-SEC-02)', () => {
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
     const port = (server.address() as import('node:net').AddressInfo).port;
     const url = 'http://127.0.0.1:' + port + '/jar';
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     try {
       await scrapeUrl({ url, noCache: true, tenantId: 'tenantA', mode: 'fast', formats: ['markdown'] });
       await scrapeUrl({ url, noCache: true, tenantId: 'tenantA', mode: 'fast', formats: ['markdown'] });

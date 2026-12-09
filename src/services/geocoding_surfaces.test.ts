@@ -10,6 +10,11 @@ describe('shared geocoding across MCP and REST', () => {
   test('POI GET/POST, MCP, and elevation share one lookup and expose its origin', async () => {
     clearCache();
     let geocodingRequests = 0;
+    const [ct, st] = InMemoryTransport.createLinkedPair();
+    const server = createMcpServer({ deferTools: false });
+    const client = new Client({ name: 'geocoding-contract', version: '1.0.0' });
+    await server.connect(st);
+    await client.connect(ct);
     const fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
       if (url.hostname === 'nominatim.openstreetmap.org') {
@@ -32,11 +37,6 @@ describe('shared geocoding across MCP and REST', () => {
       }
       throw new Error('unexpected upstream: ' + url.hostname);
     }) as typeof fetch);
-    const [ct, st] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer({ deferTools: false });
-    const client = new Client({ name: 'geocoding-contract', version: '1.0.0' });
-    await server.connect(st);
-    await client.connect(ct);
     try {
       const [get, post, mcp, elevation, place] = await Promise.all([
         publicDataRoutes.request('/geo/poi?query=ラーメン&center=原宿'),

@@ -85,8 +85,8 @@ describe('redirect validation block metric', () => {
     const { fetchWithSafeRedirects } = await import('./http_fetcher.js');
     const { getSecurityMetrics, resetSecurityMetrics } = await import('./security/metrics.js');
     const prev = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
-    delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
     resetSecurityMetrics();
+    delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
     try {
       await expect(fetchWithSafeRedirects('http://169.254.169.254/', 3000, 2)).rejects.toThrow();
       expect(getSecurityMetrics()['sora_redirect_block_total'] ?? 0).toBeGreaterThanOrEqual(1);

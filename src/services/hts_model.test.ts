@@ -85,10 +85,10 @@ describe('HTS classification model (zeiban): fetch and load', () => {
   it('does not remember a busy refusal (the body budget of Sora is full) for an hour: the next call fetches again', async () => {
     setEnv('SORA_HTS_DIR', undefined); // 保存先が無い（DB がメモリ上）ときは、本文の予算の中で読む
     setEnv('SORA_HTS_MODEL_URL', wrongFiles());
-    const fetches = countFetches();
     const hold = bodyBudget['totalBytes']() - bodyBudget.used();
     bodyBudget.reserve('name:filler', hold);
     let held = true;
+    const fetches = countFetches();
     try {
       expect(await classifyHts({ name: 'Ceramic Coffee Mug' }).catch((e) => e)).toBeInstanceOf(ResourceBusyError);
       bodyBudget.release('name:filler', hold);
