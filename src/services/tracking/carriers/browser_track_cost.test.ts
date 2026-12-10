@@ -54,7 +54,7 @@ function vocabulary(): string[] {
 }
 
 type Reader = (...args: unknown[]) => unknown;
-const readers = Object.entries(browserTrack)
+const readers = Object.entries(browserTrack as Record<string, unknown>)
   .filter((entry): entry is [string, Reader] => typeof entry[1] === 'function' && entry[1].constructor.name !== 'AsyncFunction');
 /** 引数の並べ方（字を 1 つ受ける関数は字だけ。2 つ受ける関数は、長い字をどちらにも置く） */
 const argsOf = (fn: Reader, input: string): unknown[][] => (fn.length >= 2 ? [[input, NUMBER], [NUMBER, input]] : [[input]]);
