@@ -1,7 +1,9 @@
 import type { Context } from 'hono';
 import { BrowserDeadlineError } from '../browser_deadline.js';
-import { AccessDeniedError, BlockedDestinationError, QuotaExceededError, ResourceBusyError, WatchLimitError } from '../errors.js';
+import { AccessDeniedError, BlockedDestinationError, errorMessage, QuotaExceededError, ResourceBusyError, WatchLimitError } from '../errors.js';
+import { ConvertLimitError } from '../html_convert.js';
 import { BodyTimeoutError } from '../net/safe_transport.js';
+import { PdfParseLimitError } from '../pdf.js';
 
 /**
  * JSON の本文の最上位で null の項目を、指定なしとして取り除く（None・nil を「未指定」として送るクライアント向け）。
@@ -104,7 +106,21 @@ export function watchLimitResponse(c: Context, err: unknown): Response | undefin
 export function failureClass(err: unknown): { code: 'SSRF_BLOCKED' | 'FORBIDDEN' | 'TIMEOUT'; status: 403 | 408; retryable: boolean } | undefined {
   if (err instanceof BlockedDestinationError) return { code: 'SSRF_BLOCKED', status: 403, retryable: false };
   if (err instanceof AccessDeniedError) return { code: 'FORBIDDEN', status: 403, retryable: false };
-  // puppeteer の時間切れと、AbortSignal.timeout で止めた fetch は、名前が TimeoutError
-  const timeout = err instanceof BodyTimeoutError || err instanceof BrowserDeadlineError || (err as { name?: unknown } | null)?.name === 'TimeoutError';
+  // 名前が TimeoutError: puppeteer の時間切れと、AbortSignal.timeout の理由（Bun の fetch と、静的な取得 fetchWithSafeRedirects が投げる）。
+  // PDF の解析・ページの変換の別プロセスは、時間の上限で止めたもの（reason 'time'）だけ（メモリなどの上限は 500）
+  const timeout = err instanceof BodyTimeoutError || err instanceof BrowserDeadlineError
+    || ((err instanceof PdfParseLimitError || err instanceof ConvertLimitError) && err.reason === 'time')
+    || (err as { name?: unknown } | null)?.name === 'TimeoutError';
   return timeout ? { code: 'TIMEOUT', status: 408, retryable: true } : undefined;
+}
+
+/**
+ * 経路の catch で、500 などの経路ごとの失敗にする前に呼ぶ: 混み合いは 429（busyResponse）、断った宛先・権限が無いは 403、時間切れは 408（failureClass）。
+ * ほかは undefined（呼び出し側が、これまでどおりの失敗を返す）
+ */
+export function failureResponse(c: Context, err: unknown): Response | undefined {
+  const busy = busyResponse(c, err);
+  if (busy) return busy;
+  const failure = failureClass(err);
+  return failure && formatError(c, errorMessage(err) || failure.code, failure.code, failure.status, failure.retryable);
 }

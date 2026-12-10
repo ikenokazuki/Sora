@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { SocialFetchInputSchema, SocialSearchInputSchema } from '../services/social/types.js';
 import type { SocialService } from '../services/social/index.js';
-import { busyResponse, formatError } from './utils.js';
+import { failureResponse, formatError } from './utils.js';
 
 export interface SocialRouteDeps {
   service?: SocialService;
@@ -39,7 +39,7 @@ export function createSocialRoutes(deps: SocialRouteDeps = {}) {
       const signal = AbortSignal.timeout(55000);
       return c.json(await service.search(parsed.data, { signal, deadlineAt: Date.now() + 55000 }));
     } catch (error) {
-      return busyResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Social search failed', 'SOCIAL_ERROR', 500);
+      return failureResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Social search failed', 'SOCIAL_ERROR', 500);
     }
   });
 
@@ -59,7 +59,7 @@ export function createSocialRoutes(deps: SocialRouteDeps = {}) {
       const signal = AbortSignal.timeout(30000);
       return c.json(await service.fetch(parsed.data, { signal, deadlineAt: Date.now() + 30000 }));
     } catch (error) {
-      return busyResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Social fetch failed', 'SOCIAL_ERROR', 500);
+      return failureResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Social fetch failed', 'SOCIAL_ERROR', 500);
     }
   });
 

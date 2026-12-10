@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ConvertLimitError, CONVERTED_IN_PROCESS_WARNING, convertChildConcurrency, convertChildLimits, convertChildMemoryMb, convertPage, convertSlots, convertsInChild, countTagsUpTo, rememberLast, resetConvertWarnings, RS_UNAVAILABLE_WARNINGS, STANDARD_CHILD_MIN_TAGS } from './html_convert.js';
 import { convertHtmlToMarkdown } from './html_parser.js';
 import { detectMemoryLimitBytes } from './memory_limit.js';
+import { failureClass } from './routes/utils.js';
 import { getSecurityMetrics } from './security/metrics.js';
 
 const GB = 1024 ** 3;
@@ -191,6 +192,7 @@ describe('convertPage: 子の上限と約束', () => {
       const error = await convertPage({ html: ARTICLE, url: URL_A, maxChars: 10_000 }, { child: { level: 'strict', command: fakeChild('setInterval(() => {}, 1000);'), limits: { hardMs: 200 } } }).catch((e: unknown) => e);
       expect((error as ConvertLimitError).reason).toBe('time');
       expect((error as Error).message).toContain('タイムアウト');
+      expect(failureClass(error)).toEqual({ code: 'TIMEOUT', status: 408, retryable: true });
     } finally {
       warn.mockRestore();
     }

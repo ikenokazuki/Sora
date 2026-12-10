@@ -29,7 +29,7 @@ import {
   NormalizeAddressRequestSchema,
   ReverseGeocodeRequestSchema,
 } from '../types.js';
-import { busyResponse, dropNullFields, formatError } from './utils.js';
+import { dropNullFields, failureResponse, formatError } from './utils.js';
 import { elevationWhereError } from '../services/disaster.js';
 import { errorMessage } from '../errors.js';
 
@@ -53,7 +53,7 @@ async function weatherResponse(c: Context, input: unknown) {
     return c.json(await fetchWeatherForecast(parsed.data));
   } catch (err) {
     if (err instanceof AreaInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Weather forecast failed', 'WEATHER_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Weather forecast failed', 'WEATHER_ERROR', 500);
   }
 }
 
@@ -90,7 +90,7 @@ publicDataRoutes.post('/disaster/warnings', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof AreaInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Disaster warnings fetch failed', 'DISASTER_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Disaster warnings fetch failed', 'DISASTER_ERROR', 500);
   }
 });
 
@@ -112,7 +112,7 @@ publicDataRoutes.post('/disaster/earthquake', async (c) => {
     const result = await fetchRecentEarthquakes(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Earthquake search failed', 'EARTHQUAKE_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Earthquake search failed', 'EARTHQUAKE_ERROR', 500);
   }
 });
 
@@ -135,7 +135,7 @@ publicDataRoutes.post('/traffic/road', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Road traffic fetch failed', 'TRAFFIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Road traffic fetch failed', 'TRAFFIC_ERROR', 500);
   }
 });
 
@@ -149,7 +149,7 @@ publicDataRoutes.get('/traffic/road', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Road traffic fetch failed', 'TRAFFIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Road traffic fetch failed', 'TRAFFIC_ERROR', 500);
   }
 });
 
@@ -162,7 +162,7 @@ publicDataRoutes.get('/traffic/road/:pref', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Road traffic fetch failed', 'TRAFFIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Road traffic fetch failed', 'TRAFFIC_ERROR', 500);
   }
 });
 
@@ -184,7 +184,7 @@ publicDataRoutes.post('/gov/laws', async (c) => {
     const result = await searchLaws(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Law search failed', 'GOV_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Law search failed', 'GOV_ERROR', 500);
   }
 });
 
@@ -206,7 +206,7 @@ publicDataRoutes.post('/gov/law-text', async (c) => {
     const result = await getLawData(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Law text retrieval failed', 'GOV_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Law text retrieval failed', 'GOV_ERROR', 500);
   }
 });
 
@@ -229,7 +229,7 @@ publicDataRoutes.post('/gov/diet-minutes', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof GovInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Diet minutes search failed', 'GOV_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Diet minutes search failed', 'GOV_ERROR', 500);
   }
 });
 
@@ -251,7 +251,7 @@ publicDataRoutes.get('/gov/diet-minutes', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof GovInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Diet minutes search failed', 'GOV_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Diet minutes search failed', 'GOV_ERROR', 500);
   }
 });
 
@@ -275,7 +275,7 @@ publicDataRoutes.post('/geo/elevation', async (c) => {
     const result = await fetchElevationAndCoordinates(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Elevation fetch failed', 'GEO_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Elevation fetch failed', 'GEO_ERROR', 500);
   }
 });
 
@@ -296,7 +296,7 @@ publicDataRoutes.get('/geo/elevation', async (c) => {
     const result = await fetchElevationAndCoordinates(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Elevation fetch failed', 'GEO_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Elevation fetch failed', 'GEO_ERROR', 500);
   }
 });
 
@@ -318,7 +318,7 @@ publicDataRoutes.post('/geo/poi', async (c) => {
     const result = await searchOpenPoi(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'POI search failed', 'GEO_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'POI search failed', 'GEO_ERROR', 500);
   }
 });
 
@@ -342,7 +342,7 @@ publicDataRoutes.get('/geo/poi', async (c) => {
     const result = await searchOpenPoi(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'POI search failed', 'GEO_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'POI search failed', 'GEO_ERROR', 500);
   }
 });
 
@@ -350,9 +350,9 @@ publicDataRoutes.get('/geo/poi', async (c) => {
 async function addressErrorResponse(c: Context, err: unknown) {
   const { AddressDisabledError, AddressInputError, AddressPendingError, AddressUnavailableError, addressErrorMessage } = await import('../services/address_errors.js');
   const message = addressErrorMessage(err) || errorMessage(err) || 'Address lookup failed';
-  // Sora の構築の順番・予算で断った（AddressBusyError。取得の失敗ではない）: 429 と Retry-After
-  const busy = busyResponse(c, err);
-  if (busy) return busy;
+  // Sora の構築の順番・予算で断った（AddressBusyError。取得の失敗ではない）: 429 と Retry-After。断った宛先・時間切れは 403・408
+  const failed = failureResponse(c, err);
+  if (failed) return failed;
   if (err instanceof AddressInputError) return formatError(c, message, 'INVALID_INPUT', 400);
   if (err instanceof AddressDisabledError) return formatError(c, message, 'ADDRESS_DISABLED', 404);
   // 待ち時間までにデータが揃わなかった。構築は裏で続くので、しばらくして再実行すれば答えられる。
@@ -463,7 +463,7 @@ publicDataRoutes.post('/traffic/flight', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Flight status fetch failed', 'TRAFFIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Flight status fetch failed', 'TRAFFIC_ERROR', 500);
   }
 });
 
@@ -486,7 +486,7 @@ publicDataRoutes.get('/traffic/flight', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Flight status fetch failed', 'TRAFFIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Flight status fetch failed', 'TRAFFIC_ERROR', 500);
   }
 });
 
@@ -499,6 +499,6 @@ publicDataRoutes.get('/traffic/flight/:airport', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof TrafficInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Flight status fetch failed', 'TRAFFIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Flight status fetch failed', 'TRAFFIC_ERROR', 500);
   }
 });

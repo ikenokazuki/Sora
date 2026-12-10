@@ -24,7 +24,7 @@ import {
 } from '../types.js';
 import { buildYahooRealtimeQuery, YahooProviderError } from '../services/yahoo.js';
 import { fetchXPostDetail, XDetailUpstreamError } from '../services/x_detail.js';
-import { busyResponse, dropNullFields, formatError, jsonBodyOr400 } from './utils.js';
+import { busyResponse, dropNullFields, failureResponse, formatError, jsonBodyOr400 } from './utils.js';
 import { SearchWebRequestSchema, searchWebForRest } from '../search_web_formats.js';
 import { formatIntegratedSearchHostResponse } from '../integrated_search_host_response.js';
 import { errorMessage } from '../errors.js';
@@ -91,7 +91,7 @@ const handleRealtimeSearch = async (c: Context) => {
       return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Realtime search failed', 'SEARCH_UPSTREAM_ERROR', 502, true);
     }
   } catch (err) {
-    return formatError(c, errorMessage(err) || 'Realtime search failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Realtime search failed', 'SEARCH_ERROR', 500);
   }
 };
 
@@ -112,7 +112,7 @@ searchRoutes.post('/realtime/post', async (c) => {
     return c.json(result);
   } catch (err) {
     if (err instanceof XDetailUpstreamError) return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'X投稿の取得に失敗しました', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'X投稿の取得に失敗しました', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -123,7 +123,7 @@ searchRoutes.post('/search/trend', async (c) => {
     if (!parsed.success) return formatError(c, inputErrorMessage(parsed.error), 'INVALID_INPUT', 400);
     return c.json(await fetchRealtimeTrends(parsed.data.limit));
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Search trend failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Search trend failed', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -135,7 +135,7 @@ searchRoutes.post('/search/web', async (c) => {
     const parsed = SearchWebRequestSchema.safeParse(rawBody);
     if (!parsed.success) return formatError(c, 'invalid search_web request', 'INVALID_INPUT', 400, false, parsed.error.format());
     return c.json(await searchWebForRest(parsed.data, c.get('tenant')?.tenantId ?? 'legacy'));
-  } catch (err) { return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Web search failed', 'SEARCH_ERROR', 500); }
+  } catch (err) { return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Web search failed', 'SEARCH_ERROR', 500); }
 });
 
 // Firecrawl / Tavily 互換統合深層検索 (Deep Search)
@@ -175,7 +175,7 @@ const handleIntegratedSearch = async (c: Context) => {
       }),
     );
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Integrated search failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Integrated search failed', 'SEARCH_ERROR', 500);
   }
 };
 
@@ -201,7 +201,7 @@ searchRoutes.post('/search/image', async (c) => {
     if (!parsed.success) return formatError(c, inputErrorMessage(parsed.error), 'INVALID_INPUT', 400);
     return c.json(await searchImageCached(parsed.data));
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Image search failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Image search failed', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -216,7 +216,7 @@ searchRoutes.post('/search/video', async (c) => {
     const transcripts = isModuleActive('youtube') ? parsed.data.transcripts ?? 0 : 0;
     return c.json(await searchVideoCached({ ...parsed.data, transcripts }));
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Video search failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Video search failed', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -229,7 +229,7 @@ searchRoutes.post('/search/news', async (c) => {
     if (!parsed.success) return formatError(c, inputErrorMessage(parsed.error), 'INVALID_INPUT', 400);
     return c.json(await searchNewsCached(parsed.data));
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'News search failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'News search failed', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -242,7 +242,7 @@ searchRoutes.post('/search/chiebukuro', async (c) => {
     if (!parsed.success) return formatError(c, inputErrorMessage(parsed.error), 'INVALID_INPUT', 400);
     return c.json(await searchChiebukuroCached(parsed.data));
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Chiebukuro search failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Chiebukuro search failed', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -255,7 +255,7 @@ searchRoutes.post('/search/suggest', async (c) => {
     if (!parsed.success) return formatError(c, inputErrorMessage(parsed.error), 'INVALID_INPUT', 400);
     return c.json(await suggestKeywordsCached(parsed.data));
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Suggest keywords failed', 'SEARCH_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Suggest keywords failed', 'SEARCH_ERROR', 500);
   }
 });
 
@@ -276,7 +276,7 @@ searchRoutes.post('/transit/route', async (c) => {
   try {
     return c.json(await searchTransitRoute(parsed.data));
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Transit route search failed', 'TRANSIT_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Transit route search failed', 'TRANSIT_ERROR', 500);
   }
 });
 
@@ -298,7 +298,7 @@ export const handleSongSearch = async (c: Context) => {
     const result = await searchSong(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Song search failed', 'MUSIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Song search failed', 'MUSIC_ERROR', 500);
   }
 };
 searchRoutes.post('/search/song', handleSongSearch);
@@ -322,7 +322,7 @@ export const handleArtistSearch = async (c: Context) => {
     const result = await searchArtist(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Artist search failed', 'MUSIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Artist search failed', 'MUSIC_ERROR', 500);
   }
 };
 searchRoutes.post('/search/artist', handleArtistSearch);
@@ -346,6 +346,6 @@ searchRoutes.post('/search/music', async (c) => {
     const result = await searchMusic(parsed.data);
     return c.json(result);
   } catch (err) {
-    return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'Music search failed', 'MUSIC_ERROR', 500);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Music search failed', 'MUSIC_ERROR', 500);
   }
 });

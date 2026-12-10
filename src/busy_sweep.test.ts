@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { BrowserHandle, BrowserPool } from './browser_pool.js';
 import { startupProbePdf } from './pdf_probe.js';
 import { SessionRegistry } from './browser_session_registry.js';
+import { STANDARD_CHILD_MIN_TAGS } from './html_convert.js';
 import * as cache from './cache.js';
 import * as db from './db.js';
 import { type BusyReason, type BusyResource, ResourceBusyError } from './errors.js';
@@ -22,6 +23,7 @@ import { resetHtsDataForTest } from './services/hts_data.js';
 import { setHtsModelForTest } from './services/hts_model.js';
 import { resetProviderHttpState } from './services/country_intel/provider_http.js';
 import * as yahoo from './services/yahoo.js';
+import * as geocoding from './services/geocoding.js';
 import { trackingPageUrl } from './services/tracking/page.js';
 import { DATA_URI_PREFIX, signatureUri } from './services/shazam_signature.js';
 import { toneBursts } from './test_fixtures/audio.js';
@@ -136,6 +138,10 @@ function busy(reason: BusyReason, resource: BusyResource, what: string): Resourc
 }
 /** 通った混み合いの源: 種類（fetch・static・yahoo・queue・wait・budget・body・process・session）→ スタックの「ファイル:行」 */
 const reachedFrames = new Map<string, Set<string>>();
+/** 混み合いを実際に注入した源（同じ形）。通ったのに注入しなかった源は、NOT_INJECTED に理由が要る（7 回目の再監査 E 2） */
+const injectedFrames = new Map<string, Set<string>>();
+/** いま数えた呼び出しの、スタックの「ファイル:行」 */
+let lastFrames: string[] = [];
 const FRAME = /\(?(\/[^()]+?\.ts):(\d+):\d+\)?$/;
 /** この回の呼び出しごとの、呼ばれ方（いちばん内側の src の関数の名前と、その外の src の行の列） */
 let invocations: string[] = [];
@@ -158,6 +164,7 @@ function noteFrames(kind: string): string | undefined {
   let set = reachedFrames.get(kind);
   if (!set) reachedFrames.set(kind, (set = new Set()));
   for (const f of frames) set.add(f.at);
+  lastFrames = frames.map((f) => f.at);
   return [frames[0]?.fn ?? '', ...frames.slice(1).map((f) => f.at)].join(' < ');
 }
 /** 呼び出しを 1 つ数え、注入の番なら混み合いを返す。source は混み合いの源の種類（通った場所を覚える） */
@@ -169,6 +176,9 @@ function step(kind: string, make: () => ResourceBusyError, source = kind.split('
   invocations.push(invocation);
   if (events.length !== injectAt) return undefined;
   firedAt = events.length;
+  let set = injectedFrames.get(source);
+  if (!set) injectedFrames.set(source, (set = new Set()));
+  for (const at of lastFrames) set.add(at);
   return make();
 }
 
@@ -210,6 +220,8 @@ beforeEach(() => {
       if (error) throw error;
       return { finalUrl: url, response: upstream(url) };
     }) as never),
+    // 共有の地名検索は、Nominatim の前に 1.1 秒の間隔を待つ（回ごとに待つと、1 行で数秒）。同じ作り方の、待たない地名検索で呼ぶ（順番・予算の源は同じ）
+    spyOn(geocoding, 'geocodeAddress').mockImplementation((query, options) => geocoding.createGeocoder({ sleep: async () => {} })(query, options)),
     spyOn(yahoo, 'callYahooMcp').mockImplementation((async (tool: string) => {
       // 本物の callYahooMcp と同じに、先に Yahoo の順番・予算（yahooGate.admit）を通る。そのあとの同梱バイナリの代わりに、空の答えを返す
       (await yahoo.yahooGate.admit())();
@@ -434,8 +446,8 @@ const REST_MORE: Record<string, Case[]> = {
     { body: { url: 'https://example.com/doc.pdf', mode: 'fast', noCache: true }, upstream: (u) => (u.pathname === '/doc.pdf' ? new Response(startupProbePdf() as Uint8Array<ArrayBuffer>, { headers: { 'content-type': 'application/pdf' } }) : undefined) },
     // 自動の切り替え（本文の無いページ → ブラウザ。総当たりはブラウザを起動しないので、静的な取得の結果に警告を付けて返す）
     { body: { url: 'https://example.com/spa', mode: 'auto', noCache: true }, upstream: (u) => (u.pathname === '/spa' ? html('<div id="root"></div><script src="/app.js"></script>') : undefined), free: NO_BROWSER },
-    // 要素の多いページ（ページの変換の別プロセスの順番）
-    { body: { url: 'https://example.com/big', mode: 'fast', noCache: true }, upstream: (u) => (u.pathname === '/big' ? html(`<ul>${'<li><a href="/x">項目</a></li>'.repeat(6000)}</ul>`) : undefined) },
+    // 要素の多いページ（ページの変換の別プロセスの順番）。要素の数は、別プロセスで変換する境のすぐ上（子の起動と変換を短く）
+    { body: { url: 'https://example.com/big', mode: 'fast', noCache: true }, upstream: (u) => (u.pathname === '/big' ? html('<p>x</p>'.repeat(STANDARD_CHILD_MIN_TAGS + 1)) : undefined) },
   ],
   // 歌詞: LRCLIB に無く、AWA で見つかる・AWA に無く、TuneCore Japan（LinkCore）で見つかる
   'POST /lyrics': [
@@ -619,7 +631,8 @@ async function once(t: Pick<Target, 'run' | 'setup' | 'upstream' | 'env'>, k: nu
   firedAt = 0;
   recording = true;
   try {
-    const out = await within(run(), 10_000).catch((e: unknown): Outcome => ({ status: -1, retryAfter: null, text: `TIMEOUT ${String(e)}` }));
+    // 止まったままの回の見張り。別プロセスの起動は、混んだ機械では 1 回に 15 秒かかった（2026-12-09、3 コアに 10 倍の負荷）。その 4 倍
+    const out = await within(run(), 60_000).catch((e: unknown): Outcome => ({ status: -1, retryAfter: null, text: `TIMEOUT ${String(e)}` }));
     return { out, events: [...events], invocations: [...invocations], fired: firedAt > 0, writes, dbBefore, dbAfter: dbRows() };
   } finally {
     recording = false;
@@ -763,10 +776,24 @@ const UNREACHED: Array<{ kind: SourceKind; at: string; anchor: string; why: stri
   { kind: 'process', at: 'src/browser_pool.ts get', anchor: 'handle.get(arg)', why: 'strict だけの、利用者ごとのブラウザのプロセス（総当たりは standard で動き、getBrowser の BrowserHandle.get で同じ断りを注入する）' },
 ];
 
-/** 通らない混み合いの源（UNREACHED に無いもの）と、正しくない UNREACHED の行 */
-function unreachedSources(): { missing: string[]; badEntries: string[] } {
+/**
+ * 通ったのに、どの回も混み合いを注入しなかった源（理由つき）。注入は、同じ関数の 1 回の呼び出しの中で続く順番の確かめ・予算・順番の取得
+ * （wait・budget・queue）の 2 つ目からを飛ばす（下の総当たりの skip）。飛ばした源が、呼び出し側に別の例外を届けうるなら、ここに書かずに、飛ばさないようにする。
+ * kind・at（ファイルと囲む関数）・anchor（呼び出しの字の一部）で 1 か所だけを指す。当たらない行・注入するようになった源を指す行は落ちる（7 回目の再監査 E 2）
+ */
+const NOT_INJECTED: Array<{ kind: SourceKind; at: string; anchor: string; why: string }> = [
+  { kind: 'budget', at: 'src/services/yahoo.ts admit', anchor: 'budget.spend(tenantId)', why: 'Yahoo の順番の確かめ（assertCanWait）の直後。予算の断りは、確かめの断りと同じに admit から呼び出し側へそのまま届く（間に catch が無い）' },
+  { kind: 'queue', at: 'src/services/yahoo.ts admit', anchor: 'queue.acquire(tenantId)', why: '同上の続き。順番の断りは、使った予算を返して（refund）、そのまま投げ直す' },
+  { kind: 'budget', at: 'src/services/country_intel/provider_http.ts admit', anchor: 'budget.spend(tenantId)', why: '国の情報の提供元の順番の確かめの直後。予算の断りは、そのまま admit の呼び出し側へ届く' },
+  { kind: 'queue', at: 'src/services/country_intel/provider_http.ts admit', anchor: 'queue.acquire(tenantId', why: '同上の続き。順番の断りは、予算を返して、そのまま投げ直す' },
+  { kind: 'budget', at: 'src/services/geocoding.ts viaNominatim', anchor: 'budget.spend(tenantId)', why: 'Nominatim の順番の確かめの直後。予算の断りは、そのまま viaNominatim の呼び出し側へ届く' },
+  { kind: 'queue', at: 'src/services/geocoding.ts viaNominatim', anchor: 'queue.acquire(tenantId)', why: '同上の続き。順番の断りは、予算を返して、そのまま投げ直す' },
+];
+
+/** 源ごとに、通ったか（frames に、その呼び出しの行か、末尾の呼び出しなら囲む関数を呼ぶ行があるか） */
+function frameIndex(byKind: Map<string, Set<string>>): (src: BusySource) => boolean {
   const frames = new Map<string, Map<string, number[]>>();
-  for (const [kind, set] of reachedFrames) {
+  for (const [kind, set] of byKind) {
     const byFile = new Map<string, number[]>();
     for (const frame of set) {
       const i = frame.lastIndexOf(':');
@@ -775,15 +802,29 @@ function unreachedSources(): { missing: string[]; badEntries: string[] } {
     }
     frames.set(kind, byFile);
   }
-  const reached = (src: BusySource) => (frames.get(src.kind)?.get(src.file) ?? []).some((line) => (line >= src.lines[0] && line <= src.lines[1])
+  return (src) => (frames.get(src.kind)?.get(src.file) ?? []).some((line) => (line >= src.lines[0] && line <= src.lines[1])
     || (!!src.tail && (src.tail.lines[line - 1] ?? '').includes(`${src.tail.name}(`)));
-  const sources = busySources();
-  const unreached = sources.filter((src) => !reached(src));
-  const hits = (entry: (typeof UNREACHED)[number]) => sources.filter((src) => src.kind === entry.kind && src.at === entry.at && src.text.includes(entry.anchor));
-  const listed = new Set(UNREACHED.flatMap((entry) => (hits(entry).length === 1 && !reached(hits(entry)[0]!) ? hits(entry) : [])));
+}
+
+/** 表（UNREACHED・NOT_INJECTED）の行が、条件に合う源の 1 か所だけを指すか。合わない行と、表に無い源を返す */
+function checkTable(sources: BusySource[], table: Array<{ kind: SourceKind; at: string; anchor: string }>, isCase: (src: BusySource) => boolean): { missing: string[]; badEntries: string[] } {
+  const hits = (entry: (typeof table)[number]) => sources.filter((src) => src.kind === entry.kind && src.at === entry.at && src.text.includes(entry.anchor));
+  const good = (entry: (typeof table)[number]) => hits(entry).length === 1 && isCase(hits(entry)[0]!);
+  const listed = new Set(table.flatMap((entry) => (good(entry) ? hits(entry) : [])));
   return {
-    missing: unreached.filter((src) => !listed.has(src)).map((src) => `${src.kind} ${src.at} :${src.line} ${src.text.slice(0, 70)}`),
-    badEntries: UNREACHED.filter((entry) => hits(entry).length !== 1 || reached(hits(entry)[0]!)).map((entry) => `${entry.kind} ${entry.at} 「${entry.anchor}」: ${hits(entry).length} か所${hits(entry).some(reached) ? '（通っている）' : ''}`),
+    missing: sources.filter((src) => isCase(src) && !listed.has(src)).map((src) => `${src.kind} ${src.at} :${src.line} ${src.text.slice(0, 70)}`),
+    badEntries: table.filter((entry) => !good(entry)).map((entry) => `${entry.kind} ${entry.at} 「${entry.anchor}」: ${hits(entry).length} か所${hits(entry).length === 1 ? '（条件に合わない）' : ''}`),
+  };
+}
+
+/** 通らない混み合いの源（UNREACHED に無いもの）と、通ったのに注入しなかった源（NOT_INJECTED に無いもの）、正しくない表の行 */
+function sourceGaps(): { unreached: { missing: string[]; badEntries: string[] }; notInjected: { missing: string[]; badEntries: string[] } } {
+  const reached = frameIndex(reachedFrames);
+  const injected = frameIndex(injectedFrames);
+  const sources = busySources();
+  return {
+    unreached: checkTable(sources, UNREACHED, (src) => !reached(src)),
+    notInjected: checkTable(sources, NOT_INJECTED, (src) => reached(src) && !injected(src)),
   };
 }
 
@@ -791,6 +832,7 @@ test('どの経路も、k 番目の上流の呼び出しの混み合いを、429
   const failures: string[] = [];
   let injected = 0;
   reachedFrames.clear();
+  injectedFrames.clear();
   for (const t of targets()) {
     const free = await once(t, 0);
     // 混み合いの無い回は 2xx（MCP は isError でない）。そうでなければ、free に書いた結果（そこで止まる経路の、その先の源は、注入が届かない）
@@ -806,9 +848,12 @@ test('どの経路も、k 番目の上流の呼び出しの混み合いを、429
       continue;
     }
     const n = free.events.length;
+    const gate = (event: string | undefined) => /^(wait|budget|queue) /.test(event ?? '');
     for (let k = 1; k <= n; k++) {
-      // 同じ関数の 1 回の呼び出しの中で続く源（順番の確かめ・予算・順番の取得）は、最初の 1 つにだけ注入する（呼んだ側に届く例外は同じ）
-      if (k > 1 && free.invocations[k - 1] === free.invocations[k - 2]) continue;
+      // 同じ関数の 1 回の呼び出しの中で続く順番の確かめ・予算・順番の取得は、最初の 1 つにだけ注入する（飛ばした源は NOT_INJECTED に理由が要る）。
+      // 上流の呼び出し（fetch・static など）は、同じ関数の中で続いても飛ばさない（呼び出しごとに catch が違いうる。天気の概況の取得など）
+      if (k > 1 && free.invocations[k - 1] === free.invocations[k - 2] && gate(free.events[k - 1]) && gate(free.events[k - 2])) continue;
+      injected++;
       const r = await once(t, k);
       const at = `${t.label} k=${k}/${n} (${r.events[k - 1] ?? '-'})`;
       if (!r.fired) {
@@ -823,13 +868,15 @@ test('どの経路も、k 番目の上流の呼び出しの混み合いを、429
       const oddRows = [...r.dbAfter].filter((row) => !r.dbBefore.has(row) && !free.dbAfter.has(row));
       if (oddRows.length > 0 && !t.dbWrite) failures.push(`${at}: 混み合いの回に、混み合いの無い回と違う中身を DB へ書いた: ${oddRows.map((row) => row.slice(0, 80)).join(', ')}`);
     }
-    injected += n;
   }
   expect(failures).toEqual([]);
-  // 作り物の上流が崩れて、ほとんど注入しなくなったら気づく（2026-12-06 は 109 の経路・ツールに 962 回）
-  expect(injected).toBeGreaterThan(800);
+  // 作り物の上流が崩れて、ほとんど注入しなくなったら気づく（2026-12-09 は 137 の経路・ツールの行に 1,027 回。飛ばした回は数えない）
+  expect(injected).toBeGreaterThan(900);
   // どの行も通らない混み合いの源は、入力の行を足すか、UNREACHED に理由を書く
-  const { missing, badEntries } = unreachedSources();
-  expect(missing).toEqual([]);
-  expect(badEntries).toEqual([]);
+  const { unreached, notInjected } = sourceGaps();
+  expect(unreached.missing).toEqual([]);
+  expect(unreached.badEntries).toEqual([]);
+  // 通ったのに、どの回も注入しなかった源は、NOT_INJECTED に理由を書く（同じ呼び出しの中の 2 つ目の源を、飛ばしたまま数えない）
+  expect(notInjected.missing).toEqual([]);
+  expect(notInjected.badEntries).toEqual([]);
 }, 300_000);

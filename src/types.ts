@@ -783,9 +783,18 @@ const AddressDatasetSchema = z.object({
   updatedAt: z.string().nullable().describe('使ったデータのうち最も古い取得元の最終更新日 (YYYY-MM-DD)'),
   stale: z.boolean().describe('確認日時が期限の2倍を超えたデータを使った'),
 }).describe('答えに使ったデータの新しさ');
+/** 住所に当たる郵便番号（逆引き・正規化・逆ジオコーディング・施設の住所） */
+const AddressPostalCodeSchema = z.object({
+  zipcode: z.string(),
+  town: z.string().describe('町域（括弧の注記を除いた名前。市区町村の既定番号は空）'),
+  townRaw: z.string().describe('郵便番号データの町域の欄のまま'),
+  exact: z.boolean().describe('括弧の注記（丁目・番地の範囲、通り名）まで解釈して、この住所に当たる'),
+  fallback: z.boolean().describe('町字の専用番号が無く、市区町村の既定番号を返した'),
+});
 const addressResultBase = {
   incomplete: z.boolean().optional().describe('待ち時間までにデータが揃わず、取れている範囲で答えた。数秒後の再呼び出しで完全になる'),
   pending: z.array(z.string()).optional().describe('取得中のデータ'),
+  unavailable: z.array(z.object({ artifact: z.string(), message: z.string() })).optional().describe('取得に失敗したか、Sora の構築の順番・予算で断られたデータ (artifact) と理由。取れている範囲で答えた (incomplete)'),
   dataset: AddressDatasetSchema,
   attribution: z.string().describe('出典・加工の明記。結果を表示・公開する際に必ず併記する'),
 };
@@ -799,13 +808,15 @@ export const PostalCodeResultSchema = z.looseObject({
   count: z.number().int().optional().describe('順引き時の候補数。該当なしは 0'),
   candidates: z.array(z.looseObject({
     kind: z.enum(['general', 'office', 'po_box']), prefecture: z.string(), city: z.string(), town: z.string(),
+    townRaw: z.string().describe('郵便番号データの町域の欄のまま'),
     detail: z.string().optional().describe('事業所の小字・丁目・番地等'),
     office: z.string().optional().describe('事業所名 (office / po_box のみ)'),
-    lgCode: z.string().optional(), lat: z.number().optional(), lon: z.number().optional(),
+    lgCode: z.string().optional(), machiazaIds: z.array(z.string()).optional().describe('当たる町字の ID (アドレス・ベース・レジストリ)'),
+    lat: z.number().optional(), lon: z.number().optional(),
     locationLevel: z.number().int().optional().describe('座標の細かさ。2 市区町村 / 3 町字 / 8 番地'),
   })).optional(),
   address: z.string().optional(), normalized: z.string().optional(), level: z.number().int().optional(),
-  postalCodes: z.array(z.looseObject({ zipcode: z.string(), exact: z.boolean(), fallback: z.boolean() })).optional().describe('逆引き時の郵便番号。fallback は市区町村の既定番号'),
+  postalCodes: z.array(AddressPostalCodeSchema).optional().describe('逆引き時の郵便番号。fallback は市区町村の既定番号'),
   ...addressResultBase,
 });
 
@@ -827,7 +838,7 @@ export const NormalizeAddressResultSchema = z.looseObject({
   keys: z.record(z.string(), z.unknown()).describe('結合キー (prefCode, lgCode, machiazaId, blk, rsdt, prc)'),
   point: z.object({ lat: z.number(), lon: z.number(), level: z.number().int() }).optional().describe('代表点。level は 8 番地・号の点 / 7 街区の代表点 (国土交通省) / 3 町字 / 2 市区町村。精度は level で判断する'),
   pointSource: z.enum(['mlit']).optional().describe('point を国土交通省の街区の点で補ったとき mlit (ABR の地番に位置参照が無い場合。point.level は 7)'),
-  postalCodes: z.array(z.looseObject({ zipcode: z.string() })),
+  postalCodes: z.array(AddressPostalCodeSchema),
   checks: z.looseObject({
     zipcode: z.looseObject({
       status: z.enum(['match', 'partial', 'mismatch', 'unknown']).describe('match 町域の番号に含まれる / partial 同じ市区町村の別の町・既定の番号 / mismatch 別の市区町村・存在しない / unknown 住所を解釈できない'),
@@ -871,8 +882,11 @@ export const ReverseGeocodeResultSchema = z.looseObject({
   distanceMeters: z.number().optional().describe('最寄りの点までの距離。ポリゴンの包含判定ではなく代表点による最寄り判定'),
   approximate: z.boolean().optional(),
   keys: z.record(z.string(), z.unknown()),
-  postalCodes: z.array(z.looseObject({ zipcode: z.string() })).optional(),
-  alternatives: z.array(z.looseObject({})).optional(),
+  postalCodes: z.array(AddressPostalCodeSchema).optional(),
+  alternatives: z.array(z.object({
+    normalized: z.string(), level: z.number().int(), distanceMeters: z.number(),
+    numberSource: z.enum(['rsdt', 'chiban', 'mlit']).nullable(),
+  })).optional().describe('近くのほかの住所の候補'),
   ...addressResultBase,
 });
 
@@ -911,7 +925,7 @@ export const PoiItemSchema = z.object({
     level: z.number().int().describe('正規化レベル (2 市区町村 / 3 町字 / 8 番地・号)'),
     numberSource: z.enum(['rsdt', 'chiban', 'mlit']).nullable().describe('番地・号を何で照合したか。mlit は街区符号まで。null は未照合'),
     keys: z.record(z.string(), z.unknown()).describe('結合キー (lgCode, machiazaId など)'),
-    postalCodes: z.array(z.object({ zipcode: z.string(), town: z.string(), townRaw: z.string(), exact: z.boolean(), fallback: z.boolean() })),
+    postalCodes: z.array(AddressPostalCodeSchema),
     check: z.object({
       status: z.enum(['match', 'partial', 'mismatch', 'unknown']).describe('住所と施設の座標の突き合わせ結果'),
       distanceMeters: z.number().optional(),
@@ -1342,10 +1356,27 @@ export const SearchWebItemSchema = z.object({
   title: z.string().describe('検索結果タイトル'),
   url: z.string().describe('リンク先 URL'),
   snippet: z.string().optional().describe('スニペット・要約文'),
+  description: z.string().optional().describe('スニペット (snippet と同じ文)'),
+  domain: z.string().optional().describe('結果のページのドメイン'),
+  directFetch: z.boolean().optional().describe('Yahoo の検索結果のページを直接読んだ結果なら true'),
   siteName: z.string().optional().describe('サイト名・メディア名'),
   publishedTime: z.string().optional().describe('公開日時'),
   author: z.string().optional().describe('著者名'),
   source: z.string().optional().describe('ソース識別子'),
+  // formats を指定したときに、結果のページから足す欄（scrape と同じ）
+  contentStatus: ScrapeResponseSchema.shape.contentStatus,
+  markdown: z.string().optional().describe('formats に markdown を含めたとき: 結果のページの本文 (Markdown)'),
+  isSnippetFallback: z.boolean().optional().describe('本文が短すぎて、スニペットから作った Markdown を返したとき true'),
+  html: ScrapeResponseSchema.shape.html,
+  rawHtml: ScrapeResponseSchema.shape.rawHtml,
+  links: ScrapeResponseSchema.shape.links,
+  screenshot: ScrapeResponseSchema.shape.screenshot,
+  jsonLd: ScrapeResponseSchema.shape.jsonLd,
+  images: ScrapeResponseSchema.shape.images,
+  tables: ScrapeResponseSchema.shape.tables,
+  events: ScrapeResponseSchema.shape.events,
+  warnings: ScrapeResponseSchema.shape.warnings,
+  scrapeError: z.string().optional().describe('formats を指定したとき、結果のページを読めなかった理由'),
 });
 
 export const SearchWebResponseSchema = z.object({
@@ -1355,6 +1386,14 @@ export const SearchWebResponseSchema = z.object({
   data: z.object({
     count: z.number().optional().describe('検索結果総数'),
     items: z.array(SearchWebItemSchema).describe('検索ヒット一覧'),
+    source: z.literal('web').optional().describe('ソース ("web")'),
+    originalQuery: z.string().optional().describe('指定された検索キーワード (検索語を足した答え・制限で止めた答えのとき)'),
+    effectiveQuery: z.string().optional().describe('結果を得た検索語 (緩めた検索語のこともある)'),
+    isFallback: z.boolean().optional().describe('元の検索語を緩めた検索語が結果に寄与したか'),
+    adaptiveUnion: z.boolean().optional().describe('初回の結果が弱く、追加の検索語の結果とまとめたとき true'),
+    confidenceReasons: z.array(z.string()).optional().describe('追加の検索をした理由 (adaptiveUnion のとき)'),
+    partial: z.boolean().optional().describe('検索語の取得が失敗したあとに得た、欠けうる結果のとき true (providerErrors を伴う)。この応答は 1 分だけキャッシュする'),
+    stopReason: z.string().optional().describe('検索を途中でやめた理由 (throttled のとき "provider_rate_limited")'),
     throttled: z.boolean().optional().describe('Yahoo に制限され (HTTP 429)、検索を途中でやめたとき true (stopReason は provider_rate_limited)。この応答はキャッシュしない'),
     stale: z.boolean().optional().describe('失敗・制限のあいだ、前に取った古い結果を返したとき true。この応答はキャッシュしない'),
     failed: z.boolean().optional().describe('どの経路も答えず、items が空のとき true (本当の 0 件と見分ける)'),
@@ -1405,7 +1444,14 @@ export const RealtimeSearchResponseSchema = z.object({
   omittedCount: z.number().int().optional().describe(REALTIME_OMITTED_DESCRIPTION),
   data: z.object({
     count: z.number().describe('取得件数'),
-    items: z.array(RealtimeItemSchema).describe('リアルタイムポスト一覧'),
+    // REST の項目は、取得の順位の欄も付けて返す（MCP は省く）
+    items: z.array(RealtimeItemSchema.extend({
+      providerRank: z.number().optional().describe('Yahoo の結果の中の順位 (0 から)'),
+      providerSort: z.string().optional().describe('その順位の並べ方 (recent・popular)'),
+      retrievalQuery: z.string().optional().describe('その投稿を得た検索語'),
+      retrievalQueryIndex: z.number().optional().describe('その検索語の番号 (0 から)'),
+      retrievalWave: z.number().optional().describe('その検索語を出した回 (0 から)'),
+    })).describe('リアルタイムポスト一覧'),
   }).describe('ポストデータ'),
   cached: z.boolean().describe('キャッシュから返却されたか'),
   cachedAt: CACHE_META_SHAPE.cachedAt,
@@ -1548,6 +1594,7 @@ export const NewsSearchItemSchema = z.object({
   publisher: z.string().optional().describe('配信元メディア名 (例: "朝日新聞デジタル")'),
   author: z.string().optional().describe('著者・配信元'),
   publishedTime: z.string().optional().describe('記事配信日時'),
+  published_at: z.string().optional().describe('記事配信日時 (上流の欄。publishedTime と同じ)'),
   snippet: z.string().optional().describe('記事リード文・スニペット'),
   siteName: z.string().optional().describe('掲載サイト名 ("Yahoo!ニュース")'),
   source: z.literal('news').optional().describe('ソース ("news")'),
@@ -1565,6 +1612,9 @@ export const ChiebukuroSearchItemSchema = z.object({
   url: z.string().describe('知恵袋質問ページ URL'),
   postedAt: z.string().optional().describe('投稿日時'),
   updatedAt: z.string().optional().describe('更新日時'),
+  publishedTime: z.string().optional().describe('投稿日時 (無ければ更新日時)'),
+  posted_at: z.string().optional().describe('投稿日時 (上流の欄。postedAt と同じ)'),
+  updated_at: z.string().optional().describe('更新日時 (上流の欄。updatedAt と同じ)'),
   status: z.string().optional().describe('解決ステータス (解決済み、投票受付中など)'),
   answer_count: z.number().optional().describe('回答数'),
   snippet: z.string().optional().describe('回答または質問のスニペット要約'),
@@ -2937,6 +2987,7 @@ export function generateOpenApiDocument() {
                       detail: {
                         type: 'object',
                         properties: {
+                          provider: { type: 'string', description: '取得元 ("fxtwitter")' },
                           statusId: { type: 'string' },
                           text: { type: 'string' },
                           isNoteTweet: { type: 'boolean' },

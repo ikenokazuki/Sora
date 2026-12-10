@@ -938,7 +938,11 @@ async function followSafeRedirects(
         signal: combined,
       });
     } catch (error) {
-      throw busyRefused?.() ? egressBusyError() : error;
+      if (busyRefused?.()) throw egressBusyError();
+      // wreq-js は、止めた信号の理由を AbortError に替えて投げる（時間切れも「The operation timed out.」の AbortError）。時間切れ（AbortSignal.timeout の
+      // TimeoutError）で止めたときは、その理由を投げる（REST は 408）。呼び出し側の中止（クライアントの切断など）は、AbortError のまま
+      if ((error as { name?: unknown } | null)?.name === 'AbortError' && combined.reason instanceof DOMException && combined.reason.name === 'TimeoutError') throw combined.reason;
+      throw error;
     }
     const refused = busyRefused?.() ?? false;
     // ゲートウェイが混んでいて断った平文 http の応答（全体か、この利用者の接続の上限）は、ページとして返さない（その URL の性質ではないので、

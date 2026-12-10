@@ -2,14 +2,22 @@
 // 外部 API は固定応答（test_fixtures/external_apis.ts）、本文取得は手元のテスト用ページで動かす。
 // 応答にスキーマに無い項目が増えたら（重複項目や書き忘れ）ここで落ちる。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { app } from './index.js';
 import { clearCache } from './cache.js';
+import * as httpFetcher from './http_fetcher.js';
+import { mediaRoutes } from './routes/media.js';
 import { publicDataRoutes } from './routes/public_data.js';
+import { searchRoutes } from './routes/search.js';
 import { trackingRoutes } from './routes/tracking.js';
+import { clearYahooSearchCache } from './retrieval/yahoo_cache.js';
+import * as yahoo from './services/yahoo.js';
 import * as geocoding from './services/geocoding.js';
 import * as browserTrack from './services/tracking/carriers/browser_track.js';
 import { resetFedexTokenForTest } from './services/tracking/carriers/fedex.js';
-import { carriers, egov, gsi, kokkai, transit } from './test_fixtures/data_upstreams.js';
+import { type Answer, carriers, egov, gsi, kokkai, transit } from './test_fixtures/data_upstreams.js';
 import { externalApiFixtureResponse } from './test_fixtures/external_apis.js';
 import { generateOpenApiDocument } from './types.js';
 import { resolveChromiumPath } from './browser_engine.js';
@@ -17,6 +25,10 @@ import { installExternalApiFixtures } from './test_fixtures/external_apis.js';
 import { fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
 import { setHtsModelForTest } from './services/hts_model.js';
 import { missingExampleKeys } from '../scripts/schema-notation/readme_examples.js';
+import { createAddressContext, setAddressContextForTest } from './services/address_context.js';
+import type { AddressBuilder } from './services/address_data.js';
+import { createTestAddressData, settleAddressData } from './test_fixtures/address/builders.js';
+import { FakeUpstream, sampleUpstream } from './test_fixtures/address/harness.js';
 
 const doc: any = generateOpenApiDocument();
 
@@ -143,6 +155,16 @@ const FAILURE_CASES: Record<string, Array<[string, unknown?]>> = {
   'GET /gov/diet-minutes': [['/gov/diet-minutes?keyword=%E4%BA%88%E7%AE%97']],
   'POST /geo/elevation': [['/geo/elevation', { lat: 35.676, lon: 139.745 }], ['/geo/elevation', { address: '東京都千代田区永田町1-7-1' }]],
   'GET /geo/elevation': [['/geo/elevation?lat=35.676&lon=139.745']],
+  // 施設の検索: 地名の座標化（Nominatim）・OpenPOI・住所の付与（住所の手元のデータの構築。POST だけ。GET は同じ処理で、構築が重い）
+  'POST /geo/poi': [['/geo/poi', { query: 'カフェ', center: '原宿', withAddress: true, noCache: true }]],
+  'GET /geo/poi': [['/geo/poi?query=%E3%82%AB%E3%83%95%E3%82%A7&lat=35.676&lon=139.745&noCache=true']],
+  // 住所の 3 つは、呼ばれたときに住所の手元のデータを作る（アドレス・ベース・レジストリ・郵便番号・国土数値情報の取得）
+  'POST /geo/postal-code': [['/geo/postal-code', { zipcode: '100-0014' }], ['/geo/postal-code', { address: '東京都千代田区永田町1-7-1' }]],
+  'GET /geo/postal-code': [['/geo/postal-code?zipcode=1000014']],
+  'POST /geo/address/normalize': [['/geo/address/normalize', { address: '東京都千代田区永田町1-7-1', compareAddress: '千代田区永田町一丁目7番1号' }]],
+  'GET /geo/address/normalize': [['/geo/address/normalize?address=%E5%8C%97%E6%B5%B7%E9%81%93%E6%9C%AD%E5%B9%8C%E5%B8%82%E4%B8%AD%E5%A4%AE%E5%8C%BA%E5%8C%971%E6%9D%A1%E8%A5%BF2%E4%B8%81%E7%9B%AE']],
+  'POST /geo/reverse': [['/geo/reverse', { lat: 35.676, lon: 139.745 }]],
+  'GET /geo/reverse': [['/geo/reverse?lat=43.0614&lon=141.3539']],
   'POST /traffic/flight': [['/traffic/flight', { airport: '羽田' }]],
   'GET /traffic/flight': [['/traffic/flight?airport=%E7%BE%BD%E7%94%B0']],
   'GET /traffic/flight/:airport': [['/traffic/flight/%E7%BE%BD%E7%94%B0']],
@@ -150,16 +172,9 @@ const FAILURE_CASES: Record<string, Array<[string, unknown?]>> = {
   'GET /tracking/:carrier/:number': [['/tracking/seino/123456789012']],
   'GET /tracking/:number': [['/tracking/123456789012']],
 };
-const NO_FAILURE_CASE: Record<string, string> = {
-  'POST /geo/poi': '施設の検索は、住所の手元のデータ（address_context）を使う。試験では作らない（住所の試験が受け持つ）',
-  'GET /geo/poi': '同上',
-  'POST /geo/postal-code': '郵便番号は、住所の手元のデータだけで答える（上流が無い）',
-  'GET /geo/postal-code': '同上',
-  'POST /geo/address/normalize': '住所の正規化は、住所の手元のデータだけで答える（上流が無い）',
-  'GET /geo/address/normalize': '同上',
-  'POST /geo/reverse': '逆ジオコーディングは、住所の手元のデータだけで答える（上流が無い）',
-  'GET /geo/reverse': '同上',
-  'GET /t/:carrier/:number': '署名つきの HTML の表示ページ（JSON の応答ではない）',
+/** 失敗の形を確かめない入口: 200 の JSON の応答スキーマが無いもの（下の試験が確かめる）。上流を呼ばない入口も、FAILURE_CASES に挙げる */
+const NO_FAILURE_CASE: Record<string, { path: string; why: string }> = {
+  'GET /t/:carrier/:number': { path: '/t/sagawa/123456789012', why: '署名つきの HTML の表示ページ（JSON の応答ではない）' },
 };
 const dataRoutes = () => [...new Set([...publicDataRoutes.routes, ...trackingRoutes.routes].map((r) => `${r.method} ${r.path}`))];
 const failureModes: Record<string, () => Response> = {
@@ -168,30 +183,44 @@ const failureModes: Record<string, () => Response> = {
   json: () => Response.json({}),
   empty: () => new Response(''),
 };
-const dataUpstream = (url: URL, init?: RequestInit) => externalApiFixtureResponse(url) ?? egov(url) ?? kokkai(url) ?? gsi(url) ?? transit(url) ?? carriers(url, init);
+/** 住所の手元のデータの作り物の取得元（千代田区・札幌市中央区。番地・地番・国土数値情報まで） */
+const addressUp = sampleUpstream({ numbers: true, mlit: true });
+/** OpenPOI の作り物（永田町の施設 1 件） */
+const openPoi = (url: URL) => (url.hostname === 'api.openpoiapi.com' ? Response.json({ count: 1, results: [{ name: '作り物のカフェ', address: '東京都千代田区永田町1-7-1', lat: 35.676, lng: 139.745, category: 'cafe', licenses: ['ODbL'], attributions: ['作り物'] }] }) : undefined);
+/** いま構築している住所のデータの一式（構築は 1 つずつ。その間の取得は、一式ごとにまとめて壊す） */
+let buildingJob = '';
+const dataUpstream = async (url: URL, init?: RequestInit) => externalApiFixtureResponse(url) ?? egov(url) ?? kokkai(url) ?? gsi(url) ?? transit(url) ?? openPoi(url)
+  ?? (addressUp.routes.has(url.href) ? addressUp.fetchFn(url.href, init) : undefined) ?? carriers(url, init);
 
 describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI の 200 のスキーマに載っているキーだけを返す', () => {
   let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
   let renderSpy: ReturnType<typeof spyOn<typeof browserTrack, 'renderTrackingPage'>>;
   let geocodeSpy: ReturnType<typeof spyOn<typeof geocoding, 'geocodeAddress'>>;
+  let addressRoot = '';
   beforeEach(() => {
+    addressRoot = mkdtempSync(join(tmpdir(), 'contract-address-'));
     fetchSpy = spyOn(globalThis, 'fetch');
     renderSpy = spyOn(browserTrack, 'renderTrackingPage').mockResolvedValue(undefined);
     // 共有の地名検索は Nominatim の前に 1 秒待つ。同じ作り方の、待たない地名検索で呼ぶ
     geocodeSpy = spyOn(geocoding, 'geocodeAddress').mockImplementation((query, options) => geocoding.createGeocoder({ sleep: async () => {} })(query, options));
   });
-  afterEach(() => {
+  afterEach(async () => {
     fetchSpy.mockRestore();
     renderSpy.mockRestore();
     geocodeSpy.mockRestore();
     resetFedexTokenForTest();
     clearCache();
+    setAddressContextForTest(null);
+    await settleAddressData();
+    rmSync(addressRoot, { recursive: true, force: true });
   });
 
   test('公共データ・追跡の REST の入口は、どれも失敗の形の依頼があるか、無い理由がある（使われない項目も落ちる）', () => {
     const routes = dataRoutes();
     expect(routes.filter((r) => !(r in FAILURE_CASES) && !(r in NO_FAILURE_CASE))).toEqual([]);
     expect([...Object.keys(FAILURE_CASES), ...Object.keys(NO_FAILURE_CASE)].filter((r) => !routes.includes(r))).toEqual([]);
+    // 確かめない理由（JSON でない）が本当か: OpenAPI に 200 の JSON の応答スキーマが無い
+    expect(Object.entries(NO_FAILURE_CASE).filter(([route, { path }]) => responseSchema(route.split(' ')[0]!, path) !== undefined).map(([route]) => route)).toEqual([]);
   });
 
   test('上流を 1 つずつ壊した応答（200 のもの）のキーが、200 のスキーマに載っている', async () => {
@@ -206,20 +235,39 @@ describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI �
           const asked: string[] = [];
           fetchSpy.mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
             const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-            const key = `${(init?.method ?? 'GET').toUpperCase()} ${raw}`;
+            const key = buildingJob ? `address ${buildingJob}` : `${(init?.method ?? 'GET').toUpperCase()} ${raw}`;
             asked.push(key);
             if (broken?.key === key) return failureModes[broken.mode]();
             return (await dataUpstream(new URL(raw), init)) ?? new Response('no fixture', { status: 599 });
           }) as never);
           clearCache();
           resetFedexTokenForTest();
+          // 住所の手元のデータは、回ごとに空から作る（取得元を壊した回の構築を、次の回に持ち越さない）。取得は、上の fetch を通す
+          const viaFetch = Object.assign(new FakeUpstream(), { fetchFn: (url: string, init?: RequestInit) => globalThis.fetch(url, init) });
+          const wrap = (inner: AddressBuilder): AddressBuilder => ({
+            run: async (job) => {
+              buildingJob = JSON.stringify(job);
+              try {
+                await inner.run(job);
+              } finally {
+                buildingJob = '';
+              }
+            },
+          });
+          setAddressContextForTest(createAddressContext(createTestAddressData(mkdtempSync(join(addressRoot, 'a-')), { up: viaFetch, wrap }).data));
           const res = await app.request(path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
-          return { asked, status: res.status, json: res.status === 200 ? await res.json() : undefined };
+          const json = res.status === 200 ? await res.json() : undefined;
+          await settleAddressData();
+          return { asked, status: res.status, json };
         };
         const healthy = await call();
         expect({ route, path, status: healthy.status }).toEqual({ route, path, status: 200 });
-        for (const key of [...new Set(healthy.asked)]) {
-          for (const mode of Object.keys(failureModes)) {
+        // 住所の手元のデータは、構築の一式（job）ごとに、その取得をまとめて 503 で壊す。どの壊れ方も、その一式の構築の失敗（unavailable）になり、
+        // 回ごとに空から作って重いため
+        const keys = [...new Set(healthy.asked)];
+        for (const key of keys) {
+          const modes = key.startsWith('address ') ? ['503'] : Object.keys(failureModes);
+          for (const mode of modes) {
             const broken = await call({ key, mode });
             if (broken.json === undefined) continue;
             checked++;
@@ -229,6 +277,147 @@ describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI �
       }
     }
     expect(checked).toBeGreaterThan(20);
+    expect([...new Set(undeclared)]).toEqual([]);
+  }, 60_000);
+});
+
+// ---- 検索・メディアの REST（7 回目の再監査 C N2・E 7）: ふつうの形と、欠けた形（partial）・失敗の形（throttled・failed）の応答のキー ----
+
+/** 作り物の上流の、Yahoo の Web 検索の結果のページ（sw-Card の形） */
+const serp = (items: Array<{ url: string; title: string }>) => `<html><head><title>検索結果 - Yahoo!検索</title></head><body>${items
+  .map((i) => `<a href="${i.url}" class="sw-Card__titleInner"><br/><h3 class="t"><span>${i.title}</span></h3></a><p class="sw-Card__summary">${i.title} の概要です。</p>`).join('')}</body></html>`;
+/** 日付の入った検索語（緩めた検索語の候補ができる。主の検索が失敗すると、緩めた検索語の答えが partial になる） */
+const DATED = '作り物の話題 12月8日';
+/** 同梱のバイナリの答え（ツールごと。欄の名前はバイナリの出す名前） */
+const BINARY: Record<string, unknown> = {
+  yahoo_image_search: { ok: true, provider: 'yahoo', vertical: 'image', query: 'q', page: 1, count: 1, next_page: 2, related_queries: [], items: [{ id: 'i1', title: '画像', source_url: 'https://example.com/p', source_site: 'example.com', file_format: 'jpeg', original: { url: 'https://example.com/o.jpg', width: 10, height: 10 }, thumbnail: { url: 'https://example.com/t.jpg' }, cached: { url: 'https://example.com/c.jpg' }, platform: 'web' }] },
+  yahoo_video_search: { ok: true, provider: 'yahoo', vertical: 'video', query: 'q', page: 1, count: 1, items: [{ id: 'v1', title: '動画', url: 'https://www.example.com/v1', duration: '1:00', summary: '概要', thumbnail: 'https://example.com/t.jpg', upload_date: '1日前', uploader: '投稿者', platform: 'Example' }] },
+  yahoo_news_search: { items: [{ title: 'ニュース', url: 'https://news.example.com/a', publisher: '作り物新聞', published_at: '2026-12-08T10:00:00+09:00', snippet: 'リード文' }] },
+  yahoo_chiebukuro_search: { items: [{ title: '質問', url: 'https://chiebukuro.example.com/q', status: '解決済み', answer_count: 2, posted_at: '2026-12-01 10:00', updated_at: '2026-12-02 10:00', snippet: '回答の抜粋' }] },
+  yahoo_suggest_keywords: { ok: true, provider: 'yahoo', vertical: 'suggest', query: 'q', count: 1, suggestions: [{ keyword: '作り物 候補', search_url: 'https://search.yahoo.co.jp/search?p=x' }] },
+};
+const REALTIME_ENTRY = { id: '1900000000000000001', screenName: 'someone', name: 'Someone', displayText: '作り物の話題の投稿', url: 'https://x.com/someone/status/1900000000000000001', createdAt: 1765180800, replyCount: 1, rtCount: 2, likesCount: 3, userUrl: 'https://x.com/someone', hashtags: ['作り物'] };
+const png = () => new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0]);
+
+/** Web 検索の結果のページの答え方（何回目の問い合わせを失敗にするか） */
+let serpMode: 'ok' | 'first-fails' | 'all-fail' | 'limited' = 'ok';
+let serpCalls = 0;
+function searchUpstream(url: URL): Answer {
+  const html = (body: string) => new Response(body, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  if (url.hostname === 'search.yahoo.co.jp' && url.pathname === '/search') {
+    serpCalls++;
+    if (serpMode === 'limited') return new Response('Too Many Requests', { status: 429 });
+    if (serpMode === 'all-fail' || (serpMode === 'first-fails' && serpCalls === 1)) return new Response('Service Unavailable', { status: 503 });
+    return html(serp([1, 2, 3, 4].map((n) => ({ url: `https://site${n}.example/d${n}`, title: `作り物の話題 12月8日 その ${n}` }))));
+  }
+  if (url.hostname === 'search.yahoo.co.jp' && url.pathname.startsWith('/realtime/api/')) return Response.json({ timeline: { head: { totalResultsAvailable: 1 }, entry: [REALTIME_ENTRY] } });
+  if (url.hostname === 'search.yahoo.co.jp' && url.pathname === '/realtime') return html('<div id="atkey"><a href="/realtime/search?p=x"><span>1</span><h1>作り物のトレンド</h1></a></div>');
+  if (url.hostname === 'api.fxtwitter.com') return Response.json({ tweet: { id: url.pathname.split('/').at(-1), text: '作り物の投稿', author: { name: 'Someone', screen_name: 'someone' } } });
+  if (/\.png$/.test(url.pathname)) return new Response(png(), { headers: { 'content-type': 'image/png' } });
+  if (/\.example$/.test(url.hostname) || url.hostname.endsWith('example.com')) return html(`<html><head><title>結果のページ</title></head><body><p>${'作り物の話題の本文です。'.repeat(20)}</p></body></html>`);
+  return transit(url) ?? externalApiFixtureResponse(url);
+}
+
+/** 経路ごとの依頼（同じ処理の別名の経路も、それぞれ挙げる）。setup は、その依頼の上流の答え方 */
+type SearchCase = { name: string; body: unknown; setup?: () => void };
+const web = (name: string, mode: typeof serpMode, body: Record<string, unknown> = {}): SearchCase => ({ name, body: { query: DATED, noCache: true, ...body }, setup: () => { serpMode = mode; } });
+const deep: SearchCase[] = [{ name: 'deep', body: { query: DATED, noCache: true, scrapeContent: false } }];
+const SEARCH_CASES: Record<string, SearchCase[]> = {
+  'POST /search/web': [web('ふつう', 'ok'), web('主の検索が失敗して緩めた検索語の答え（partial）', 'first-fails'), web('どの経路も答えない（failed）', 'all-fail'), web('制限（throttled）', 'limited'), web('結果のページも読む（formats）', 'ok', { formats: ['markdown'], limit: 2 })],
+  'POST /search/realtime': [{ name: 'realtime', body: { query: '作り物の話題', noCache: true } }],
+  'POST /realtime': [{ name: 'realtime', body: { query: '作り物の話題', noCache: true } }],
+  'POST /realtime/post': [{ name: 'post', body: { statusId: '1900000000000000002' } }],
+  'POST /search/trend': [{ name: 'trend', body: {} }],
+  'POST /search': deep,
+  'POST /search/deep': deep,
+  'POST /search/integrated': deep,
+  'POST /deep-search': deep,
+  'POST /search/image': [{ name: 'image', body: { query: '作り物' } }],
+  'POST /search/video': [{ name: 'video', body: { query: '作り物' } }],
+  'POST /search/news': [{ name: 'news', body: { query: '作り物' } }],
+  'POST /search/chiebukuro': [{ name: 'chiebukuro', body: { query: '作り物' } }],
+  'POST /search/suggest': [{ name: 'suggest', body: { query: '作り物' } }],
+  'POST /transit/route': [{ name: 'transit', body: { from: '東京', to: '品川' } }],
+  'POST /search/song': [{ name: 'song', body: { query: 'アイドル', limit: 2 } }],
+  'POST /search/music/song': [{ name: 'song', body: { query: 'アイドル', limit: 2 } }],
+  'POST /search/artist': [{ name: 'artist', body: { query: 'YOASOBI', limit: 2 } }],
+  'POST /search/music/artist': [{ name: 'artist', body: { query: 'YOASOBI', limit: 2 } }],
+  'POST /search/music': [{ name: 'music', body: { query: 'YOASOBI', limit: 2 } }],
+  'POST /media/inspect-image': [{ name: 'image', body: { url: 'https://example.com/a.png' } }],
+};
+
+describe('検索・メディアの REST の応答（ふつう・欠けた形・失敗の形）も、OpenAPI の 200 のスキーマに載っているキーだけを返す', () => {
+  const spies: Array<{ mockRestore(): void }> = [];
+  beforeEach(() => {
+    serpMode = 'ok';
+    serpCalls = 0;
+    clearCache();
+    clearYahooSearchCache();
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooCallGate();
+    yahoo.resetYahooWebPressure();
+    const realStatic = httpFetcher.fetchWithSafeRedirects;
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, ...rest: unknown[]) => {
+      const answer = await searchUpstream(new URL(url));
+      return answer ? { finalUrl: url, response: answer } : (realStatic as (...a: unknown[]) => unknown)(url, ...rest);
+    }) as never));
+    const realFetch = globalThis.fetch;
+    spies.push(spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
+      const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      return (await searchUpstream(new URL(raw))) ?? realFetch(input, init);
+    }) as never));
+    spies.push(spyOn(yahoo, 'callYahooMcp').mockImplementation((async (tool: string) => {
+      const answer = BINARY[tool];
+      if (!answer) throw new Error(`作り物のバイナリに無いツール: ${tool}`);
+      return { content: [{ type: 'text', text: JSON.stringify(answer) }] };
+    }) as never));
+    // 検索語の間の待ち（混み具合の間隔）を 0 にする
+    const snapshot = yahoo.yahooWebPressure.snapshot.bind(yahoo.yahooWebPressure);
+    spies.push(spyOn(yahoo.yahooWebPressure, 'snapshot').mockImplementation(() => ({ ...snapshot(), spacingMs: 0 })));
+  });
+  afterEach(() => {
+    for (const spy of spies.splice(0).reverse()) spy.mockRestore();
+    clearCache();
+    clearYahooSearchCache();
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooCallGate();
+    yahoo.resetYahooWebPressure();
+  });
+
+  const searchMediaRoutes = () => [...new Set([...searchRoutes.routes, ...mediaRoutes.routes].map((r) => `${r.method} ${r.path}`))];
+
+  test('検索・メディアの REST の入口のうち 200 の応答のスキーマがあるものは、どれも依頼を挙げている（使われない項目も落ちる）', () => {
+    const routes = searchMediaRoutes().filter((r) => responseSchema(r.split(' ')[0]!, r.split(' ')[1]!) !== undefined);
+    expect(routes.length).toBeGreaterThan(15);
+    expect(routes.filter((r) => !(r in SEARCH_CASES))).toEqual([]);
+    expect(Object.keys(SEARCH_CASES).filter((r) => !routes.includes(r))).toEqual([]);
+  });
+
+  test('応答のキーが、200 のスキーマに載っている（欠けた形・失敗の形も）', async () => {
+    const undeclared: string[] = [];
+    const shapes: string[] = [];
+    for (const [route, cases] of Object.entries(SEARCH_CASES)) {
+      const [method, path] = route.split(' ') as ['POST', string];
+      const schema = responseSchema(method, path);
+      for (const c of cases) {
+        serpMode = 'ok';
+        serpCalls = 0;
+        clearCache();
+        clearYahooSearchCache();
+        yahoo.resetYahooBreaker();
+        yahoo.resetYahooWebPressure();
+        // Web 検索の代わりのバイナリは使わない（結果のページの答え方だけで、形を決める）
+        if (path === '/search/web') yahoo.tripYahooBreaker();
+        c.setup?.();
+        const res = await app.request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(c.body) });
+        const json = (await res.json()) as Record<string, any>;
+        expect({ route, name: c.name, status: res.status }).toEqual({ route, name: c.name, status: 200 });
+        if (path === '/search/web') shapes.push(`${c.name}: ${['partial', 'failed', 'throttled'].filter((k) => json.data?.[k] === true).join(',') || '-'}`);
+        for (const missing of missingExampleKeys(json, schema)) undeclared.push(`${route} ${c.name}: ${missing}`);
+      }
+    }
+    // 欠けた形・失敗の形が、本当にその形で返った（作り物の上流が崩れて、ふつうの形だけを確かめていないこと）
+    expect(shapes).toEqual(['ふつう: -', '主の検索が失敗して緩めた検索語の答え（partial）: partial', 'どの経路も答えない（failed）: failed', '制限（throttled）: throttled', '結果のページも読む（formats）: -']);
     expect([...new Set(undeclared)]).toEqual([]);
   }, 60_000);
 });

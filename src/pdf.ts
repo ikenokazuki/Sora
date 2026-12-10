@@ -142,7 +142,7 @@ const killedCause = (reason: PdfKillReason, childLimits: PdfChildLimits): string
   }
 };
 
-/** 1 ページも読めなかったときの失敗の文。time は「タイムアウト」を含める（REST で 408 に分類される） */
+/** 1 ページも読めなかったときの失敗の文。time は「タイムアウト」を含める（REST の 408 は、文でなく reason 'time' で決まる: failureClass） */
 const killedMessage = (reason: PdfKillReason, childLimits: PdfChildLimits): string =>
   `PDF の解析が${reason === 'time' ? 'タイムアウトしました' : '中止されました'}: ${killedCause(reason, childLimits)}`;
 

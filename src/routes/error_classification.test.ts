@@ -1,13 +1,24 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { Hono } from 'hono';
+import { TimeoutError as PuppeteerTimeoutError } from 'puppeteer-core';
 import ts from 'typescript';
-import { BrowserDeadlineError } from '../browser_deadline.js';
+import { BrowserDeadlineError, browserDeadlineSettings } from '../browser_deadline.js';
+import { closeSharedBrowser, resolveChromiumPath } from '../browser_engine.js';
 import { AccessDeniedError, BlockedDestinationError } from '../errors.js';
+import * as htmlConvert from '../html_convert.js';
+import { ConvertLimitError } from '../html_convert.js';
+import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { BodyTimeoutError } from '../net/safe_transport.js';
+import * as pdf from '../pdf.js';
+import { PdfParseLimitError } from '../pdf.js';
+import { startupProbePdf } from '../pdf_probe.js';
 import * as scraper from '../scraper.js';
 import { project, REPO_ROOT } from '../test_fixtures/ast_calls.js';
+import { within } from '../test_fixtures/wait.js';
 import { browserRoutes } from './browser.js';
+import { mediaRoutes } from './media.js';
 import { scrapeRoutes } from './scrape.js';
+import * as utils from './utils.js';
 
 /**
  * 種類の検査「REST の誤りのコードを、誤りの文から探して決める」（v5 の前の 6 回目の再監査 B N6）。
@@ -85,12 +96,20 @@ test('src/routes は、誤りの文を検索して REST のコードを決めな
 const KEYWORDS = ['Forbidden', 'permission', 'private or blocked', '遮断', 'セキュリティ上の理由', 'DNS Rebinding', 'timeout', 'タイムアウト', 'timed out'];
 /** つながらないだけの失敗の文（呼び出し側の URL が入る） */
 const refusedWith = (keyword: string) => new Error(`ブラウザでページを開けませんでした（net::ERR_CONNECTION_REFUSED）: http://127.0.0.1:9/${keyword}`);
-const TYPED: Array<[string, Error, { code: string; status: number; retryable: boolean }]> = [
+const TIMEOUT = { code: 'TIMEOUT', status: 408, retryable: true } as const;
+/** 誤りの種類ごとの、REST の答え（'fallback' は、その経路のふつうの失敗: 500・やり直せる）。時間切れの誤りは、本物の部品が作るもの（名前を真似た物は使わない） */
+const typed = (real: { timeout: unknown; abort: unknown }): Array<[string, unknown, { code: string; status: number; retryable: boolean } | 'fallback']> => [
   ['断った宛先', new BlockedDestinationError('遮断されました: 10.0.0.1'), { code: 'SSRF_BLOCKED', status: 403, retryable: false }],
   ['権限が無い', new AccessDeniedError('Forbidden: You do not have permission to access this browser session'), { code: 'FORBIDDEN', status: 403, retryable: false }],
-  ['puppeteer・fetch の時間切れ', Object.assign(new Error('Navigation timeout of 1 ms exceeded'), { name: 'TimeoutError' }), { code: 'TIMEOUT', status: 408, retryable: true }],
-  ['本文の読み込みの時間切れ', new BodyTimeoutError('本文の読み込みがタイムアウトしました'), { code: 'TIMEOUT', status: 408, retryable: true }],
-  ['ブラウザの全体の時間切れ', new BrowserDeadlineError(1000), { code: 'TIMEOUT', status: 408, retryable: true }],
+  ['puppeteer の時間切れ', new PuppeteerTimeoutError('Navigation timeout of 1 ms exceeded'), TIMEOUT],
+  ['静的な取得の時間切れ（wreq-js が止めた本物）', real.timeout, TIMEOUT],
+  ['静的な取得の、呼び出し側の中止（wreq-js が止めた本物）', real.abort, 'fallback'],
+  ['本文の読み込みの時間切れ', new BodyTimeoutError('本文の読み込みがタイムアウトしました'), TIMEOUT],
+  ['ブラウザの全体の時間切れ', new BrowserDeadlineError(1000), TIMEOUT],
+  ['PDF の解析の時間の上限', new PdfParseLimitError('PDF の解析がタイムアウトしました', 'time'), TIMEOUT],
+  ['PDF の解析のメモリの上限', new PdfParseLimitError('PDF の解析が中止されました', 'memory'), 'fallback'],
+  ['ページの変換の時間の上限', new ConvertLimitError('ページの変換がタイムアウトしました', 'time'), TIMEOUT],
+  ['ページの変換のメモリの上限', new ConvertLimitError('ページの変換が中止されました', 'memory'), 'fallback'],
 ];
 
 describe('REST の誤りのコードは、例外の種類で決まり、URL のパスの語では変わらない', () => {
@@ -134,13 +153,32 @@ describe('REST の誤りのコードは、例外の種類で決まり、URL の�
     expect(wrong).toEqual([]);
   });
 
-  test('断った宛先・権限が無い・時間切れは、種類で 403・408', async () => {
+  test('断った宛先・権限が無い・時間切れは、種類で 403・408（呼び出し側の中止・時間でない上限は、ふつうの失敗）', async () => {
+    // 静的な取得の本物の誤り（返事をしない 127.0.0.1 のサーバーへ、wreq-js で取る）: 時間切れと、呼び出し側の中止
+    const prev = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Promise<Response>(() => {}) });
+    let real: { timeout: unknown; abort: unknown };
+    try {
+      const url = `http://127.0.0.1:${server.port}/`;
+      const stop = new AbortController();
+      setTimeout(() => stop.abort(), 100);
+      real = {
+        timeout: await within(10_000, fetchWithSafeRedirects(url, 100).then(() => undefined, (e: unknown) => e)),
+        abort: await within(10_000, fetchWithSafeRedirects(url, 30_000, 0, undefined, undefined, undefined, stop.signal).then(() => undefined, (e: unknown) => e)),
+      };
+    } finally {
+      server.stop(true);
+      if (prev === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+      else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prev;
+    }
     const wrong: string[] = [];
-    for (const [path, body] of ROUTES) {
-      for (const [what, error, want] of TYPED) {
-        failure = error;
+    for (const [path, body, fallbackCode] of ROUTES) {
+      for (const [what, error, want] of typed(real)) {
+        failure = error as Error;
         const got = await call(path, body);
-        if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push(`${path} ${what}: ${JSON.stringify(got)}`);
+        const expected = want === 'fallback' ? { code: fallbackCode, status: 500, retryable: true } : want;
+        if (JSON.stringify(got) !== JSON.stringify(expected)) wrong.push(`${path} ${what}: ${JSON.stringify(got)}`);
       }
     }
     expect(wrong).toEqual([]);
@@ -169,3 +207,237 @@ describe('本物の経路: /scrape（mode: "fast"）がつながらない URL', 
     expect([res.status, body.code, body.retryable]).toEqual([500, 'SCRAPE_ERROR', true]);
   });
 });
+
+// ---- 時間切れは REST で 408（v5 の前の 7 回目の再監査 E 1・B M4・F F7-1）----
+/**
+ * 6 回目の分類（種類で決める）は、時間切れを名前 TimeoutError でしか見ず、試験も名前を真似た誤りを使っていたので、本物の時間切れ（wreq-js が AbortError に
+ * 替えて投げる静的な取得の timeoutMs・PDF の解析と、ページの変換の別プロセスの時間の上限）が、文書の 408 でなく 500 になっていた。
+ * ここでは、本物の経路（REST → scrapeUrl → 127.0.0.1 のサーバー・本物の別プロセス・本物の Chromium）で時間切れを起こし、REST の答えと、分類に渡った誤りの種類を見る。
+ * 上限の値だけを小さくする（別プロセスの時間の上限は 1 ミリ秒・ブラウザの猶予は 0.5 秒。ページを開く時間〔timeoutMs〕は、負荷のある機械でも足りる 3 秒）
+ */
+const chromePath = resolveChromiumPath();
+interface RealTimeout {
+  what: string;
+  /** 分類（failureClass）に渡る誤りの種類（クラスの名前。DOMException は name） */
+  produces: string;
+  path: '/scrape' | '/scrape/stream';
+  body: (base: string) => Record<string, unknown>;
+  /** 上限を小さくする（戻す関数を返す） */
+  tighten?: () => () => void;
+  skip?: boolean;
+}
+const REAL_TIMEOUTS: RealTimeout[] = [
+  { what: '静的な取得のヘッダーの待ち（timeoutMs）', produces: 'TimeoutError', path: '/scrape', body: (b) => ({ url: `${b}/hang`, mode: 'fast', timeoutMs: 300 }) },
+  { what: '静的な取得のヘッダーの待ち（auto）', produces: 'TimeoutError', path: '/scrape', body: (b) => ({ url: `${b}/hang`, mode: 'auto', timeoutMs: 300 }) },
+  { what: '静的な取得のヘッダーの待ち（stream）', produces: 'TimeoutError', path: '/scrape/stream', body: (b) => ({ url: `${b}/hang`, mode: 'fast', timeoutMs: 300 }) },
+  { what: '静的な取得の本文の読み込み（timeoutMs）', produces: 'BodyTimeoutError', path: '/scrape', body: (b) => ({ url: `${b}/stall`, mode: 'fast', timeoutMs: 300 }) },
+  {
+    what: 'PDF の解析の別プロセスの時間の上限',
+    produces: 'PdfParseLimitError',
+    path: '/scrape',
+    body: (b) => ({ url: `${b}/doc.pdf`, mode: 'fast' }),
+    tighten: () => {
+      const real = pdf.pdfChildLimits;
+      const spy = spyOn(pdf, 'pdfChildLimits').mockImplementation((overrides) => ({ ...real(overrides), hardMs: 1 }));
+      return () => spy.mockRestore();
+    },
+  },
+  {
+    what: 'ページの変換の別プロセスの時間の上限',
+    produces: 'ConvertLimitError',
+    path: '/scrape',
+    body: (b) => ({ url: `${b}/big`, mode: 'fast' }),
+    tighten: () => {
+      const real = htmlConvert.convertChildLimits;
+      const spy = spyOn(htmlConvert, 'convertChildLimits').mockImplementation((overrides) => ({ ...real(overrides), hardMs: 1 }));
+      return () => spy.mockRestore();
+    },
+  },
+  {
+    what: 'ブラウザの全体の時間（timeoutMs と猶予）',
+    produces: 'BrowserDeadlineError',
+    path: '/scrape',
+    body: (b) => ({ url: `${b}/busy`, mode: 'browser', timeoutMs: 3000 }),
+    tighten: () => {
+      const prev = browserDeadlineSettings.graceMs;
+      browserDeadlineSettings.graceMs = 500;
+      return () => { browserDeadlineSettings.graceMs = prev; };
+    },
+    skip: !chromePath,
+  },
+];
+
+describe('本物の経路: 時間切れは REST で 408 TIMEOUT・やり直せる', () => {
+  const prevAllow = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+  let server: ReturnType<typeof Bun.serve>;
+  let base = '';
+  let usedBrowser = false;
+  let warn: { mockRestore(): void } | undefined;
+  // 止めた別プロセスの記録（運用者向けの警告）は、試験の出力に出さない
+  beforeEach(() => { warn = spyOn(console, 'warn').mockImplementation(() => {}); });
+  afterEach(() => warn?.mockRestore());
+  beforeAll(() => {
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
+    const html = (body: string) => new Response(`<!doctype html><html><head><title>t</title></head><body>${body}</body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: (req) => {
+        const path = new URL(req.url).pathname;
+        // ヘッダーを返さない
+        if (path === '/hang') return new Promise<Response>(() => {});
+        // ヘッダーと最初の塊のあと、本文が止まる
+        if (path === '/stall') return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode('<html><body>')) }), { headers: { 'content-type': 'text/html' } });
+        if (path === '/doc.pdf') return new Response(startupProbePdf() as Uint8Array<ArrayBuffer>, { headers: { 'content-type': 'application/pdf' } });
+        // standard でも別プロセスで変換する、要素が 1 万を超えるページ
+        if (path === '/big') return html('<p>x</p>'.repeat(htmlConvert.STANDARD_CHILD_MIN_TAGS + 1));
+        // 読み込みのあとに JavaScript が回り続ける（ページを読む呼び出しが返らない）
+        return html('<p>busy</p><script>addEventListener("load",()=>setTimeout(()=>{for(;;){}},50))</script>');
+      },
+    });
+    base = `http://127.0.0.1:${server.port}`;
+  });
+  afterAll(async () => {
+    server.stop(true);
+    if (prevAllow === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+    else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prevAllow;
+    if (usedBrowser) await within(10_000, closeSharedBrowser()).catch(() => {});
+  });
+
+  for (const row of REAL_TIMEOUTS) {
+    test.skipIf(!!row.skip)(`${row.what}: ${row.produces} → 408`, async () => {
+      const seen: unknown[] = [];
+      const realFailureClass = utils.failureClass;
+      const spy = spyOn(utils, 'failureClass').mockImplementation((err) => {
+        seen.push(err);
+        return realFailureClass(err);
+      });
+      const loosen = row.tighten?.();
+      try {
+        if (row.body(base).mode === 'browser') usedBrowser = true;
+        const app = new Hono().route('/', scrapeRoutes);
+        const res = await within(20_000, Promise.resolve(app.request(row.path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...row.body(base), noCache: true }) })));
+        const text = await within(20_000, res.text());
+        // stream は、200 のあとの error の事象
+        const json = JSON.parse(row.path === '/scrape/stream' ? (/event: error\ndata: (.*)/.exec(text)?.[1] ?? '{}') : text) as { code?: string; status?: number; retryable?: boolean };
+        const status = row.path === '/scrape/stream' ? json.status : res.status;
+        const kinds = seen.map((e) => (e instanceof DOMException ? e.name : (e as object | null)?.constructor?.name));
+        expect({ status, code: json.code, retryable: json.retryable, kinds }).toEqual({ status: 408, code: 'TIMEOUT', retryable: true, kinds: [row.produces] });
+      } finally {
+        loosen?.();
+        spy.mockRestore();
+      }
+    }, 40_000);
+  }
+});
+
+/**
+ * 時間・期限の理由を持つ、src の export した Error の派生（名前に Timeout・Deadline があるか、欄 reason の型に 'time'・'timeout'・'deadline' があるもの）。
+ * どれも REAL_TIMEOUTS に、本物の経路で起こす行が要る（足した種類を、分類が 408 にするかを、本物の誤りで確かめる）
+ */
+test('時間・期限の理由を持つ誤りの種類は、どれも本物の経路の行で 408 を確かめている', () => {
+  const p = project();
+  const found = new Set<string>();
+  const isError = (type: ts.Type, depth = 0): boolean => {
+    if (depth > 8) return false;
+    return (p.checker.getBaseTypes(type as ts.InterfaceType) ?? []).some((base) => {
+      const decl = base.symbol?.declarations?.[0];
+      if (base.symbol?.name === 'Error' && decl && !decl.getSourceFile().fileName.startsWith(`${REPO_ROOT}/src/`)) return true;
+      return isError(base, depth + 1);
+    });
+  };
+  const literals = (type: ts.Type): string[] => (type.isUnion() ? type.types : [type]).flatMap((t) => (t.isStringLiteral() ? [t.value] : []));
+  for (const file of p.files) {
+    const sf = p.program.getSourceFile(`${REPO_ROOT}/${file}`);
+    const mod = sf && p.checker.getSymbolAtLocation(sf);
+    if (!mod) continue;
+    for (const exported of p.checker.getExportsOfModule(mod)) {
+      const sym = exported.flags & ts.SymbolFlags.Alias ? p.checker.getAliasedSymbol(exported) : exported;
+      if (!(sym.flags & ts.SymbolFlags.Class)) continue;
+      const type = p.checker.getDeclaredTypeOfSymbol(sym);
+      if (!isError(type)) continue;
+      const reason = type.getProperty('reason');
+      const timed = /Timeout|Deadline/.test(sym.name) || (!!reason && literals(p.checker.getTypeOfSymbol(reason)).some((v) => /^(time|timeout|deadline)$/.test(v)));
+      if (timed) found.add(sym.name);
+    }
+  }
+  // 列挙が崩れて、何も数えなくなったら気づく（2026-12-09 は BodyTimeoutError・BrowserDeadlineError・PdfParseLimitError・ConvertLimitError）
+  expect(found.size).toBeGreaterThanOrEqual(4);
+  const covered = new Set(REAL_TIMEOUTS.map((row) => row.produces));
+  expect([...found].filter((name) => !covered.has(name))).toEqual([]);
+});
+
+// ---- 経路の catch の 500 は、種類での分類を通す（v5 の前の 7 回目の再監査 E 9）----
+/**
+ * /media/inspect-image は、断った宛先を 500 MEDIA_ERROR で返していた（/scrape・/map・/crawl は 403 SSRF_BLOCKED）。
+ * 検査: src/routes の formatError のうち、状態が 500 になりうるもの（引数を省く・型に 500 を含む）を型検査器で全部数え、囲む catch（または、誤りを引数で
+ * 受け取る関数）が、受けた誤りを分類（failureResponse・failureClass、それを呼ぶ src/routes の関数）に渡していることを求める。
+ * 渡さない場所は CATCH_500_ALLOWED に、場所ごとに理由を書く（当たらない行は落ちる）
+ */
+const CATCH_500_ALLOWED: Array<{ at: string; anchor: string; why: string }> = [
+  { at: 'src/routes/hts_archive.ts (top)', anchor: 'could not be decompressed', why: '保存した gzip の解凍の失敗（取得・ブラウザの誤りは届かない。catch は誤りを受け取らない）' },
+];
+
+test('src/routes の 500 の応答は、受けた誤りを種類で分類してから返す（断った宛先は 403・時間切れは 408）', () => {
+  const p = project();
+  const declOf = (e: ts.Expression) => {
+    const sym = p.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e);
+    return sym && sym.flags & ts.SymbolFlags.Alias ? p.checker.getAliasedSymbol(sym).valueDeclaration : sym?.valueDeclaration;
+  };
+  // 分類する関数: failureResponse・failureClass と、それを呼ぶ src/routes の関数（classifyFetchError など）
+  const classifiers = new Set<ts.Node | undefined>(['failureResponse', 'failureClass'].flatMap((name) => p.references({ file: 'src/routes/utils.ts', name }).filter((s) => s.kind === 'call')
+    .flatMap((s) => [declOf((s.node as ts.CallExpression).expression), s.file.startsWith('src/routes/') ? ts.findAncestor(s.node, ts.isFunctionDeclaration) : undefined])));
+  classifiers.delete(undefined);
+  /** block の中で、誤り（記号 err）を分類する関数に渡しているか */
+  const classifies = (block: ts.Node, err: ts.Symbol) => {
+    let hit = false;
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && classifiers.has(declOf(n.expression)) && n.arguments.some((a) => ts.isIdentifier(a) && p.checker.getSymbolAtLocation(a) === err)) hit = true;
+      if (!hit) ts.forEachChild(n, visit);
+    };
+    visit(block);
+    return hit;
+  };
+  const sites = p.references({ file: 'src/routes/utils.ts', name: 'formatError' }).filter((s) => s.kind === 'call' && s.file.startsWith('src/routes/'));
+  const bad: string[] = [];
+  const used = new Set<(typeof CATCH_500_ALLOWED)[number]>();
+  for (const site of sites) {
+    const call = site.node as ts.CallExpression;
+    const status = call.arguments[3];
+    const statusType = status && p.checker.getTypeAtLocation(status);
+    const may500 = !status || (statusType!.isUnion() ? statusType!.types : [statusType!]).some((t) => !t.isNumberLiteral() || t.value === 500);
+    if (!may500) continue;
+    const handler = ts.findAncestor(call, (n) => ts.isCatchClause(n) || ts.isFunctionLike(n));
+    const err = handler && ts.isCatchClause(handler) ? handler.variableDeclaration && p.checker.getSymbolAtLocation(handler.variableDeclaration.name)
+      : handler && ts.isFunctionLike(handler) ? handler.parameters.map((param) => p.checker.getSymbolAtLocation(param.name)).find((sym) => sym && /^err(or)?$/.test(sym.name)) : undefined;
+    const body = handler && (ts.isCatchClause(handler) ? handler.block : (handler as ts.FunctionLikeDeclaration).body);
+    if (err && body && classifies(body, err)) continue;
+    const allowed = CATCH_500_ALLOWED.find((a) => a.at === site.at && site.text.includes(a.anchor));
+    if (allowed) {
+      used.add(allowed);
+      continue;
+    }
+    const line = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart()).line + 1;
+    bad.push(`${site.file}:${line} ${site.at}: ${site.text.replace(/\s+/g, ' ').slice(0, 90)}`);
+  }
+  expect(bad).toEqual([]);
+  // 当たらない許可の行は落ちる
+  expect(CATCH_500_ALLOWED.filter((a) => !used.has(a)).map((a) => `${a.at} ${a.anchor}`)).toEqual([]);
+  // 列挙が崩れて、何も数えなくなったら気づく（2026-12-09 は 50 か所ほど）
+  expect(sites.length).toBeGreaterThan(40);
+});
+
+// 本物の経路（REST → inspectImage → 静的な取得の宛先の検査）。内部の IP の宛先は、つなぐ前に断る（外へは出ない）
+test('/media/inspect-image の断った宛先は、/scrape と同じ 403 SSRF_BLOCKED・やり直せない', async () => {
+  const prev = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+  delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
+  try {
+    const app = new Hono().route('/', mediaRoutes);
+    const res = await app.request('/media/inspect-image', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'http://10.0.0.1/a.png' }) });
+    const body = (await res.json()) as { code?: string; retryable?: boolean };
+    expect([res.status, body.code, body.retryable]).toEqual([403, 'SSRF_BLOCKED', false]);
+  } finally {
+    if (prev !== undefined) process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prev;
+  }
+});
+

@@ -3,7 +3,7 @@ import { CountryContextRequestSchema } from '../services/country_intel/types.js'
 import { getEvidencePage } from '../services/country_intel/db.js';
 import { getPersistedCountryContext, normalizeCountryRequest, type researchCountryContext } from '../services/country_intel/report.js';
 import { researchCountryWithDefaults } from '../services/country_intel/runtime.js';
-import { busyResponse, formatError } from './utils.js';
+import { failureResponse, formatError } from './utils.js';
 
 export interface IntelligenceRouteDeps {
   research?: typeof researchCountryContext;
@@ -36,7 +36,7 @@ export function createIntelligenceRoutes(deps: IntelligenceRouteDeps = {}) {
     try {
       return c.json(await research(parsed.data, { tenantId: tenantOf(c) }));
     } catch (error) {
-      return busyResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Country context failed', 'INTEL_ERROR', 500);
+      return failureResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Country context failed', 'INTEL_ERROR', 500);
     }
   });
 
@@ -46,7 +46,7 @@ export function createIntelligenceRoutes(deps: IntelligenceRouteDeps = {}) {
       if (!report) return formatError(c, 'Country context not found', 'NOT_FOUND', 404, false);
       return c.json(report);
     } catch (error) {
-      return formatError(c, error instanceof Error ? error.message : 'Country context retrieval failed', 'INTEL_ERROR', 500);
+      return failureResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Country context retrieval failed', 'INTEL_ERROR', 500);
     }
   });
 
@@ -60,7 +60,7 @@ export function createIntelligenceRoutes(deps: IntelligenceRouteDeps = {}) {
       return c.json(page(c.req.param('contextId'), tenantOf(c), { ids, cursor: c.req.query('cursor'), limit }));
     } catch (error) {
       if (error instanceof RangeError) return formatError(c, error.message, 'INVALID_INPUT', 400, false);
-      return formatError(c, error instanceof Error ? error.message : 'Evidence page failed', 'INTEL_ERROR', 500);
+      return failureResponse(c, error) ?? formatError(c, error instanceof Error ? error.message : 'Evidence page failed', 'INTEL_ERROR', 500);
     }
   });
 
