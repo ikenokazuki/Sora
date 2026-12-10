@@ -234,7 +234,8 @@ describe('UPS・FedEx・DHL の API の応答', () => {
 
 describe('否定の delivered（undelivered・not delivered）を配達済みにしない（再監査 5 回目）', () => {
   const NEGATED = ['Undelivered', 'Not delivered - receiver not available', 'The package could not be delivered', "Shipment wasn't delivered", 'Has not yet been delivered'];
-  const ENV: Record<string, Record<string, string>> = {
+  // 名前を型で決めて、試験の状態の検査が戻す名前を数えられるようにする
+  const ENV: Record<string, Partial<Record<'SORA_TRACKING_UPS_CLIENT_ID' | 'SORA_TRACKING_UPS_CLIENT_SECRET' | 'SORA_TRACKING_FEDEX_CLIENT_ID' | 'SORA_TRACKING_FEDEX_CLIENT_SECRET' | 'SORA_TRACKING_DHL_API_KEY', string>>> = {
     ups: { SORA_TRACKING_UPS_CLIENT_ID: 'id', SORA_TRACKING_UPS_CLIENT_SECRET: 'secret' },
     fedex: { SORA_TRACKING_FEDEX_CLIENT_ID: 'id', SORA_TRACKING_FEDEX_CLIENT_SECRET: 'secret' },
     dhl: { SORA_TRACKING_DHL_API_KEY: 'key' },

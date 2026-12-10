@@ -75,7 +75,8 @@ function withEnv(values: Record<string, string>): () => void {
   };
 }
 
-const CARRIER_ENV: Record<string, Record<string, string>> = {
+// 名前を型で決めて、試験の状態の検査が戻す名前を数えられるようにする
+const CARRIER_ENV: Record<string, Partial<Record<'SORA_TRACKING_UPS_CLIENT_ID' | 'SORA_TRACKING_UPS_CLIENT_SECRET' | 'SORA_TRACKING_FEDEX_CLIENT_ID' | 'SORA_TRACKING_FEDEX_CLIENT_SECRET' | 'SORA_TRACKING_DHL_API_KEY', string>>> = {
   ups: { SORA_TRACKING_UPS_CLIENT_ID: 'id', SORA_TRACKING_UPS_CLIENT_SECRET: 'secret' },
   fedex: { SORA_TRACKING_FEDEX_CLIENT_ID: 'id', SORA_TRACKING_FEDEX_CLIENT_SECRET: 'secret' },
   dhl: { SORA_TRACKING_DHL_API_KEY: 'key' },

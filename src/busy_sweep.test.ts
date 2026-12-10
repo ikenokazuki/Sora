@@ -324,8 +324,8 @@ interface Case {
   setup?: () => Promise<unknown>;
   /** この行だけの上流の作り物（共通の作り物より先に見る） */
   upstream?: (url: URL) => Response | undefined;
-  /** この行だけの環境変数（運送会社の API の鍵など） */
-  env?: Record<string, string>;
+  /** この行だけの環境変数（運送会社の API の鍵。名前を型で決めて、試験の状態の検査が戻す名前を数えられるようにする） */
+  env?: CarrierEnv;
   /** 混み合いの無い回が 2xx（MCP は isError でない）にならない行の、その結果と理由。status は REST の状態か、MCP の 'isError' */
   free?: { status: number | 'isError'; why: string };
 }
@@ -335,7 +335,8 @@ const sig = signatureUri(toneBursts(1000, 5));
 const NO_BROWSER = { status: 500, why: 'ブラウザを起動しない（BrowserHandle.get で止める）' } as const;
 /** 住所の取れている範囲で答える呼び出し（断られたデータの ID と文を unavailable に） */
 const ADDRESS_PARTIAL = { doc: '住所の取れている範囲で答える呼び出し（断られたデータを `unavailable` に）', marker: /"unavailable":\[\{"artifact"/ };
-const carrierRow = (carrier: string, trackingNumber: string, env?: Record<string, string>): Case => ({ body: { trackingNumber, carrier, noCache: true }, env });
+type CarrierEnv = Partial<Record<'SORA_TRACKING_UPS_CLIENT_ID' | 'SORA_TRACKING_UPS_CLIENT_SECRET' | 'SORA_TRACKING_FEDEX_CLIENT_ID' | 'SORA_TRACKING_FEDEX_CLIENT_SECRET' | 'SORA_TRACKING_DHL_API_KEY', string>>;
+const carrierRow = (carrier: string, trackingNumber: string, env?: CarrierEnv): Case => ({ body: { trackingNumber, carrier, noCache: true }, env });
 /** 一括・crawl の、混み合いで断られた URL の印 */
 const ITEM_BUSY = /"errorCode":"(?:RESOURCE|BROWSER)_BUSY","retryAfterSec":\d+/;
 /** search_deep の X の検索・公式アカウント・動画の検索・結果のページの補いが断られた印 */
@@ -612,30 +613,31 @@ async function freshAddressData(): Promise<void> {
 async function once(t: Pick<Target, 'run' | 'setup' | 'upstream' | 'env'>, k: number): Promise<{ out: Outcome; events: string[]; invocations: string[]; fired: boolean; writes: Map<string, string>; dbBefore: Set<string>; dbAfter: Set<string> }> {
   const { run, setup } = t;
   const savedRowEnv = Object.fromEntries(Object.keys(t.env ?? {}).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, t.env);
-  rowUpstream = t.upstream;
-  dbRestore(dbBaseline);
-  cache.clearCache();
-  yahooCache.clearYahooSearchCache();
-  // 一度だけの用意（関税率表）も、毎回、初めから（混み合いの注入が、用意の取得にも当たる）。
-  // 関税分類モデルは作り物（本物の一式は SHA-256 が固定で、作り物の上流では用意できない。用意の取得の混み合いは busy_reaudit5.test.ts）
-  setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['9503000073', '9503000090'])]]));
-  resetHtsDataForTest();
-  // 前の回の失敗で開いた、上流ごとの遮断（Yahoo のブレーカー・Web 検索の圧力・国の情報の提供元）も閉じる
-  yahoo.resetYahooCallGate();
-  yahoo.resetYahooBreaker();
-  yahoo.resetYahooWebPressure();
-  resetProviderHttpState();
-  await setup?.();
-  const dbBefore = dbRows();
-  events = [];
-  invocations = [];
-  writes = new Map();
-  injectAt = k;
-  firedAt = 0;
-  round += 1;
-  recording = true;
+  // 行の環境変数を入れたあとの準備（setup など）が投げても、finally で戻す
   try {
+    Object.assign(process.env, t.env);
+    rowUpstream = t.upstream;
+    dbRestore(dbBaseline);
+    cache.clearCache();
+    yahooCache.clearYahooSearchCache();
+    // 一度だけの用意（関税率表）も、毎回、初めから（混み合いの注入が、用意の取得にも当たる）。
+    // 関税分類モデルは作り物（本物の一式は SHA-256 が固定で、作り物の上流では用意できない。用意の取得の混み合いは busy_reaudit5.test.ts）
+    setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['9503000073', '9503000090'])]]));
+    resetHtsDataForTest();
+    // 前の回の失敗で開いた、上流ごとの遮断（Yahoo のブレーカー・Web 検索の圧力・国の情報の提供元）も閉じる
+    yahoo.resetYahooCallGate();
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooWebPressure();
+    resetProviderHttpState();
+    await setup?.();
+    const dbBefore = dbRows();
+    events = [];
+    invocations = [];
+    writes = new Map();
+    injectAt = k;
+    firedAt = 0;
+    round += 1;
+    recording = true;
     // 止まったままの回の見張り。別プロセスの起動は、混んだ機械では 1 回に 15 秒かかった（2026-12-09、3 コアに 10 倍の負荷）。その 4 倍
     const out = await within(roundScope.run(round, run), 60_000).catch((e: unknown): Outcome => ({ status: -1, retryAfter: null, text: `TIMEOUT ${String(e)}` }));
     return { out, events: [...events], invocations: [...invocations], fired: firedAt > 0, writes, dbBefore, dbAfter: dbRows() };

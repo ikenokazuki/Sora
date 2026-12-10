@@ -65,7 +65,7 @@ async function fakePage(blockMedia = false, scopedHeaders?: { origin: string; he
 }
 
 describe('要求を通す（continue）のが失敗しても、受け止めて、その要求は中止する', () => {
-  const cases: Array<[string, { url: string; env?: Record<string, string>; unresolved?: boolean; warmUp?: boolean }]> = [
+  const cases: Array<[string, { url: string; env?: Partial<Record<'SORA_FETCH_ALLOW_PRIVATE_NETWORK' | 'SORA_PROXY_URL', string>>; unresolved?: boolean; warmUp?: boolean }]> = [
     ['内部への取得を許す設定', { url: 'http://allowed.page-requests.example/', env: { SORA_FETCH_ALLOW_PRIVATE_NETWORK: 'true' } }],
     ['data: の要求', { url: 'data:text/plain,x' }],
     ['初めての宛先（名前の検査の後）', { url: 'http://first.page-requests.example/' }],

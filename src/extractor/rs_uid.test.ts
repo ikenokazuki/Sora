@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from '
 import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ChildDropError } from '../child_uid.js';
+import { ChildDropError, childDropProbe as probe } from '../child_uid.js';
 import { getSecurityMetrics, resetSecurityMetrics } from '../security/metrics.js';
 import { withEnv } from '../test_fixtures/env.js';
 import { installFakePdfLauncher } from '../test_fixtures/pdf_launcher.js';
@@ -28,6 +28,8 @@ const unavailable = () => getSecurityMetrics().sora_main_content_rs_uid_unavaila
 
 let fake: ReturnType<typeof installFakePdfLauncher>;
 let warn: ReturnType<typeof spyOn>;
+// 試験が差し替える childDropProbe の欄は、部品の restore() に頼らず、ここでも戻す
+const savedProbe = { ...probe };
 beforeEach(() => {
   fake = installFakePdfLauncher();
   resetSecurityMetrics();
@@ -35,6 +37,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   fake.restore();
+  Object.assign(probe, savedProbe);
   warn.mockRestore();
 });
 

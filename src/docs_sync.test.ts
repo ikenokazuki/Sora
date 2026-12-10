@@ -23,16 +23,17 @@ import { defaultCountryIntelProviderIds } from './services/country_intel/runtime
 const ROOT = join(import.meta.dir, '..');
 const read = (path: string) => readFileSync(join(ROOT, path), 'utf8');
 
-/** 手元の SORA_*（Bun が読む .env を含む）に左右されないよう、文書が書く既定の設定で数える（SORA_DB_PATH は置き場なので残す）。ファイルの終わりに戻す */
-const savedEnv: Record<string, string | undefined> = {};
+/**
+ * 手元の SORA_*（Bun が読む .env を含む）に左右されないよう、文書が書く既定の設定で数える（SORA_DB_PATH は置き場なので残す）。
+ * ファイルの終わりに、環境の全部の名前を写しから戻す（消す名前は手元の環境しだいで、一覧に書けない）
+ */
+let savedEnv: Record<string, string | undefined> = {};
 beforeAll(() => {
-  for (const key of Object.keys(process.env).filter((k) => k.startsWith('SORA_') && k !== 'SORA_DB_PATH')) {
-    savedEnv[key] = process.env[key];
-    delete process.env[key];
-  }
+  savedEnv = { ...process.env };
+  for (const key of Object.keys(process.env)) if (key.startsWith('SORA_') && key !== 'SORA_DB_PATH') delete process.env[key];
 });
 afterAll(() => {
-  Object.assign(process.env, savedEnv);
+  for (const [key, value] of Object.entries(savedEnv)) if (value !== undefined) process.env[key] = value;
 });
 
 /** .gitignore の置き場（と node_modules・.git）を除いた、リポジトリのファイル（pattern は '**\/*.md' の形） */

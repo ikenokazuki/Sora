@@ -18,7 +18,7 @@ const waiting: Array<Promise<Lease>> = [];
 let previous: Record<string, string | undefined> = {};
 
 beforeEach(() => {
-  previous = { SORA_ISOLATION: process.env.SORA_ISOLATION, CHROME_PATH: process.env.CHROME_PATH };
+  previous = { SORA_ISOLATION: process.env.SORA_ISOLATION, CHROME_PATH: process.env.CHROME_PATH, SORA_FETCH_ALLOW_PRIVATE_NETWORK: process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK };
   process.env.CHROME_PATH = process.execPath; // 存在するファイル。ブラウザの場所の検査だけを通す（起動はしない）
 });
 
