@@ -25,7 +25,7 @@ import { ProviderHttpError, ProviderNetworkError, defaultProviderCache } from '.
 import type { ProviderFetch } from './provider_http.js';
 import { createNagerProvider } from './providers/nager.js';
 import { createWorldBankProvider } from './providers/worldbank.js';
-import { createOfficialWebProvider, type WebSearchItem, type WebSearchResult } from './providers/official_web.js';
+import { createOfficialWebProvider, type WebSearchItem, type WebSearchOptions, type WebSearchResult } from './providers/official_web.js';
 import type { ScrapedArticle } from './providers/official_web.js';
 import { OFFICIAL_DOMAIN_SEEDS, seedDomainsForCountry } from './official_domains.js';
 import { resolveRegion } from './region.js';
@@ -43,7 +43,7 @@ export interface DefaultRuntimeOptions {
    * official_web の検索器。未指定時は実在の Yahoo Web 検索を使う（地域条件を落とす再検索は無効）。
    * `SORA_INTEL_WEB_SEARCH=off` で検索を止める（provider は残り、結果が空になる）。テストは明示的に上書きすること。
    */
-  officialWebSearch?: (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[]>;
+  officialWebSearch?: (query: string, maxItems: number, signal: AbortSignal, options?: WebSearchOptions) => Promise<WebSearchItem[]>;
   /** 無効化する provider ID（カンマ区切り）の上書き。未指定時は `SORA_INTEL_DISABLED` を読む。 */
   disabledProviders?: readonly string[];
   /**
@@ -77,13 +77,14 @@ export function createScrapeArticleAdapter(): (url: string, signal: AbortSignal)
  * Yahoo へ出すのは searchYahooWeb だけ（回路・混み具合の記録・利用者ごとの予算を通る。直取得をもう 1 回は出さない）。
  * 失敗は、握って空の結果にしない（空の「成功」が、tenant を含まないキーで 1 時間キャッシュされ、別の利用者にも 0 件が返る）。
  * 順番・予算の断り（ResourceBusyError）はそのまま、制限中（throttled）は 429、どの経路も答えなかった（failed）は通信の失敗として投げる。
- * 項目のある古い・欠けた結果（stale・throttled・partial）は、degraded の印を付けて返す（報告には使い、共有のキャッシュには入れない）
+ * 項目のある古い・欠けた結果（stale・throttled・partial）は、degraded の印を付けて返す（報告には使い、共有のキャッシュには入れない）。
+ * 依頼の noCache は、Yahoo の結果の覚え（5 分）も読まないように渡す
  */
-export function createYahooWebSearchAdapter(): (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[] | WebSearchResult> {
-  return async (query: string, maxItems: number, signal: AbortSignal) => {
+export function createYahooWebSearchAdapter(): (query: string, maxItems: number, signal: AbortSignal, options?: WebSearchOptions) => Promise<WebSearchItem[] | WebSearchResult> {
+  return async (query: string, maxItems: number, signal: AbortSignal, options: WebSearchOptions = {}) => {
     const { searchYahooWeb } = await import('../yahoo.js');
     if (signal.aborted) return [];
-    const result: { items?: Array<Record<string, unknown>>; throttled?: boolean; failed?: boolean; stale?: boolean; partial?: boolean } | undefined = await searchYahooWeb({ query, disableFallback: true });
+    const result: { items?: Array<Record<string, unknown>>; throttled?: boolean; failed?: boolean; stale?: boolean; partial?: boolean } | undefined = await searchYahooWeb({ query, disableFallback: true, noCache: options.noCache });
     if (signal.aborted) return [];
     const items = Array.isArray(result?.items) ? result.items : [];
     if (items.length === 0 && result?.throttled) throw new ProviderHttpError(429);

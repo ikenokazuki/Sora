@@ -9,8 +9,10 @@ export interface WebSearchItem { url: string; title?: string; snippet?: string; 
 /** 検索器が、古い・欠けた結果（制限中の古い結果など）を返したときの形。degraded の結果は、報告には使うが、共有のキャッシュに入れない */
 export interface WebSearchResult { items: WebSearchItem[]; degraded?: boolean; }
 export interface ScrapedArticle { markdown?: string; content?: string; title?: string; }
+/** 検索器への指定。noCache は、依頼の noCache（検索器の中のキャッシュも読まない） */
+export interface WebSearchOptions { noCache?: boolean; }
 export interface OfficialWebDeps {
-  searchWeb?: (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[] | WebSearchResult>;
+  searchWeb?: (query: string, maxItems: number, signal: AbortSignal, options?: WebSearchOptions) => Promise<WebSearchItem[] | WebSearchResult>;
   searchYahooWeb?: (query: string, maxItems: number, signal: AbortSignal) => Promise<WebSearchItem[]>;
   scrapeArticle?: (url: string, signal: AbortSignal) => Promise<ScrapedArticle>;
   scrapeUrl?: (url: string, signal: AbortSignal) => Promise<ScrapedArticle>;
@@ -100,7 +102,7 @@ export function createOfficialWebProvider(deps: OfficialWebDeps): CountryIntelPr
       for (const q of queries.length ? queries : [{ pass: 1 as const, providerId: 'official_web', query: input.region.name, topics: [], maxItems: 10 }]) {
         if (cutoff.aborted) { cut = true; failedAt = answered + 1; break; }
         try {
-          const found = await Promise.race([searchWeb(q.query, Math.min(q.maxItems, 20), searchSignal), stopped]);
+          const found = await Promise.race([searchWeb(q.query, Math.min(q.maxItems, 20), searchSignal, { noCache: input.request.noCache === true }), stopped]);
           const items = Array.isArray(found) ? found : found.items;
           if (!Array.isArray(found) && found.degraded) degradedSearch = true;
           all.push(...webItemsToAcquisition(items, input, deps.verifiedDomains, new Date()));

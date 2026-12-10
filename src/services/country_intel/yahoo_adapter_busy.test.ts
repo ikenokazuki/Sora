@@ -111,6 +111,21 @@ describe('official_web（既定の実行口）: 制限中・失敗の Web 検索
     expect(sets.filter((key) => key.includes('official_web'))).toEqual([]);
   });
 
+  // 以前は、依頼の noCache が Web 検索に届かず、2 回目は Yahoo の結果の覚え（5 分）から返していた（8 回目の再監査 C F1）
+  test('noCache: true の 2 回目も、Yahoo の結果の覚えを読まず、Yahoo に聞き直す', async () => {
+    const serp = '<a href="https://www.kantei.go.jp/jp/a" class="sw-Card__titleInner"><h3><span>首相官邸の発表</span></h3></a><p class="sw-Card__summary">日本 政府 発表</p>';
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async () => { fetched++; return { response: new Response(serp) }; }) as never));
+    const fresh = () => researchCountryWithDefaults({ region: 'Japan', noCache: true }, { cache },
+      { disabledProviders: defaultCountryIntelProviderIds.filter((id) => id !== 'official_web'), scrapeArticle: async () => ({}) });
+    expect(officialRun(await fresh())?.status).toBe('success');
+    const first = fetched;
+    fetched = 0;
+    yahoo.resetYahooCallGate();
+    expect(officialRun(await fresh())?.status).toBe('success');
+    expect(first).toBeGreaterThan(0);
+    expect(fetched).toBe(first);
+  });
+
   // 以前は、あとの 1 つの検索語が制限・失敗すると、それまでの検索語で集めた項目を全部捨て、提供元ごと失敗にしていた
   // （失敗のときは、提供元ごとやり直して、成功した検索語も取り直した）
   for (const [label, status] of [['制限中（429）', 429], ['失敗（503）', 503]] as const) {
