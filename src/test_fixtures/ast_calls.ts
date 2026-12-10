@@ -54,6 +54,8 @@
  *   例: p.moduleStores(['src/retrieval/yahoo_cache.ts']).map((s) => `${s.file} ${s.name}`)
  *
  * - p.stringValues(expr): string[] | undefined — 式の型が文字列の literal（の合併）なら、その値（CDP のメソッド名を定数で渡す形など）。
+ * - functionsTakingField(p, field): string[] — export した関数のうち、どれかの引数の型（合併型ならそのどれか）が欄 field を持つもの（「ファイル#名前」）。
+ *   noCache を受け取る入口を数える（検索の側は src/cache_failure_sweep.test.ts、データの側は src/data_cache_failure_sweep.test.ts）。
  * - enclosingName(node): string — その場所を囲む関数の名前（関数・メソッド・get/set・クラスの欄（初期化が関数でなくても）・
  *   変数か欄に入れた無名関数の名前・'constructor'、どれでもなければ '(top)'）。名前の無いコールバックは飛ばして外の名前にする。
  *
@@ -141,6 +143,15 @@ export function project(globs: readonly string[] = SRC_GLOBS): Project {
   let found = projects.get(key);
   if (!found) projects.set(key, (found = build(globs)));
   return found;
+}
+
+/** export した関数のうち、どれかの引数の型（合併型ならそのどれか）が欄 field を持つもの（「ファイル#名前」。見出しの説明を参照） */
+export function functionsTakingField(p: Project, field: string): string[] {
+  return p.exportedFunctions(/./).filter((f) => p.checker.getTypeAtLocation(f.node).getCallSignatures()
+    .some((sig) => sig.parameters.some((param) => {
+      const t = p.checker.getTypeOfSymbolAtLocation(param, f.node);
+      return [t, ...(t.isUnion() ? t.types : [])].some((x) => x.getProperty(field));
+    }))).map((f) => `${f.file}#${f.name}`).sort();
 }
 
 /** その場所を囲む関数の名前（見出しの説明を参照） */
