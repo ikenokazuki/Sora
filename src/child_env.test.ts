@@ -54,10 +54,28 @@ async function runSora(code: string, env: Record<string, string>, unset: string[
     stdout: 'pipe',
     stderr: 'pipe',
   });
-  const timer = setTimeout(() => proc.kill(), 25_000);
+  // RESULT の行を書いたら、子は用済みなので止める（出口のゲートウェイを起こした子は、ゲートウェイが待ち受けるので、自分では終わらない）。
+  // 25 秒で RESULT が無ければ止めて、試験を落とす（止めたのを、終わったことにしない）
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill();
+  }, 25_000);
   try {
-    const [out, err] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-    return out.split('\n').find((line) => line.startsWith('RESULT ')) ?? `no RESULT: ${out} ${err}`;
+    const err = new Response(proc.stderr).text();
+    const reader = proc.stdout.getReader();
+    const decoder = new TextDecoder();
+    let out = '';
+    for (let r = await reader.read(); !r.done; r = await reader.read()) {
+      out += decoder.decode(r.value, { stream: true });
+      if (/^RESULT .*\n/m.test(out)) break;
+    }
+    clearTimeout(timer);
+    void reader.cancel();
+    proc.kill();
+    await proc.exited;
+    expect(timedOut, '子が 25 秒のうちに RESULT を書かなかった').toBe(false);
+    return out.split('\n').find((line) => line.startsWith('RESULT ')) ?? `no RESULT: ${out} ${await err}`;
   } finally {
     clearTimeout(timer);
   }
