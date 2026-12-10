@@ -156,9 +156,12 @@ function stageLabels(line: string): number {
   const found = line.match(STAGE_RE) ?? [];
   return line.replace(STAGE_RE, '').replace(/[\s>›»→|・/,.:\-–—]+/g, '') === '' ? found.length : 0;
 }
+/** 状態の語に、日付・場所の欄の名前の字（日・元・先・日時）が続く行（「発送元」「受付日 2026/12/01」「配達完了日」）。欄の名前で、状態ではない */
+const LABEL_RE = new RegExp(`^(?:${STATUS_TERMS.map(([, re]) => re.source).join('|')})(?:日時|日|元|先)(?:[\\s:：]|$)`, 'i');
 
 /**
  * 状態の見出し: 本文の行のうち、状態を言っている最初の行（statusFromText が unknown でない、160 字までの行。日本語の 2〜3 字の見出し「輸送中」も読む）。
+ * 欄の名前（「発送元」「受付日」など、状態の語に日・元・先の付いた行）は飛ばす。
  * 進み具合の表示は飛ばす: 段の名前を 2 つ以上並べた 1 行と、段の名前だけの行が 2 行以上続くところ（「Label Created / On the Way / Delivered」など）。
  * 配達済みの語のほかの段の名前（輸送中など）も並べた行は、知らない段の名前が混ざった進み具合の表示として、配達済みの見出しにしない。
  * 状態は、この 1 行だけで決める（ページ全体の字に当てると、「will be delivered」・段の名前の「Delivered」などで配達済みになる）
@@ -168,7 +171,7 @@ export function findStatusHeadline(bodyText: string): string | undefined {
   const stages = lines.map(stageLabels);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.length > 160) continue;
+    if (line.length > 160 || LABEL_RE.test(line)) continue;
     if (stages[i] >= 2 || (stages[i] === 1 && (stages[i - 1] > 0 || stages[i + 1] > 0))) continue;
     const status = statusFromText(line);
     if (status === 'unknown') continue;

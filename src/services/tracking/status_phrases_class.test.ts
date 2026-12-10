@@ -1,8 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import ts from 'typescript';
+import { clearCache } from '../../cache.js';
 import { REPO_ROOT, enclosingName, project } from '../../test_fixtures/ast_calls.js';
 import { trackingPageLangs, trackingStatusTerms } from '../../test_fixtures/tracking_vocabulary.js';
+import * as browserTrack from './carriers/browser_track.js';
 import { statusFromText } from './carriers/browser_track.js';
+import { resetFedexTokenForTest } from './carriers/fedex.js';
+import { ALL_CARRIER_ADAPTERS, trackPackage } from './index.js';
 
 /**
  * 種類の検査「配達済みでない文・ページを、配達済み（24 時間キャッシュ）にする」（再監査 5〜6 回目）。
@@ -183,6 +187,26 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
     expect(wrong).toEqual([]);
   });
 
+  test('状態の語に「日」「元」「先」の付いた欄の名前（発送元・受付日・配達完了日など）を見出しにしない（欄と値の組の後の見出しで決める）', async () => {
+    const ja = TERMS.filter((t) => t.lang === 'ja');
+    expect(ja.map((t) => t.term)).toEqual(expect.arrayContaining(['発送', '受付', '集荷', '到着', '返品']));
+    const headlines = [LOCALES.ja.delivered, LOCALES.ja.transit];
+    const wrong: string[] = [];
+    for (const { term } of ja) {
+      for (const suffix of ['日', '元', '先']) {
+        const value = suffix === '日' ? '2026/12/01' : '東京都';
+        for (const headline of headlines) {
+          const html = page(`<dl><dt>${term}${suffix}</dt><dd>${value}</dd></dl><h1>${headline}</h1><table><tr><td>${LOCALES.ja.date} ${headline} 大阪</td></tr></table>`);
+          for (const f of found.pages) {
+            const status = await statusOf(f, html);
+            if (status !== statusFromText(headline)) wrong.push(`${f.at}: 欄「${term}${suffix}」の後の見出し「${headline}」で ${status}`);
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
   test('配達済みの見出しのページは、言語ごとに配達済みにする', async () => {
     const wrong: string[] = [];
     for (const lang of LANGS) {
@@ -191,5 +215,49 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
       for (const f of found.pages) if ((await statusOf(f, html)) !== 'delivered') wrong.push(`${f.at}: ${lang}`);
     }
     expect(wrong).toEqual([]);
+  });
+});
+
+/** 鍵の無い運送会社の全部を、trackPackage から（ブラウザで描いたページだけを偽る）。ページを描いた会社ごとの状態と確度 */
+describe('描いたページの状態（trackPackage から。ブラウザで描いたページだけを偽る）', () => {
+  const KEYS = ['SORA_TRACKING_UPS_CLIENT_ID', 'SORA_TRACKING_UPS_CLIENT_SECRET', 'SORA_TRACKING_FEDEX_CLIENT_ID', 'SORA_TRACKING_FEDEX_CLIENT_SECRET', 'SORA_TRACKING_DHL_API_KEY'];
+  const saved: Record<string, string | undefined> = {};
+  let body = '';
+  let render: ReturnType<typeof spyOn<typeof browserTrack, 'renderTrackingPage'>>;
+  let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, 'fetch'>>;
+  beforeEach(() => {
+    for (const k of KEYS) { saved[k] = process.env[k]; delete process.env[k]; }
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => new Response('unavailable', { status: 503 })) as never);
+    render = spyOn(browserTrack, 'renderTrackingPage').mockImplementation(async (url) => {
+      const html = page(body);
+      return { title: 'Tracking', finalUrl: url, bodyText: html.replace(/<[^>]+>/g, '\n'), html };
+    });
+    resetFedexTokenForTest();
+    clearCache();
+  });
+  afterEach(() => {
+    render.mockRestore();
+    fetchSpy.mockRestore();
+    for (const k of KEYS) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+    resetFedexTokenForTest();
+    clearCache();
+  });
+  /** ページ（尋ねた番号を出す）を描いた会社ごとの「状態 確度」 */
+  const through = async (make: (num: string) => string): Promise<Record<string, string>> => {
+    const out: Record<string, string> = {};
+    for (const adapter of ALL_CARRIER_ADAPTERS) {
+      const num = adapter.code === 'ups' ? '1Z999AA10123456784' : adapter.code === 'dhl' ? '1234567890' : '123456789012';
+      body = make(num);
+      render.mockClear();
+      const r = await trackPackage({ trackingNumber: num, carrier: adapter.code, noCache: true });
+      if (render.mock.calls.length > 0) out[adapter.code] = `${r.status} ${r.verification?.level}`;
+    }
+    return out;
+  };
+
+  test('欄の名前（発送元）の後の配達済みの見出しは、配達済み', async () => {
+    const got = await through((num) => `<p>追跡番号 ${num}</p><dl><dt>発送元</dt><dd>東京都</dd></dl><h1>配達済み</h1><table><tr><td>2026/12/09 14:31 配達済み 大阪</td></tr></table>`);
+    expect(Object.keys(got).length).toBeGreaterThanOrEqual(3);
+    expect(Object.values(got)).toEqual(Object.keys(got).map(() => 'delivered strong'));
   });
 });
