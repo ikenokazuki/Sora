@@ -233,6 +233,22 @@ describe('getLyrics: TuneCore answers', () => {
 });
 
 describe('getLyrics: cache', () => {
+  // 以前は、記録はあるのに 1 つも読めない一覧（欄の名前の変化など）を、見つからない答え（no-match）にして 30 分キャッシュしていた（8 回目の再監査 C F3）
+  test('a list whose records cannot be read is "unavailable" and not cached; readable records without text stay no-match and are cached', async () => {
+    const title = uniq('曲');
+    const renamed = fakeLrclib([{ id: 1, name: title, artist: '作り物の歌手', lyricsPlain: 'x' }]);
+    const deps = { fetchFn: renamed.fetchFn, sleep: noSleep, awa: awaNone, linkcore: linkcoreNone };
+    expect(await getLyrics({ title }, deps)).toMatchObject({ found: false, reason: 'search-unavailable' });
+    await getLyrics({ title }, deps);
+    expect(renamed.calls).toHaveLength(2);
+    const other = uniq('曲');
+    const instrumental = fakeLrclib([rec(1, other, '作り物の歌手', null, { instrumental: true })]);
+    const deps2 = { fetchFn: instrumental.fetchFn, sleep: noSleep, awa: awaNone, linkcore: linkcoreNone };
+    expect(await getLyrics({ title: other }, deps2)).toMatchObject({ found: false, reason: 'no-match' });
+    await getLyrics({ title: other }, deps2);
+    expect(instrumental.calls).toHaveLength(1);
+  });
+
   test('a repeated request is served without calling LRCLIB again, noCache bypasses it', async () => {
     const artist = uniq('歌手'); const title = uniq('曲');
     const l = fakeLrclib([rec(1, title, artist, 'ああ')]);
