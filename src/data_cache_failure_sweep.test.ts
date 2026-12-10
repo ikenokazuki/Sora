@@ -428,12 +428,11 @@ const defaultsProvider = (id: string): Scenario => {
       yahoo.resetYahooCallGate();
       yahoo.resetYahooWebPressure();
       yahoo.tripYahooBreaker();
-      const spies = [
-        spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, _t?: number, _r?: number, headers?: Record<string, string>) => ({ finalUrl: url, response: await fetch(url, { headers }) })) as never),
-        spyOn(yahoo, 'callYahooMcp').mockRejectedValue(new Error('the bundled Yahoo binary is not used in this test')),
-      ];
-      if (fixture.systemTime) setSystemTime(new Date(fixture.systemTime));
+      const spies: Array<{ mockRestore: () => void }> = [];
       try {
+        spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, _t?: number, _r?: number, headers?: Record<string, string>) => ({ finalUrl: url, response: await fetch(url, { headers }) })) as never));
+        spies.push(spyOn(yahoo, 'callYahooMcp').mockRejectedValue(new Error('the bundled Yahoo binary is not used in this test')));
+        if (fixture.systemTime) setSystemTime(new Date(fixture.systemTime));
         resetProviderHttpState();
         const report = await researchCountryWithDefaults({ ...fixture.request, noCache, verbose: true } as never, { cache: providerCache, tenantId: 'legacy' },
           { fetchFn: fetch, disabledProviders: defaultCountryIntelProviderIds.filter((other) => other !== id) });
