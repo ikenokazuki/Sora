@@ -126,13 +126,14 @@ export function saysDelivered(text: string): boolean {
 
 /**
  * 状態を言う語（英語の配達済みは saysDelivered）。statusFromText は上から順に当てる。どの語も、進み具合の表示の段の名前にも数える
- * （下の STAGE_RE はここから作る。段の名前に無い語を足すと、進み具合の最後の段「配達済み」などが見出しになり、配達済みを 24 時間キャッシュする）
+ * （下の STAGE_RE はここから作る。段の名前に無い語を足すと、進み具合の最後の段「配達済み」などが見出しになり、配達済みを 24 時間キャッシュする）。
+ * 語の間は字数を限る（.* にすると、長い 1 行で手間が字数の 2 乗になる。STAGE_RE は行の長さで絞る前に、全部の行に当てる）
  */
 const STATUS_TERMS: ReadonlyArray<readonly [TrackingStatus, RegExp]> = [
   ['delivered', /配達完了|お届け完了|お届け済み|配達済み|配達済|受取完了|受取済/],
   ['in_transit', /out for delivery|with delivery courier|配達中|持出中/i],
   ['returned', /return to sender|returned|返送|返品/i],
-  ['registered', /label created|shipment information received|shipping label.*created|受付|引受|集荷|pre-shipment|order processed/i],
+  ['registered', /label created|shipment information received|shipping label.{0,40}created|受付|引受|集荷|pre-shipment|order processed/i],
   ['in_transit', /in transit|on the way|arrived|departed|processed|picked up|at (local )?facility|clearance|customs|delay|exception|held|輸送中|通過|中継|発送|出発|到着|通関|遅延|保留|保管中/i],
 ];
 
