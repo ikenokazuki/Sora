@@ -94,7 +94,7 @@ describe('browser_action・inspect_image（手元のサーバー）', () => {
         }
         // 荷物追跡の公式ページの形（配達済み）で、JavaScript が大きな文を作るページ
         if (path === '/grows-delivered') {
-          return new Response("<!doctype html><html><head><title>Tracking</title></head><body><main><p>Delivered</p><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'x'.repeat(200000);</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
+          return new Response("<!doctype html><html><head><title>Tracking</title></head><body><main><p>1Z999AA10123456784</p><p>Delivered</p><p id='t'>x</p></main><script>document.getElementById('t').textContent = 'x'.repeat(200000);</script></body></html>", { headers: { 'content-type': 'text/html; charset=utf-8' } });
         }
         // 同じ大きなページが、ページの世界の Blob の size と outerHTML を偽る（ページの世界で測ると、上限をすり抜けられる）
         if (path === '/grows-lying') {

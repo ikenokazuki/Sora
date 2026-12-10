@@ -363,7 +363,11 @@ Anthropic の Tool Search / progressive disclosure 設計原則を参考にし�
 │                 │                   │                  │                 │  road_      │  アルバム)    │・inspect_    │  regula-  │
 │                 │                   │                  │                 │  traffic    │               │  image       │  tions    │
 │                 │                   │                  │                 │ (道路)      │               │ (マルチモ    │ (CPSC/    │
-│                 │                   │                  │                 │             │               │  ーダル視覚) │  FDA)     │
+│                 │                   │                  │                 │・lookup_    │               │  ーダル視覚) │  FDA)     │
+│                 │                   │                  │                 │  address    │               │              │           │
+│                 │                   │                  │                 │ (住所)      │               │              │           │
+│                 │                   │                  │                 │・search_poi │               │              │           │
+│                 │                   │                  │                 │ (施設)      │               │              │           │
 └─────────────────┴───────────────────┴──────────────────┴─────────────────┴─────────────┴───────────────┴──────────────┴───────────┘
 ★ = 初期常時有効 (CORE: 13ツール: 機能 12 + search_tools) / ・ = search_tools により動的オンデマンド有効化 (DEFERRED: 20ツール)
 図は 8 列の簡略表示です。貿易の `generate_gcc_certificate`・Media（`inspect_image`）・YouTube（`get_youtube`）・Music・Intel（`research_country_context` / `get_country_context`）・公開 SNS（`search_social_posts` / `fetch_social_post`）の扱いは本文の一覧が正です。
