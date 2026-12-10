@@ -375,6 +375,8 @@ export class BrowserHttpError extends Error {
 
 /** 主のフレームのいまの文書（puppeteer が覚える、文書を読み込んだ移動の ID。同じ文書の中の移動（pushState・#）では変わらない）。分からなければ空 */
 const mainDocumentId = (page: Page): string => (page.mainFrame() as unknown as { _loaderId?: string })._loaderId ?? '';
+/** 文書を読み込む移動の要求の ID は、その文書の ID と同じ（puppeteer の isNavigationRequest の決まり） */
+const navigationDocumentId = (request: HTTPRequest): string => (request as unknown as { id: string }).id;
 
 /**
  * goto のあとの主のフレームの移動（JavaScript の location・meta refresh・クリック）の失敗を覚える。check は、いまの文書が開けていなければ、goto の失敗と同じ誤りを投げる
@@ -406,8 +408,7 @@ export function watchMainFrameFailure(page: Page): {
   const onFailed = (request: HTTPRequest) => {
     const error = request.failure()?.errorText ?? '';
     if (!mainDocument(request) || error === 'net::ERR_ABORTED') return;
-    // 文書を読み込む移動の要求の ID は、その文書の ID と同じ（puppeteer の isNavigationRequest の決まり）
-    failed = { url: request.url(), error, status: request.response()?.status(), document: (request as unknown as { id: string }).id };
+    failed = { url: request.url(), error, status: request.response()?.status(), document: navigationDocumentId(request) };
     notify();
   };
   const onNavigated = (frame: Frame) => {
@@ -591,14 +592,18 @@ async function renderWithStealthBrowser(
         });
       }
 
-      // 本文のドキュメントの HTTP の状態と種類（リダイレクトの後の最後のもの）。エラーの画面を本文と見分ける・PDF を見分けるのに使う
-      let status: number | undefined;
-      let contentType: string | undefined;
+      // 主のフレームの文書ごとの HTTP の状態と種類（リダイレクトの後の最後のもの）。エラーの画面を本文と見分ける・PDF を見分けるのに、読んだ文書のものを使う
+      // （確定しない移動（204・ダウンロード）の応答で、読んだ文書の状態・種類を書き換えない）。確定しない移動を繰り返すページでも増えないよう、
+      // いまの文書のほかは、新しい 8 件だけを持つ
+      const byDocument = new Map<string, { status: number; contentType?: string }>();
       page.on('response', (response) => {
-        if (response.request().isNavigationRequest() && response.frame() === page.mainFrame()) {
-          status = response.status();
-          contentType = response.headers()['content-type'];
+        if (!response.request().isNavigationRequest() || response.frame() !== page.mainFrame()) return;
+        if (byDocument.size >= 8) {
+          const current = mainDocumentId(page);
+          const oldest = [...byDocument.keys()].find((id) => id !== current);
+          if (oldest !== undefined) byDocument.delete(oldest);
         }
+        byDocument.set(navigationDocumentId(response.request()), { status: response.status(), contentType: response.headers()['content-type'] });
       });
 
       // goto のあとの移動（JavaScript・meta refresh）の失敗も、goto の失敗と同じに扱う（Chrome の誤りの画面を本文にしない）
@@ -670,6 +675,7 @@ async function renderWithStealthBrowser(
           html = await captureHtml();
         }
         const finalUrl = mainFrameFailure.check(url, 'unavailable', readFrom);
+        const { status, contentType } = byDocument.get(readFrom) ?? {};
         // 待っても本文が出ず、確認の画面（ボット対策）のままか
         const blocked = Boolean(readiness && !(await readiness.isContentReady(html, finalUrl)));
         const title = await pageText(page, 'title');

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import type { GoToOptions } from 'puppeteer-core';
 import { Page } from 'puppeteer-core/internal/api/Page.js';
+import ts from 'typescript';
 import { closeSharedBrowser, resolveChromiumPath } from './browser_engine.js';
 import * as stealth from './browser_stealth.js';
 import * as cache from './cache.js';
@@ -22,15 +23,23 @@ import { within } from './test_fixtures/wait.js';
  * JavaScript の移動がダウンロード・204 なら、ページは元のまま（元のページの本文が正しい答え）
  * 本文が切れた文書のあとの、確定しない移動（転送のあとのダウンロード・204）と同じ文書の中の移動（pushState・#）は、切れた文書のまま（失敗）。
  * 読み取りのあとで開けるページへ移ったら、失敗か、url・本文・画像がどれも同じ文書（読んだページ）のもの。同じ文書の中の移動だけなら、成功
+ * 本文のある 404 のページ・開けるページが、あとで確定しない移動（204・PDF のダウンロード・ほかのダウンロード）をしても、HTTP の状態・種類は読んだページのもの
+ * （contentStatus・警告・キャッシュの長さが、確定しなかった移動の応答で変わらない）
  * 入口の一覧は手で書くが、ページを移動させる呼び出し（goto など）は、下の試験が src から数え、この表の入口か、理由のある例外に当たることを求める
  */
 
 type Outcome =
   | 'refused' | 'unresolved' | 'empty404' | 'empty500' | 'body404' | 'download' | 'noContent' | 'truncated' | 'chunkCut' | 'aboutBlank' | 'lateNav'
-  | 'cutThenDownload' | 'cutThenNoContent' | 'cutThenPush' | 'lateNavOk' | 'latePush';
-const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent', 'truncated', 'chunkCut', 'aboutBlank', 'lateNav', 'cutThenDownload', 'cutThenNoContent', 'cutThenPush', 'lateNavOk', 'latePush'];
+  | 'cutThenDownload' | 'cutThenNoContent' | 'cutThenPush' | 'lateNavOk' | 'latePush'
+  | 'body404ThenNoContent' | 'body404ThenPdf' | 'body404ThenDownload' | 'okThenNoContent' | 'okThenPdf' | 'okThenDownload';
+const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent', 'truncated', 'chunkCut', 'aboutBlank', 'lateNav', 'cutThenDownload', 'cutThenNoContent', 'cutThenPush', 'lateNavOk', 'latePush', 'body404ThenNoContent', 'body404ThenPdf', 'body404ThenDownload', 'okThenNoContent', 'okThenPdf', 'okThenDownload'];
 /** 本文が切れた文書が、そのあとで自分で動く（転送のあとのダウンロード・204、同じ文書の中の移動）。行き先は、切れた文書のスクリプトが決める */
 const CUT_THEN: Partial<Record<Outcome, string>> = { cutThenDownload: '/download', cutThenNoContent: '/noContent', cutThenPush: 'push' };
+/** 本文のあるページ（その HTTP の状態）が、そのあとで確定しない移動（行き先）をする。ページは元のまま */
+const PAGE_THEN: Partial<Record<Outcome, [status: number, to: string]>> = {
+  body404ThenNoContent: [404, '/noContent'], body404ThenPdf: [404, '/pdf'], body404ThenDownload: [404, '/download'],
+  okThenNoContent: [200, '/noContent'], okThenPdf: [200, '/pdf'], okThenDownload: [200, '/download'],
+};
 const ENTRIES = ['scrape:browser', 'scrape:auto', 'scrape:renderJs', 'action:oneShot', 'action:session', 'action:navigate'] as const;
 type Entry = (typeof ENTRIES)[number];
 /** 行（入口 × 行き先）の、直接（false）と JavaScript の移動（true）。時間の予算のため、同じ経路の重なる行は回さない */
@@ -43,6 +52,8 @@ function variants(entry: Entry, outcome: Outcome): boolean[] {
   if (outcome === 'latePush') return ['scrape:browser', 'action:oneShot'].includes(entry) ? [false] : [];
   // 本文が切れた文書のあとの移動は、browser_action（scrape は、失敗の知らせですぐに確かめる）。同じ文書の中の移動は、1 回きりだけ
   if (outcome in CUT_THEN) return entry === 'action:oneShot' || (entry === 'action:session' && outcome !== 'cutThenPush') ? [false] : [];
+  // ページの HTTP の状態・種類を結果に使うのは scrape だけ（auto・renderJs も同じ renderWithStealthBrowser）
+  if (outcome in PAGE_THEN) return entry === 'scrape:browser' ? [false] : [];
   // chunked の切れは、Content-Length の切れと同じ経路（主のフレームの失敗）。代表の入口だけ
   if (outcome === 'chunkCut') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false, true] : [];
   // renderJs は mode: "browser" と同じ経路（scraper.ts の browserRequested）なので、直接の行き先だけ
@@ -62,6 +73,8 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
   let cut: Bun.TCPSocketListener<undefined>;
   let cutBase = '';
   let setToCache: ReturnType<typeof spyOn<typeof cache, 'setToCache'>>;
+  /** 行ごとの、返した 204 の数 */
+  const served = new Map<string, number>();
   let turnstile: ReturnType<typeof spyOn<typeof stealth, 'bypassCloudflareTurnstile'>>;
 
   beforeAll(async () => {
@@ -96,7 +109,7 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     server = Bun.serve({
       port: 0,
       hostname: '127.0.0.1',
-      fetch: (req) => {
+      fetch: async (req) => {
         const { pathname, searchParams } = new URL(req.url);
         if (pathname === '/ok') return html(`<main><h1>見出し</h1><p>${FILLER}</p></main>`);
         // 高いページ（はじめのページ）。Sora の自動スクロール（8 画面）では届かず、全体の撮影の前のスクロールで届く位置で、つながらない宛先・開けるページ（低い）へ移るか、
@@ -107,8 +120,25 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
         if (pathname === '/empty404') return new Response(null, { status: 404 });
         if (pathname === '/empty500') return new Response(null, { status: 500 });
         if (pathname === '/body404') return html(`<main><h1>見つかりません</h1><p>${'そのページはありません。'.repeat(30)}</p></main>`, 404);
+        // 本文のあるページが、すぐに確定しない移動をする。204 へは 12 回（Sora が文書ごとに覚える応答の数（いまの文書のほか 8 件）を超える）。
+        // 前の 204 を返し終えてから次へ移る（続けて移ると、前の移動が取り消されて応答が届かない）
+        if (pathname === '/then') {
+          const to = searchParams.get('to') ?? '/';
+          const r = searchParams.get('r');
+          const move = to === '/noContent' ? `for (let i = 1; i <= 12; i++) { location.href = '/noContent?r=${r}&i=' + i; await fetch('/served?r=${r}&n=' + i); }` : `location.href = ${JSON.stringify(to)};`;
+          return html(`<main><h1>読んだページ</h1><p>${FILLER}</p></main><script>setTimeout(async () => { ${move} }, 50);</script>`, Number(searchParams.get('status')));
+        }
+        if (pathname === '/served') {
+          for (let i = 0; i < 500 && (served.get(searchParams.get('r') ?? '') ?? 0) < Number(searchParams.get('n')); i++) await Bun.sleep(10);
+          return new Response(null, { status: 204 });
+        }
+        if (pathname === '/pdf') return new Response('%PDF-1.4\n%%EOF\n', { headers: { 'content-type': 'application/pdf', 'content-disposition': 'attachment; filename="a.pdf"' } });
         if (pathname === '/download') return new Response('x'.repeat(10_000), { headers: { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment; filename="a.bin"' } });
-        if (pathname === '/noContent') return new Response(null, { status: 204 });
+        if (pathname === '/noContent') {
+          const r = searchParams.get('r') ?? '';
+          served.set(r, (served.get(r) ?? 0) + 1);
+          return new Response(null, { status: 204 });
+        }
         // JavaScript で行き先へ移るページ（本文は元のページのもの。auto でもブラウザに切り替わるよう、静的な HTML には本文を置かない）
         if (pathname === '/js') return html(`<main id="m"></main><script>document.getElementById('m').innerHTML = '<p>${FILLER}</p>'; setTimeout(() => { location.href = ${JSON.stringify(searchParams.get('to'))}; }, 30);</script>`);
         return new Response('not found', { status: 404 });
@@ -144,6 +174,8 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     const then = CUT_THEN[outcome];
     if (then) return `${cutBase}/length?then=${encodeURIComponent(then === 'push' ? then : `${base}/redirect?to=${then}`)}&r=${row}`;
     if (outcome === 'aboutBlank') return 'about:blank';
+    const pageThen = PAGE_THEN[outcome];
+    if (pageThen) return `${base}/then?status=${pageThen[0]}&to=${encodeURIComponent(pageThen[1])}&r=${row}`;
     return `${base}/${outcome}?r=${row}`;
   };
   const post = (body: unknown) => browserRoutes.request('/browser/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -180,13 +212,21 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       const result = await within(120_000, scrapeUrl({ tenantId: `name:${row}`, url, ...mode, ...formats })).catch((e: Error) => e);
       const writes = setToCache.mock.calls.filter(([key]) => String(key).includes(`r=${row}`)).map(([, , ttl]) => ttl ?? cache.CACHE_TTL_DEFAULT);
       if (result instanceof Error) {
-        if (stays || outcome === 'latePush') fail(`元のページが残るのに失敗した（${result.message.slice(0, 120)}）`);
+        if (stays || outcome === 'latePush' || outcome in PAGE_THEN) fail(`元のページが残るのに失敗した（${result.message.slice(0, 120)}）`);
         if (writes.length > 0) fail(`失敗なのにキャッシュに書いた（${writes.join(',')}）`);
         return bad;
       }
       if (!realUrl(result.url)) fail(`成功の url が ${result.url}`);
       if (staticFile) return bad;
-      if (oneDocument) sameDocument(result.url, result.content, result.screenshot);
+      const pageThen = PAGE_THEN[outcome];
+      if (pageThen) {
+        // 読んだページ（本文のある 404 か、開けるページ）の状態・警告・キャッシュの長さ。あとの確定しない移動の応答のものではない
+        const ok = pageThen[0] === 200;
+        if (result.contentStatus !== (ok ? 'body' : 'unavailable')) fail(`読んだページが ${pageThen[0]} なのに contentStatus: ${result.contentStatus}`);
+        if (!result.content?.includes('読んだページ')) fail('本文が読んだページのものでない');
+        if ((result.warnings ?? []).length > 0) fail(`読んだページに無い警告（${result.warnings?.join(' / ').slice(0, 120)}）`);
+        if (writes.length === 0 || writes.some((ttl) => (ttl > cache.CACHE_TTL_EMPTY) !== ok)) fail(`キャッシュの長さが読んだページのものでない（${writes.join(',')}）`);
+      } else if (oneDocument) sameDocument(result.url, result.content, result.screenshot);
       else if (stays) {
         if (result.contentStatus !== 'body' || !result.content?.includes('本文です')) fail(`元のページの本文でない（${result.contentStatus}）`);
       } else {
@@ -299,4 +339,33 @@ test('ページを移動させる呼び出しは、どれも上の表の入口�
   const watchers = new Set(p.references({ file: 'src/browser_stealth.ts', name: 'watchMainFrameFailure' }).filter((r) => r.kind === 'call' || r.kind === 'alias-call').map((r) => r.at));
   expect(Object.entries(NAVIGATIONS).filter(([key, [watched]]) => watched && !watchers.has(sites.find((s) => matches(key, s))?.at ?? '')).map(([key]) => key)).toEqual([]);
   // 型の検査器を作って型を引く: 単独で約 10 秒。負荷の下では 20 秒を超える組み立てに、型の検査が足される。その 3 倍を超える
+}, 300_000);
+
+/**
+ * 移動の要求（isNavigationRequest）を見る場所 → 文書の ID で覚えない理由。表に無い場所は、同じいちばん外の関数で navigationDocumentId を呼ぶ
+ * （応答・失敗の値を、どの文書のものかで覚え、確定しない移動（204・ダウンロード）の値を、読んだ文書のものにしない。8 回目の再監査 A）。
+ * 鍵は「ファイル いちばん外の関数 その行の一部の字」で、どれも 1 か所だけに当たること
+ */
+const NAVIGATION_EVENTS: Record<string, string> = {
+  'src/browser_engine.ts setupPageSecurity ? navigationHeaders : undefined': '要求ごとに、付けるヘッダーを決めるだけ（値を覚えない）',
+  'src/browser_engine.ts setupPageSecurity const isMainDocument =': '要求ごとに、止めるかを決めるだけ（値を覚えない）',
+  'src/services/audio_decode.ts lockPageOffline const local =': '要求ごとに、通すかを決めるだけ（値を覚えない）',
+};
+
+test('移動の要求の値を覚える場所は、文書の ID で覚える（NAVIGATION_EVENTS の例外のほか）', () => {
+  const p = project();
+  /** いちばん外の関数（ファイルの最上位の宣言）の名前 */
+  const outermost = (node: ts.Node): string => {
+    let n = node;
+    while (n.parent && !ts.isSourceFile(n.parent)) n = n.parent;
+    if (ts.isFunctionDeclaration(n) && n.name) return n.name.text;
+    return ts.isVariableStatement(n) ? (n.declarationList.declarations[0]?.name.getText() ?? '(top)') : '(top)';
+  };
+  const at = (s: { file: string; node: ts.Node }) => `${s.file} ${outermost(s.node)}`;
+  const sites = p.methodCalls(['isNavigationRequest']).map((s) => ({ at: at(s), line: s.node.getSourceFile().text.split('\n')[s.line - 1] ?? '', where: `${s.file}:${s.line}` }));
+  const keyed = new Set(p.references({ file: 'src/browser_stealth.ts', name: 'navigationDocumentId' }).filter((r) => r.kind === 'call').map(at));
+  const matches = (key: string, s: (typeof sites)[number]) => key.startsWith(`${s.at} `) && s.line.includes(key.slice(s.at.length + 1));
+  expect(sites.filter((s) => !keyed.has(s.at) && !Object.keys(NAVIGATION_EVENTS).some((key) => matches(key, s))).map((s) => `${s.where} ${s.line.trim().slice(0, 100)}`)).toEqual([]);
+  expect(Object.keys(NAVIGATION_EVENTS).map((key) => [key, sites.filter((s) => matches(key, s)).length]).filter(([, n]) => n !== 1)).toEqual([]);
+  // 型の検査器は上の試験と共有する。単独で約 10 秒（組み立て）。負荷の下の 3 倍を超える
 }, 300_000);
