@@ -257,6 +257,14 @@ describe('getLyrics: cache', () => {
     await Promise.all(['name:A', 'name:B'].map((tenant) => runAsCaller(tenant, () => getLyrics({ title: other, artist, noCache: true }, { fetchFn: fetchTwo, sleep: noSleep, awa: awaNone, linkcore: linkcoreNone }))));
     expect(two.calls).toHaveLength(2);
   });
+  test('noCache: true は、同じ利用者の同時のふつうの取得（中のキャッシュを読む）にまとまらず、自分で取る（7 回目の再監査 F7-4）', async () => {
+    const artist = uniq('歌手'); const title = uniq('曲');
+    const slow = fakeLrclib([rec(1, title, artist, 'ああ')]);
+    const fetchFn = (async (url: string, init?: RequestInit) => { await new Promise<void>((r) => setTimeout(r, 15)); return slow.fetchFn(url, init); }) as typeof fetch;
+    const deps = { fetchFn, sleep: noSleep, awa: awaNone, linkcore: linkcoreNone };
+    await runAsCaller('name:A', () => Promise.all([getLyrics({ title, artist }, deps), getLyrics({ title, artist, noCache: true }, deps)]));
+    expect(slow.calls).toHaveLength(2);
+  });
   test('an unavailable answer is not cached', async () => {
     const artist = uniq('歌手'); const title = uniq('曲');
     const down = fakeLrclib(status(503));

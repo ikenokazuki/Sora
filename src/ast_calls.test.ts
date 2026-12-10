@@ -99,6 +99,18 @@ test('exportedFunctions: export { x }・Object.freeze の初期化・static メ�
   ]);
 });
 
+test('exportedFunctions の local: export していない最上位の関数・クラスのメソッドも、exports を空にして足す（7 回目の再監査 C N5）', () => {
+  const found = fixtures().exportedFunctions(/^parse[A-Z]/, { local: true });
+  expect(found.map((f) => `${f.file.replace(`${DIR}/`, '')}#${f.name} ${f.exports.length}`)).toEqual([
+    'parsers.ts#parseHidden 2',
+    'parsers.ts#parseFrozen 2',
+    'parsers.ts#Parsers.parseStatic 2',
+    'parsers.ts#Parsers.parseInstance 0',
+    'parsers.ts#parsePlain 3',
+    'parsers.ts#parseLocal 0',
+  ]);
+});
+
 test('moduleStores: 関数から書く最上位の置き場（別名・ほかのファイル・関数に渡す・関数から返す形も）。最上位だけ・読むだけ・lib に渡すだけは出さない', () => {
   const stores = fixtures().moduleStores([`${DIR}/stores.ts`, `${DIR}/target.ts`]);
   expect(stores.map((s) => `${s.name} ${s.kind}: ${s.writes.map((w) => `${w.file.replace(`${DIR}/`, '')} ${label(w)}`).join(', ')}`)).toEqual([

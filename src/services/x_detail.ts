@@ -300,6 +300,8 @@ export function isLikelyYahooRealtimeTruncated(item: Record<string, any>): boole
 
 export interface EnrichRealtimeOptions {
   verbose?: boolean;
+  /** 投稿の全文のキャッシュを読まない */
+  noCache?: boolean;
 }
 
 /**
@@ -433,7 +435,7 @@ export async function enrichRealtimeItemsWithXDetail(
 
     fxCalls++;
     // fail-soft: 提供元の失敗でも、元の投稿のまま返す。Sora の側の混み合いは投げる（補わない結果を、欠けていない結果としてキャッシュしない）
-    const detail = await provider.fetchStatus(statusId).catch((error: unknown) => {
+    const detail = await provider.fetchStatus(statusId, { noCache: options?.noCache }).catch((error: unknown) => {
       if (error instanceof ResourceBusyError) throw error;
       return null;
     });

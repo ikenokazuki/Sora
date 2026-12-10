@@ -9,6 +9,7 @@ import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
 import { project } from '../test_fixtures/ast_calls.js';
 import { currentCaller, runAsCaller } from '../security/caller.js';
 import { withEnv } from '../test_fixtures/env.js';
+import { createGeocoder } from './geocoding.js';
 import { FxTwitterDetailProvider } from './x_detail.js';
 import { getYoutubeChannel, getYoutubeTranscript, type YoutubeDeps } from './youtube.js';
 
@@ -94,6 +95,33 @@ describe('single-flight の合流は、利用者ごと', () => {
       );
       expect(seen).toEqual(['/2/status/1900000000000000001', '/2/status/1900000000000000001']);
     });
+  });
+});
+
+describe('noCache の呼び出しは、同じ利用者のふつうの取得（キャッシュを読む）にまとめない（7 回目の再監査 F7-4）', () => {
+  /** 同じ利用者が、ふつうの呼び出しと noCache の呼び出しを同時にしたときの、上流への取得の回数 */
+  async function fetchesOf(call: (noCache: boolean, fetchFn: typeof fetch) => Promise<unknown>, answer: () => Response): Promise<number> {
+    let n = 0;
+    const fetchFn = (async () => {
+      n += 1;
+      await Bun.sleep(30); // 2 つ目が加わるのを待つ
+      return answer();
+    }) as unknown as typeof fetch;
+    try {
+      await runAsCaller('name:alice', () => Promise.all([call(false, fetchFn).catch(() => {}), call(true, fetchFn).catch(() => {})]));
+    } finally {
+      clearCache();
+    }
+    return n;
+  }
+
+  test('YouTube のチャンネル（ハンドルの対応のキャッシュを読む取得とまとめない）', async () => {
+    expect(await fetchesOf((noCache, fetchFn) => getYoutubeChannel({ url: 'UCsfnocache0000000000001', noCache }, { fetchFn }), () => new Response('', { status: 404 }))).toBe(2);
+  });
+
+  test('住所・地名の座標（キャッシュを読み直す取得）', async () => {
+    const gsi = () => Response.json([{ geometry: { coordinates: [139.746384, 35.673767], type: 'Point' }, properties: { title: '東京都千代田区永田町一丁目５番１号' } }]);
+    expect(await fetchesOf((noCache, fetchFn) => createGeocoder({ fetchFn, local: async () => null })('東京都千代田区永田町1-5-1', { noCache }), gsi)).toBe(2);
   });
 });
 
@@ -193,5 +221,46 @@ describe('型の検査: 取得をまとめる置き場は、利用者で分け�
     // 表を正しく保つ: 当たらない行（直った・消えた）は消す
     expect(Object.keys(STORE_ALLOWED).filter((k) => !usedStores.has(k))).toEqual([]);
     expect(Object.keys(FLIGHT_ALLOWED).filter((k) => !usedFlights.has(k))).toEqual([]);
+  });
+
+  /**
+   * 7 回目の再監査 F7-4: まとめる取得（runWithSingleFlight の 2 つ目の引数）が noCache で動きを変える（中のキャッシュを読むかを決める）なら、
+   * 鍵にも noCache を入れる（noCache の呼び出しが、同じ利用者のふつうの取得にまとまって、中のキャッシュから作った結果を受けない。x_detail の `:nocache`）。
+   * 取得の関数・鍵が変数なら、その初期化（関数の宣言も）までたどって noCache の字を探す。noCache の呼び出しがまとめる前に自分で取るなら、下の表に理由を書く。
+   */
+  test('noCache で動きの変わる取得は、鍵に noCache を入れる（noCache の呼び出しを、ふつうの取得にまとめない）', () => {
+    const NOCACHE_FLIGHT_ALLOWED: Record<string, string> = {
+      'src/scraper.ts scrapeUrl': 'noCache の呼び出しは useSharedCache が false で、まとめる前に自分で取る（`if (!useSharedCache) return (await tracked()).value`）',
+    };
+    const p = project();
+    /** 式（と、その中の変数・関数の宣言）に noCache の字があるか */
+    const mentionsNoCache = (root: ts.Node): boolean => {
+      const seen = new Set<ts.Node>();
+      const visit = (n: ts.Node): boolean => {
+        if (seen.has(n)) return false;
+        seen.add(n);
+        if (ts.isIdentifier(n)) {
+          if (n.text === 'noCache') return true;
+          for (const d of p.checker.getSymbolAtLocation(n)?.declarations ?? []) {
+            if (d.getSourceFile() !== n.getSourceFile()) continue;
+            if ((ts.isVariableDeclaration(d) && d.initializer && visit(d.initializer)) || (ts.isFunctionDeclaration(d) && d.body && visit(d.body))) return true;
+          }
+          return false;
+        }
+        return ts.forEachChild(n, visit) ?? false;
+      };
+      return visit(root);
+    };
+    const used = new Set<string>();
+    const problems: string[] = [];
+    for (const site of p.references({ file: 'src/cache.ts', name: 'runWithSingleFlight' })) {
+      if (site.kind !== 'call' || !ts.isCallExpression(site.node)) continue; // 呼び出しでない参照は、上の検査が落とす
+      const [key, run] = site.node.arguments;
+      if (!run || !mentionsNoCache(run) || (key && mentionsNoCache(key))) continue;
+      if (NOCACHE_FLIGHT_ALLOWED[site.at]) used.add(site.at);
+      else problems.push(`${site.at} :${site.line}: 取得は noCache で動きが変わるのに、鍵に noCache が無い（${site.text.slice(0, 100)}）`);
+    }
+    expect(problems).toEqual([]);
+    expect(Object.keys(NOCACHE_FLIGHT_ALLOWED).filter((k) => !used.has(k))).toEqual([]);
   });
 });

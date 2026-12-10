@@ -212,7 +212,8 @@ export function createGeocoder(options: GeocoderOptions = {}) {
     }
     // 取得をまとめるのは、利用者ごと（同じ語でも、別の利用者の取得とは、まとめない）。まとめると、先頭の利用者の予算・順番で動くので、
     // 先頭の利用者の断りが別の利用者に返り、別の利用者が先頭の利用者の列の末尾に並ぶ。結果のキャッシュ（key）は、利用者をまたいで共有する
-    return runWithSingleFlight(`${key}:${currentCaller()}`, async () => {
+    // noCache の呼び出しは、キャッシュを読み直す取得とまとめない
+    return runWithSingleFlight(`${key}:${currentCaller()}${request.noCache ? ':nocache' : ''}`, async () => {
       if (!request.noCache) {
         const cached = getFromCache<GeocodingResult>(key);
         if (cached) return cached;

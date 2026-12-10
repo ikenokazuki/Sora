@@ -1004,6 +1004,8 @@ export interface YahooRealtimeOptions {
   _callMcp?: typeof callYahooMcp;
   /** 試験用の差し込み。語ごとの総件数の取得 */
   _termTotals?: typeof fetchRealtimeTermTotals;
+  /** 中のキャッシュ（語ごとの総件数・投稿の全文）を読まない。固有名詞の判定の Web 検索には、anchorHints を作る側が渡す */
+  noCache?: boolean;
 }
 
 /** 返す投稿の既定の上限（search_realtime の limit の既定値と同じ）。 */
@@ -1661,11 +1663,12 @@ const REALTIME_TERM_TOTAL_TTL_MS = 24 * 60 * 60 * 1000;
 export async function fetchRealtimeTermTotals(
   terms: string[],
   searchPage: typeof searchYahooRealtimePage = searchYahooRealtimePageBudgeted,
+  { noCache = false }: { noCache?: boolean } = {},
 ): Promise<Record<string, number>> {
   const totals: Record<string, number> = {};
   await Promise.all(terms.map(async (term) => {
     const key = `rt-term-total:v2:${term.normalize('NFKC').toLowerCase()}`;
-    const cached = getFromCache<{ total: number }>(key);
+    const cached = noCache ? undefined : getFromCache<{ total: number }>(key);
     if (cached) {
       totals[term] = cached.total;
       return;
@@ -1757,7 +1760,8 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
     ? options.detailEnrichment
     : true;
   const callMcp: typeof callYahooMcp = options._callMcp || callYahooRealtimeJson;
-  const termTotals: typeof fetchRealtimeTermTotals = options._termTotals || fetchRealtimeTermTotals;
+  const fetchTermTotals: typeof fetchRealtimeTermTotals = options._termTotals || fetchRealtimeTermTotals;
+  const termTotals = (terms: string[]) => fetchTermTotals(terms, undefined, { noCache: options.noCache });
   // wave1 で網羅できなかった時だけ解決する（それまで undefined = 従来の緩和）
   let anchor: ResolvedRealtimeAnchor | undefined;
   const anchorAliases = (): Record<string, string[]> => (anchor?.alias ? { [anchor.term]: [anchor.alias] } : {});
@@ -1835,7 +1839,7 @@ export async function searchYahooRealtime(options: YahooRealtimeOptions): Promis
         finalItems,
         originalQuery,
         defaultXDetailProvider,
-        { verbose: options.verbose === true },
+        { verbose: options.verbose === true, noCache: options.noCache },
       );
       finalItems = enriched;
     } else if (finalItems.length > 0) {
@@ -2266,9 +2270,10 @@ export function parseYahooVideoHtml(html: string): any[] {
   const json = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
   const items = json ? JSON.parse(json)?.props?.initialState?.domainState?.videoAlgo?.items : undefined;
   if (!Array.isArray(items)) throw new Error('Yahoo video search page has no results data');
-  return items.map((item: any) => {
+  const out = items.flatMap((item: any) => {
+    if (typeof item?.refererUrl !== 'string' || !item.refererUrl) return []; // 動画の URL の無い項目は読めない
     const summary = stripYahooTags(item.summary ?? '');
-    return {
+    return [{
       id: item.id,
       title: stripYahooTags(item.title ?? ''),
       url: item.refererUrl,
@@ -2278,8 +2283,11 @@ export function parseYahooVideoHtml(html: string): any[] {
       upload_date: item.uploadDate,
       uploader: item.uploader,
       source: item.source,
-    };
+    }];
   });
+  // 項目はあるのに 1 つも読めないページは、形の変化（0 件の答えにしない）
+  if (items.length > 0 && out.length === 0) throw new Error('Yahoo video search page has results the parser cannot read');
+  return out;
 }
 
 /**
@@ -2448,12 +2456,12 @@ export function extractOfficialXHandleFromWebResults(items: any[]): string | und
  * （「ライブ 予定 =LOVE」の結果に出る @LoveLive_staff を拾わない）。
  * クエリの Web 結果に無ければ、固有名詞を x.com に絞って Web 検索する（通常の検索は公式が出たり出なかったりする）。
  */
-export async function findOfficialXHandle(anchor: string, webItems: any[] = []): Promise<string | undefined> {
+export async function findOfficialXHandle(anchor: string, webItems: any[] = [], { noCache }: { noCache?: boolean } = {}): Promise<string | undefined> {
   const pick = (items: any[]) => extractOfficialXHandleFromWebResults(items.filter((i) => termHits(anchor, String(i?.title || ''))));
   const fromQuery = pick(webItems);
   if (fromQuery) return fromQuery;
   // 順番・予算の断りは握らない（握ると、公式なしの欠けた結果が、共有のキャッシュに入る）
-  const res: any = await searchYahooWeb({ query: anchor, includeDomains: ['x.com'], disableFallback: true }).catch(rethrowBusy(null));
+  const res: any = await searchYahooWeb({ query: anchor, includeDomains: ['x.com'], disableFallback: true, noCache }).catch(rethrowBusy(null));
   return pick(Array.isArray(res?.items) ? res.items : []);
 }
 
@@ -2461,20 +2469,21 @@ export async function findOfficialXHandle(anchor: string, webItems: any[] = []):
  * search_realtime 単体用の固有名詞の判定材料。Web 検索は必要になった時に1回だけ行い、
  * 公式アカウントの投稿は別名が必要な時だけ取得する。
  */
-export function createWebAnchorHints(query: string): RealtimeAnchorHints {
+export function createWebAnchorHints(query: string, { noCache }: { noCache?: boolean } = {}): RealtimeAnchorHints {
   let webItems: Promise<any[]> | undefined;
   const items = () => (webItems ??= searchYahooWeb({
     query: extractRealtimeIntentRequirements(query).semanticRequirements.join(' '),
     disableFallback: true,
+    noCache,
   })
     .then((r: any) => (Array.isArray(r?.items) ? r.items : []))
     .catch(rethrowBusy([])));
   return {
     webTitles: async () => (await items()).map((i: any) => String(i?.title || '')),
     officialPosts: async (anchor) => {
-      const handle = await findOfficialXHandle(anchor, await items());
+      const handle = await findOfficialXHandle(anchor, await items(), { noCache });
       if (!handle) return [];
-      const res = await searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false });
+      const res = await searchYahooRealtime({ accountId: handle, limit: 20, sort: 'recent', detailEnrichment: false, noCache });
       return res.items;
     },
   };

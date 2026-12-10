@@ -189,8 +189,9 @@ export async function getLyrics(options: LyricsOptions, deps: LyricsDeps = {}): 
     const cached = getFromCache<LyricsResult>(key);
     if (cached) return cached;
   }
-  // 取得をまとめるのは、利用者ごと（まとめると、取得が先頭の利用者の Yahoo の予算・順番で動き、その断りが、同じ曲を同時に頼んだ別の利用者に返る）。キャッシュ（key）は共有
-  const { result, down } = await runWithSingleFlight(`${key}:${currentCaller()}`, () => lookup(title, artist, deps, options.noCache === true));
+  // 取得をまとめるのは、利用者ごと（まとめると、取得が先頭の利用者の Yahoo の予算・順番で動き、その断りが、同じ曲を同時に頼んだ別の利用者に返る）。キャッシュ（key）は共有。
+  // noCache の呼び出しは、中のキャッシュを読む呼び出しとまとめない（x_detail と同じ）
+  const { result, down } = await runWithSingleFlight(`${key}:${currentCaller()}${options.noCache ? ':nocache' : ''}`, () => lookup(title, artist, deps, options.noCache === true));
   // 取得元のどれかが使えなかったときの見つからない答え（search-unavailable・no-lyrics-registered）は、次の呼び出しで取り直せるようにキャッシュしない
   if (!options.noCache && (result.found || !down)) setToCache(key, result);
   return result;

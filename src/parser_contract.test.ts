@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { clearCache } from './cache.js';
 import { project } from './test_fixtures/ast_calls.js';
 import { parsePdfToMarkdown } from './pdf.js';
 import { parseFedexTrackPage } from './services/tracking/carriers/fedex.js';
@@ -7,6 +8,11 @@ import { parseDhlTrackPage } from './services/tracking/carriers/dhl.js';
 import { parseS10TrackingNumber } from './services/tracking/postal.js';
 import { parseYahooVideoHtml, parseYahooWebHtml } from './services/yahoo.js';
 import { parseRetryAfterMs, parseYahooRealtimePayload } from './services/yahoo_realtime_api.js';
+import { getYoutubeChannel } from './services/youtube.js';
+import { searchTransitRoute } from './services/life.js';
+import { searchLaws } from './services/gov.js';
+import { createGeocoder } from './services/geocoding.js';
+import { sagawaAdapter } from './services/tracking/carriers/sagawa.js';
 import { parseLyricsPage, parseReleasePage } from './services/lyrics_linkcore.js';
 import { parseAwaTrackPage } from './services/lyrics_awa.js';
 import { parseTikTokVideoUrl, parseWebVtt } from './services/tiktok.js';
@@ -40,6 +46,9 @@ import type { ProviderInput } from './services/country_intel/provider_registry.j
  * 6 回目の再監査（C CHECK-A）: 関係のないページだけでなく、その parse の上流のページ・本文の形（殻）のまま、データの部分の名前を変えた・外した入力（shells）も渡す。
  * 0 件の知らせ（Yahoo の「一致する情報は見つかりませんでした」など）をはっきり読めたときのほかは、投げるか「読めない」を返す（C F-B の型。殻が合うだけで 0 件にしない）。
  * CHECKED の項目は、shells か、殻の無い理由（noShell。URL・時刻などページでない値を読む）のどちらかを持つ。
+ * 7 回目の再監査（C N5）: export していない parse*（最上位の関数・クラスのメソッド。exportedFunctions の local）も数える。モジュールから取り出せないので、
+ * CHECKED の call は、それを呼ぶ export した関数を、上流（fetch）だけを作り物にして呼ぶ。項目の一覧を読む parse には、一覧はあるが
+ * 項目の欄の名前を変えた殻も渡す（項目を 1 つも読めないページは、0 件にしない）。
  */
 
 const UNRELATED_PAGE = '<!doctype html><html lang="ja"><head><title>Service Unavailable</title></head><body><h1>ただいまメンテナンス中です</h1><p>しばらくしてから、もう一度お試しください。</p><a href="https://example.org/">トップへ</a></body></html>';
@@ -61,6 +70,20 @@ type Check = {
 const NOT_A_PAGE = 'ページ・応答の本文でない値（URL・時刻・番号・設定の値など）を読む';
 const yahooSerp = (body: string) => `<html><head><title>「q」の検索結果 - Yahoo!検索</title></head><body>${body}</body></html>`;
 const nextData = (data: unknown) => `<html><body><script id="__NEXT_DATA__" type="application/json">${JSON.stringify(data)}</script></body></html>`;
+const bodyOf = (b: unknown) => (typeof b === 'string' ? b : JSON.stringify(b));
+/** 上流の本文（文字列・JSON の値）を、fetch の答えにして、export した呼ぶ側を通して読ませる（キャッシュは残さない） */
+async function viaFetch<T>(b: unknown, run: () => Promise<T>): Promise<T> {
+  let fetchSpy: { mockRestore: () => void } | undefined;
+  try {
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async () => new Response(bodyOf(b))) as never);
+    return await run();
+  } finally {
+    fetchSpy?.mockRestore();
+    clearCache();
+  }
+}
+const ATOM = (entry: string) => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015"><title>テストの局</title>${entry}</feed>`;
+const NOMINATIM_HIT = [{ display_name: '作り物の地名', lat: '35.6', lon: '139.7' }];
 
 /** 実際に呼んで確かめる（キーは「ファイル#関数名」）。unrecognised を省くと、null・undefined だけを「読めない」とみなす */
 const CHECKED: Record<string, Check> = {
@@ -74,6 +97,35 @@ const CHECKED: Record<string, Check> = {
   'src/services/yahoo.ts#parseYahooVideoHtml': { call: (b) => parseYahooVideoHtml(b), shells: [
     ['動画の一覧の欄の名前が変わったページ', nextData({ props: { initialState: { domainState: { videoAlgoV2: { items: [{ id: 'x', title: 't', refererUrl: 'https://example.org/v' }] } } } } })],
     ['埋め込みのデータの無い検索結果のページ', yahooSerp('<div id="root"></div>')],
+    ['一覧はあるが項目の欄の名前が全部変わったページ', nextData({ props: { initialState: { domainState: { videoAlgo: { items: [{ idV2: 'x', titleV2: 't', refererUrlV2: 'https://example.org/v' }] } } } } })],
+  ] },
+  'src/services/yahoo_realtime_api.ts#parseEntry': { call: (b) => parseYahooRealtimePayload({ timeline: { head: { totalResultsAvailable: 1 }, entry: [b] } }), shells: [
+    ['投稿の欄（id・本文）の名前が変わった項目', { postId: '1', body: 'x', author: 'y' }],
+    ['本文の欄の名前が変わった項目', { id: '1', screenName: 's', displayTextV2: 'x' }],
+  ] },
+  'src/services/youtube.ts#parseChannelFeed': { call: (b) => getYoutubeChannel({ url: 'UCparsercontract00000001', noCache: true }, { fetchFn: (async () => new Response(bodyOf(b))) as unknown as typeof fetch }), shells: [
+    ['フィードの根の名前が変わった本文', ATOM('<entry><yt:videoId>AbCdEfGhIjK</yt:videoId><title>v</title></entry>').replace(/<(\/?)feed\b/g, '<$1feedV2')],
+    ['項目はあるが動画の ID の欄の名前が変わったフィード', ATOM('<entry><yt:videoIdV2>AbCdEfGhIjK</yt:videoIdV2><title>v</title></entry>')],
+  ] },
+  'src/services/life.ts#parseTransitHtml': { call: (b) => viaFetch(b, () => searchTransitRoute({ from: '作り物駅', to: '作り物港' })), unrecognised: (r) => typeof (r as { note?: unknown }).note === 'string', shells: [
+    ['経路の一覧の名前が変わったページ', '<html><body><div class="routeListV2"><div class="routeV2"><div class="summary"><span class="time">1時間</span></div></div></div></body></html>'],
+    ['経路はあるが欄の名前が変わったページ', '<html><body><div class="routeList"><div class="route"><div class="summaryV2"><span class="timeV2">1時間</span></div></div></div></body></html>'],
+  ] },
+  'src/services/gov.ts#parseGovLawList': { call: (b) => viaFetch(b, () => searchLaws({ keyword: '作り物法', noCache: true })), shells: [
+    ['法令の一覧の欄の名前が変わった答え', { itemsV2: [{ law_info: { law_id: '1' } }] }],
+    ['一覧はあるが法令の欄の名前が変わった答え', { items: [{ law_infoV2: { law_idV2: '1', law_num: 'x' } }] }],
+  ] },
+  'src/services/geocoding.ts#parseLocation': { call: (b) => createGeocoder({ fetchFn: async () => new Response(bodyOf(b)), local: async () => null })('作り物の駅'), shells: [
+    ['候補の座標の欄の名前が変わった答え', [{ display_name: '作り物の地名', latitude: '35.6', longitude: '139.7' }]],
+  ] },
+  // 国土地理院を読めなければ、Nominatim の答えに degraded の印を付けて返す（読めない国土地理院の答えを、該当なしにしない）
+  'src/services/geocoding.ts#parseGsiLocation': { call: (b) => createGeocoder({
+    fetchFn: async (url) => new Response(new URL(url).hostname === 'msearch.gsi.go.jp' ? bodyOf(b) : JSON.stringify(NOMINATIM_HIT)), local: async () => null,
+  })('作り物市1-2-3'), unrecognised: (r) => (r as { degraded?: boolean }).degraded === true, shells: [
+    ['住所の座標の欄の名前が変わった答え', [{ geometryV2: { coordinates: [139.7, 35.6] }, properties: { title: '作り物市' } }]],
+  ] },
+  'src/services/tracking/carriers/sagawa.ts#parseSearchResult': { call: (b) => viaFetch(b, () => sagawaAdapter.track('123456789012')), unrecognised: (r) => (r as { status?: string }).status === 'error', shells: [
+    ['アクションの戻り値の欄の名前が変わった答え', '0:["$@1",[]]\n1:{"okV2":true,"resultsV2":[{"status":"配達完了"}]}\n'],
   ] },
   'src/services/yahoo_realtime_api.ts#parseYahooRealtimePayload': { call: (b) => parseYahooRealtimePayload(b), shells: [
     ['投稿の一覧の欄の名前が変わった答え', { timeline: { head: { totalResultsAvailable: 3 }, entries: [{ id: '1', displayText: 'x' }] } }],
@@ -165,6 +217,21 @@ const ALLOWED: Record<string, string> = {
   'src/services/country_intel/providers/baidu_hot.ts#parseTopHubBaiduHtml': '同上（百度の熱搜の最後の段）',
   'src/services/country_intel/providers/so360_search.ts#parseSo360Html': '呼ぶ側は空なら 502（so360 result list envelope unexpected）にする',
   'src/services/country_intel/providers/feeds.ts#parseFeed': '呼ぶ側（feeds・google_news・bing_news）が、本文が RSS・Atom（<rss・<feed・<rdf:RDF）かを確かめてから渡す（違えば 502）',
+  // export していないもの（上流のページ・本文でない値を読む）
+  'src/browser_launch_plan.ts#parseUid': '環境変数の値を読む（上流の応答ではない）',
+  'src/browser_launch_plan.ts#parseSandbox': '同上（環境変数）',
+  'src/child_uid.ts#parseChildUid': '同上（環境変数）',
+  'src/net/egress.ts#parseAllowedDestination': '同上（運用者の設定の値）',
+  'src/extractor/temporal_anchor.ts#parseReferenceDate': '日付の文字列を読む補助（ページの本文ではない）',
+  'src/html_parser.ts#parseYouTubeStart': 'URL の t= の値を読む（ページの本文ではない）',
+  'src/net/ip_policy.ts#parseIpv6': 'IP アドレスの文字列を読む（ページの本文ではない）',
+  'src/http_fetcher.ts#parseSetCookie': '上流の Set-Cookie ヘッダーの値の 1 つを読む（ページの本文ではない）。読めない値は undefined で、その Cookie を残さないだけ',
+  'src/net/egress_gateway.ts#EgressGateway.parseAbsoluteUri': '出口のゲートウェイが、手元のブラウザから受けた要求の行を読む（上流の応答ではない）',
+  'src/net/egress_gateway.ts#EgressGateway.parseHeaders': '同上（手元のブラウザからの要求のヘッダー）',
+  'src/net/egress_gateway.ts#EgressGateway.parseAuthority': '同上（手元のブラウザからの CONNECT の宛先）',
+  'src/services/disaster.ts#parseQuakeCoordinate': '気象庁の地震の JSON の、震源の座標の文字列（1 つの欄の値）を読む補助。読めない値は座標を省くだけ（地震の一覧の形は呼ぶ側が確かめる）',
+  'src/services/country_intel/providers/cctv_news.ts#parseFocusDate': '記事の欄の日付の文字列を読む補助（ページの本文ではない）',
+  'src/services/country_intel/providers/gdelt_events.ts#parseSqlDate': 'GDELT の行の日付の値を読む補助（ページの本文ではない）',
 };
 
 /**
@@ -174,11 +241,12 @@ const ALLOWED: Record<string, string> = {
 const GAPS: Record<string, Check & { reason: string }> = {};
 
 /**
- * src の中の export した parse* の関数（「ファイル#名前」）。型検査器で数える: export { … } で出し直したもの（元の関数として）・
- * どんな式で作った export const（呼べる型なら）・export したクラスの static メソッド（名前は「クラス.メソッド」）
+ * src の中の parse* の関数（「ファイル#名前」）。型検査器で数える: export { … } で出し直したもの（元の関数として）・
+ * どんな式で作った export const（呼べる型なら）・export したクラスの static メソッド（名前は「クラス.メソッド」）。
+ * export していない最上位の関数・クラスのメソッドも（7 回目の再監査 C N5）。関数の中の関数・オブジェクトの欄の関数は数えない
  */
-function exportedParsers(): string[] {
-  return project().exportedFunctions(/^parse[A-Z]/).map((f) => `${f.file}#${f.name}`).sort();
+function parsers(): string[] {
+  return project().exportedFunctions(/^parse[A-Z]/, { local: true }).map((f) => `${f.file}#${f.name}`).sort();
 }
 
 /** 約束を守らなかった入力の一覧（空なら守った）。inputs を省くと、関係のない HTML と空の本文 */
@@ -200,8 +268,8 @@ async function violations(check: Check, inputs: ReadonlyArray<readonly [string, 
 }
 
 describe('上流を読む parse* は、関係のないページ・空の本文を、正しい空の答えにしない', () => {
-  test('export した parse* は全部、CHECKED・ALLOWED・GAPS のどれか 1 つにある（足りない・余計な・重なった項目が無い）', () => {
-    const found = exportedParsers();
+  test('parse*（export していないものも）は全部、CHECKED・ALLOWED・GAPS のどれか 1 つにある（足りない・余計な・重なった項目が無い）', () => {
+    const found = parsers();
     const listed = [...Object.keys(CHECKED), ...Object.keys(ALLOWED), ...Object.keys(GAPS)];
     expect(found.filter((key) => !listed.includes(key))).toEqual([]);
     expect(listed.filter((key) => !found.includes(key))).toEqual([]);
