@@ -80,26 +80,30 @@ test('どの運送会社も、照会結果と関係のない 200 の答えを「
 
 /** 履歴の日付の形の見本（下で、DATE_RES の形の全部に当たることを確かめる） */
 const DATES = ['December 10, 2026', '2026/12/10', '12/10/2026', '12-10-2026'];
-const maintenance = (term: string, date: string, ja: boolean) => html(ja
-  ? `<!doctype html><html><head><title>メンテナンスのお知らせ</title></head><body><main><h1>システムメンテナンスのお知らせ</h1><p>${date} 01:00〜05:00 ${term}</p></main></body></html>`
-  : `<!doctype html><html><head><title>Maintenance</title></head><body><main><h1>Scheduled maintenance</h1><p>${date} 01:00 - 05:00 ET: ${term}</p></main></body></html>`);
+/** 保守の知らせ。echo を渡すと、尋ねた番号を見出しに出す（照会した番号を画面の上に残したまま、知らせを出すページ） */
+const maintenance = (term: string, date: string, ja: boolean, echo = '') => html(ja
+  ? `<!doctype html><html><head><title>メンテナンスのお知らせ</title></head><body><main>${echo && `<h2>追跡番号: ${echo}</h2>`}<h1>システムメンテナンスのお知らせ</h1><p>${date} 01:00〜05:00 ${term}</p></main></body></html>`
+  : `<!doctype html><html><head><title>Maintenance</title></head><body><main>${echo && `<h2>Tracking Number: ${echo}</h2>`}<h1>Scheduled maintenance</h1><p>${date} 01:00 - 05:00 ET: ${term}</p></main></body></html>`);
 
 test('日付の形の見本が、履歴の日付の形（DATE_RES）の全部に当たる', () => {
   expect(DATE_RES.filter((re) => !DATES.some((d) => re.test(d))).map(String)).toEqual([]);
 });
 
-test('どの運送会社も、日付と状態の語（「遅延」・"delayed"・"delivered" など）のある保守の知らせを、荷物を確かめた答え（strong）にしない', async () => {
+test('どの運送会社も、日付と状態の語（「遅延」・"delayed"・"delivered" など）のある保守の知らせを、荷物を確かめた答え（strong）にしない（尋ねた番号を見出しに出す知らせも）', async () => {
   for (const key of Object.keys(KEYS)) delete process.env[key];
   const terms = trackingStatusTerms();
   expect(terms.length).toBeGreaterThan(20);
   const wrong: string[] = [];
-  for (const { term, lang } of terms) {
-    for (const date of DATES) {
-      answer = () => maintenance(term, date, lang === 'ja');
-      for (const adapter of ALL_CARRIER_ADAPTERS) {
-        resetFedexTokenForTest();
-        const r = await trackPackage({ trackingNumber: NUMBER[adapter.code] ?? '123456789012', carrier: adapter.code, noCache: true });
-        if (r.status === 'not_found' || r.verification?.level === 'strong') wrong.push(`${adapter.code} 「${term}」${date}: ${r.status} ${r.verification?.level}`);
+  for (const echo of [false, true]) {
+    for (const { term, lang } of terms) {
+      for (const date of DATES) {
+        for (const adapter of ALL_CARRIER_ADAPTERS) {
+          const num = NUMBER[adapter.code] ?? '123456789012';
+          answer = () => maintenance(term, date, lang === 'ja', echo ? num : '');
+          resetFedexTokenForTest();
+          const r = await trackPackage({ trackingNumber: num, carrier: adapter.code, noCache: true });
+          if (r.status === 'not_found' || r.verification?.level === 'strong') wrong.push(`${adapter.code} 「${term}」${date}${echo ? '（番号つき）' : ''}: ${r.status} ${r.verification?.level}`);
+        }
       }
     }
   }

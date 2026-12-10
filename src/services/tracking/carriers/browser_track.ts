@@ -193,14 +193,20 @@ function statusLines(bodyText: string): Array<{ line: string; status: TrackingSt
  * 状態は、この 1 行だけで決める（ページ全体の字に当てると、「will be delivered」・段の名前の「Delivered」などで配達済みになる）
  */
 export function findStatusHeadline(bodyText: string): string | undefined {
-  const found = statusLines(bodyText);
+  return headlineOf(statusLines(bodyText));
+}
+function headlineOf(found: Array<{ line: string; status: TrackingStatus }>): string | undefined {
   return found.find(({ line, status }, k) => !(status === 'delivered' && onlyStage(line) && found[k + 1] && found[k + 1].status !== 'delivered'))?.line;
 }
 
-/** 描いた追跡ページの状態。状態の見出しの 1 行だけで決める（見出しが無ければ unknown） */
-export function pageStatus(bodyText: string): { status: TrackingStatus; headline: string | undefined } {
-  const headline = findStatusHeadline(bodyText);
-  return { status: headline ? statusFromText(headline) : 'unknown', headline };
+/**
+ * 描いた追跡ページの状態。状態の見出しの 1 行だけで決める（見出しが無ければ unknown）。statusLines は状態を言う行の数
+ * （荷物のページは、見出しと履歴など 2 行以上で状態を言う。1 行だけのページは、照会した番号を残したまま出す保守の知らせの 1 文と見分けられない）
+ */
+export function pageStatus(bodyText: string): { status: TrackingStatus; headline: string | undefined; statusLines: number } {
+  const found = statusLines(bodyText);
+  const headline = headlineOf(found);
+  return { status: headline ? statusFromText(headline) : 'unknown', headline, statusLines: found.length };
 }
 
 const MONTHS = 'January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec';
