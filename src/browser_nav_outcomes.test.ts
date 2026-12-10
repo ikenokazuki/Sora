@@ -115,7 +115,9 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
         // 高いページ（はじめのページ）。Sora の自動スクロール（8 画面）では届かず、全体の撮影の前のスクロールで届く位置で、つながらない宛先・開けるページ（低い）へ移るか、
         // 同じ文書の中で移る
         const late = ({ lateNav: `location.href = ${JSON.stringify(refused)}`, lateNavOk: `location.href = '/ok?r=' + Math.random()`, latePush: `history.pushState(null, '', '/pushed'); location.hash = 'x'` } as Record<string, string>)[pathname.slice(1)];
-        if (late) return html(`<main style="height:12000px"><h1>はじめのページ</h1><p>${FILLER}</p></main><script>let moved = false; addEventListener('scroll', () => { if (scrollY > 9500 && !moved) { moved = true; ${late}; } });</script>`);
+        // scroll の知らせは、次の描画のときに届く。負荷の下では、Sora が下にいる 60ms の間に描画が無く、知らせが上に戻ってから届いて、ページが移らなかった
+        // （2026-12-10、全件の試験で lateNav が本文になった。移る要求も無かった）。5ms ごとの時計は、Sora の 60ms の時計より先に動くので、下にいる間に見る
+        if (late) return html(`<main style="height:12000px"><h1>はじめのページ</h1><p>${FILLER}</p></main><script>let moved = false; const move = () => { if (scrollY > 9500 && !moved) { moved = true; ${late}; } }; addEventListener('scroll', move); setInterval(move, 5);</script>`);
         if (pathname === '/redirect') return new Response(null, { status: 302, headers: { location: searchParams.get('to') ?? '/' } });
         if (pathname === '/empty404') return new Response(null, { status: 404 });
         if (pathname === '/empty500') return new Response(null, { status: 500 });
@@ -280,8 +282,9 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       }),
     );
     expect(violations.sort()).toEqual([]);
-    // 時間: 軽い負荷で約 30 秒。load average 14（6 CPU）で 46〜94 秒、全件の試験（同じく 15）では 120 秒を超えた。その 3 倍を超える
-  }, 360_000);
+    // 時間: 軽い負荷で約 30 秒。load average 14（6 CPU）で 46〜94 秒、全件の試験（同じく 15）では 120 秒を超えた。
+    // 8 回目の再監査で 6 行（約 5%）を足し、load average 21 で約 100 秒。全件の試験の 120 秒の 5% 増しの 3 倍を超える
+  }, 400_000);
 
   test('セッションの url が開けず、Chrome が誤りの画面を確定する前に goto が失敗を返しても、次の呼び出しは誤りの画面を返さない', async () => {
     // goto が、Chrome の誤りの画面の確定（と失敗の知らせ）より先に失敗を返す競争を、毎回起こす偽（本物の移動は、そのまま続く）
