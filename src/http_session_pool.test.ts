@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { dbDeleteTenantSession, dbGetTenantCookies, dbSaveTenantCookies } from './db.js';
-import { closeHttpSession, fetchWithSafeRedirects, getOrCreateHttpSession } from './http_fetcher.js';
+import { clearThrottledHosts, closeHttpSession, fetchWithSafeRedirects, getOrCreateHttpSession } from './http_fetcher.js';
+import { app } from './index.js';
 
 /** 失敗したら true。`expect().rejects` は使わない（Bun で、待ちが長引くことがある） */
 const fails = (promise: Promise<unknown>) => promise.then(() => false, () => true);
@@ -9,6 +10,8 @@ const profile = 'chrome_142';
 
 /** 転送の k 段目のホスト（k ≥ 1。127.0.1.1 から。最初のホストは 127.0.0.1） */
 const hop = (k: number) => `127.0.${1 + Math.floor((k - 1) / 250)}.${((k - 1) % 250) + 1}`;
+/** /jar の s 回目の、step 段目の転送先（close-cost の試験のホストと重ならない） */
+const jarHop = (s: number, step: number) => hop(400 + s * 2 + step);
 const prevAllow = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
 let server: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
@@ -22,6 +25,18 @@ beforeAll(() => {
       if (url.pathname === '/set') headers.append('set-cookie', `c${url.searchParams.get('i')}=v; Path=/`);
       // 覚えの字数の上限（64K 字）を超える量（2,000 字の値を 40 個）
       if (url.pathname === '/big') for (let i = 0; i < 40; i++) headers.append('set-cookie', `b${i}=${'x'.repeat(2000)}; Path=/`);
+      // /jar: 最初のホストは毎回同じ名前の 90 個（値は回の番号）、2 段の転送先（回ごとに別のホスト）は、どれも新しい名前の 90 個
+      if (url.pathname === '/jar') {
+        const s = Number(url.searchParams.get('s'));
+        const step = Number(url.searchParams.get('step') ?? 0);
+        for (let i = 0; i < 90; i++) headers.append('set-cookie', step === 0 ? `a${i}=s${s}; Path=/` : `h${s}_${step}_${i}=1; Path=/`);
+        if (step < 2) {
+          headers.set('location', `http://${jarHop(s, step + 1)}:${server.port}/jar?s=${s}&step=${step + 1}`);
+          return new Response(null, { status: 302, headers });
+        }
+        headers.set('content-type', 'text/html');
+        return new Response('<html><body><main><p>jar page</p></main></body></html>', { headers });
+      }
       // /hop: n 段の転送（段ごとに別のホスト）。転送先は、同じ名前の Cookie を 2 つの Path で出す（名前 → 値で引くと、1 つにまとまる）
       const k = Number(url.searchParams.get('k') ?? 0);
       const n = Number(url.searchParams.get('n') ?? 0);
@@ -200,4 +215,40 @@ describe('池のセッションを閉じる手間（Cookie を出したホスト
       dbDeleteTenantSession(tenant, '127.0.0.1', '');
     }
   });
+});
+
+describe('池のセッションのジャーの上限（受けた Set-Cookie が 1,000 行・128K 字を超えたセッションは、池から外し、使い終わりに保存して閉じる）', () => {
+  test('REST の /scrape を続けても、共有の（legacy の）セッションのジャーは上限の中。外したセッションは、その取得の終わりに保存して閉じ、行は Cookie を出したホストのもの', async () => {
+    const hosts = (s: number) => [jarHop(s, 1), jarHop(s, 2)];
+    const row = (host: string) => (dbGetTenantCookies('legacy', host) ?? []).map((c) => `${c.name}=${c.value}`).sort();
+    const want = (s: number) => [1, 2].map((step) => Array.from({ length: 90 }, (_, i) => `h${s}_${step}_${i}=1`).sort());
+    const touched = ['127.0.0.1', ...Array.from({ length: 8 }, (_, s) => hosts(s + 1)).flat()];
+    const problems: string[] = [];
+    const sizes: string[] = [];
+    try {
+      await closeHttpSession('127.0.0.1');
+      for (const host of touched) dbDeleteTenantSession('legacy', host, '');
+      for (let s = 1; s <= 8; s++) {
+        clearThrottledHosts();
+        const res = await app.request('/scrape', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: `http://127.0.0.1:${server.port}/jar?s=${s}`, mode: 'fast', noCache: true }) });
+        const body = await res.text();
+        if (res.status !== 200 || !body.includes('jar page')) problems.push(`${s} 回目: ${res.status} ${body.slice(0, 200)}`);
+        // 1 回で 270 行。4 回目と 8 回目に 1,000 行を超え、その取得の終わりに閉じる（いま池にあるのは、超えていないセッション）
+        const jar = (await getOrCreateHttpSession('127.0.0.1', profile, undefined, 'legacy', undefined, true)).getAllCookies().length;
+        if (jar > 1000 + 90) sizes.push(`${s} 回目のあと、ジャーに ${jar} 個（上限は受けた 1,000 行と戻した 90 個）`);
+        if (s === 4) {
+          // 閉じる呼び出しの前に、外したセッションが保存した: 最初のホストの行は最後の値、転送先の行は、そのホストが出したものだけ
+          if (JSON.stringify(row('127.0.0.1')) !== JSON.stringify(Array.from({ length: 90 }, (_, i) => `a${i}=s4`).sort())) problems.push(`4 回目のあとの 127.0.0.1 の行: ${row('127.0.0.1').slice(0, 3)}…（${row('127.0.0.1').length} 個）`);
+          for (let t = 1; t <= 4; t++) hosts(t).forEach((host, i) => { if (JSON.stringify(row(host)) !== JSON.stringify(want(t)[i])) problems.push(`4 回目のあとの ${host} の行: ${row(host).length} 個`); });
+        }
+      }
+      await closeHttpSession('127.0.0.1');
+      if (JSON.stringify(row('127.0.0.1')) !== JSON.stringify(Array.from({ length: 90 }, (_, i) => `a${i}=s8`).sort())) problems.push(`最後の 127.0.0.1 の行: ${row('127.0.0.1').slice(0, 3)}…`);
+      for (let t = 1; t <= 8; t++) hosts(t).forEach((host, i) => { if (JSON.stringify(row(host)) !== JSON.stringify(want(t)[i])) problems.push(`最後の ${host} の行: ${row(host).length} 個`); });
+    } finally {
+      await closeHttpSession('127.0.0.1');
+      for (const host of touched) dbDeleteTenantSession('legacy', host, '');
+    }
+    expect([...sizes, ...problems].slice(0, 8)).toEqual([]);
+  }, 60_000);
 });
