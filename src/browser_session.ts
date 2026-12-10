@@ -658,6 +658,9 @@ export async function handleBrowserSessionAction(
   const warnings: string[] = [];
   const notices = () => (warnings.length > 0 ? { warnings } : {});
   let session: BrowserSession | undefined;
+  /** この呼び出しが作ったセッション。呼び出しが失敗したら、閉じる（失敗の応答は sessionId を返さないので、呼び出し側は閉じられない） */
+  let created: BrowserSession | undefined;
+  let callFailed = false;
   let page: Page;
   let browserInstance: Browser | undefined;
   let context: BrowserContext | undefined;
@@ -720,7 +723,7 @@ export async function handleBrowserSessionAction(
       }
       if (existing) session = existing;
       else {
-        session = using = await createBrowserSession(options, tenantId, requestedId, needScreenshot, lim, warnings);
+        session = using = created = await createBrowserSession(options, tenantId, requestedId, needScreenshot, lim, warnings);
         // 続きのつもりの呼び出し（sessionId を指定し、createSession を頼んでいない）が、新しいセッションになった
         if (options.sessionId && !options.createSession) warnings.push(sessionRecreatedWarning(lim));
       }
@@ -768,9 +771,9 @@ export async function handleBrowserSessionAction(
   const mainFrameFailure = watchMainFrameFailure(page);
   /** この呼び出しで、移動が失敗した（最初の goto が失敗したか、check が投げた）。セッションのページを空のページに戻す */
   let navigationFailed = false;
-  const checkNavigation = (url: string) => {
+  const checkNavigation = (url: string, readFrom?: string) => {
     try {
-      return mainFrameFailure.check(url, 'fail');
+      return mainFrameFailure.check(url, 'fail', readFrom);
     } catch (error) {
       navigationFailed = true;
       throw error;
@@ -802,10 +805,11 @@ export async function handleBrowserSessionAction(
 
       // アクションの実行
       const { actionLogs, finalUrl, title } = await runActionsOnPage(page, actions, timeoutMs, deadline, maxChars);
-      // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）
-      checkNavigation(targetUrl ?? finalUrl);
-
       if (session?.imagesStale && (await reloadBlockedImages(page))) session.imagesStale = false;
+      // 本文の無い HTTP の誤りの応答も失敗にする（browser_action は HTTP の状態を返さないので、Chrome の誤りの画面を成功として返さない）。
+      // 返す url は、本文を読む文書のもの（読んだあとで別の文書へ移ったら、最後の確かめで失敗にする）
+      const readFrom = mainFrameFailure.document();
+      const url = checkNavigation(targetUrl ?? finalUrl);
 
       // データの抽出
       let content: string | undefined;
@@ -821,7 +825,7 @@ export async function handleBrowserSessionAction(
         const rawHtml = (await pruneInvisibleElements(page)) || (await renderedHtmlOrEmpty(page));
         if (rawHtml) {
           // strict と要素の多いページは、別プロセスで変換する（html_convert.ts）
-          const { markdown } = (await convertPage({ html: rawHtml, url: finalUrl, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;
+          const { markdown } = (await convertPage({ html: rawHtml, url, maxChars, isRendered: true }, { tenantId: options.tenantId, want: { links: false, images: false, jsonLd: false, tables: false, html: false } })).parsed;
           content = safeTruncateMarkdown(markdown, maxChars);
         }
       }
@@ -853,8 +857,8 @@ export async function handleBrowserSessionAction(
         if (!screenshot) warnings.push(SCREENSHOT_MISSED_WARNING);
         else if (extract.clipSelector && !clipped) warnings.push(CLIP_MISSED_WARNING);
       }
-      // 読み取り・撮影の間に移動して、開けなかった（撮影の前のスクロールで移るページなど）なら、失敗にする。返す url も、ここで確かめたもの
-      const url = checkNavigation(targetUrl ?? finalUrl);
+      // 読み取り・撮影の間に移動して、開けなかった・別の文書になった（撮影の前のスクロールで移るページなど）なら、失敗にする
+      checkNavigation(targetUrl ?? finalUrl, readFrom);
 
       // closeSession は、抽出まで済ませてから閉じる
       if (options.closeSession && session) await closeBrowserSession(session.id, session.tenantId);
@@ -874,6 +878,7 @@ export async function handleBrowserSessionAction(
       };
     }, session ? '。セッションは閉じました' : '');
   } catch (err) {
+    callFailed = true;
     // 開けなかったセッションのページを、Chrome の誤りの画面のまま残さない（移動しない次の呼び出しが、いつも同じ失敗になる）。空のページに戻す（Cookie などは残る）。
     // 誤りの画面の確定と失敗の知らせは、goto の失敗より遅れることがあるので、印（leftErrorPage）を待たずに戻し、戻らなければもう 1 回
     if (session && (navigationFailed || mainFrameFailure.leftErrorPage())) {
@@ -891,6 +896,8 @@ export async function handleBrowserSessionAction(
       }
     } else {
       endStatefulUse();
+      // 作った呼び出しが失敗したセッションは、残さない（5 分のあいだ利用者の枠を使い続けない）。同じ ID で待っていたほかの呼び出しが使っている最中なら、閉じない
+      if (callFailed && created && created.inUse === 0 && sessionRegistry.get(created.tenantId, created.id) === created) await closeBrowserSession(created.id, created.tenantId);
     }
   }
 }

@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import ts from 'typescript';
 import { project, type MethodSite } from './test_fixtures/ast_calls.js';
 
@@ -83,6 +83,9 @@ function calls(): Call[] {
   }
   return found;
 }
+
+// 数えるのは、最初の 1 回だけ重い（型の検査器が src の型を調べる。単独で 4〜12 秒、負荷の高い全件の試験では約 70 秒）。試験の上限（60 秒）の外で、その 3 倍を超えるまで待つ
+beforeAll(() => void calls(), 300_000);
 
 const allowedFor = (call: Call) => Object.keys(ALLOWED).filter((key) => key.startsWith(`${call.at} `) && call.text.includes(key.slice(call.at.length + 1)));
 const show = (call: Call) => `${call.at} :${call.line} [${call.why}] ${call.text.slice(0, 70)}`;

@@ -842,7 +842,8 @@ const REPLY_ENVELOPE_BYTES = 64 * 1024;
 
 /**
  * 別の世界で大きさを測ってから、上限の内の HTML・文を返す関数。CDP の返事の上限（4MB）を、上限（renderedHtmlSettings）と包みの分まで広げる。
- * 大きさは、CDP が送る形（JSON の文字列）で測る（ASCII でない字と制御文字は \uXXXX の 6 バイト、" と \ は 2 バイト。UTF-8 のバイト数より小さくならない）。
+ * 大きさは、CDP が送る形（JSON の文字列）で、Chrome が書くとおりに数える: 表示できる ASCII の字と DEL は 1 バイト、" と \ と改行・タブ・\r・\b・\f は 2 バイト、
+ * ほかの制御文字と ASCII でない字（UTF-16 の 1 単位）は \uXXXX の 6 バイト（UTF-8 のバイト数より小さくならない）。
  * 測る式は、関数ごとに書く（関数はページから切り離した世界に写して動かすので、外の関数を呼べない）。先頭は、puppeteer が書く Runtime.callFunctionOn の命令と、この関数の字
  */
 function measured<F extends (arg: never) => unknown>(fn: F): F {
@@ -868,8 +869,9 @@ export const isolatedRealm = (page: Page): Realm => (page.mainFrame() as unknown
 export async function pageText(page: Page, what: 'title' | 'bodyText'): Promise<string> {
   const text = await isolatedRealm(page).evaluate(measured(([which, max]: [string, number]): MeasuredHtml => {
     const html = which === 'title' ? document.title : (document.body?.innerText ?? '');
-    const ascii = html.replace(/[^\x20-\x7e]/g, '').length;
-    const bytes = 2 + 6 * (html.length - ascii) + ascii + (ascii - html.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, '').length); // CDP が送る JSON の文字列の大きさ（measured）
+    const plain = html.replace(/[^\x20\x21\x23-\x5b\x5d-\x7f]/g, '').length;
+    const short = html.replace(/[^"\\\b\t\n\f\r]/g, '').length;
+    const bytes = 2 + plain + 2 * short + 6 * (html.length - plain - short); // CDP が送る JSON の文字列の大きさ（measured）
     return bytes > max ? { bytes } : { bytes, html };
   }), [what, renderedHtmlSettings.maxBytes] as [string, number]);
   return takeMeasuredHtml(text);
@@ -880,8 +882,9 @@ export async function renderedHtml(page: Page): Promise<string> {
   const html = await isolatedRealm(page).evaluate(measured((max: number): MeasuredHtml => {
     let html = '';
     for (const node of Array.from(document.childNodes)) html += node === document.documentElement ? document.documentElement.outerHTML : new XMLSerializer().serializeToString(node);
-    const ascii = html.replace(/[^\x20-\x7e]/g, '').length;
-    const bytes = 2 + 6 * (html.length - ascii) + ascii + (ascii - html.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, '').length); // CDP が送る JSON の文字列の大きさ（measured）
+    const plain = html.replace(/[^\x20\x21\x23-\x5b\x5d-\x7f]/g, '').length;
+    const short = html.replace(/[^"\\\b\t\n\f\r]/g, '').length;
+    const bytes = 2 + plain + 2 * short + 6 * (html.length - plain - short); // CDP が送る JSON の文字列の大きさ（measured）
     return bytes > max ? { bytes } : { bytes, html };
   }), renderedHtmlSettings.maxBytes);
   return takeMeasuredHtml(html);
@@ -938,8 +941,9 @@ export async function pruneInvisibleElements(page: Page): Promise<string | undef
             } catch {}
           }
           const html = `<!DOCTYPE html>${root.outerHTML}`;
-          const ascii = html.replace(/[^\x20-\x7e]/g, '').length;
-          const bytes = 2 + 6 * (html.length - ascii) + ascii + (ascii - html.replace(/[^\x20-\x21\x23-\x5b\x5d-\x7e]/g, '').length); // CDP が送る JSON の文字列の大きさ（measured）
+          const plain = html.replace(/[^\x20\x21\x23-\x5b\x5d-\x7f]/g, '').length;
+          const short = html.replace(/[^"\\\b\t\n\f\r]/g, '').length;
+          const bytes = 2 + plain + 2 * short + 6 * (html.length - plain - short); // CDP が送る JSON の文字列の大きさ（measured）
           return bytes > max ? { bytes } : { bytes, html };
         } catch {}
       }), renderedHtmlSettings.maxBytes)

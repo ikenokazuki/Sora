@@ -107,10 +107,11 @@ export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
           await page.goto(target, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
           if (signal.aborted) throw signal.reason;
           // HTML は、大きさの上限つきで読む（超えたら BodyTooLargeError。呼び出し側は、ブラウザの描画の失敗として扱う）
+          const readFrom = failure.document();
           const html = await renderedHtml(page);
           const title = await pageText(page, 'title');
-          // 開けなかったページ（Chrome の誤りの画面・途中で切れた文書・あとの移動の失敗）は、描画の失敗にする
-          return { finalUrl: failure.check(target, 'fail'), html, title };
+          // 開けなかったページ（Chrome の誤りの画面・途中で切れた文書・あとの移動の失敗・読んだあとで別の文書へ移った）は、描画の失敗にする
+          return { finalUrl: failure.check(target, 'fail', readFrom), html, title };
         } finally {
           await context.close().catch(() => undefined);
         }

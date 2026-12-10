@@ -373,46 +373,54 @@ export class BrowserHttpError extends Error {
   }
 }
 
+/** 主のフレームのいまの文書（puppeteer が覚える、文書を読み込んだ移動の ID。同じ文書の中の移動（pushState・#）では変わらない）。分からなければ空 */
+const mainDocumentId = (page: Page): string => (page.mainFrame() as unknown as { _loaderId?: string })._loaderId ?? '';
+
 /**
  * goto のあとの主のフレームの移動（JavaScript の location・meta refresh・クリック）の失敗を覚える。check は、いまの文書が開けていなければ、goto の失敗と同じ誤りを投げる
  * （Chrome の誤りの画面や、途中で切れた文書を、本文として返さない）。そうでなければ、ページの URL を返す。開けていないのは:
  * - 主のフレームの移動が失敗した（net::ERR_*。ERR_ABORTED は、ダウンロード・204・次の移動で止まったもので、ページは元のまま）。文書が確定したあとの失敗
  *   （本文が途中で切れた ERR_CONTENT_LENGTH_MISMATCH・ERR_INCOMPLETE_CHUNKED_ENCODING など）も、Chrome は途中まで描いたページを残すので、失敗にする。
- *   失敗は、あとの移動が読み込みを終えたら忘れる（いまの文書のものだけを見る）
+ *   失敗は、別の文書が確定したときだけ忘れる（いまの文書のものだけを見る）。確定しない移動（転送のあとのダウンロード・204）・同じ文書の中の移動・誤りの画面では忘れない
  * - 主のフレームが Chrome の誤りの画面（chrome-error://）。誤りの画面の確定は、失敗の知らせより遅れることがある
  * - 見ている間に移動して、空のページ（about:）になった
  * 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 403」の画面を出す）は、応答が届いている。httpError が 'unavailable'（HTTP の状態を返す scrape）なら、
  * 投げずに、その応答の URL を返す（誤りの画面の URL を返さない）。'fail'（browser_action）なら BrowserHttpError。
- * 読み取り・撮影のあとの移動も見るため、check は、最後の読み取りのあとでもう一度呼ぶ。stop で覚えるのをやめる（続けて使うセッションのページ）
+ * 読み取り・撮影のあとの移動も見るため、check は、最後の読み取りのあとでもう一度呼ぶ。readFrom（読み始めるときの document()）を渡すと、そのあとで別の文書が確定していたら
+ * （開けるページへ移ったときも）、読んだ本文と、いまのページ（URL・画像）が別の文書なので、やり直せる失敗にする（同じ文書の中の移動は、失敗にしない）。
+ * stop で覚えるのをやめる（続けて使うセッションのページ）
  */
 export function watchMainFrameFailure(page: Page): {
-  check: (url: string, httpError: 'unavailable' | 'fail') => string;
+  check: (url: string, httpError: 'unavailable' | 'fail', readFrom?: string) => string;
+  /** いまの文書。読み始める前に取り、最後の check に readFrom として渡す */
+  document: () => string;
   leftErrorPage: () => boolean;
   /** 主のフレームの移動が初めて失敗したときに解決する（待つのをやめるのに使う） */
   failure: Promise<void>;
   stop: () => void;
 } {
-  let failed: { url: string; error: string; status?: number } | undefined;
+  let failed: { url: string; error: string; status?: number; document: string } | undefined;
   let navigated = false;
   const { promise: failure, resolve: notify } = Promise.withResolvers<void>();
   const mainDocument = (request: HTTPRequest) => request.isNavigationRequest() && request.frame() === page.mainFrame();
   const onFailed = (request: HTTPRequest) => {
     const error = request.failure()?.errorText ?? '';
     if (!mainDocument(request) || error === 'net::ERR_ABORTED') return;
-    failed = { url: request.url(), error, status: request.response()?.status() };
+    // 文書を読み込む移動の要求の ID は、その文書の ID と同じ（puppeteer の isNavigationRequest の決まり）
+    failed = { url: request.url(), error, status: request.response()?.status(), document: (request as unknown as { id: string }).id };
     notify();
   };
-  const onFinished = (request: HTTPRequest) => {
-    if (mainDocument(request)) failed = undefined;
-  };
   const onNavigated = (frame: Frame) => {
-    if (frame === page.mainFrame()) navigated = true;
+    if (frame !== page.mainFrame()) return;
+    navigated = true;
+    // 失敗した文書と別の文書が確定したら、前の失敗を忘れる。誤りの画面（失敗した移動の確定）と、文書の分からないときは忘れない
+    const current = mainDocumentId(page);
+    if (failed && current && current !== failed.document && !frame.url().startsWith('chrome-error:')) failed = undefined;
   };
   page.on('requestfailed', onFailed);
-  page.on('requestfinished', onFinished);
   page.on('framenavigated', onNavigated);
   return {
-    check: (url, httpError) => {
+    check: (url, httpError, readFrom) => {
       const current = page.url();
       if (failed?.error === 'net::ERR_HTTP_RESPONSE_CODE_FAILURE') {
         if (httpError === 'unavailable') return failed.url;
@@ -420,14 +428,15 @@ export function watchMainFrameFailure(page: Page): {
       }
       if (failed || current.startsWith('chrome-error:')) throwIfNetworkFailure(failed?.error.startsWith('net::ERR_') ? failed.error : 'net::ERR_FAILED', failed?.url ?? url);
       if (navigated && current.startsWith('about:')) throw new Error(`ページが空のページ（${current}）へ移ったので、開けませんでした: ${url}`);
+      if (readFrom !== undefined && mainDocumentId(page) !== readFrom) throw new Error(`読み取りのあとで、ページが別のページ（${current}）へ移ったので、読んだ本文と画像・URL が合いません。もう一度試してください: ${url}`);
       return current;
     },
+    document: () => mainDocumentId(page),
     // 主のフレームが誤りの画面か、もうすぐなる（移動が失敗した。page.url() は、誤りの画面を出したあとで変わる）
     leftErrorPage: () => page.url().startsWith('chrome-error:') || failed !== undefined,
     failure,
     stop: () => {
       page.off('requestfailed', onFailed);
-      page.off('requestfinished', onFinished);
       page.off('framenavigated', onNavigated);
     },
   };
@@ -638,7 +647,10 @@ async function renderWithStealthBrowser(
 
         await autoScrollPage(page);
         await waitForDomStable(page, 800, Math.min(5000, remaining()));
+        /** 本文を読み始めた文書（読んだあとで別の文書へ移ったら、失敗にする） */
+        let readFrom = '';
         const captureHtml = async () => {
+          readFrom = mainFrameFailure.document();
           await waitForTimeTreeResponses(timeTreePending, deadline);
           await inlineShadowDomContent(page);
           const visibleHtml = await pruneInvisibleElements(page) ?? await renderedHtml(page);
@@ -657,7 +669,7 @@ async function renderWithStealthBrowser(
           await waitForDomStable(page, 200, Math.max(0, Math.min(1000, contentDeadline - Date.now())));
           html = await captureHtml();
         }
-        const finalUrl = mainFrameFailure.check(url, 'unavailable');
+        const finalUrl = mainFrameFailure.check(url, 'unavailable', readFrom);
         // 待っても本文が出ず、確認の画面（ボット対策）のままか
         const blocked = Boolean(readiness && !(await readiness.isContentReady(html, finalUrl)));
         const title = await pageText(page, 'title');
@@ -724,8 +736,8 @@ async function renderWithStealthBrowser(
           // 全体を撮れなければ、いまの画面を撮る（大きすぎるときは、失敗のまま）
           screenshot = (await captureScreenshot(page, { fullPage })) ?? (fullPage ? await captureScreenshot(page, { fullPage: false }) : undefined);
         }
-        // 読み取り・撮影の間に移動して、開けなかった（撮影の前のスクロールで移るページなど）なら、失敗にする
-        mainFrameFailure.check(url, 'unavailable');
+        // 読み取り・撮影の間に移動して、開けなかった・別の文書になった（撮影の前のスクロールで移るページなど）なら、失敗にする
+        mainFrameFailure.check(url, 'unavailable', readFrom);
 
         return { html, title, screenshot, finalUrl, status, contentType, restoredSession, blocked };
       });

@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from '
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { closeSharedBrowser, resolveChromiumPath } from './browser_engine.js';
+import { getActiveSessionCount } from './browser_session.js';
 import * as cache from './cache.js';
 import { createMcpServer } from './mcp.js';
 import { browserRoutes } from './routes/browser.js';
@@ -93,13 +94,17 @@ describe.skipIf(!resolveChromiumPath())('ページを開いたあとの移動の
     }
   }, 60_000);
 
-  test('browser_action（REST）も、誤りの画面を本文にせず失敗にする', async () => {
-    for (const body of [{ url: `${base}/js-redirect` }, { url: `${base}/meta-refresh`, createSession: true }]) {
+  test('browser_action（REST）も、誤りの画面を本文にせず失敗にする。失敗した呼び出しが作ったセッションは残さない', async () => {
+    const sessions = getActiveSessionCount();
+    const bodies = [{ url: `${base}/js-redirect` }, { url: `${base}/meta-refresh`, createSession: true }, { url: `${base}/js-redirect`, sessionId: 'sess_navfail', createSession: true }];
+    for (const body of bodies) {
       const res = await browserRoutes.request('/browser/action', post(body));
-      const json = (await res.json()) as { code?: string; error?: string };
+      const json = (await res.json()) as { code?: string; error?: string; sessionId?: string };
       expect(res.status, body.url).toBe(500);
       expect(json.code).toBe('BROWSER_ERROR');
       expect(json.error).toContain('ERR_CONNECTION_REFUSED');
+      // 失敗の応答は sessionId を返さない。作ったセッションを残すと、閉じられないまま 5 分、利用者の枠を使う
+      expect([json.sessionId, getActiveSessionCount()]).toEqual([undefined, sessions]);
     }
   }, 60_000);
 });

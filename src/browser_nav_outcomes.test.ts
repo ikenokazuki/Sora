@@ -20,11 +20,17 @@ import { within } from './test_fixtures/wait.js';
  * - 開けなかった結果を、長く（1 分を超えて）キャッシュしない
  * - セッションは止まったままにならない（次の呼び出しが 200 で、url を渡せばまた開ける）
  * JavaScript の移動がダウンロード・204 なら、ページは元のまま（元のページの本文が正しい答え）
+ * 本文が切れた文書のあとの、確定しない移動（転送のあとのダウンロード・204）と同じ文書の中の移動（pushState・#）は、切れた文書のまま（失敗）。
+ * 読み取りのあとで開けるページへ移ったら、失敗か、url・本文・画像がどれも同じ文書（読んだページ）のもの。同じ文書の中の移動だけなら、成功
  * 入口の一覧は手で書くが、ページを移動させる呼び出し（goto など）は、下の試験が src から数え、この表の入口か、理由のある例外に当たることを求める
  */
 
-type Outcome = 'refused' | 'unresolved' | 'empty404' | 'empty500' | 'body404' | 'download' | 'noContent' | 'truncated' | 'chunkCut' | 'aboutBlank' | 'lateNav';
-const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent', 'truncated', 'chunkCut', 'aboutBlank', 'lateNav'];
+type Outcome =
+  | 'refused' | 'unresolved' | 'empty404' | 'empty500' | 'body404' | 'download' | 'noContent' | 'truncated' | 'chunkCut' | 'aboutBlank' | 'lateNav'
+  | 'cutThenDownload' | 'cutThenNoContent' | 'cutThenPush' | 'lateNavOk' | 'latePush';
+const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent', 'truncated', 'chunkCut', 'aboutBlank', 'lateNav', 'cutThenDownload', 'cutThenNoContent', 'cutThenPush', 'lateNavOk', 'latePush'];
+/** 本文が切れた文書が、そのあとで自分で動く（転送のあとのダウンロード・204、同じ文書の中の移動）。行き先は、切れた文書のスクリプトが決める */
+const CUT_THEN: Partial<Record<Outcome, string>> = { cutThenDownload: '/download', cutThenNoContent: '/noContent', cutThenPush: 'push' };
 const ENTRIES = ['scrape:browser', 'scrape:auto', 'scrape:renderJs', 'action:oneShot', 'action:session', 'action:navigate'] as const;
 type Entry = (typeof ENTRIES)[number];
 /** 行（入口 × 行き先）の、直接（false）と JavaScript の移動（true）。時間の予算のため、同じ経路の重なる行は回さない */
@@ -32,7 +38,11 @@ function variants(entry: Entry, outcome: Outcome): boolean[] {
   // 空のページへは、JavaScript でしか移れない（url は http・https だけ）
   if (outcome === 'aboutBlank') return entry === 'scrape:renderJs' ? [] : [true];
   // 撮影の前のスクロールで移るページは、画像を撮る入口だけ（auto は、静的に取れた本文を返し、撮れなかった画像を省く）
-  if (outcome === 'lateNav') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false] : [];
+  if (outcome === 'lateNav' || outcome === 'lateNavOk') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false] : [];
+  // 同じ文書の中の移動は、失敗にしないことを確かめる（代表の入口だけ）
+  if (outcome === 'latePush') return ['scrape:browser', 'action:oneShot'].includes(entry) ? [false] : [];
+  // 本文が切れた文書のあとの移動は、browser_action（scrape は、失敗の知らせですぐに確かめる）。同じ文書の中の移動は、1 回きりだけ
+  if (outcome in CUT_THEN) return entry === 'action:oneShot' || (entry === 'action:session' && outcome !== 'cutThenPush') ? [false] : [];
   // chunked の切れは、Content-Length の切れと同じ経路（主のフレームの失敗）。代表の入口だけ
   if (outcome === 'chunkCut') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false, true] : [];
   // renderJs は mode: "browser" と同じ経路（scraper.ts の browserRequested）なので、直接の行き先だけ
@@ -63,13 +73,18 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     const closed = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Response('x') });
     refused = `http://127.0.0.1:${closed.port}/gone`;
     closed.stop(true);
-    const head = Buffer.from(`<!doctype html><html><head><title>t</title></head><body><main><h1>見出し</h1><p>${FILLER}</p>`);
     cut = Bun.listen({
       hostname: '127.0.0.1',
       port: 0,
       socket: {
         data(socket, data) {
-          const chunked = data.toString().split('\r\n')[0]?.includes('/chunked');
+          const path = data.toString().split('\r\n')[0]?.split(' ')[1] ?? '/';
+          const chunked = path.startsWith('/chunked');
+          // then があれば、切れたあとで（切るのは 50ms 後）、文書が自分で動く: その URL へ移るか、同じ文書の中で移る
+          const then = new URL(path, 'http://x').searchParams.get('then');
+          const move = then === 'push' ? `history.pushState(null, '', '/pushed'); location.hash = 'x';` : then ? `location.href = ${JSON.stringify(then)};` : '';
+          const script = move ? `<script>setTimeout(() => { ${move} }, 150);</script>` : '';
+          const head = Buffer.from(`<!doctype html><html><head><title>t</title>${script}</head><body><main><h1>見出し</h1><p>${FILLER}</p>`);
           const framing = chunked ? 'transfer-encoding: chunked' : `content-length: ${head.length * 2}`;
           socket.write(`HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\n${framing}\r\nconnection: close\r\n\r\n`);
           socket.write(chunked ? Buffer.concat([Buffer.from(`${head.length.toString(16)}\r\n`), head, Buffer.from('\r\n')]) : head);
@@ -84,8 +99,11 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       fetch: (req) => {
         const { pathname, searchParams } = new URL(req.url);
         if (pathname === '/ok') return html(`<main><h1>見出し</h1><p>${FILLER}</p></main>`);
-        // 高いページ。Sora の自動スクロール（8 画面）では届かず、全体の撮影の前のスクロールで届く位置で、つながらない宛先へ移る
-        if (pathname === '/lateNav') return html(`<main style="height:12000px"><h1>見出し</h1><p>${FILLER}</p></main><script>addEventListener('scroll', () => { if (scrollY > 9500) location.href = ${JSON.stringify(refused)}; });</script>`);
+        // 高いページ（はじめのページ）。Sora の自動スクロール（8 画面）では届かず、全体の撮影の前のスクロールで届く位置で、つながらない宛先・開けるページ（低い）へ移るか、
+        // 同じ文書の中で移る
+        const late = ({ lateNav: `location.href = ${JSON.stringify(refused)}`, lateNavOk: `location.href = '/ok?r=' + Math.random()`, latePush: `history.pushState(null, '', '/pushed'); location.hash = 'x'` } as Record<string, string>)[pathname.slice(1)];
+        if (late) return html(`<main style="height:12000px"><h1>はじめのページ</h1><p>${FILLER}</p></main><script>let moved = false; addEventListener('scroll', () => { if (scrollY > 9500 && !moved) { moved = true; ${late}; } });</script>`);
+        if (pathname === '/redirect') return new Response(null, { status: 302, headers: { location: searchParams.get('to') ?? '/' } });
         if (pathname === '/empty404') return new Response(null, { status: 404 });
         if (pathname === '/empty500') return new Response(null, { status: 500 });
         if (pathname === '/body404') return html(`<main><h1>見つかりません</h1><p>${'そのページはありません。'.repeat(30)}</p></main>`, 404);
@@ -123,6 +141,8 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     if (outcome === 'unresolved') return `http://sora-nonexistent.invalid/?r=${row}`;
     if (outcome === 'truncated') return `${cutBase}/length?r=${row}`;
     if (outcome === 'chunkCut') return `${cutBase}/chunked?r=${row}`;
+    const then = CUT_THEN[outcome];
+    if (then) return `${cutBase}/length?then=${encodeURIComponent(then === 'push' ? then : `${base}/redirect?to=${then}`)}&r=${row}`;
     if (outcome === 'aboutBlank') return 'about:blank';
     return `${base}/${outcome}?r=${row}`;
   };
@@ -139,23 +159,35 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     const fail = (why: string) => bad.push(`${row}: ${why}`);
     const realUrl = (u: unknown) => typeof u === 'string' && /^https?:/.test(u);
     // 撮影の前のスクロールで移るページは、画像を求めたときだけ移る
-    const shot = outcome === 'lateNav';
+    const shot = outcome === 'lateNav' || outcome === 'lateNavOk' || outcome === 'latePush';
+    // 読み取りのあとで、開けるページ（低い /ok）へ移る・同じ文書の中で移る。成功なら、url・本文・画像が、どれも読んだページ（はじめのページ。高さ 12000px）のもの
+    const oneDocument = outcome === 'lateNavOk' || outcome === 'latePush';
+    const sameDocument = (url: unknown, content: unknown, screenshot: unknown) => {
+      if (typeof url !== 'string' || new URL(url).pathname === '/ok') fail(`url が読んだページのものでない（${url}）`);
+      if (!String(content).includes('はじめのページ')) fail('本文が読んだページのものでない');
+      const png = Buffer.from(typeof screenshot === 'string' ? screenshot : '', 'base64');
+      const height = png.length >= 24 ? png.readUInt32BE(20) : 0;
+      if (height < 5000) fail(`画像が読んだページのものでない（高さ ${height}）`);
+    };
+    // 本文が切れた文書があとで動く行は、動くのを待ってから確かめる（browser_action の確かめは、操作のあと）
+    const waitMove = outcome in CUT_THEN ? { actions: [{ type: 'wait', ms: 300 }] } : {};
 
     // auto の直接の行き先のうち、静的な取得が答えるもの（ファイルのダウンロード）は、ブラウザの移動ではない（静的な取得が、届いたファイルを読む）
     const staticFile = entry === 'scrape:auto' && !viaJs && outcome === 'download';
     if (entry.startsWith('scrape:')) {
       const mode = entry === 'scrape:browser' ? { mode: 'browser' as const } : entry === 'scrape:renderJs' ? { renderJs: true } : {};
       const formats = shot ? { formats: ['markdown' as const, 'screenshot' as const] } : {};
-      const result = await within(40_000, scrapeUrl({ tenantId: `name:${row}`, url, ...mode, ...formats })).catch((e: Error) => e);
+      const result = await within(120_000, scrapeUrl({ tenantId: `name:${row}`, url, ...mode, ...formats })).catch((e: Error) => e);
       const writes = setToCache.mock.calls.filter(([key]) => String(key).includes(`r=${row}`)).map(([, , ttl]) => ttl ?? cache.CACHE_TTL_DEFAULT);
       if (result instanceof Error) {
-        if (stays) fail(`元のページが残るのに失敗した（${result.message.slice(0, 120)}）`);
+        if (stays || outcome === 'latePush') fail(`元のページが残るのに失敗した（${result.message.slice(0, 120)}）`);
         if (writes.length > 0) fail(`失敗なのにキャッシュに書いた（${writes.join(',')}）`);
         return bad;
       }
       if (!realUrl(result.url)) fail(`成功の url が ${result.url}`);
       if (staticFile) return bad;
-      if (stays) {
+      if (oneDocument) sameDocument(result.url, result.content, result.screenshot);
+      else if (stays) {
         if (result.contentStatus !== 'body' || !result.content?.includes('本文です')) fail(`元のページの本文でない（${result.contentStatus}）`);
       } else {
         if (result.contentStatus !== 'unavailable') fail(`開けなかったのに contentStatus: ${result.contentStatus}`);
@@ -164,23 +196,26 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       return bad;
     }
 
-    const asPage = stays || outcome === 'body404';
-    const read = async (res: Response) => ({ status: res.status, body: (await res.json()) as { url?: string; success?: boolean; markdown?: string; error?: string; retryable?: boolean } });
+    const asPage = stays || outcome === 'body404' || outcome === 'latePush';
+    const read = async (res: Response) => ({ status: res.status, body: (await res.json()) as { url?: string; success?: boolean; markdown?: string; screenshot?: string; error?: string; retryable?: boolean } });
     const judge = async (what: string, res: Response, expectPage: boolean) => {
       const { status, body } = await read(res);
+      const ok = status === 200 && body.success !== false;
       if (status === 200 && !realUrl(body.url)) fail(`${what}: 200 の url が ${body.url}`);
-      if (expectPage && (status !== 200 || body.success === false)) fail(`${what}: サイトのページなのに ${status} ${body.error ?? ''}`.slice(0, 200));
-      if (!expectPage && status === 200 && body.success !== false) fail(`${what}: 開けなかったのに 200 で成功（url ${body.url}）`);
+      if (expectPage && !ok) fail(`${what}: サイトのページなのに ${status} ${body.error ?? ''}`.slice(0, 200));
+      if (oneDocument) {
+        if (ok) sameDocument(body.url, body.markdown, body.screenshot);
+      } else if (!expectPage && ok) fail(`${what}: 開けなかったのに 200 で成功（url ${body.url}）`);
       // 本文の無い 404 は、やり直しても同じ（500 はやり直せる）
       if (status !== 200 && outcome.startsWith('empty') && body.retryable !== (outcome === 'empty500')) fail(`${what}: ${outcome} の retryable が ${body.retryable}`);
     };
     const extract = shot ? { extract: { markdown: true, screenshot: true } } : {};
-    if (entry === 'action:oneShot') await judge('1 回きり', await post({ url, ...extract }), asPage);
+    if (entry === 'action:oneShot') await judge('1 回きり', await post({ url, ...extract, ...waitMove }), asPage);
     if (entry === 'action:navigate') await judge('navigate', await post({ url: `${base}/ok?r=${row}`, actions: [{ type: 'navigate', url }] }), asPage);
     if (entry === 'action:session') {
       const sessionId = `sess_${row.replace(/[^a-z0-9]/gi, '').slice(-40)}`;
       try {
-        await judge('セッションの最初', await post({ url, sessionId, createSession: true, ...extract }), asPage);
+        await judge('セッションの最初', await post({ url, sessionId, createSession: true, ...extract, ...waitMove }), asPage);
         // 次の呼び出し（移動しない）は止まらない。url を渡せば、また開ける
         const next = await read(await post({ sessionId, extract: { markdown: true } }));
         if (next.status !== 200) fail(`セッションの次の呼び出しが ${next.status}（${next.body.error ?? ''}）`.slice(0, 200));
@@ -205,9 +240,10 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
       }),
     );
     expect(violations.sort()).toEqual([]);
-  }, 120_000);
+    // 時間: 軽い負荷で約 30 秒。load average 14（6 CPU）で 46〜94 秒、全件の試験（同じく 15）では 120 秒を超えた。その 3 倍を超える
+  }, 360_000);
 
-  test('セッションの最初の url が開けず、Chrome が誤りの画面を確定する前に goto が失敗を返しても、次の呼び出しは誤りの画面を返さない', async () => {
+  test('セッションの url が開けず、Chrome が誤りの画面を確定する前に goto が失敗を返しても、次の呼び出しは誤りの画面を返さない', async () => {
     // goto が、Chrome の誤りの画面の確定（と失敗の知らせ）より先に失敗を返す競争を、毎回起こす偽（本物の移動は、そのまま続く）
     const realGoto = Page.prototype.goto;
     const goto = spyOn(Page.prototype, 'goto').mockImplementation(function (this: Page, url: string, options?: GoToOptions) {
@@ -218,17 +254,21 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     });
     const sessionId = 'sess_navrace';
     try {
-      const first = await post({ url: `${refused}?r=race`, sessionId, createSession: true });
+      // 作ったセッション（作った呼び出しが失敗したら閉じる）で、開けない url へ移る
+      expect((await post({ url: `${base}/ok?r=race`, sessionId, createSession: true })).status).toBe(200);
+      const first = await post({ url: `${refused}?r=race`, sessionId });
       expect(first.status).not.toBe(200);
       await Bun.sleep(300); // 誤りの画面が確定するまで
       const next = await post({ sessionId, extract: { markdown: true } });
-      const body = (await next.json()) as { url?: string; error?: string };
-      expect([next.status, body.url?.startsWith('chrome-error:'), body.error]).toEqual([200, false, undefined]);
+      const body = (await next.json()) as { url?: string; error?: string; warnings?: string[] };
+      // 同じセッション（作り直していない）
+      expect([next.status, body.url?.startsWith('chrome-error:'), body.error, body.warnings]).toEqual([200, false, undefined, undefined]);
     } finally {
       goto.mockRestore();
       await post({ sessionId, closeSession: true });
     }
-  }, 30_000);
+    // 単独で約 3 秒。負荷の下の 3 倍を超える
+  }, 90_000);
 });
 
 /**
@@ -258,4 +298,5 @@ test('ページを移動させる呼び出しは、どれも上の表の入口�
   // 見張ると書いた場所は、同じ関数で watchMainFrameFailure を呼ぶ
   const watchers = new Set(p.references({ file: 'src/browser_stealth.ts', name: 'watchMainFrameFailure' }).filter((r) => r.kind === 'call' || r.kind === 'alias-call').map((r) => r.at));
   expect(Object.entries(NAVIGATIONS).filter(([key, [watched]]) => watched && !watchers.has(sites.find((s) => matches(key, s))?.at ?? '')).map(([key]) => key)).toEqual([]);
-});
+  // 型の検査器を作って型を引く: 単独で約 10 秒。負荷の下では 20 秒を超える組み立てに、型の検査が足される。その 3 倍を超える
+}, 300_000);

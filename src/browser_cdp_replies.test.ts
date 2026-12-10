@@ -192,6 +192,49 @@ for (const mode of ['pipe', 'port'] as const) {
       }
       expect(buffered(256 * 1024 + 64 * 1024)).toBe(true);
     }, 40_000);
+
+    test.if(mode === 'pipe')('大きさを測る 3 つの関数は、CDP が実際に送る大きさをちょうどに数える（改行・タブ・" と \\ は 2 バイト、DEL は 1、ほかの制御文字と ASCII でない字は 6）', async () => {
+      // CDP の JSON の文字列の大きさ（Chrome の書き方。UTF-16 の 1 単位ずつ）。下で、実際の返事の大きさと比べて確かめる
+      const cdpBytes = (text: string) => {
+        let n = 2;
+        for (let i = 0; i < text.length; i++) {
+          const c = text.charCodeAt(i);
+          n += c === 0x22 || c === 0x5c || [8, 9, 10, 12, 13].includes(c) ? 2 : c >= 0x20 && c <= 0x7f ? 1 : 6;
+        }
+        return n;
+      };
+      const text = '改行\nタブ\t復帰\r後退\b改頁\f"引用"\\逆\x01制御\x1f\x7f😀 ascii '.repeat(400);
+      const context = await (await getBrowser()).browser.createBrowserContext();
+      try {
+        const page = await context.newPage();
+        await page.setContent('<!doctype html><html><head><title>t</title></head><body><pre id="p"></pre></body></html>');
+        await page.evaluate((t: string) => {
+          document.getElementById('p')!.textContent = t;
+          document.title = t;
+        }, text);
+        const reads: Array<[string, () => Promise<string | undefined>]> = [
+          ['renderedHtml', () => renderedHtml(page)],
+          ['pruneInvisibleElements', () => pruneInvisibleElements(page)],
+          ['pageText:title', () => pageText(page, 'title')],
+          ['pageText:bodyText', () => pageText(page, 'bodyText')],
+        ];
+        for (const [name, read] of reads) {
+          renderedHtmlSettings.maxBytes = 1024 * 1024;
+          cdpBufferStats.highWater = 0;
+          const value = (await read()) ?? '';
+          const exact = cdpBytes(value);
+          // 実際の返事は、値の文字列と包み（id・型の名前・sessionId など、200 バイトほど）
+          expect([name, cdpBufferStats.highWater - exact > 0 && cdpBufferStats.highWater - exact < 512]).toEqual([name, true]);
+          expect([name, value.length > 10_000]).toEqual([name, true]);
+          renderedHtmlSettings.maxBytes = exact;
+          expect([name, await read()]).toEqual([name, value]);
+          renderedHtmlSettings.maxBytes = exact - 1;
+          expect([name, await read().catch((e: Error) => e)]).toEqual([name, expect.any(BodyTooLargeError)]);
+        }
+      } finally {
+        await context.close();
+      }
+    }, 40_000);
   });
 }
 
