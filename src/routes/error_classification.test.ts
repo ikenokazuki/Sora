@@ -622,8 +622,8 @@ test('静的な取得の呼び出しは、どれも FETCH_SITES に、宛先を�
 const NO_PROXY_ENV = Object.fromEntries(['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy'].map((k) => [k, undefined]));
 /** 本物の誤り: 名前を引けない宛先を、手元の宛先の検査が断った誤り（つながない）と、返事をしない 127.0.0.1 の時間切れ */
 async function realFetchFailures(): Promise<{ dns: unknown; hang: unknown }> {
-  const lookup = spyOn(dns.promises, 'lookup').mockRejectedValue(Object.assign(new Error('getaddrinfo EAI_AGAIN (作り物)'), { code: 'EAI_AGAIN' }));
   const server = Bun.serve({ port: 0, hostname: '127.0.0.1', fetch: () => new Promise<Response>(() => {}) });
+  const lookup = spyOn(dns.promises, 'lookup').mockRejectedValue(Object.assign(new Error('getaddrinfo EAI_AGAIN (作り物)'), { code: 'EAI_AGAIN' }));
   try {
     const dnsFailure = await withEnv({ ...NO_PROXY_ENV, SORA_FETCH_ALLOW_PRIVATE_NETWORK: undefined }, () => fetchWithSafeRedirects('https://fixed-upstream-check.invalid/', 3000).then(() => undefined, (e: unknown) => e));
     const hang = await withEnv({ SORA_FETCH_ALLOW_PRIVATE_NETWORK: 'true' }, () => within(10_000, fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/`, 100).then(() => undefined, (e: unknown) => e)));
