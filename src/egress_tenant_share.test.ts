@@ -132,6 +132,7 @@ describe('Bun の fetch の経路（天気・防災・荷物追跡などの固�
     const holders: net.Socket[] = [];
     // 気象庁の一覧だけは作り物で答える。答える前に、victim のほかの取得が、自分の分の 2 本を握る。報の詳細は、本物の経路（ゲートウェイ）に渡す
     const realFetch = globalThis.fetch;
+    cache.clearCache();
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
       if (!url.endsWith('/bosai/quake/data/list.json')) return realFetch(input, init);
@@ -145,7 +146,6 @@ describe('Bun の fetch の経路（天気・防災・荷物追跡などの固�
       return Response.json([{ eid: '20261203000000', ttl: '震源・震度情報', at: '2026-12-03T00:00:00+09:00', anm: 'テストの震源', cod: '+35.0+139.0-10000/', mag: '3.0', maxi: '3', json: 'detail.json' }]);
     }) as typeof fetch;
     installEgressFetch();
-    cache.clearCache();
     const setToCache = spyOn(cache, 'setToCache');
     try {
       const res = await withEnv({ SORA_ISOLATION: 'strict' }, () =>

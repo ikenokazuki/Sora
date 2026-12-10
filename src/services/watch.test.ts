@@ -248,9 +248,9 @@ describe('webhookSent は送信の成否を表す', () => {
       state.inFlight -= 1;
       return true;
     });
-    const second = matchScrape('version two text here');
     let scrapes = 0;
     try {
+      const second = matchScrape('version two text here');
       const results = await checkAllWatchTargets(TENANT, (async (opts?: unknown) => {
         scrapes += 1;
         if (scrapes === 8) {
@@ -338,7 +338,6 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
   test('画像などのファイル（種類と大きさを本文にする）は、これまでどおり大きさの変化を変化と言う。HTTP の誤りのときだけ失敗', async () => {
     // 本物の scrape で、手元の 127.0.0.1 のファイルを読む（scrape が付ける印と、ウォッチの見方がずれないように）
     const previousLocal = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
-    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     let size = 1000;
     let status = 200;
     const server = Bun.serve({
@@ -346,6 +345,7 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
       port: 0,
       fetch: () => new Response(new Uint8Array(size), { status, headers: { 'content-type': 'image/png', 'content-length': String(size) } }),
     });
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     try {
       const { target, initialResult } = await registerWatchTarget({ tenantId: TENANT, url: `http://127.0.0.1:${server.port}/flyer.png`, webhookUrl: 'https://hooks.example.com/x' });
       expect(initialResult?.diffSummary).toContain('Initial baseline');
@@ -379,7 +379,6 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
   test('登録のときに読めなかったページ（公開前）が読めるようになったら、変化として Webhook を送る。誤りが続く間は送らない（再監査 N3）', async () => {
     // 本物の scrape で、手元の 127.0.0.1 のページを読む（404 の画面 → 公開）
     const previousLocal = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
-    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     let status = 404;
     // 本文が短いとブラウザで描き直すので、静的な取得で読める長さにする
     const page = (title: string, text: string) => `<html><head><title>${title}</title></head><body><main><h1>${title}</h1>${`<p>${text}</p>`.repeat(6)}</main></body></html>`;
@@ -390,6 +389,7 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
         ? new Response(page('Not Found', 'The page you are looking for does not exist yet. Please check the address and try again later.'), { status, headers: { 'content-type': 'text/html' } })
         : new Response(page('Tickets', 'Tickets for the winter live are on sale now. Apply by December 20 from the official ticket page.'), { headers: { 'content-type': 'text/html' } }),
     });
+    process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     try {
       const url = `http://127.0.0.1:${server.port}/tickets`;
       const { target, initialError } = await registerWatchTarget({ tenantId: TENANT, url, webhookUrl: 'https://hooks.example.com/x' });

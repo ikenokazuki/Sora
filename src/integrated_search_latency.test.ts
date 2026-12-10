@@ -15,9 +15,10 @@ test('starts web page acquisition before the independent realtime search complet
   const realtimeSpy = spyOn(yahoo, 'searchYahooRealtime').mockImplementation(() => realtime);
   const previous = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
   process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
-  const search = integratedSearch({ tenantId: 'legacy', query: 'Concert schedule', limit: 1, includeRealtime: true, noCache: true });
+  let search: ReturnType<typeof integratedSearch> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
+    search = integratedSearch({ tenantId: 'legacy', query: 'Concert schedule', limit: 1, includeRealtime: true, noCache: true });
     const acquired = await Promise.race([
       fetched.then(() => true),
       new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 2000); }),
@@ -30,7 +31,7 @@ test('starts web page acquisition before the independent realtime search complet
   } finally {
     if (timer) clearTimeout(timer);
     finishRealtime({ items: [] });
-    await search.catch(() => {});
+    await search?.catch(() => {});
     webSpy.mockRestore();
     realtimeSpy.mockRestore();
     if (previous === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;

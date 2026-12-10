@@ -204,12 +204,12 @@ describe('鍵ファイルでの認証', () => {
 
   test('ブラウザセッションの持ち主は、名前つきの鍵では tenant に任せる（鍵の値を持ち主にしない。同じ tenant の別の鍵でも続けられる）', async () => {
     const path = keyFile([{ name: 'alice', key: 'alice-key-0123456789abcdef' }, { name: 'alice', key: 'alice-second-key-0123456789' }]);
-    const spy = spyOn(scraper, 'executeBrowserActions').mockResolvedValue({ success: true, url: 'http://127.0.0.1/' } as never);
     const browser = new Hono();
     browser.use('*', createAuthMiddleware());
     browser.route('/', browserRoutes);
     const post = (headers: Record<string, string>) =>
       browser.fetch(new Request('http://localhost/browser/action', { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ sessionId: 'sess_x', actions: [] }) }), { remoteAddr: null });
+    const spy = spyOn(scraper, 'executeBrowserActions').mockResolvedValue({ success: true, url: 'http://127.0.0.1/' } as never);
     try {
       await withEnv({ ...clean, SORA_AUTH_KEYS_FILE: path }, async () => {
         expect((await post({ 'X-API-Key': 'alice-key-0123456789abcdef' })).status).toBe(200);

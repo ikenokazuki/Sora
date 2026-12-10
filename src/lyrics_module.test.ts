@@ -68,12 +68,12 @@ describe('MCP tool', () => {
   test('lists with a required title, and a call returns the lookup as JSON', async () => {
     const saved = globalThis.fetch;
     const artist = 'テスト歌手MCP'; const title = 'テスト曲MCP';
-    globalThis.fetch = (async () => new Response(JSON.stringify([{ id: 9, trackName: title, artistName: artist, albumName: 'a', instrumental: false, plainLyrics: 'らら\nるる' }]))) as unknown as typeof fetch;
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const server = createMcpServer({ modules: ['lyrics'], deferTools: false });
     const client = new Client({ name: 'lyrics-test', version: '1.0.0' });
     await server.connect(serverTransport);
     await client.connect(clientTransport);
+    globalThis.fetch = (async () => new Response(JSON.stringify([{ id: 9, trackName: title, artistName: artist, albumName: 'a', instrumental: false, plainLyrics: 'らら\nるる' }]))) as unknown as typeof fetch;
     try {
       const tool = (await client.listTools()).tools.find((t) => t.name === 'get_lyrics') as any;
       expect(tool.inputSchema.required).toEqual(['title']);

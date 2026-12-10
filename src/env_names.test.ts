@@ -463,11 +463,11 @@ describe('HTS', () => {
     async function attempt(vars: Record<string, string>): Promise<{ urls: string[]; error: string }> {
       const urls: string[] = [];
       const original = globalThis.fetch;
+      resetCrossIndexForTest();
       globalThis.fetch = (async (input: string | URL | Request) => {
         urls.push(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
         return new Response('unavailable', { status: 503 });
       }) as typeof fetch;
-      resetCrossIndexForTest();
       try {
         const error = await withEnv({ ...NAMES, ...vars }, () => ensureCrossIndex().then(() => 'resolved', (e: unknown) => String(e)));
         return { urls, error };

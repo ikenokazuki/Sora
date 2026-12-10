@@ -53,6 +53,11 @@ describe('MCP tool get_youtube', () => {
 
   test('lists with a required url, and a video URL returns the transcript as JSON with mode: video, or a usage error', async () => {
     const saved = globalThis.fetch;
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const server = createMcpServer({ deferTools: false });
+    const client = new Client({ name: 'youtube-test', version: '1.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
     globalThis.fetch = (async (url: string) => {
       if (String(url).includes('/youtubei/v1/player')) {
         return new Response(JSON.stringify({
@@ -68,11 +73,6 @@ describe('MCP tool get_youtube', () => {
       finalUrl: url,
       response: new Response('<html><body>watch page (test)</body></html>', { headers: { 'content-type': 'text/html' } }),
     })) as never);
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer({ deferTools: false });
-    const client = new Client({ name: 'youtube-test', version: '1.0.0' });
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     try {
       const tool = (await client.listTools()).tools.find((t) => t.name === 'get_youtube') as any;
       expect(tool.inputSchema.required).toEqual(['url']);
@@ -199,6 +199,11 @@ describe('MCP tool get_youtube with a channel', () => {
   test('a channel id returns the videos as JSON with mode: channel, or a YouTube error', async () => {
     const saved = globalThis.fetch;
     const channelId = 'UCmcpTest0000000000000a1';
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const server = createMcpServer({ deferTools: false });
+    const client = new Client({ name: 'youtube-channel-test', version: '1.0.0' });
+    await server.connect(serverTransport);
+    await client.connect(clientTransport);
     globalThis.fetch = (async (url: string) => {
       if (String(url).startsWith(`https://www.youtube.com/feeds/videos.xml?channel_id=${channelId}`)) {
         return new Response(`<?xml version="1.0" encoding="UTF-8"?>
@@ -210,11 +215,6 @@ describe('MCP tool get_youtube with a channel', () => {
       }
       return new Response('', { status: 404 });
     }) as unknown as typeof fetch;
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer({ deferTools: false });
-    const client = new Client({ name: 'youtube-channel-test', version: '1.0.0' });
-    await server.connect(serverTransport);
-    await client.connect(clientTransport);
     try {
       const res = await client.callTool({ name: 'get_youtube', arguments: { url: channelId, limit: 5 } }) as any;
       expect(JSON.parse(res.content[0].text)).toMatchObject({

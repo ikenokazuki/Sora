@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ConvertLimitError, CONVERTED_IN_PROCESS_WARNING, convertChildConcurrency, convertChildLimits, convertChildMemoryMb, convertPage, convertSlots, convertsInChild, countTagsUpTo, rememberLast, resetConvertWarnings, RS_UNAVAILABLE_WARNINGS, STANDARD_CHILD_MIN_TAGS } from './html_convert.js';
@@ -181,6 +181,23 @@ describe('convertPage: 子の上限と約束', () => {
       const error = await convertPage({ html: ARTICLE, url: URL_A, maxChars: 10_000 }, { child: { level: 'strict', command: [join(tmpdir(), 'sora-no-such-convert-child')] } }).catch((e: unknown) => e);
       expect(error).toBeInstanceOf(ConvertLimitError);
       expect((error as ConvertLimitError).reason).toBe('crashed');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test('子がシグナル（SIGKILL。カーネルの OOM killer の止め方）で終わったら、記録の行に、イメージの確認（convert-isolation-check の 6）が探す文言が出る。終了コードで終わったときは出ない', async () => {
+    const phrase = /const KERNEL_KILLED = '([^']+)'/.exec(readFileSync(join(import.meta.dir, '../scripts/convert-isolation-check.ts'), 'utf8'))?.[1];
+    expect(phrase).toBeString();
+    const warn = spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const killed = await convertPage({ html: ARTICLE, url: URL_A, maxChars: 10_000 }, { child: { level: 'strict', command: fakeChild("process.kill(process.pid, 'SIGKILL');") } }).catch((e: unknown) => e);
+      const exited = await convertPage({ html: ARTICLE, url: URL_A, maxChars: 10_000 }, { child: { level: 'strict', command: fakeChild('process.exit(3);') } }).catch((e: unknown) => e);
+      expect([killed, exited].map((e) => e instanceof ConvertLimitError && e.reason)).toEqual(['crashed', 'crashed']);
+      const lines = warn.mock.calls.map(([text]) => String(text)).filter((text) => text.includes('[Sora/変換]'));
+      expect(lines).toHaveLength(2);
+      expect(lines[0]).toContain(phrase!);
+      expect(lines[1]).not.toContain(phrase!);
     } finally {
       warn.mockRestore();
     }

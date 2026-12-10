@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -123,6 +124,9 @@ let firedAt = 0;
 /** この回にキャッシュへ書いた値（キー → 時刻などを除いた JSON） */
 let writes = new Map<string, string>();
 let recording = false;
+/** いまの回（once の 1 回）の番号。数えるのは、その回の要求から出た呼び出しだけ（同じプロセスの前のファイル・前の回の残りの処理は数えない） */
+const roundScope = new AsyncLocalStorage<number>();
+let round = 0;
 /** 時刻・ID など、回ごとに変わる値を除く（同じ中身なら同じ文字列） */
 const stable = (value: unknown) => JSON.stringify(value)
   .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?/g, 'T')
@@ -169,7 +173,7 @@ function noteFrames(kind: string): string | undefined {
 }
 /** 呼び出しを 1 つ数え、注入の番なら混み合いを返す。source は混み合いの源の種類（通った場所を覚える） */
 function step(kind: string, make: () => ResourceBusyError, source = kind.split(' ')[0]!): ResourceBusyError | undefined {
-  if (!recording) return undefined;
+  if (!recording || roundScope.getStore() !== round) return undefined;
   const invocation = noteFrames(source);
   if (invocation === undefined) return undefined;
   events.push(kind);
@@ -629,10 +633,11 @@ async function once(t: Pick<Target, 'run' | 'setup' | 'upstream' | 'env'>, k: nu
   writes = new Map();
   injectAt = k;
   firedAt = 0;
+  round += 1;
   recording = true;
   try {
     // 止まったままの回の見張り。別プロセスの起動は、混んだ機械では 1 回に 15 秒かかった（2026-12-09、3 コアに 10 倍の負荷）。その 4 倍
-    const out = await within(run(), 60_000).catch((e: unknown): Outcome => ({ status: -1, retryAfter: null, text: `TIMEOUT ${String(e)}` }));
+    const out = await within(roundScope.run(round, run), 60_000).catch((e: unknown): Outcome => ({ status: -1, retryAfter: null, text: `TIMEOUT ${String(e)}` }));
     return { out, events: [...events], invocations: [...invocations], fired: firedAt > 0, writes, dbBefore, dbAfter: dbRows() };
   } finally {
     recording = false;
@@ -857,7 +862,7 @@ test('どの経路も、k 番目の上流の呼び出しの混み合いを、429
       const r = await once(t, k);
       const at = `${t.label} k=${k}/${n} (${r.events[k - 1] ?? '-'})`;
       if (!r.fired) {
-        failures.push(`${at}: 注入の番まで呼ばなかった（${r.events.length} 回）`);
+        failures.push(`${at}: 注入の番まで呼ばなかった（${r.events.length} 回: ${r.events.join(', ')}。混み合いの無い回: ${free.events.join(', ')}）`);
         continue;
       }
       if (!surfaced(r.out, t.mcp, t.inResult, free.out)) failures.push(`${at}: ${r.out.status} ${r.out.text.slice(0, 160)}`);

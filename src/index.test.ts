@@ -2064,7 +2064,7 @@ describe('Sora REST & MCP Endpoints', () => {
         <div style="height:3000px">spacer</div>
         <div id="lazy">LAZY-PLACEHOLDER</div>
         <div id="host"></div>
-        <div id="late">LATE-PLACEHOLDER</div>
+        <div id="late" aria-busy="true">LATE-PLACEHOLDER</div>
         <script>
           new IntersectionObserver((entries) => {
             for (const e of entries) {
@@ -2073,8 +2073,12 @@ describe('Sora REST & MCP Endpoints', () => {
           }).observe(document.getElementById('lazy'));
           const shadow = document.getElementById('host').attachShadow({ mode: 'open' });
           shadow.innerHTML = '<p>SHADOW-DOM-CONTENT</p>';
+          // 実際の SPA と同じく、描くまでは読み込み中の印（aria-busy）を出す。Sora は、印が消えるまで（最大 5 秒）待つ。
+          // 印の無い描画は、通信の静止・スクロールのあと 200ms 静かなら待たない（そのときは約 1.8 秒後の描画を取れず、1.5 秒は負荷で落ちた）
           setTimeout(() => {
-            document.getElementById('late').innerText = 'LATE-CONTENT-RENDERED';
+            const late = document.getElementById('late');
+            late.innerText = 'LATE-CONTENT-RENDERED';
+            late.removeAttribute('aria-busy');
           }, 1500);
         </script>
       </body></html>`;
@@ -2095,7 +2099,7 @@ describe('Sora REST & MCP Endpoints', () => {
       expect(res.content).toContain('LAZY-CONTENT-LOADED');
       // page.content() は shadow root の中身を含まないため明示的な展開が必要
       expect(res.content).toContain('SHADOW-DOM-CONTENT');
-      // networkidle 成立後にクライアント側が描画するケース
+      // networkidle 成立後にクライアント側が描画するケース（読み込み中の印が消えるまで待つ）
       expect(res.content).toContain('LATE-CONTENT-RENDERED');
     } finally {
       restoreLocalFetch();

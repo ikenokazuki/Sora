@@ -1,5 +1,5 @@
 /**
- * 試験が、あとのファイルに状態を残さないことを、試験のファイルの構文（TypeScript の構文木）から数えて確かめる（v5 の前の 6 回目の再監査）。
+ * 試験が、あとのファイルに状態を残さないことを、試験のファイルの構文（TypeScript の構文木）から数えて確かめる（v5 の前の 6 回目の再監査。7 回目で、時計・大域のオブジェクト・製品の状態を変える関数と、finally の前の準備を足した）。
  * bun test は全部のファイルを 1 つのプロセスで動かす。戻さなかった偽の fetch・spyOn の差し替え・set*ForTest の差し替え・環境変数は、
  * あとのファイルの試験に効く（偽の 200 で通る・モデルを取りに行かずに答える など。spyOn は、ファイルをまたいでも戻らない）。
  *
@@ -8,21 +8,31 @@
  *   - globalThis・global の欄への書き込み（=・delete・Object.assign・Object.defineProperty）
  *   - spyOn(…)
  *   - process.env・Bun.env への書き込み（=・delete・Object.assign・process.env の置き換え）
+ *   - 大域のオブジェクト（このファイルで宣言していない名前で、globalThis にあるもの）の欄への書き込み（Date.now = …・console.warn = … など。鍵は 'Date.now'）
+ *   - bun:test の setSystemTime(…)（引数なしは戻し）
+ *   - 製品のモジュールの、状態を変える export の関数の呼び出し（tripYahooBreaker()・setQuotaEnabled(false) など）。
+ *     関数の本体（中の関数は除く）がモジュールの最上位の let・var に書き、値を返さないもの（値を返す初期化・覚えは数えない）。
+ *     書く値が、その let・var の最初の値と同じ字になる呼び出し（resetYahooBreaker()・setQuotaEnabled(true)）は戻し
  * 戻しとして認める場所（どれも、試験が落ちても動く。試験の本文の最後で戻すのは、落ちたときに動かないので認めない）:
  *   - afterEach・afterAll の関数の中（その describe の中の場所だけを戻す）。そこから呼ぶ、このファイルの関数の中も
  *   - 後始末の配列・変数に入れた関数の中（X.push(() => …)・X = …）。X を使う afterEach・afterAll があること
- *   - その場所を含む関数の try の finally の中（場所は try より前か中）。そこから呼ぶ、このファイルの関数の中も
- * 戻しの形: set*ForTest は同じ口を引数なし・undefined・null で呼ぶ（既定に戻す。戻しの場所の外なら、場所に数えない）か、同じモジュールの reset*ForTest を呼ぶ。globalThis は同じ欄に書く。環境変数は同じ名前に書くか消す
+ *   - try の finally の中。戻すのは、その try の中と、同じ文の並びで try より前の文の場所のうち、その文と try の間の文に準備の段（呼び出し・
+ *     new・await・throw など。関数の定義と、await の無い、ほかの差し替えの文は除く）が無いものだけ（間の準備が投げると、finally は動かない）。
+ *     そこから呼ぶ、このファイルの関数の中も
+ * 戻しの形: set*ForTest は同じ口を引数なし・undefined・null で呼ぶ（既定に戻す。戻しの場所の外なら、場所に数えない）か、同じモジュールの reset*ForTest を呼ぶ。globalThis は同じ欄に書く
+ *   （delete globalThis.fetch のように、元からある欄を消すのは戻しに数えない）。環境変数は同じ名前に書くか消す
  *   （名前を式で決める書き込み・Object.assign は全部の名前）。spyOn は、mock.restore() か、受けた変数（またはそれを積んだ配列・入れた変数）を使う
  *   戻しの関数の中の mockRestore()。受けたものをたどれない spyOn は mock.restore() だけ。
  * 値を返す関数（spyOn を返す工場・戻す関数を返す関数〔return () => { 戻す }・return { restore: () => { 戻す } }〕）は、その関数の呼び出しの所に
  *   場所を移し、呼び出しの結果を受けたものを戻しの場所で使うことを求める（名前か欄の名前で 3 段までたどる）。
  * 数えないもの: 試験の部品（src/test_fixtures）の中の書き込み（戻す関数を返す形。呼び出しの結果を戻すかは、ここでは見ない）、製品のコードの
- *   モジュールの覚え（トークン・キャッシュ）を試験が呼んだ関数が埋めるもの、試験が起こした Chromium・子のプロセス・時計。
+ *   モジュールの覚え（トークン・キャッシュ）を試験が呼んだ関数が埋めるもの、試験が起こした Chromium・子のプロセス。
+ *   次の形は、今の試験に無いので数えない（7 回目の再監査で、先の形として記録）: X.prototype.m = …・||=・??=・分割代入した process.env・
+ *   Reflect.set・mock.module・src の外の試験のファイル。
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import ts from 'typescript';
 
 const ROOT = join(import.meta.dir, '..');
@@ -32,6 +42,8 @@ const ROOT = join(import.meta.dir, '..');
  * 「積んだあと主担当が外す」は、今回のほかの枝が直している既知の違反（この枝だけでも通すため）。枝を積むと合わなくなって落ちるので、外す。
  */
 const ALLOWED: Array<{ file: string; anchor: string; why: string }> = [
+  { file: 'src/busy_sweep.test.ts', anchor: 'Error.stackTraceLimit = 200', why: '次の文（new Error().stack。投げない）のすぐあとで、同じ関数の中で元に戻す' },
+  { file: 'src/busy_sweep.test.ts', anchor: 'Error.stackTraceLimit = limit', why: '上の 200 を元に戻す文' },
 ];
 
 type Kind = 'setter' | 'global' | 'spy' | 'env' | 'handle';
@@ -89,6 +101,55 @@ const climb = (node: ts.Node, alternatives = false): ts.Node => {
   return e;
 };
 
+/** 製品のモジュールの、状態を変える export の関数（名前 → 書く最上位の let・var と、書く値の字か引数の位置・その let・var の最初の値の字） */
+interface StateWrite {
+  binding: string;
+  value: string | number;
+  init: string;
+}
+const settersOf = new Map<string, Map<string, StateWrite[]>>();
+function stateSetters(file: string): Map<string, StateWrite[]> {
+  const cached = settersOf.get(file);
+  if (cached) return cached;
+  const found = new Map<string, StateWrite[]>();
+  settersOf.set(file, found);
+  let text = '';
+  try {
+    text = readFileSync(join(ROOT, file), 'utf8');
+  } catch {
+    return found;
+  }
+  if (!/^(export )?(let|var) /m.test(text)) return found;
+  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const init = new Map<string, string>();
+  for (const st of sf.statements) {
+    if (!ts.isVariableStatement(st) || st.declarationList.flags & ts.NodeFlags.Const) continue;
+    for (const d of st.declarationList.declarations) if (ts.isIdentifier(d.name)) init.set(d.name.text, d.initializer ? textOf(d.initializer) : 'undefined');
+  }
+  for (const st of sf.statements) {
+    if (!ts.canHaveModifiers(st) || !ts.getModifiers(st)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword)) continue;
+    const d = ts.isVariableStatement(st) ? st.declarationList.declarations[0] : undefined;
+    const fn = ts.isFunctionDeclaration(st) ? st : d?.initializer && (ts.isArrowFunction(d.initializer) || ts.isFunctionExpression(d.initializer)) ? d.initializer : undefined;
+    const name = ts.isFunctionDeclaration(st) ? st.name?.text : d && ts.isIdentifier(d.name) ? d.name.text : undefined;
+    if (!fn?.body || !name) continue;
+    const writes: StateWrite[] = [];
+    let returnsValue = false;
+    const walk = (n: ts.Node) => {
+      if (isFunctionLike(n)) return;
+      if (ts.isReturnStatement(n) && n.expression) returnsValue = true;
+      if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(n.left) && init.has(n.left.text)) {
+        const r = strip(n.right);
+        const param = ts.isIdentifier(r) ? fn.parameters.findIndex((q) => ts.isIdentifier(q.name) && q.name.text === r.text) : -1;
+        writes.push({ binding: n.left.text, value: param >= 0 ? param : textOf(n.right), init: init.get(n.left.text)! });
+      }
+      ts.forEachChild(n, walk);
+    };
+    ts.forEachChild(fn.body, walk);
+    if (!returnsValue && writes.length > 0) found.set(name, writes);
+  }
+  return found;
+}
+
 function analyze(file: string, text: string): { sites: Event[]; restores: Restore[]; flows: Map<string, string[]> } {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   /** ローカルの名前 → 元の名前とモジュール（import の別名・名前空間・分割代入・const g = f） */
@@ -135,16 +196,33 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
     }
     return undefined;
   };
-  /** 書き込みの先: globalThis.X・process.env.X・…[k]（k が式なら '*'）・process.env そのもの（'*'） */
+  /** このファイルで宣言した名前（大域のオブジェクトと同じ名前の変数・引数を、大域のものと数えない） */
+  const declared = new Set<string>();
+  /** 書き込みの先: globalThis.X・process.env.X・…[k]（k が式なら '*'）・process.env そのもの（'*'）・大域のオブジェクトの欄 G.X（鍵は 'G.X'） */
   const targetOf = (lhs: ts.Expression): { kind: Kind; key: string } | undefined => {
     lhs = strip(lhs);
     if (rootOf(lhs) === 'env') return { kind: 'env', key: '*' };
     if (ts.isPropertyAccessExpression(lhs) || ts.isElementAccessExpression(lhs)) {
+      const key = ts.isPropertyAccessExpression(lhs) ? lhs.name.text : ts.isStringLiteralLike(lhs.argumentExpression) ? lhs.argumentExpression.text : '*';
       const root = rootOf(lhs.expression);
-      if (!root) return undefined;
-      return { kind: root, key: ts.isPropertyAccessExpression(lhs) ? lhs.name.text : ts.isStringLiteralLike(lhs.argumentExpression) ? lhs.argumentExpression.text : '*' };
+      if (root) return { kind: root, key };
+      const base = strip(lhs.expression);
+      if (ts.isIdentifier(base) && !declared.has(base.text) && base.text in globalThis) return { kind: 'global', key: `${base.text}.${key}` };
     }
     return undefined;
+  };
+  /** 元からある大域の欄（消すのは戻しに数えない） */
+  const native = (key: string): boolean => {
+    const [base, prop] = key.split('.') as [string, string | undefined];
+    if (prop === undefined) return key in globalThis;
+    const owner = (globalThis as Record<string, unknown>)[base];
+    return (typeof owner === 'object' || typeof owner === 'function') && owner !== null && prop in owner;
+  };
+  /** import の指定から、製品のモジュールのファイル（試験・試験の部品は undefined） */
+  const productModule = (spec: string | undefined): string | undefined => {
+    if (!spec?.startsWith('.')) return undefined;
+    const path = join(dirname(file), spec).replace(/\.js$/, '.ts');
+    return path.startsWith('src/') && path.endsWith('.ts') && !path.endsWith('.test.ts') && !path.startsWith('src/test_fixtures/') && path !== 'src/test_preload.ts' ? path : undefined;
   };
 
   // 1. 名前の表（import・分割代入・別名・関数・受けたものの行き先）と、関数・try・呼び出しの一覧
@@ -152,6 +230,7 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
   const tries: ts.TryStatement[] = [];
   const calls: ts.CallExpression[] = [];
   const collect = (n: ts.Node) => {
+    if ((ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isBindingElement(n) || ts.isFunctionDeclaration(n) || ts.isClassDeclaration(n) || ts.isImportSpecifier(n) || ts.isNamespaceImport(n) || ts.isImportClause(n)) && n.name && ts.isIdentifier(n.name)) declared.add(n.name.text);
     if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && n.importClause) {
       const module = n.moduleSpecifier.text;
       const b = n.importClause.namedBindings;
@@ -337,10 +416,10 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
   const restores: Restore[] = [];
   const pending = new Map<ts.Node, Event[]>();
   const delegated = new Map<ts.Node, Event[]>();
-  /** 書き込み（戻しの場所なら戻し、返す関数の中なら持ち主の戻し、持ち主の中なら持ち主の呼び出しに任せる、ほかは場所）。restoreOnly は場所にならない */
-  const record = (event: Event, restoreOnly = false) => {
+  /** 書き込み（戻しの場所なら戻し、返す関数の中なら持ち主の戻し、持ち主の中なら持ち主の呼び出しに任せる、ほかは場所）。restoreOnly は場所にならない。siteOnly は戻しにならない */
+  const record = (event: Event, restoreOnly = false, siteOnly = false) => {
     const { ctxs, pendingOf, helper } = placeOf(event.node);
-    if (ctxs.length > 0) {
+    if (ctxs.length > 0 && !siteOnly) {
       // 戻しの関数の文（後始末の配列に積む文 for (const s of Object.values(spies)) cleanups.push(() => s.mockRestore()) は、文の全体）
       let body: ts.Node = enclosingFunction(event.node) ?? sf;
       while (body.parent && !ts.isBlock(body.parent) && !ts.isSourceFile(body.parent) && !ts.isCaseClause(body.parent)) body = body.parent;
@@ -361,7 +440,7 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
       if (t) record({ ...t, node: n });
     } else if (ts.isDeleteExpression(n)) {
       const t = targetOf(n.expression);
-      if (t) record({ ...t, node: n });
+      if (t) record({ ...t, node: n }, false, t.kind === 'global' && native(t.key));
     } else if (ts.isCallExpression(n)) {
       const callee = calleeOf(n);
       const name = callee?.name;
@@ -381,9 +460,16 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
         record({ kind: 'setter', key: name, module: callee.module, node: n }, reset);
       }
       else if (name && /^reset\w+ForTest$/.test(name)) record({ kind: 'setter', key: '*reset', module: callee.module, node: n }, true);
+      else if (name === 'setSystemTime' && callee?.module === 'bun:test') record({ kind: 'setter', key: 'setSystemTime', node: n }, n.arguments.length === 0);
       else if (name === 'spyOn') record({ kind: 'spy', key: 'spy', holder: holderOf(n), node: n });
       else if (name === 'mockRestore' && ts.isPropertyAccessExpression(c)) record({ kind: 'spy', key: textOf(strip(c.expression)), node: n }, true);
       else if (name === 'restore' && textOf(c).replace(/\s/g, '') === 'mock.restore') record({ kind: 'spy', key: '*', node: n }, true);
+      const mod = name && !/ForTest$/.test(name) ? productModule(callee?.module) : undefined;
+      for (const w of (mod && stateSetters(mod).get(name!)) || []) {
+        const args = ts.isPropertyAccessExpression(c) && c.name.text === 'call' ? n.arguments.slice(1) : n.arguments;
+        const value = typeof w.value === 'number' ? (args[w.value] ? textOf(strip(args[w.value]!)) : 'undefined') : w.value;
+        record({ kind: 'setter', key: `${mod} ${w.binding}`, node: n }, value === w.init);
+      }
     } else if (ts.isIdentifier(n) && /^set\w+ForTest$/.test(alias.get(n.text)?.name ?? '') && !ts.isImportSpecifier(n.parent) && !(ts.isCallExpression(n.parent) && n.parent.expression === n)) {
       // 値として渡す set*ForTest（呼ぶ所は、ここでは見えない）
       const p = n.parent;
@@ -413,10 +499,35 @@ function sameThing(u: Event, w: Event): boolean {
 /** 戻しの無い場所 */
 function unrestored(file: string, text: string): Array<{ file: string; site: string; line: number; kind: Kind; key: string }> {
   const { sites, restores, flows } = analyze(file, text);
+  /**
+   * finally が戻すのは、その try の中（catch も）と、同じ文の並びで try より前の文の場所のうち、その文と try の間の文に準備の段
+   * （呼び出し・new・await・throw・yield・タグ付きテンプレート。中の関数の定義と、await の無い、ほかの差し替えの文は除く）が無いものだけ
+   * （準備が投げると、finally は動かない）
+   */
   const covers = (r: Restore, s: Event) => {
     if (r.viaFinally) {
-      const fn = enclosingFunction(r.scope);
-      return (fn ? within(fn, s.node) : true) && s.node.getStart() < r.scope.end;
+      const t = r.scope as ts.TryStatement;
+      const at = s.node;
+      if (at.getStart() >= t.tryBlock.getStart() && at.end <= t.finallyBlock!.getStart()) return true;
+      const list = (t.parent as Partial<ts.Block>).statements;
+      const i = list ? list.indexOf(t) : -1;
+      const from = list ? list.findIndex((st) => within(st, at)) : -1;
+      if (from < 0 || from >= i) return false;
+      let throws = false;
+      let waits = false;
+      const scan = (n: ts.Node) => {
+        if (isFunctionLike(n) || ts.isClassLike(n)) return;
+        if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isAwaitExpression(n) || ts.isThrowStatement(n) || ts.isYieldExpression(n) || ts.isTaggedTemplateExpression(n)) throws = true;
+        if (ts.isAwaitExpression(n)) waits = true;
+        ts.forEachChild(n, scan);
+      };
+      for (const st of list!.slice(from + 1, i)) {
+        throws = waits = false;
+        scan(st);
+        // ほかの差し替え（この検査が数える書き込み）だけの文は、準備に数えない（差し替えが投げるのは書き方の誤りで、毎回その場で落ちる）
+        if (throws && (waits || !sites.some((w) => within(st, w.node)))) return false;
+      }
+      return true;
     }
     return within(r.scope, s.node);
   };
@@ -439,7 +550,7 @@ function unrestored(file: string, text: string): Array<{ file: string; site: str
     .map((s) => ({ file, site: textOf(s.node), line: s.node.getSourceFile().getLineAndCharacterOfPosition(s.node.getStart()).line + 1, kind: s.kind, key: s.key }));
 }
 
-describe('試験が、あとのファイルに状態（偽の fetch・spyOn・set*ForTest・環境変数）を残さない', () => {
+describe('試験が、あとのファイルに状態（偽の fetch・spyOn・set*ForTest・環境変数・時計・製品の状態）を残さない', () => {
   const files = [...new Bun.Glob('src/**/*.test.ts').scanSync({ cwd: ROOT })].sort();
 
   test('どの差し替えも、afterEach・afterAll・finally で戻す（許可の表は、ちょうど 1 か所に合う）', () => {
@@ -452,7 +563,7 @@ describe('試験が、あとのファイルに状態（偽の fetch・spyOn・se
 
   test('数え方の見本: 戻さない形は落ち、戻す形は通る', () => {
     const leaks = (body: string) =>
-      unrestored('x.test.ts', `import { afterAll, afterEach, beforeEach, describe, mock, spyOn, test } from 'bun:test';\nimport * as hts from './services/hts_model.js';\nimport { setHtsModelForTest as setModel, resetHtsDataForTest } from './services/hts_model.js';\n${body}`).map((f) => `${f.kind} ${f.key}`);
+      unrestored('src/x.test.ts', `import { afterAll, afterEach, beforeEach, describe, mock, setSystemTime, spyOn, test } from 'bun:test';\nimport * as hts from './services/hts_model.js';\nimport { setHtsModelForTest as setModel, resetHtsDataForTest } from './services/hts_model.js';\nimport * as yahoo from './services/yahoo.js';\nimport { setQuotaEnabled } from './security/quota.js';\n${body}`).map((f) => `${f.kind} ${f.key}`);
     // 戻さない
     expect(leaks(`test('a', () => { globalThis.fetch = (async () => new Response('x')) as never; });`)).toEqual(['global fetch']);
     expect(leaks(`const g = globalThis; test('a', () => { (g as any)['fetch'] = 1; });`)).toEqual(['global fetch']);
@@ -466,6 +577,14 @@ describe('試験が、あとのファイルに状態（偽の fetch・spyOn・se
     expect(leaks(`describe('d', () => { afterEach(() => { delete process.env.SORA_X; }); }); test('a', () => { process.env.SORA_X = '1'; });`)).toEqual(['env SORA_X']);
     expect(leaks(`test('a', () => { const s = spyOn(hts, 'x'); s.mockRestore(); });`)).toEqual(['spy spy']);
     expect(leaks(`let a: any; afterEach(() => a.mockRestore()); test('a', () => { a = spyOn(hts, 'x'); const b = spyOn(hts, 'y'); });`)).toEqual(['spy spy']);
+    // 大域のオブジェクトの欄・時計・製品の状態を変える関数（7 回目の再監査）。元からある欄を消すのは戻しにならない
+    expect(leaks(`test('a', () => { Date.now = () => 1; });`)).toEqual(['global Date.now']);
+    expect(leaks(`test('a', () => { setSystemTime(new Date('2030-01-01')); });`)).toEqual(['setter setSystemTime']);
+    expect(leaks(`afterEach(() => { delete (globalThis as any).fetch; }); test('a', () => { globalThis.fetch = (async () => new Response('x')) as never; });`)).toEqual(['global fetch', 'global fetch']);
+    expect(leaks(`test('a', () => { yahoo.tripYahooBreaker(); setQuotaEnabled(false); });`)).toEqual(['setter src/services/yahoo.ts yahooBreakerTrippedAt', 'setter src/security/quota.ts enabled']);
+    // finally の前に準備（呼び出し・await）があると、それが投げたとき finally は動かない
+    expect(leaks(`test('a', async () => { process.env.SORA_X = '1'; await Promise.resolve(); try { } finally { delete process.env.SORA_X; } });`)).toEqual(['env SORA_X']);
+    expect(leaks(`test('a', () => { globalThis.fetch = 1 as never; const s = Bun.serve({ port: 0, fetch: () => new Response('') }); try { } finally { s.stop(); globalThis.fetch = real; } });`)).toEqual(['global fetch']);
     // 戻す関数を返しても、呼び出した側が戻さなければ落ちる
     expect(leaks(`function withEnv() { process.env.SORA_X = '1'; return () => { delete process.env.SORA_X; }; } test('a', () => { const undo = withEnv(); });`)).toEqual(['handle withEnv']);
     // 戻す
@@ -476,6 +595,11 @@ describe('試験が、あとのファイルに状態（偽の fetch・spyOn・se
     expect(leaks(`afterAll(() => mock.restore()); test('a', () => { spyOn(hts, 'x'); });`)).toEqual([]);
     expect(leaks(`function restoreEnv() { delete process.env.SORA_X; } afterEach(restoreEnv); test('a', () => { process.env.SORA_X = '1'; });`)).toEqual([]);
     expect(leaks(`test('a', async () => { process.env.SORA_X = '1'; try { await 0; } finally { delete process.env.SORA_X; } });`)).toEqual([]);
+    expect(leaks(`test('a', async () => { await Promise.resolve(); const n = 1; try { process.env.SORA_X = String(n); await 0; } finally { delete process.env.SORA_X; } });`)).toEqual([]);
+    expect(leaks(`test('a', () => { const s = spyOn(hts, 'x'); const t = spyOn(hts, 'y').mockReturnValue(1 as never); try { } finally { s.mockRestore(); t.mockRestore(); } });`)).toEqual([]);
+    expect(leaks(`test('a', () => { const real = Date.now; Date.now = () => 1; try { } finally { Date.now = real; } });`)).toEqual([]);
+    expect(leaks(`afterEach(() => setSystemTime()); test('a', () => { setSystemTime(new Date('2030-01-01')); });`)).toEqual([]);
+    expect(leaks(`afterEach(() => yahoo.resetYahooBreaker()); test('a', () => { yahoo.tripYahooBreaker(); try { setQuotaEnabled(false); } finally { setQuotaEnabled(true); } });`)).toEqual([]);
     expect(leaks(`const stub = () => spyOn(hts, 'x'); test('a', () => { const s = stub(); try { } finally { s.mockRestore(); } });`)).toEqual([]);
     expect(leaks(`function withEnv() { process.env.SORA_X = '1'; return () => { delete process.env.SORA_X; }; } test('a', () => { const undo = withEnv(); try { } finally { undo(); } });`)).toEqual([]);
     expect(leaks(`const setup = () => withEnv(); function withEnv() { process.env.SORA_X = '1'; return () => { delete process.env.SORA_X; }; } test('a', () => { const restore = setup?.() ?? (() => {}); try { } finally { restore(); } });`)).toEqual([]);
