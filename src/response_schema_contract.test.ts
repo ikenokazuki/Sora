@@ -1,7 +1,8 @@
-// REST の実際の応答のキー（入れ子も含む）が、OpenAPI の 200 応答スキーマに載っているかを確かめる。
+// REST の実際の応答のキー（入れ子も含む）が、OpenAPI の 200 応答スキーマに載っているか、値（型・列挙・必須の欄）がスキーマに合うかを確かめる。
 // 外部 API は固定応答（test_fixtures/external_apis.ts）、本文取得は手元のテスト用ページで動かす。
-// 応答にスキーマに無い項目が増えたら（重複項目や書き忘れ）ここで落ちる。
+// 応答にスキーマに無い項目が増えたら（重複項目や書き忘れ）、値がスキーマと違ったら（列挙に無い値・null・欠けた必須の欄）ここで落ちる。
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import Ajv, { type ValidateFunction } from 'ajv';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,7 @@ import { resetFedexTokenForTest } from './services/tracking/carriers/fedex.js';
 import { type Answer, carriers, egov, gsi, kokkai, transit } from './test_fixtures/data_upstreams.js';
 import { externalApiFixtureResponse } from './test_fixtures/external_apis.js';
 import { generateOpenApiDocument } from './types.js';
+import { deleteWatchTarget } from './services/watch.js';
 import { resolveChromiumPath } from './browser_engine.js';
 import { installExternalApiFixtures } from './test_fixtures/external_apis.js';
 import { fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
@@ -32,11 +34,25 @@ import { FakeUpstream, sampleUpstream } from './test_fixtures/address/harness.js
 
 const doc: any = generateOpenApiDocument();
 
+/** 依頼の URL（クエリつき）の、OpenAPI のパス（/tools/{name} の形） */
+const templateOf = (path: string) => Object.keys(doc.paths).find((t) => new RegExp(`^${t.replace(/\{[^}]+\}/g, '[^/]+')}$`).test(path.split('?')[0]!));
+
 function responseSchema(method: string, path: string): any {
-  const bare = path.split('?')[0];
-  const template = Object.keys(doc.paths).find((t) => new RegExp(`^${t.replace(/\{[^}]+\}/g, '[^/]+')}$`).test(bare));
+  const template = templateOf(path);
   return template ? doc.paths[template][method.toLowerCase()]?.responses?.['200']?.content?.['application/json']?.schema : undefined;
 }
+
+/** 値の検査（ajv。OpenAPI 3.0 の nullable も解する。format は見ない） */
+const ajv = new Ajv({ strict: false, allErrors: true, validateFormats: false });
+const validators = new WeakMap<object, ValidateFunction>();
+/** 応答の値が 200 のスキーマに合わない場所（型・列挙・必須の欄など） */
+function valueErrors(json: unknown, schema: object): string[] {
+  let validate = validators.get(schema);
+  if (!validate) validators.set(schema, (validate = ajv.compile(schema)));
+  return validate(json) ? [] : (validate.errors ?? []).map((e) => `value ${e.instancePath || '/'} ${e.message} ${JSON.stringify(e.params)}`);
+}
+/** スキーマに無いキーと、スキーマに合わない値 */
+const schemaMismatches = (json: unknown, schema: object) => [...missingExampleKeys(json, schema), ...valueErrors(json, schema)];
 
 /**
  * 同じ問い合わせを2回送り、両方の応答を照合する。2回目はキャッシュから返る応答（cached・cachedAt・ageSeconds が付く）を確かめる。
@@ -52,7 +68,7 @@ async function undeclaredKeys(method: 'GET' | 'POST', path: string, body?: unkno
       ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     });
     expect(res.status).toBe(200);
-    out.push(...missingExampleKeys(await res.json(), schema).map((key) => `${call}: ${key}`));
+    out.push(...schemaMismatches(await res.json(), schema).map((key) => `${call}: ${key}`));
   }
   return [...new Set(out)];
 }
@@ -87,50 +103,46 @@ afterAll(() => {
   else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = prevAllowLocal;
 });
 
+/** 手元のテスト用ページを読む依頼（名前・パス・本文・時間の上限） */
+const PAGE_CASES: Array<[string, string, () => unknown, number]> = [
+  ['scrape', '/scrape', () => ({ url: pageUrl, mode: 'fast', noCache: true }), 30_000],
+  ['scrape batch', '/scrape/batch', () => ({ urls: [`${pageUrl}a`, `${pageUrl}b`], fastOnly: true, noCache: true }), 30_000],
+  ['map', '/map', () => ({ url: pageUrl, limit: 10 }), 30_000],
+  ['crawl', '/crawl', () => ({ url: pageUrl, maxPages: 2 }), 30_000],
+  ['browser action', '/browser/action', () => ({ url: pageUrl, actions: [{ type: 'wait', ms: 50 }], extract: { markdown: true } }), 60_000],
+];
+
+const cases: Array<[string, 'GET' | 'POST', string, unknown?]> = [
+  ['weather (GET)', 'GET', '/weather?city=%E5%B1%B1%E4%B8%AD%E6%B9%96&days=7'],
+  ['weather (POST)', 'POST', '/weather', { city: '東京', days: 2 }],
+  ['disaster warnings', 'POST', '/disaster/warnings', { city: '東京' }],
+  ['earthquake', 'POST', '/disaster/earthquake', { limit: 2 }],
+  ['road traffic by prefecture', 'POST', '/traffic/road', { pref: '東京都' }],
+  ['road traffic by road', 'GET', '/traffic/road?road=%E6%9D%B1%E5%90%8D%E9%AB%98%E9%80%9F'],
+  ['song search', 'POST', '/search/song', { query: 'アイドル', limit: 2 }],
+  ['artist search', 'POST', '/search/artist', { query: 'YOASOBI', limit: 2 }],
+  ['music search', 'POST', '/search/music', { query: 'YOASOBI', limit: 2 }],
+  ['HTS verify', 'POST', '/trade/hts-verify', { htsCode: '9503.00.0073', productDescription: 'plastic toy car for children' }],
+  ['HTS predict', 'POST', '/trade/hts-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic', foodContact: true }],
+  ['compliance', 'POST', '/trade/compliance', { productName: 'Wooden Building Blocks for Toddlers', description: 'Educational wooden puzzle block toy for children aged 3+.' }],
+  ['GCC generate', 'POST', '/trade/gcc-generate', { items: [{ htsCode: '6109.90.10.07', productName: 'Adult Polyester T-Shirt', identifier: 'TEE-001', targetAge: 'adult', material: '100% polyester' }] }],
+  ['health', 'GET', '/health'],
+  ['detailed health', 'GET', '/health?detailed=true'],
+  ['metrics', 'GET', '/metrics'],
+];
+
 describe('REST responses only contain keys declared in the OpenAPI 200 schema', () => {
-  const cases: Array<[string, 'GET' | 'POST', string, unknown?]> = [
-    ['weather (GET)', 'GET', '/weather?city=%E5%B1%B1%E4%B8%AD%E6%B9%96&days=7'],
-    ['weather (POST)', 'POST', '/weather', { city: '東京', days: 2 }],
-    ['disaster warnings', 'POST', '/disaster/warnings', { city: '東京' }],
-    ['earthquake', 'POST', '/disaster/earthquake', { limit: 2 }],
-    ['road traffic by prefecture', 'POST', '/traffic/road', { pref: '東京都' }],
-    ['road traffic by road', 'GET', '/traffic/road?road=%E6%9D%B1%E5%90%8D%E9%AB%98%E9%80%9F'],
-    ['song search', 'POST', '/search/song', { query: 'アイドル', limit: 2 }],
-    ['artist search', 'POST', '/search/artist', { query: 'YOASOBI', limit: 2 }],
-    ['music search', 'POST', '/search/music', { query: 'YOASOBI', limit: 2 }],
-    ['HTS verify', 'POST', '/trade/hts-verify', { htsCode: '9503.00.0073', productDescription: 'plastic toy car for children' }],
-    ['HTS predict', 'POST', '/trade/hts-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic', foodContact: true }],
-    ['compliance', 'POST', '/trade/compliance', { productName: 'Wooden Building Blocks for Toddlers', description: 'Educational wooden puzzle block toy for children aged 3+.' }],
-    ['GCC generate', 'POST', '/trade/gcc-generate', { items: [{ htsCode: '6109.90.10.07', productName: 'Adult Polyester T-Shirt', identifier: 'TEE-001', targetAge: 'adult', material: '100% polyester' }] }],
-    ['health', 'GET', '/health'],
-    ['detailed health', 'GET', '/health?detailed=true'],
-    ['metrics', 'GET', '/metrics'],
-  ];
   for (const [name, method, path, body] of cases) {
     test(name, async () => {
       expect(await undeclaredKeys(method, path, body)).toEqual([]);
     }, 30_000);
   }
 
-  test('scrape', async () => {
-    expect(await undeclaredKeys('POST', '/scrape', { url: pageUrl, mode: 'fast', noCache: true })).toEqual([]);
-  }, 30_000);
-
-  test('scrape batch', async () => {
-    expect(await undeclaredKeys('POST', '/scrape/batch', { urls: [`${pageUrl}a`, `${pageUrl}b`], fastOnly: true, noCache: true })).toEqual([]);
-  }, 30_000);
-
-  test('map', async () => {
-    expect(await undeclaredKeys('POST', '/map', { url: pageUrl, limit: 10 })).toEqual([]);
-  }, 30_000);
-
-  test('crawl', async () => {
-    expect(await undeclaredKeys('POST', '/crawl', { url: pageUrl, maxPages: 2 })).toEqual([]);
-  }, 30_000);
-
-  test.skipIf(!resolveChromiumPath())('browser action', async () => {
-    expect(await undeclaredKeys('POST', '/browser/action', { url: pageUrl, actions: [{ type: 'wait', ms: 50 }], extract: { markdown: true } })).toEqual([]);
-  }, 60_000);
+  for (const [name, path, body, timeout] of PAGE_CASES) {
+    test.skipIf(path === '/browser/action' && !resolveChromiumPath())(name, async () => {
+      expect(await undeclaredKeys('POST', path, body())).toEqual([]);
+    }, timeout);
+  }
 });
 
 // ---- 上流が欠けた・失敗した形の応答（warnings・partial・needsVerification など）も、スキーマに載っている ----
@@ -262,6 +274,7 @@ describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI �
         };
         const healthy = await call();
         expect({ route, path, status: healthy.status }).toEqual({ route, path, status: 200 });
+        for (const missing of schemaMismatches(healthy.json, schema)) undeclared.push(`${route} (healthy): ${missing}`);
         // 住所の手元のデータは、構築の一式（job）ごとに、その取得をまとめて 503 で壊す。どの壊れ方も、その一式の構築の失敗（unavailable）になり、
         // 回ごとに空から作って重いため
         const keys = [...new Set(healthy.asked)];
@@ -271,7 +284,7 @@ describe('上流が欠けた・失敗した形の REST の応答も、OpenAPI �
             const broken = await call({ key, mode });
             if (broken.json === undefined) continue;
             checked++;
-            for (const missing of missingExampleKeys(broken.json, schema)) undeclared.push(`${route} (${mode} ${key.slice(0, 80)}): ${missing}`);
+            for (const missing of schemaMismatches(broken.json, schema)) undeclared.push(`${route} (${mode} ${key.slice(0, 80)}): ${missing}`);
           }
         }
       }
@@ -413,11 +426,139 @@ describe('検索・メディアの REST の応答（ふつう・欠けた形・�
         const json = (await res.json()) as Record<string, any>;
         expect({ route, name: c.name, status: res.status }).toEqual({ route, name: c.name, status: 200 });
         if (path === '/search/web') shapes.push(`${c.name}: ${['partial', 'failed', 'throttled'].filter((k) => json.data?.[k] === true).join(',') || '-'}`);
-        for (const missing of missingExampleKeys(json, schema)) undeclared.push(`${route} ${c.name}: ${missing}`);
+        for (const missing of schemaMismatches(json, schema)) undeclared.push(`${route} ${c.name}: ${missing}`);
       }
     }
     // 欠けた形・失敗の形が、本当にその形で返った（作り物の上流が崩れて、ふつうの形だけを確かめていないこと）
     expect(shapes).toEqual(['ふつう: -', '主の検索が失敗して緩めた検索語の答え（partial）: partial', 'どの経路も答えない（failed）: failed', '制限（throttled）: throttled', '結果のページも読む（formats）: -']);
     expect([...new Set(undeclared)]).toEqual([]);
+  }, 60_000);
+});
+
+// ---- 上の表に無い入口（8 回目の再監査 E3）: システム・ツールの一覧・ウォッチ・CPSC と FDA・YouTube・SNS・国の情報 ----
+
+/** 作り物の YouTube の動画（字幕つき）とチャンネル */
+const YT_VIDEO = {
+  playabilityStatus: { status: 'OK' },
+  videoDetails: { videoId: 'schemaVid01', title: '作り物の動画', lengthSeconds: '60', author: '作り物の局', shortDescription: '説明' },
+  captions: { playerCaptionsTracklistRenderer: { captionTracks: [{ baseUrl: 'https://www.youtube.com/api/timedtext?v=schemaVid01&lang=ja', languageCode: 'ja' }] } },
+};
+const YT_CHANNEL = `UC${'d'.repeat(22)}`;
+const YT_FEED = '<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/">'
+  + '<title>作り物の局</title><entry><yt:videoId>schemaVid01</yt:videoId><title>作り物の動画</title><published>2026-01-01T00:00:00+00:00</published>'
+  + '<media:group><media:description>説明</media:description></media:group></entry></feed>';
+const THREADS_POST = 'https://www.threads.com/@someone/post/ABC';
+function otherUpstream(url: URL): Answer {
+  const html = (body: string, head = '') => new Response(`<html><head><title>作り物</title>${head}</head><body>${body}</body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+  if (url.hostname === 'www.youtube.com') {
+    if (url.pathname === '/youtubei/v1/player') return Response.json(YT_VIDEO);
+    if (url.pathname === '/watch') return html(`<script>var ytInitialPlayerResponse = ${JSON.stringify({ ...YT_VIDEO, microformat: { playerMicroformatRenderer: { publishDate: '2026-01-01' } } })};</script>`);
+    if (url.pathname === '/api/timedtext') return Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: '字幕の文です' }] }] });
+    if (url.pathname === '/feeds/videos.xml') return new Response(YT_FEED, { headers: { 'content-type': 'application/atom+xml' } });
+  }
+  if (url.hostname === 'search.yahoo.co.jp' && url.pathname === '/search') return html(serp([{ url: THREADS_POST, title: '作り物の投稿' }]));
+  // 投稿の本文は og の欄から読む（静的な取得で読めると、ブラウザを開かない）
+  if (url.hostname === 'www.threads.com') return html('<p>投稿</p>', `<meta property="og:title" content="someone (@someone) on Threads"><meta property="og:description" content="作り物の投稿の本文です"><meta property="og:url" content="${THREADS_POST}">`);
+  return externalApiFixtureResponse(url);
+}
+
+/** 前の行の答え（キーは OTHER_CASES の入口。ウォッチ・国の情報の id を、あとの行が使う） */
+type Got = Record<string, any>;
+/**
+ * 上の表（cases・PAGE_CASES・FAILURE_CASES・SEARCH_CASES）に無い入口の依頼。上から順に呼ぶ。入口は OpenAPI の書き方（{id} の形）。
+ * ウォッチは手元のテスト用ページを見張る（取得は本物の経路）
+ */
+const OTHER_CASES: Array<[op: string, path: (got: Got) => string, body?: (got: Got) => unknown]> = [
+  ['GET /', () => '/'],
+  ['POST /cache/clear', () => '/cache/clear', () => ({})],
+  ['GET /tools', () => '/tools'],
+  ['GET /tools/{name}', () => '/tools/scrape'],
+  ['POST /watch/register', () => '/watch/register', () => ({ url: pageUrl, title: '作り物のウォッチ' })],
+  ['POST /watch/check', () => '/watch/check', (got) => ({ id: got['POST /watch/register'].target.id })],
+  ['POST /watch/check', () => '/watch/check', () => ({})],
+  ['GET /watch/list', () => '/watch/list'],
+  ['DELETE /watch/{id}', (got) => `/watch/${got['POST /watch/register'].target.id}`],
+  ['POST /trade/cpsc-check', () => '/trade/cpsc-check', () => ({ htsCode: '9503000073', targetAge: 'child' })],
+  ['POST /trade/fda-check', () => '/trade/fda-check', () => ({ htsCode: '3004900000' })],
+  ['POST /youtube/transcript', () => '/youtube/transcript', () => ({ url: 'schemaVid01', noCache: true })],
+  ['POST /youtube/channel', () => '/youtube/channel', () => ({ url: YT_CHANNEL, noCache: true })],
+  ['POST /social/search', () => '/social/search', () => ({ platform: 'threads', query: '作り物' })],
+  ['POST /social/fetch', () => '/social/fetch', () => ({ url: THREADS_POST })],
+  ['POST /intelligence/country', () => '/intelligence/country', () => ({ region: 'JP', noCache: true })],
+  ['GET /intelligence/context/{contextId}', (got) => `/intelligence/context/${got['POST /intelligence/country'].contextId}`],
+  ['GET /intelligence/context/{contextId}/evidence', (got) => `/intelligence/context/${got['POST /intelligence/country'].contextId}/evidence`],
+];
+/** どの表からも呼ばない入口（200 の JSON のスキーマがあるもの）と、その理由 */
+const NOT_CALLED: Record<string, string> = {
+  'POST /action': '/browser/action と同じ処理（handleBrowserAction）の別名。ブラウザをもう一度開かない',
+};
+
+describe('ほかの REST の入口の応答も、OpenAPI の 200 のスキーマに合う', () => {
+  const spies: Array<{ mockRestore(): void }> = [];
+  let watchId: string | undefined;
+  const resetYahoo = () => {
+    clearCache();
+    clearYahooSearchCache();
+    yahoo.resetYahooBreaker();
+    yahoo.resetYahooCallGate();
+    yahoo.resetYahooWebPressure();
+  };
+  beforeEach(() => {
+    resetYahoo();
+    const realStatic = httpFetcher.fetchWithSafeRedirects;
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, ...rest: unknown[]) => {
+      const answer = await otherUpstream(new URL(url));
+      return answer ? { finalUrl: url, response: answer } : (realStatic as (...a: unknown[]) => unknown)(url, ...rest);
+    }) as never));
+    const realFetch = globalThis.fetch;
+    spies.push(spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
+      const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      return (await otherUpstream(new URL(raw))) ?? realFetch(input, init);
+    }) as never));
+    const snapshot = yahoo.yahooWebPressure.snapshot.bind(yahoo.yahooWebPressure);
+    spies.push(spyOn(yahoo.yahooWebPressure, 'snapshot').mockImplementation(() => ({ ...snapshot(), spacingMs: 0 })));
+  });
+  afterEach(() => {
+    for (const spy of spies.splice(0).reverse()) spy.mockRestore();
+    // 途中で落ちても、登録したウォッチを残さない
+    if (watchId) deleteWatchTarget(watchId, 'legacy');
+    watchId = undefined;
+    resetYahoo();
+  });
+
+  test('200 の JSON のスキーマがある入口は、どれもどこかの表で呼ぶか、呼ばない理由がある（使われない項目も落ちる）', () => {
+    const ops = Object.entries<any>(doc.paths).flatMap(([template, item]) => Object.entries<any>(item)
+      .filter(([, op]) => op?.responses?.['200']?.content?.['application/json']?.schema)
+      .map(([method]) => `${method.toUpperCase()} ${template}`));
+    const called = new Set([
+      ...cases.map(([, method, path]) => `${method} ${templateOf(path)}`),
+      ...PAGE_CASES.map(([, path]) => `POST ${templateOf(path)}`),
+      ...Object.entries(FAILURE_CASES).flatMap(([route, requests]) => requests.map(([path]) => `${route.split(' ')[0]} ${templateOf(path)}`)),
+      ...Object.keys(SEARCH_CASES).map((route) => `POST ${templateOf(route.split(' ')[1]!)}`),
+      ...OTHER_CASES.map(([op]) => op),
+    ]);
+    expect(ops.length).toBeGreaterThan(70);
+    expect(ops.filter((op) => !called.has(op) && !(op in NOT_CALLED))).toEqual([]);
+    expect([...called, ...Object.keys(NOT_CALLED)].filter((op) => !ops.includes(op))).toEqual([]);
+    expect(Object.keys(NOT_CALLED).filter((op) => called.has(op))).toEqual([]);
+  });
+
+  test('応答の値とキーが、200 のスキーマに合う', async () => {
+    const got: Got = {};
+    const mismatches: string[] = [];
+    for (const [op, pathOf, bodyOf] of OTHER_CASES) {
+      const [method, template] = op.split(' ') as ['GET' | 'POST' | 'DELETE', string];
+      const path = pathOf(got);
+      const body = bodyOf?.(got);
+      expect({ op, template: templateOf(path) }).toEqual({ op, template });
+      const res = await app.request(path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
+      const json = await res.json();
+      expect({ op, status: res.status }).toEqual({ op, status: 200 });
+      got[op] = json;
+      if (op === 'POST /watch/register') watchId = (json as Got).target?.id;
+      if (op === 'DELETE /watch/{id}') watchId = undefined;
+      for (const m of schemaMismatches(json, responseSchema(method, path))) mismatches.push(`${op}: ${m}`);
+    }
+    expect([...new Set(mismatches)]).toEqual([]);
   }, 60_000);
 });

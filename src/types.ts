@@ -1809,7 +1809,7 @@ export const FlightStatusResultSchema = z.object({
   hasDelaysOrCancellations: z.boolean().describe('遅延便または欠航便が存在するか'),
   summary: z.string().describe('運航状況の日本語要約サマリー'),
   flights: z.array(FlightItemSchema).describe('各フライトの運航明細配列'),
-  source: z.enum(['airport_official', 'flight_radar']).describe('運航情報ソース'),
+  source: z.literal('yahoo-transit').describe('情報提供元 ("yahoo-transit"。Yahoo! 路線情報の運航情報のページ)'),
   ...CACHE_META_SHAPE,
 });
 
@@ -2420,11 +2420,24 @@ export const TrackingResultSchema = z.object({
 // Zod -> OpenAPI 3.0 自動スキーマジェネレーター
 // ==========================================
 export function zodToOpenApiSchema(schema: z.ZodTypeAny): any {
-  return z.toJSONSchema(schema, {
+  return withNullInNullableEnums(z.toJSONSchema(schema, {
     target: 'openapi-3.0',
     io: 'input',
     unrepresentable: 'any',
-  });
+  }));
+}
+
+/**
+ * OpenAPI 3.0 の nullable は、enum を広げない（3.0.3 で明記）。null を取りうる列挙（z.enum(…).nullable()）は、enum にも null を入れる
+ * （入れないと、列挙を検証するクライアントが、実際の応答の null を断る）
+ */
+function withNullInNullableEnums(node: any): any {
+  if (Array.isArray(node)) for (const item of node) withNullInNullableEnums(item);
+  else if (node && typeof node === 'object') {
+    if (node.nullable === true && Array.isArray(node.enum) && !node.enum.includes(null)) node.enum.push(null);
+    for (const value of Object.values(node)) withNullInNullableEnums(value);
+  }
+  return node;
 }
 
 // 住所データ（ABR）の3機能。POST は JSON、GET は同じ項目をクエリで受ける。
