@@ -1,5 +1,6 @@
 /**
- * 試験が、あとのファイルに状態を残さないことを、試験のファイルの構文（TypeScript の構文木）から数えて確かめる（v5 の前の 6 回目の再監査。7 回目で、時計・大域のオブジェクト・製品の状態を変える関数と、finally の前の準備を足した）。
+ * 試験が、あとのファイルに状態を残さないことを、試験のファイルの構文（TypeScript の構文木）から数えて確かめる（v5 の前の 6 回目の再監査。7 回目で、時計・大域のオブジェクト・製品の状態を変える関数と、finally の前の準備を足した。
+ * 8 回目で、製品のオブジェクトの欄と、名前を式で決める環境変数の名前を足した）。
  * bun test は全部のファイルを 1 つのプロセスで動かす。戻さなかった偽の fetch・spyOn の差し替え・set*ForTest の差し替え・環境変数は、
  * あとのファイルの試験に効く（偽の 200 で通る・モデルを取りに行かずに答える など。spyOn は、ファイルをまたいでも戻らない）。
  *
@@ -7,7 +8,11 @@
  *   - set*ForTest(…) の呼び出し（値として渡すのも）
  *   - globalThis・global の欄への書き込み（=・delete・Object.assign・Object.defineProperty）
  *   - spyOn(…)
- *   - process.env・Bun.env への書き込み（=・delete・Object.assign・process.env の置き換え）
+ *   - process.env・Bun.env への書き込み（=・delete・Object.assign・process.env の置き換え）。名前を式で決める書き込み（process.env[k]・
+ *     Object.assign(process.env, o)）は、その名前の全部（回す一覧・欄の名前まで、型検査器でたどる。src/test_fixtures/ast_calls.ts の possibleStrings。
+ *     名前の一覧は、そのファイルの中で決まること。import の先はたどらない）。たどれなければ鍵は '?'（どの戻しにも合わない）
+ *   - 製品のモジュールから import したオブジェクトの欄への書き込み（=・delete・Object.assign・Object.defineProperty。renderedHtmlSettings.maxBytes = …・
+ *     launchProbe.currentUid = … など。鍵は 'ファイル 名前.欄'。名前空間の import・await import の分割代入も）
  *   - 大域のオブジェクト（このファイルで宣言していない名前で、globalThis にあるもの）の欄への書き込み（Date.now = …・console.warn = … など。鍵は 'Date.now'）
  *   - bun:test の setSystemTime(…)（引数なしは戻し）
  *   - 製品のモジュールの、状態を変える export の関数の呼び出し（tripYahooBreaker()・setQuotaEnabled(false) など）。
@@ -20,20 +25,25 @@
  *     new・await・throw など。関数の定義と、await の無い、ほかの差し替えの文は除く）が無いものだけ（間の準備が投げると、finally は動かない）。
  *     そこから呼ぶ、このファイルの関数の中も
  * 戻しの形: set*ForTest は同じ口を引数なし・undefined・null で呼ぶ（既定に戻す。戻しの場所の外なら、場所に数えない）か、同じモジュールの reset*ForTest を呼ぶ。globalThis は同じ欄に書く
- *   （delete globalThis.fetch のように、元からある欄を消すのは戻しに数えない）。環境変数は同じ名前に書くか消す
- *   （名前を式で決める書き込み・Object.assign は全部の名前）。spyOn は、mock.restore() か、受けた変数（またはそれを積んだ配列・入れた変数）を使う
+ *   （delete globalThis.fetch のように、元からある欄を消すのは戻しに数えない）。環境変数は同じ名前に書くか消す（名前を式で決める戻しは、たどった名前だけ。
+ *   process.env の全部の名前を回す戻し〔Object.keys(process.env)・{ ...process.env } の写し〕は全部の名前で、たどれない名前の書き込みも戻す。
+ *   たどれない名前の戻しは、どの名前も戻さず、それ自体を落とす）。製品のオブジェクトの欄は、同じ欄か、それを含む欄に書く
+ *   （Object.assign(X, saved) のように literal でない値を入れるのは X の全部の欄）。spyOn は、mock.restore() か、受けた変数（またはそれを積んだ配列・入れた変数）を使う
  *   戻しの関数の中の mockRestore()。受けたものをたどれない spyOn は mock.restore() だけ。
  * 値を返す関数（spyOn を返す工場・戻す関数を返す関数〔return () => { 戻す }・return { restore: () => { 戻す } }〕）は、その関数の呼び出しの所に
  *   場所を移し、呼び出しの結果を受けたものを戻しの場所で使うことを求める（名前か欄の名前で 3 段までたどる）。
- * 数えないもの: 試験の部品（src/test_fixtures）の中の書き込み（戻す関数を返す形。呼び出しの結果を戻すかは、ここでは見ない）、製品のコードの
+ * 数えないもの: 試験の部品（src/test_fixtures）の中の書き込み（戻す関数を返す形。呼び出しの結果を戻すかは、ここでは見ない。部品の restore() が
+ *   製品のオブジェクトを戻しても、試験のファイルが書いた欄の戻しには数えない）と、部品のオブジェクトの欄、製品のコードの
  *   モジュールの覚え（トークン・キャッシュ）を試験が呼んだ関数が埋めるもの、試験が起こした Chromium・子のプロセス。
- *   次の形は、今の試験に無いので数えない（7 回目の再監査で、先の形として記録）: X.prototype.m = …・||=・??=・分割代入した process.env・
+ *   製品のオブジェクトを別名の変数に入れてから書く形（const s = settings; s.x = …）・既定の import のオブジェクトは、今の試験に無いので数えない。
+ *   次の形は、今の試験に無いので数えない（7 回目の再監査で、先の形として記録）: 大域のクラスの X.prototype.m = …・||=・??=・分割代入した process.env・
  *   Reflect.set・mock.module・src の外の試験のファイル。
  */
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import ts from 'typescript';
+import { project, type Project } from './test_fixtures/ast_calls.js';
 
 const ROOT = join(import.meta.dir, '..');
 
@@ -46,7 +56,7 @@ const ALLOWED: Array<{ file: string; anchor: string; why: string }> = [
   { file: 'src/busy_sweep.test.ts', anchor: 'Error.stackTraceLimit = limit', why: '上の 200 を元に戻す文' },
 ];
 
-type Kind = 'setter' | 'global' | 'spy' | 'env' | 'handle';
+type Kind = 'setter' | 'global' | 'spy' | 'env' | 'field' | 'handle';
 interface Event {
   kind: Kind;
   key: string;
@@ -150,8 +160,11 @@ function stateSetters(file: string): Map<string, StateWrite[]> {
   return found;
 }
 
-function analyze(file: string, text: string): { sites: Event[]; restores: Restore[]; flows: Map<string, string[]> } {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+/** 名前（欄の名前・環境変数の名前）を解けない書き込み・戻しの鍵 */
+const UNRESOLVED = '?';
+
+/** p は、名前を式で決める書き込みの名前を、型検査器でたどるためのプログラム（sf はその中のファイル。無ければ、その名前は解けない） */
+function analyze(file: string, sf: ts.SourceFile, p?: Project): { sites: Event[]; restores: Restore[]; unresolved: Event[]; flows: Map<string, string[]> } {
   /** ローカルの名前 → 元の名前とモジュール（import の別名・名前空間・分割代入・const g = f） */
   const alias = new Map<string, { name: string; module?: string; namespace?: boolean }>();
   /** このファイルの関数（名前 → 関数） */
@@ -198,18 +211,49 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
   };
   /** このファイルで宣言した名前（大域のオブジェクトと同じ名前の変数・引数を、大域のものと数えない） */
   const declared = new Set<string>();
-  /** 書き込みの先: globalThis.X・process.env.X・…[k]（k が式なら '*'）・process.env そのもの（'*'）・大域のオブジェクトの欄 G.X（鍵は 'G.X'） */
-  const targetOf = (lhs: ts.Expression): { kind: Kind; key: string } | undefined => {
-    lhs = strip(lhs);
-    if (rootOf(lhs) === 'env') return { kind: 'env', key: '*' };
-    if (ts.isPropertyAccessExpression(lhs) || ts.isElementAccessExpression(lhs)) {
-      const key = ts.isPropertyAccessExpression(lhs) ? lhs.name.text : ts.isStringLiteralLike(lhs.argumentExpression) ? lhs.argumentExpression.text : '*';
-      const root = rootOf(lhs.expression);
-      if (root) return { kind: root, key };
-      const base = strip(lhs.expression);
-      if (ts.isIdentifier(base) && !declared.has(base.text) && base.text in globalThis) return { kind: 'global', key: `${base.text}.${key}` };
+  /**
+   * 名前を式で決める書き込み（process.env[k]・Object.assign(process.env, o)）の名前。p の型検査器で、回す一覧・欄の名前までたどる
+   * （ast_calls の possibleStrings）。process.env そのものの名前の一覧（Object.keys(process.env)・{ ...process.env }）は '*'（全部の名前）。解けなければ '?'
+   */
+  const envNames = (e: ts.Expression, as: 'value' | 'key'): string[] => {
+    const x = strip(e);
+    if (as === 'value' && ts.isStringLiteralLike(x)) return [x.text];
+    if (!p && as === 'key' && ts.isObjectLiteralExpression(x)) return x.properties.map((q) => (q.name && (ts.isIdentifier(q.name) || ts.isStringLiteralLike(q.name)) ? q.name.text : UNRESOLVED));
+    return p?.possibleStrings(e, { as, open: (o) => rootOf(o) === 'env' }) ?? [UNRESOLVED];
+  };
+  /** 製品のモジュールから import したオブジェクトの欄（鍵は 'ファイル 名前.欄.欄'。欄の名前が式なら '?'）。製品の import に根が無ければ undefined */
+  const productField = (e: ts.Expression): string | undefined => {
+    const path: string[] = [];
+    let x = strip(e);
+    while (ts.isPropertyAccessExpression(x) || ts.isElementAccessExpression(x)) {
+      path.unshift(ts.isPropertyAccessExpression(x) ? x.name.text : ts.isStringLiteralLike(x.argumentExpression) ? x.argumentExpression.text : UNRESOLVED);
+      x = strip(x.expression);
     }
-    return undefined;
+    const a = ts.isIdentifier(x) ? alias.get(x.text) : undefined;
+    const mod = productModule(a?.module);
+    if (!a || !mod) return undefined;
+    if (a.namespace) {
+      const name = path.shift();
+      if (name === undefined) return undefined;
+      path.unshift(name);
+    } else path.unshift(a.name);
+    return path.includes(UNRESOLVED) ? UNRESOLVED : `${mod} ${path.join('.')}`;
+  };
+  /** 書き込みの先: globalThis.X・process.env.X・process.env[k]（k の名前の全部）・process.env そのもの（'*'）・大域のオブジェクトの欄 G.X（鍵は 'G.X'）・製品の import の欄 */
+  const targetsOf = (lhs: ts.Expression): Array<{ kind: Kind; key: string }> => {
+    lhs = strip(lhs);
+    if (rootOf(lhs) === 'env') return [{ kind: 'env', key: '*' }];
+    if (ts.isPropertyAccessExpression(lhs) || ts.isElementAccessExpression(lhs)) {
+      const root = rootOf(lhs.expression);
+      if (root === 'env' && ts.isElementAccessExpression(lhs)) return envNames(lhs.argumentExpression, 'value').map((key) => ({ kind: 'env', key }));
+      const key = ts.isPropertyAccessExpression(lhs) ? lhs.name.text : ts.isStringLiteralLike(lhs.argumentExpression) ? lhs.argumentExpression.text : UNRESOLVED;
+      if (root) return [{ kind: root, key }];
+      const base = strip(lhs.expression);
+      if (ts.isIdentifier(base) && !declared.has(base.text) && base.text in globalThis) return [{ kind: 'global', key: `${base.text}.${key}` }];
+      const field = productField(lhs);
+      if (field) return [{ kind: 'field', key: field }];
+    }
+    return [];
   };
   /** 元からある大域の欄（消すのは戻しに数えない） */
   const native = (key: string): boolean => {
@@ -414,12 +458,15 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
   // 4. 書き込み・戻し
   const sites: Event[] = [];
   const restores: Restore[] = [];
+  /** 名前を解けない戻し（どの名前も戻したことにしない。それ自体を報告する） */
+  const unresolved: Event[] = [];
   const pending = new Map<ts.Node, Event[]>();
   const delegated = new Map<ts.Node, Event[]>();
   /** 書き込み（戻しの場所なら戻し、返す関数の中なら持ち主の戻し、持ち主の中なら持ち主の呼び出しに任せる、ほかは場所）。restoreOnly は場所にならない。siteOnly は戻しにならない */
   const record = (event: Event, restoreOnly = false, siteOnly = false) => {
     const { ctxs, pendingOf, helper } = placeOf(event.node);
-    if (ctxs.length > 0 && !siteOnly) {
+    if (event.key === UNRESOLVED && (ctxs.length > 0 || pendingOf || restoreOnly) && !siteOnly) unresolved.push(event);
+    else if (ctxs.length > 0 && !siteOnly) {
       // 戻しの関数の文（後始末の配列に積む文 for (const s of Object.values(spies)) cleanups.push(() => s.mockRestore()) は、文の全体）
       let body: ts.Node = enclosingFunction(event.node) ?? sf;
       while (body.parent && !ts.isBlock(body.parent) && !ts.isSourceFile(body.parent) && !ts.isCaseClause(body.parent)) body = body.parent;
@@ -429,29 +476,34 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
     else if (helper) delegated.set(helper, [...(delegated.get(helper) ?? []), event]);
     else sites.push(relocate(event));
   };
-  const objectKeys = (e: ts.Expression | undefined): string[] => {
-    const o = e && strip(e);
-    if (!o || !ts.isObjectLiteralExpression(o)) return ['*'];
-    return o.properties.map((p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name)) ? p.name.text : '*'));
-  };
   const visit = (n: ts.Node) => {
     if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      const t = targetOf(n.left);
-      if (t) record({ ...t, node: n });
+      for (const t of targetsOf(n.left)) record({ ...t, node: n });
     } else if (ts.isDeleteExpression(n)) {
-      const t = targetOf(n.expression);
-      if (t) record({ ...t, node: n }, false, t.kind === 'global' && native(t.key));
+      for (const t of targetsOf(n.expression)) record({ ...t, node: n }, false, t.kind === 'global' && native(t.key));
     } else if (ts.isCallExpression(n)) {
       const callee = calleeOf(n);
       const name = callee?.name;
       const c = strip(n.expression);
       // 戻す関数の呼び出し（restore()・undo()・x.restore()）は、戻しの場所でだけ数える
       record({ kind: 'handle', key: textOf(c), node: n }, true);
-      if (name === 'assign' || name === 'defineProperty') {
-        const root = n.arguments[0] && rootOf(n.arguments[0]);
+      if ((name === 'assign' || name === 'defineProperty') && n.arguments[0]) {
+        const root = rootOf(n.arguments[0]);
+        const literal = (e: ts.Expression | undefined) => (e && ts.isStringLiteralLike(strip(e)) ? (strip(e) as ts.StringLiteralLike).text : UNRESOLVED);
         if (root) {
-          const keys = name === 'assign' ? n.arguments.slice(1).flatMap(objectKeys) : n.arguments[1] && ts.isStringLiteralLike(n.arguments[1]) ? [n.arguments[1].text] : ['*'];
+          const keys =
+            root === 'env' ? (name === 'assign' ? n.arguments.slice(1).flatMap((a) => envNames(a, 'key')) : envNames(n.arguments[1] ?? n.arguments[0], 'value'))
+            : name === 'assign' ? n.arguments.slice(1).flatMap((a) => { const o = strip(a); return ts.isObjectLiteralExpression(o) ? o.properties.map((q) => (q.name && (ts.isIdentifier(q.name) || ts.isStringLiteralLike(q.name)) ? q.name.text : UNRESOLVED)) : [UNRESOLVED]; })
+            : [literal(n.arguments[1])];
           for (const key of keys) record({ kind: root, key, node: n });
+        }
+        // 製品の import のオブジェクト: Object.assign(X, { a }) は X.a、literal でない値は X の全部の欄（戻しなら、全部を戻す）
+        const field = root ? undefined : productField(n.arguments[0]);
+        if (field) {
+          const fields = name === 'assign'
+            ? n.arguments.slice(1).flatMap((a) => { const o = strip(a); return ts.isObjectLiteralExpression(o) ? o.properties.map((q) => (q.name && (ts.isIdentifier(q.name) || ts.isStringLiteralLike(q.name)) ? `${field}.${q.name.text}` : UNRESOLVED)) : [field]; })
+            : [literal(n.arguments[1]) === UNRESOLVED ? UNRESOLVED : `${field}.${literal(n.arguments[1])}`];
+          for (const key of fields) record({ kind: 'field', key: field === UNRESOLVED ? UNRESOLVED : key, node: n });
         }
       } else if (name && /^set\w+ForTest$/.test(name)) {
         // 引数なし・undefined・null は、既定に戻す（戻し）
@@ -485,7 +537,7 @@ function analyze(file: string, text: string): { sites: Event[]; restores: Restor
     sites.push(...kept.map((w) => relocate(w)));
     if (kept.length < writes.length) sites.push(relocate({ kind: 'handle', key: nameOfFunction(helper) ?? '?', node: helper }));
   }
-  return { sites, restores, flows };
+  return { sites, restores, unresolved, flows };
 }
 
 /** u（戻し）と w（書き込み）が同じものか（範囲は見ない） */
@@ -493,12 +545,15 @@ function sameThing(u: Event, w: Event): boolean {
   if (u.kind !== w.kind) return false;
   if (w.kind === 'setter') return u.key === w.key || (u.key === '*reset' && u.module !== undefined && u.module === w.module);
   if (w.kind === 'spy') return true;
+  // 製品のオブジェクトの欄は、同じ欄か、それを含む欄（Object.assign(X, saved) は X の全部）を戻す
+  if (w.kind === 'field') return u.key === w.key || w.key.startsWith(`${u.key}.`);
+  // '*' は process.env の全部の名前を回す戻し（解けない名前の書き込みも戻す）。'?'（解けない戻し）は戻しに入らない
   return u.key === w.key || u.key === '*';
 }
 
 /** 戻しの無い場所 */
-function unrestored(file: string, text: string): Array<{ file: string; site: string; line: number; kind: Kind; key: string }> {
-  const { sites, restores, flows } = analyze(file, text);
+function unrestored(file: string, sf: ts.SourceFile, p?: Project): Array<{ file: string; site: string; line: number; kind: Kind; key: string }> {
+  const { sites, restores, unresolved, flows } = analyze(file, sf, p);
   /**
    * finally が戻すのは、その try の中（catch も）と、同じ文の並びで try より前の文の場所のうち、その文と try の間の文に準備の段
    * （呼び出し・new・await・throw・yield・タグ付きテンプレート。中の関数の定義と、await の無い、ほかの差し替えの文は除く）が無いものだけ
@@ -545,8 +600,7 @@ function unrestored(file: string, text: string): Array<{ file: string; site: str
     return sameThing(r, s);
   };
   const restored = (s: Event): boolean => restores.some((r) => matches(r, s) && covers(r, s)) || (s.via !== undefined && s.via.length > 0 && s.via.every(restored));
-  return sites
-    .filter((s) => !restored(s))
+  return [...sites.filter((s) => !restored(s)), ...unresolved]
     .map((s) => ({ file, site: textOf(s.node), line: s.node.getSourceFile().getLineAndCharacterOfPosition(s.node.getStart()).line + 1, kind: s.kind, key: s.key }));
 }
 
@@ -555,7 +609,13 @@ describe('試験が、あとのファイルに状態（偽の fetch・spyOn・se
 
   test('どの差し替えも、afterEach・afterAll・finally で戻す（許可の表は、ちょうど 1 か所に合う）', () => {
     expect(files.length).toBeGreaterThan(200);
-    const found = files.flatMap((file) => unrestored(file, readFileSync(join(ROOT, file), 'utf8')));
+    const parse = (file: string) => ts.createSourceFile(file, readFileSync(join(ROOT, file), 'utf8'), ts.ScriptTarget.Latest, true);
+    const first = files.map((file) => unrestored(file, parse(file)));
+    // 環境変数の残りのあるファイル（名前を式で決める書き込み・戻しは、ここでは '?'）は、名前を型検査器でたどって数え直す。
+    // そのファイルたちを 1 つのプログラムにする（import の先は読まない。名前の一覧は、そのファイルの中で決まること）
+    const again = files.filter((_, i) => first[i]!.some((f) => f.kind === 'env'));
+    const p = project(again, { noResolve: true });
+    const found = files.flatMap((file, i) => (again.includes(file) ? unrestored(file, p.program.getSourceFile(join(ROOT, file))!, p) : first[i]!));
     const allowed = (f: (typeof found)[number]) => ALLOWED.some((a) => a.file === f.file && f.site.includes(a.anchor));
     expect(found.filter((f) => !allowed(f)).map((f) => `${f.file}:${f.line} ${f.kind} ${f.key}: ${f.site.slice(0, 100)}`)).toEqual([]);
     expect(ALLOWED.filter((a) => found.filter((f) => f.file === a.file && f.site.includes(a.anchor)).length !== 1).map((a) => `${a.file}: ${a.anchor}`)).toEqual([]);
@@ -563,7 +623,7 @@ describe('試験が、あとのファイルに状態（偽の fetch・spyOn・se
 
   test('数え方の見本: 戻さない形は落ち、戻す形は通る', () => {
     const leaks = (body: string) =>
-      unrestored('src/x.test.ts', `import { afterAll, afterEach, beforeEach, describe, mock, setSystemTime, spyOn, test } from 'bun:test';\nimport * as hts from './services/hts_model.js';\nimport { setHtsModelForTest as setModel, resetHtsDataForTest } from './services/hts_model.js';\nimport * as yahoo from './services/yahoo.js';\nimport { setQuotaEnabled } from './security/quota.js';\n${body}`).map((f) => `${f.kind} ${f.key}`);
+      unrestored('src/x.test.ts', ts.createSourceFile('src/x.test.ts', `import { afterAll, afterEach, beforeEach, describe, mock, setSystemTime, spyOn, test } from 'bun:test';\nimport * as hts from './services/hts_model.js';\nimport { setHtsModelForTest as setModel, resetHtsDataForTest } from './services/hts_model.js';\nimport * as yahoo from './services/yahoo.js';\nimport { setQuotaEnabled } from './security/quota.js';\n${body}`, ts.ScriptTarget.Latest, true)).map((f) => `${f.kind} ${f.key}`);
     // 戻さない
     expect(leaks(`test('a', () => { globalThis.fetch = (async () => new Response('x')) as never; });`)).toEqual(['global fetch']);
     expect(leaks(`const g = globalThis; test('a', () => { (g as any)['fetch'] = 1; });`)).toEqual(['global fetch']);
@@ -604,5 +664,22 @@ describe('試験が、あとのファイルに状態（偽の fetch・spyOn・se
     expect(leaks(`function withEnv() { process.env.SORA_X = '1'; return () => { delete process.env.SORA_X; }; } test('a', () => { const undo = withEnv(); try { } finally { undo(); } });`)).toEqual([]);
     expect(leaks(`const setup = () => withEnv(); function withEnv() { process.env.SORA_X = '1'; return () => { delete process.env.SORA_X; }; } test('a', () => { const restore = setup?.() ?? (() => {}); try { } finally { restore(); } });`)).toEqual([]);
     expect(leaks(`function fake() { const real = globalThis.fetch; globalThis.fetch = 1 as never; return { restore: () => { globalThis.fetch = real; } }; } let restore: (() => void) | undefined; afterEach(() => restore?.()); test('a', () => { const f = fake(); restore = f.restore; });`)).toEqual([]);
+    // 製品のモジュールから import したオブジェクトの欄（8 回目の再監査）。同じ欄か、Object.assign でオブジェクトの全部を戻す。試験の部品の欄は数えない
+    const probe = `import { limits, probe } from './browser/x.js';\nimport { fixture } from './test_fixtures/y.js';\n`;
+    expect(leaks(`${probe}beforeEach(() => { limits.maxBytes = 1; Object.assign(probe, { uid: () => 0 }); delete probe.reap; Object.defineProperty(probe, 'cap', { value: 1 }); hts.state.n = 1; fixture.asked = []; });`)).toEqual(['field src/browser/x.ts limits.maxBytes', 'field src/browser/x.ts probe.uid', 'field src/browser/x.ts probe.reap', 'field src/browser/x.ts probe.cap', 'field src/services/hts_model.ts state.n']);
+    expect(leaks(`${probe}const prev = limits.maxBytes; afterEach(() => { limits.other = 2; }); test('a', () => { limits.maxBytes = 1; });`)).toEqual(['field src/browser/x.ts limits.maxBytes']);
+    expect(leaks(`${probe}const prev = limits.maxBytes; const saved = { ...probe }; afterEach(() => { limits.maxBytes = prev; Object.assign(probe, saved); }); test('a', () => { limits.maxBytes = 1; probe.uid = () => 0; Object.assign(probe, { reap: 1 }); });`)).toEqual([]);
+    expect(leaks(`${probe}test('a', () => { const prev = limits.maxBytes; limits.maxBytes = 1; try { } finally { limits.maxBytes = prev; } });`)).toEqual([]);
+  });
+
+  test('名前を式で決める環境変数の戻しは、回す一覧の名前だけを戻し、解けない一覧は落ちる（見本のファイル）', () => {
+    const file = 'src/test_fixtures/state_leak_env_loops.ts';
+    const p = project([file], { noResolve: true });
+    const sf = p.program.getSourceFile(join(ROOT, file))!;
+    const expected = sf.text.split('\n').flatMap((line, i) => [...line.matchAll(/漏れ: (.+)$/g)].map((m) => `${i + 1} ${m[1]}`));
+    expect(expected.length).toBe(3);
+    expect(unrestored(file, sf, p).map((f) => `${f.line} ${f.kind} ${f.key}`)).toEqual(expected);
+    // 型検査器が無いと、名前を式で決める書き込みは解けない（'?'）
+    expect(unrestored(file, ts.createSourceFile(file, sf.text, ts.ScriptTarget.Latest, true)).some((f) => f.key === '?')).toBe(true);
   });
 });
