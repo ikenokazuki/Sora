@@ -25,6 +25,8 @@ export const HOST3 = '127.0.0.3';
 export const HOST4 = '127.0.0.4';
 /** B の、前からある行（この訪問で B に送らず、B は消していない） */
 export const KEEP_ROW = [{ name: 'keep', value: '1', domain: HOST3, path: '/' }];
+/** 転送の元（127.0.0.1 の /hop）と先（B の /land）が、同じ名前で 2 つの Path に出す Cookie の、行の中身（「値 Path」） */
+export const SAME_NAME = { name: 'sn', a: ['a /', 'ad /hop'], b: ['b /', 'bd /land'] };
 /** 転送の URL（127.0.0.1 の /hop → B の /land。B のページは HOST4 のスクリプトを読む） */
 export const hopUrl = (aOrigin: string, bPort: number | undefined, tpPort: number | undefined) =>
   `${aOrigin}/hop?to=${encodeURIComponent(`http://${HOST3}:${bPort}/land?tp=${encodeURIComponent(`http://${HOST4}:${tpPort}/px`)}`)}`;
@@ -36,10 +38,16 @@ export function cookieSite(seen: Record<string, string>) {
   return (req: Request): Response => {
     const url = new URL(req.url);
     seen[`${url.protocol.slice(0, -1)} ${url.hostname} ${url.pathname}`] = (req.headers.get('cookie') ?? '').split('; ').filter(Boolean).sort().join(' ');
-    if (url.pathname === '/hop') return new Response(null, { status: 302, headers: { location: url.searchParams.get('to') ?? '/' } });
+    const sameName = (rows: string[]) => rows.map((r) => `${SAME_NAME.name}=${r.replace(' ', '; Path=')}`);
+    if (url.pathname === '/hop') {
+      const headers = new Headers({ location: url.searchParams.get('to') ?? '/' });
+      for (const c of sameName(SAME_NAME.a)) headers.append('set-cookie', c);
+      return new Response(null, { status: 302, headers });
+    }
     const headers = new Headers({ 'content-type': 'text/html; charset=utf-8' });
     if (url.pathname === '/land') {
       headers.append('set-cookie', 'hop=1; Path=/');
+      for (const c of sameName(SAME_NAME.b)) headers.append('set-cookie', c);
       const tp = url.searchParams.get('tp');
       return new Response(page.replace('</main>', `</main>${tp ? `<script src="${tp}"></script>` : ''}`), { headers });
     }
