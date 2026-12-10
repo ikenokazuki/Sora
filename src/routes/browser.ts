@@ -50,9 +50,8 @@ export const handleBrowserAction = async (c: Context) => {
     if (busy) return busy;
     const msg = errorMessage(err) || 'Browser action failed';
     if (err instanceof ScrapeInputError) return formatError(c, msg, 'INVALID_INPUT', 400, false);
-    // サイトが本文の無い HTTP の誤りを返した（4xx は、やり直しても同じ）
-    if (err instanceof BrowserHttpError) return formatError(c, msg, 'BROWSER_ERROR', 500, (err.status ?? 500) >= 500);
-    const { code, status, retryable } = failureClass(err) ?? { code: 'BROWSER_ERROR', status: 500, retryable: true };
+    // サイトが本文の無い HTTP の誤りを返した（BrowserHttpError。4xx は、やり直しても同じ）
+    const { code, status, retryable } = failureClass(err) ?? { code: 'BROWSER_ERROR', status: 500, retryable: !(err instanceof BrowserHttpError) || (err.status ?? 500) >= 500 };
     return formatError(c, msg, code, status, retryable);
   }
 };

@@ -21,7 +21,7 @@ import { installUnhandledRejectionGuard } from './process_guard.js';
 import { checkStartupEnv } from './startup_check.js';
 
 // ドメイン別サブルーター
-import { busyResponse, formatError } from './routes/utils.js';
+import { failureResponse, formatError } from './routes/utils.js';
 import { mcpSessionManager, mcpRoutes } from './routes/mcp_route.js';
 import { systemRoutes } from './routes/system.js';
 import { scrapeRoutes } from './routes/scrape.js';
@@ -162,8 +162,9 @@ app.route('/', toolsRoutes);
 app.notFound((c) => formatError(c, 'Not Found', 'NOT_FOUND', 404, false));
 app.onError((err, c) => {
   if (err instanceof HTTPException) return err.getResponse();
-  const busy = busyResponse(c, err);
-  if (busy) return busy;
+  // 経路が投げ直した誤りも、経路の catch と同じに、種類で分類する（混み合いは 429・断った宛先は 403・時間切れは 408）
+  const failed = failureResponse(c, err);
+  if (failed) return failed;
   console.error(`[Sora] Unhandled error on ${c.req.method} ${c.req.path}:`, err);
   return formatError(c, 'Internal Server Error', 'INTERNAL_ERROR', 500, false);
 });

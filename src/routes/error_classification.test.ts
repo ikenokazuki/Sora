@@ -1,24 +1,28 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import dns from 'node:dns';
+import { relative } from 'node:path';
 import { Hono } from 'hono';
 import { TimeoutError as PuppeteerTimeoutError } from 'puppeteer-core';
 import ts from 'typescript';
 import { BrowserDeadlineError, browserDeadlineSettings } from '../browser_deadline.js';
 import { closeSharedBrowser, resolveChromiumPath } from '../browser_engine.js';
+import { BrowserHttpError } from '../browser_stealth.js';
 import { clearCache } from '../cache.js';
-import { AccessDeniedError, BlockedDestinationError } from '../errors.js';
+import { AccessDeniedError, BlockedDestinationError, ResourceBusyError } from '../errors.js';
 import * as htmlConvert from '../html_convert.js';
 import { ConvertLimitError } from '../html_convert.js';
 import * as httpFetcher from '../http_fetcher.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { app } from '../index.js';
-import { clearDnsValidationCache } from '../net/precheck.js';
+import { clearDnsValidationCache, validateHostIpDns } from '../net/precheck.js';
 import { BodyTimeoutError } from '../net/safe_transport.js';
 import * as pdf from '../pdf.js';
 import { PdfParseLimitError } from '../pdf.js';
 import { startupProbePdf } from '../pdf_probe.js';
 import { clearYahooSearchCache } from '../retrieval/yahoo_cache.js';
 import * as scraper from '../scraper.js';
+import * as tracking from '../services/tracking/index.js';
+import { trackingPageUrl } from '../services/tracking/page.js';
 import * as yahoo from '../services/yahoo.js';
 import { project, REPO_ROOT } from '../test_fixtures/ast_calls.js';
 import { withEnv } from '../test_fixtures/env.js';
@@ -376,18 +380,26 @@ test('時間・期限の理由を持つ誤りの種類は、どれも本物の�
   expect([...found].filter((name) => !covered.has(name))).toEqual([]);
 });
 
-// ---- 経路の catch の 500 は、種類での分類を通す（v5 の前の 7 回目の再監査 E 9）----
+// ---- 経路の catch の 500 は、種類での分類を通す（v5 の前の 7 回目の再監査 E 9・8 回目の再監査 E 2）----
 /**
  * /media/inspect-image は、断った宛先を 500 MEDIA_ERROR で返していた（/scrape・/map・/crawl は 403 SSRF_BLOCKED）。
- * 検査: src/routes の formatError のうち、状態が 500 になりうるもの（引数を省く・型に 500 を含む）を型検査器で全部数え、囲む catch（または、誤りを引数で
- * 受け取る関数）が、受けた誤りを分類（failureResponse・failureClass、それを呼ぶ src/routes の関数）に渡していることを求める。
- * 渡さない場所は CATCH_500_ALLOWED に、場所ごとに理由を書く（当たらない行は落ちる）
+ * 検査: src の formatError のうち、状態が 500 になりうるもの（引数を省く・型に 500 を含む）を型検査器で全部数え、囲む catch（または、誤りを引数で
+ * 受け取る関数）が、受けた誤りを分類（failureResponse・failureClass、それを呼ぶ src/routes の関数）に渡し、その答えを返すことを求める。
+ * 8 回目の再監査で、分類を呼ぶだけで答えを捨てる・一部だけ使う形（X1）、分類より前に 500 を返す形（X2）、catch から投げ直して、経路の外の
+ * app.onError の 500 になる形（X3）を足した。500 の場所は、次のどれかのときだけ、分類の答えを返すとみる:
+ *  (a) `分類(err) ?? …` の右側にある（failureResponse(c, err) ?? formatError(…)）
+ *  (b) 状態の引数が、分類の答え（`const { status } = 分類(err) ?? 既定`・`答え.status`）
+ *  (c) 囲むブロックの、前の文が `if (答え) return …`（const failed = failureResponse(c, err); if (failed) return failed;）
+ * src/routes の catch から投げる場所（同じ関数の try の中を除く）は app.onError に届くので、その場所ごとに、app.onError の 500 が (a)〜(c) を満たすことを求める。
+ * 渡さない・返さない場所は CATCH_500_ALLOWED に、場所ごとに理由を書く（当たらない行・2 か所に当たる行は落ちる）。
+ * 数えないもの: c.json(…, 500) などの formatError でない 500（今のコードに無い）、src/routes の外の関数・ストリームの中から投げる場所
  */
 const CATCH_500_ALLOWED: Array<{ at: string; anchor: string; why: string }> = [
   { at: 'src/routes/hts_archive.ts (top)', anchor: 'could not be decompressed', why: '保存した gzip の解凍の失敗（取得・ブラウザの誤りは届かない。catch は誤りを受け取らない）' },
+  { at: 'src/routes/scrape.ts (top)', anchor: 'BATCH_SCRAPE_ERROR', why: '/scrape/batch は、断った宛先だけを 403 に分ける（URL ごとの失敗は結果の errors に入り、一括の全体の失敗は入力の誤り・クォータ・混み合いだけで、時間切れは届かない）' },
 ];
 
-test('src/routes の 500 の応答は、受けた誤りを種類で分類してから返す（断った宛先は 403・時間切れは 408）', () => {
+test('src の 500 の応答は、受けた誤りを種類で分類し、その答えを返す（断った宛先は 403・時間切れは 408。投げ直した誤りは app.onError で）', () => {
   const p = project();
   const declOf = (e: ts.Expression) => {
     const sym = p.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(e) ? e.name : e);
@@ -397,43 +409,150 @@ test('src/routes の 500 の応答は、受けた誤りを種類で分類して�
   const classifiers = new Set<ts.Node | undefined>(['failureResponse', 'failureClass'].flatMap((name) => p.references({ file: 'src/routes/utils.ts', name }).filter((s) => s.kind === 'call')
     .flatMap((s) => [declOf((s.node as ts.CallExpression).expression), s.file.startsWith('src/routes/') ? ts.findAncestor(s.node, ts.isFunctionDeclaration) : undefined])));
   classifiers.delete(undefined);
-  /** block の中で、誤り（記号 err）を分類する関数に渡しているか */
-  const classifies = (block: ts.Node, err: ts.Symbol) => {
+  const unwrap = (e: ts.Expression): ts.Expression => (ts.isParenthesizedExpression(e) || ts.isAsExpression(e) || ts.isNonNullExpression(e) ? unwrap(e.expression) : e);
+  /** 誤り（記号 err）を分類する関数に渡す呼び出しか */
+  const isClassify = (n: ts.Node, err: ts.Symbol) => ts.isCallExpression(n) && classifiers.has(declOf(n.expression)) && n.arguments.some((a) => ts.isIdentifier(a) && p.checker.getSymbolAtLocation(a) === err);
+  const contains = (n: ts.Node, err: ts.Symbol) => {
     let hit = false;
-    const visit = (n: ts.Node): void => {
-      if (ts.isCallExpression(n) && classifiers.has(declOf(n.expression)) && n.arguments.some((a) => ts.isIdentifier(a) && p.checker.getSymbolAtLocation(a) === err)) hit = true;
-      if (!hit) ts.forEachChild(n, visit);
+    const visit = (x: ts.Node): void => {
+      if (isClassify(x, err)) hit = true;
+      if (!hit) ts.forEachChild(x, visit);
     };
-    visit(block);
+    visit(n);
     return hit;
   };
-  const sites = p.references({ file: 'src/routes/utils.ts', name: 'formatError' }).filter((s) => s.kind === 'call' && s.file.startsWith('src/routes/'));
-  const bad: string[] = [];
-  const used = new Set<(typeof CATCH_500_ALLOWED)[number]>();
-  for (const site of sites) {
-    const call = site.node as ts.CallExpression;
-    const status = call.arguments[3];
-    const statusType = status && p.checker.getTypeAtLocation(status);
-    const may500 = !status || (statusType!.isUnion() ? statusType!.types : [statusType!]).some((t) => !t.isNumberLiteral() || t.value === 500);
-    if (!may500) continue;
+  /** 分類の答えの式: 分類の呼び出しか、`分類 ?? 既定` */
+  const isAnswer = (e: ts.Expression | undefined, err: ts.Symbol) => !!e && (isClassify(unwrap(e), err)
+    || (ts.isBinaryExpression(unwrap(e)) && (unwrap(e) as ts.BinaryExpression).operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && isClassify(unwrap((unwrap(e) as ts.BinaryExpression).left), err)));
+  /** 分類の答え（か、それを分けた欄）を入れた変数か */
+  const holdsAnswer = (e: ts.Expression, err: ts.Symbol) => {
+    if (!ts.isIdentifier(e)) return false;
+    let decl: ts.Node | undefined = p.checker.getSymbolAtLocation(e)?.valueDeclaration;
+    while (decl && ts.isBindingElement(decl)) decl = decl.parent.parent;
+    return !!decl && ts.isVariableDeclaration(decl) && isAnswer(decl.initializer, err);
+  };
+  const returns = (s: ts.Statement) => ts.isReturnStatement(s) || (ts.isBlock(s) && !!s.statements.at(-1) && ts.isReturnStatement(s.statements.at(-1)!));
+  /** 500 の場所 call が、分類の答えを返すか（(a)〜(c)） */
+  const returnsAnswer = (call: ts.CallExpression, body: ts.Node, err: ts.Symbol) => {
+    const status = call.arguments[3] && unwrap(call.arguments[3]);
+    if (status && (holdsAnswer(status, err) || (ts.isPropertyAccessExpression(status) && status.name.text === 'status' && holdsAnswer(unwrap(status.expression), err)))) return true;
+    for (let n: ts.Node = call; n !== body && n.parent; n = n.parent) {
+      const parent = n.parent;
+      if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken && parent.right === n && contains(parent.left, err)) return true;
+      if (ts.isBlock(parent) && parent.statements.slice(0, parent.statements.indexOf(n as ts.Statement))
+        .some((s) => ts.isIfStatement(s) && holdsAnswer(unwrap(s.expression), err) && returns(s.thenStatement))) return true;
+    }
+    return false;
+  };
+  /** 500 の場所が、分類の答えを返すか（囲む catch か、誤りを引数で受け取る関数で） */
+  const classified = (call: ts.CallExpression) => {
     const handler = ts.findAncestor(call, (n) => ts.isCatchClause(n) || ts.isFunctionLike(n));
     const err = handler && ts.isCatchClause(handler) ? handler.variableDeclaration && p.checker.getSymbolAtLocation(handler.variableDeclaration.name)
       : handler && ts.isFunctionLike(handler) ? handler.parameters.map((param) => p.checker.getSymbolAtLocation(param.name)).find((sym) => sym && /^err(or)?$/.test(sym.name)) : undefined;
     const body = handler && (ts.isCatchClause(handler) ? handler.block : (handler as ts.FunctionLikeDeclaration).body);
-    if (err && body && classifies(body, err)) continue;
+    return !!err && !!body && returnsAnswer(call, body, err);
+  };
+  const may500 = (call: ts.CallExpression) => {
+    const status = call.arguments[3];
+    const statusType = status && p.checker.getTypeAtLocation(status);
+    return !status || (statusType!.isUnion() ? statusType!.types : [statusType!]).some((t) => !t.isNumberLiteral() || t.value === 500);
+  };
+  const sites = p.references({ file: 'src/routes/utils.ts', name: 'formatError' }).filter((s) => s.kind === 'call');
+  const bad: string[] = [];
+  const allowedHits = new Map<(typeof CATCH_500_ALLOWED)[number], number>();
+  const where = (n: ts.Node) => `${relative(REPO_ROOT, n.getSourceFile().fileName)}:${n.getSourceFile().getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+  for (const site of sites) {
+    const call = site.node as ts.CallExpression;
+    if (!may500(call) || classified(call)) continue;
     const allowed = CATCH_500_ALLOWED.find((a) => a.at === site.at && site.text.includes(a.anchor));
     if (allowed) {
-      used.add(allowed);
+      allowedHits.set(allowed, (allowedHits.get(allowed) ?? 0) + 1);
       continue;
     }
-    const line = call.getSourceFile().getLineAndCharacterOfPosition(call.getStart()).line + 1;
-    bad.push(`${site.file}:${line} ${site.at}: ${site.text.replace(/\s+/g, ' ').slice(0, 90)}`);
+    bad.push(`${where(call)} ${site.at}: ${site.text.replace(/\s+/g, ' ').slice(0, 90)}`);
   }
+  // catch から投げ直した誤りは、app.onError の 500 になる（X3）。app.onError が分類の答えを返さないなら、投げ直す場所ごとに落とす
+  const onError: Array<ts.Expression | undefined> = [];
+  for (const file of p.files) {
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === 'onError'
+        && /^Hono\b/.test(p.checker.typeToString(p.checker.getTypeAtLocation(n.expression.expression)))) onError.push(n.arguments[0]);
+      ts.forEachChild(n, visit);
+    };
+    visit(p.program.getSourceFile(`${REPO_ROOT}/${file}`)!);
+  }
+  const inside = (n: ts.Node, outer: ts.Node) => n.getSourceFile() === outer.getSourceFile() && n.getStart() >= outer.getStart() && n.getEnd() <= outer.getEnd();
+  const globalClassifies = onError.length > 0 && onError.every((h) => !!h && ts.isFunctionLike(h) && sites.some((s) => inside(s.node, h))
+    && sites.filter((s) => inside(s.node, h)).every((s) => !may500(s.node as ts.CallExpression) || classified(s.node as ts.CallExpression)));
+  const rethrows: ts.ThrowStatement[] = [];
+  for (const file of p.files.filter((f) => f.startsWith('src/routes/'))) {
+    const visit = (n: ts.Node): void => {
+      if (ts.isThrowStatement(n) && ts.findAncestor(n, (x) => ts.isCatchClause(x) || ts.isFunctionLike(x)) && ts.isCatchClause(ts.findAncestor(n, (x) => ts.isCatchClause(x) || ts.isFunctionLike(x))!)) {
+        // 同じ関数の try の中なら、その catch が受ける
+        const caught = ts.findAncestor(n, (x) => ts.isFunctionLike(x) || (ts.isTryStatement(x.parent) && x.parent.tryBlock === x && !!x.parent.catchClause));
+        if (caught && !ts.isFunctionLike(caught)) return;
+        rethrows.push(n);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(p.program.getSourceFile(`${REPO_ROOT}/${file}`)!);
+  }
+  if (!globalClassifies) for (const t of rethrows) bad.push(`${where(t)} 投げ直した誤りが、分類しない app.onError の 500 になる: ${t.getText().slice(0, 60)}`);
   expect(bad).toEqual([]);
-  // 当たらない許可の行は落ちる
-  expect(CATCH_500_ALLOWED.filter((a) => !used.has(a)).map((a) => `${a.at} ${a.anchor}`)).toEqual([]);
-  // 列挙が崩れて、何も数えなくなったら気づく（2026-12-09 は 50 か所ほど）
-  expect(sites.length).toBeGreaterThan(40);
+  // 当たらない許可の行・2 か所に当たる行は落ちる
+  expect(CATCH_500_ALLOWED.filter((a) => allowedHits.get(a) !== 1).map((a) => `${a.at} ${a.anchor}: ${allowedHits.get(a) ?? 0} か所`)).toEqual([]);
+  // 列挙が崩れて、何も数えなくなったら気づく（2026-12-10 は 500 になりうる場所が 50 か所ほど、投げ直す場所が 5 か所、app.onError が 1 つ）
+  expect(sites.filter((s) => may500(s.node as ts.CallExpression)).length).toBeGreaterThan(40);
+  expect([rethrows.length > 0, onError.length]).toEqual([true, 1]);
+});
+
+// 分類の前に 500 を返していた形（X2）を直したあとも、サイトが本文の無い HTTP の誤りを返したページは、これまでどおり 500（4xx はやり直せない）
+test('/browser/action: 本文の無い HTTP の誤りのページは 500 BROWSER_ERROR（4xx はやり直せない・5xx はやり直せる）', async () => {
+  const app = new Hono().route('/', browserRoutes);
+  const got: unknown[] = [];
+  for (const status of [404, 503]) {
+    const spy = spyOn(scraper, 'executeBrowserActions').mockRejectedValue(new BrowserHttpError(status, 'http://127.0.0.1:9/'));
+    try {
+      const res = await app.request('/browser/action', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: 'http://127.0.0.1:9/' }) });
+      const json = (await res.json()) as { code?: string; retryable?: boolean };
+      got.push([res.status, json.code, json.retryable]);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+  expect(got).toEqual([[500, 'BROWSER_ERROR', false], [500, 'BROWSER_ERROR', true]]);
+});
+
+// 本物の app.onError（経路が投げ直した誤り。8 回目の再監査 E 2 の X3）。/t/ の照会（trackPackage）だけを作り物にし、投げる誤りは本物の部品が作ったもの
+test('経路が投げ直した誤りも、app.onError が種類で分類する（断った宛先は 403・時間切れは 408・混み合いは 429・ほかは中の文を出さない 500）', async () => {
+  await withEnv({ SORA_FETCH_ALLOW_PRIVATE_NETWORK: undefined, SORA_TRACKING_PAGE_SECRET: 'tracking-page-secret-for-test', SORA_PUBLIC_URL: 'https://sora.example.com' }, async () => {
+    const blocked = await validateHostIpDns('10.0.0.1').then(() => undefined, (e: unknown) => e);
+    const signal = AbortSignal.timeout(1);
+    await Bun.sleep(30);
+    const cases: Array<[string, unknown, [number, string, boolean]]> = [
+      ['断った宛先', blocked, [403, 'SSRF_BLOCKED', false]],
+      ['時間切れ', signal.reason, [408, 'TIMEOUT', true]],
+      ['混み合い', new ResourceBusyError('混み合っています', 'queue_full', 5), [429, 'BROWSER_BUSY', true]],
+      ['ほかの失敗', new Error('/var/lib/sora/secret.db を開けない'), [500, 'INTERNAL_ERROR', false]],
+    ];
+    const page = new URL(trackingPageUrl('ups', '1Z999AA10123456784') as string);
+    const got: unknown[] = [];
+    for (const [what, error] of cases) {
+      const spy = spyOn(tracking, 'trackPackage').mockRejectedValue(error);
+      // 分類しない失敗は、運用者向けにサーバーのログへ書く（試験の出力には出さない）
+      const log = spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const res = await app.request(page.pathname + page.search);
+        const json = (await res.json()) as { code?: string; retryable?: boolean; error?: string };
+        got.push([what, res.status, json.code, json.retryable, json.error?.includes('secret.db') ?? false]);
+      } finally {
+        spy.mockRestore();
+        log.mockRestore();
+      }
+    }
+    expect([(blocked as object)?.constructor?.name, (signal.reason as Error)?.name]).toEqual(['BlockedDestinationError', 'TimeoutError']);
+    expect(got).toEqual(cases.map(([what, , [status, code, retryable]]) => [what, status, code, retryable, false]));
+  });
 });
 
 // 本物の経路（REST → inspectImage → 静的な取得の宛先の検査）。内部の IP の宛先は、つなぐ前に断る（外へは出ない）
