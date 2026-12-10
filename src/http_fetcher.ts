@@ -551,6 +551,25 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
   } catch {}
 }
 
+/**
+ * 池のセッションごとの大きさ（試験と確認用）: 数の欄はその値、Map・Set・配列の欄は項目の数、session はジャーの Cookie の数、
+ * 'session chars' はジャーの Cookie の名前と値の字数。ジャーを写すので、取得の道では呼ばない
+ */
+export function httpSessionSizes(): Array<Record<string, number>> {
+  return [...httpSessionPool.values()].map((pooled) => {
+    const sizes: Record<string, number> = {};
+    for (const [field, value] of Object.entries(pooled)) {
+      if (typeof value === 'number') sizes[field] = value;
+      else if (value instanceof Map || value instanceof Set) sizes[field] = value.size;
+      else if (Array.isArray(value)) sizes[field] = value.length;
+    }
+    const jar = pooled.session.getAllCookies();
+    sizes.session = jar.length;
+    sizes['session chars'] = jar.reduce((n, c) => n + c.name.length + c.value.length, 0);
+    return sizes;
+  });
+}
+
 /** セッション（https と平文の http の両方）をクローズし、Cookieを永続化してからプールから除去する（scope は資格情報付き専用セッション用） */
 export async function closeHttpSession(domain: string, tenantId = 'legacy', scope?: string): Promise<void> {
   const key = sessionKey(tenantId, domain, scope);
