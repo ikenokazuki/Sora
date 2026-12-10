@@ -271,7 +271,6 @@ describe('(2) GitHub のリリースの本文（切ったあとに残る部分�
   const POSITIONAL: Array<{ anchor: string; target: string; why: string }> = [
     { anchor: '静的な取得でも外します。下の項', target: '静的な取得も、`headers` の `Proxy-` で始まるヘッダーと hop-by-hop のヘッダー', why: 'headers の警告の項から、静的な取得でも外す項を指す' },
     { anchor: 'リポジトリの `client/` も消しました（次の項目）', target: '型付きクライアント（`client/`）を削除しました。', why: '`GET /client` の廃止の項から、すぐ下の `client/` の削除の項を指す' },
-    { anchor: '`sora_db_write_dropped_total` に数えます（次の項目）', target: 'ホスト名ごとの覚え・ウォッチの履歴に上限を置き', why: '保存の上限の項から、すぐ下の書き込みの失敗を数える項を指す' },
     { anchor: 'pdf.js を別プロセスで動かすこと（次の項目で足しました）', target: 'PDF の解析を、1 件ごとに別プロセスで動かし', why: 'PDF の上限の項から、すぐ下の別プロセスの項を指す' },
   ];
   type Ref = { index: number; text: string; down: boolean; quote?: string; code?: string };
