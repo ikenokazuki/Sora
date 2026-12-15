@@ -44,6 +44,8 @@ export interface LrclibRecord {
   plainLyrics?: string | null;
 }
 
+/** 記録として読めるか（曲名と、歌詞の欄がある。歌詞の無い記録の欄は null）。欄の名前が変わった記録は読めない */
+const isReadableRecord = (r: unknown): boolean => typeof r === 'object' && r !== null && typeof (r as LrclibRecord).trackName === 'string' && 'plainLyrics' in r;
 const hasText = (r: LrclibRecord) => !r.instrumental && !!r.trackName && (r.plainLyrics ?? '').trim() !== '';
 const body = (r: LrclibRecord) => (r.plainLyrics ?? '').replace(/\r\n?/g, '\n').trim();
 const candidateOf = (r: LrclibRecord): Candidate => ({ title: r.trackName, artist: r.artistName, ...(r.albumName ? { album: r.albumName } : {}) });
@@ -99,6 +101,8 @@ async function lrclibSearch(params: Record<string, string>, fetchFn: typeof fetc
       const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: LRCLIB_TIMEOUT_MS });
       // 配列でない応答（保守・エラーの知らせ）は、0 件にせず失敗にする（見つからない答えをキャッシュしない）
       if (!Array.isArray(data)) throw new Error('LRCLIB answered without a result list');
+      // 記録はあるのに 1 つも読めない一覧（欄の名前の変化など）も、見つからない答えにせず失敗にする（本当の 0 件は 0 件のまま）
+      if (data.length > 0 && !data.some(isReadableRecord)) throw new Error('LRCLIB answered a list without a readable record');
       return data as LrclibRecord[];
     }
     if (attempt === 0 && LRCLIB_RETRY_STATUS.has(res.status)) {

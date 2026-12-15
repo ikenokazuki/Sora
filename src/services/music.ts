@@ -30,6 +30,12 @@ export interface MusicSearchResult {
   source: 'itunes';
 }
 
+/** iTunes の 1 件を読めるか（曲・アルバム・アーティストの名前のどれかがある）。欄の名前が変わった項目は読めない */
+export function isReadableItunesItem(r: unknown): boolean {
+  const o = (typeof r === 'object' && r !== null ? r : {}) as Record<string, unknown>;
+  return [o.trackName, o.collectionName, o.artistName].some((v) => typeof v === 'string' && v.trim() !== '');
+}
+
 /** iTunes Search / Lookup API の 1 件を MusicItem にする（検索と、Shazam の曲の lookup で共用）。 */
 export function toMusicItem(r: any, entity: string): MusicItem {
   const isSong = r.wrapperType === 'track' || r.kind === 'song';
@@ -99,6 +105,8 @@ export async function searchMusic(options: {
   // 結果の一覧の無い応答（保守・エラーの知らせ）は、0 件の答えにせず失敗にする（30 分キャッシュしない）
   if (!Array.isArray(data?.results)) throw new Error(`iTunes Search API answered without a result list: ${itunesUrl}`);
   const rawResults = data.results;
+  // 項目はあるのに 1 つも読めない一覧（欄の名前の変化など）も、名前の無い項目（Unknown Title）の答えにせず失敗にする（本当の 0 件は 0 件のまま）
+  if (rawResults.length > 0 && !rawResults.some(isReadableItunesItem)) throw new Error(`iTunes Search API answered a list without a readable item: ${itunesUrl}`);
 
   const items: MusicItem[] = rawResults.map((r: any) => toMusicItem(r, entity));
 

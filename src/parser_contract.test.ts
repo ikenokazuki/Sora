@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import ts from 'typescript';
 import { clearCache } from './cache.js';
 import { project } from './test_fixtures/ast_calls.js';
 import { parsePdfToMarkdown } from './pdf.js';
@@ -18,6 +19,11 @@ import { parseAwaTrackPage } from './services/lyrics_awa.js';
 import { parseTikTokVideoUrl, parseWebVtt } from './services/tiktok.js';
 import { parseShazamResponse } from './services/song_recognition.js';
 import { parseYouTubeChannelRef, parseYouTubeUrl } from './html_parser.js';
+import { getLyrics } from './services/lyrics.js';
+import { searchMusic } from './services/music.js';
+import { recognizeSignature } from './services/song_recognition.js';
+import { DATA_URI_PREFIX, signatureUri } from './services/shazam_signature.js';
+import { toneBursts } from './test_fixtures/audio.js';
 import { parseXDiscoverySeed } from './x_source_isolation.js';
 import { parseIpv4ToUint32 } from './net/ip_policy.js';
 import { parseUpstreamProxyUrl } from './net/egress_gateway.js';
@@ -49,6 +55,9 @@ import type { ProviderInput } from './services/country_intel/provider_registry.j
  * 7 回目の再監査（C N5）: export していない parse*（最上位の関数・クラスのメソッド。exportedFunctions の local）も数える。モジュールから取り出せないので、
  * CHECKED の call は、それを呼ぶ export した関数を、上流（fetch）だけを作り物にして呼ぶ。項目の一覧を読む parse には、一覧はあるが
  * 項目の欄の名前を変えた殻も渡す（項目を 1 つも読めないページは、0 件にしない）。
+ * 8 回目の再監査（C F3）: parse* の名前でなくても、上流の応答（Response）を JSON として読む関数（readJson* を呼ぶ・readText* と JSON.parse を同じ関数で呼ぶ。
+ * jsonReaders）も数える。CHECKED に入れるときは、項目の欄の名前を変えた殻（shells）が要る。値を parse* に渡すだけ・1 つの値を読むものは ALLOWED、
+ * 担当の外で殻をまだ確かめていないものは HANDED_OVER に、理由を書く。
  */
 
 const UNRELATED_PAGE = '<!doctype html><html lang="ja"><head><title>Service Unavailable</title></head><body><h1>ただいまメンテナンス中です</h1><p>しばらくしてから、もう一度お試しください。</p><a href="https://example.org/">トップへ</a></body></html>';
@@ -84,6 +93,7 @@ async function viaFetch<T>(b: unknown, run: () => Promise<T>): Promise<T> {
 }
 const ATOM = (entry: string) => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015"><title>テストの局</title>${entry}</feed>`;
 const NOMINATIM_HIT = [{ display_name: '作り物の地名', lat: '35.6', lon: '139.7' }];
+const SHAZAM_HIT = { matches: [{ id: '900001', offset: 61.25, timeskew: 0.0001, frequencyskew: 0 }], track: { key: '900001', title: '作り物の曲', subtitle: '作り物の歌手', trackadamid: '1700000001', sections: [] } };
 
 /** 実際に呼んで確かめる（キーは「ファイル#関数名」）。unrecognised を省くと、null・undefined だけを「読めない」とみなす */
 const CHECKED: Record<string, Check> = {
@@ -187,6 +197,27 @@ const CHECKED: Record<string, Check> = {
   'src/services/country_intel/providers/fediverse.ts#parseMastodonStatuses': { call: (b) => parseMastodonStatuses(any(b)), shells: [['投稿の一覧を包む形に変わった答え', { statuses: [{ id: '1', url: 'https://example.org/a', content: 't' }] }]] },
 };
 
+// 上流の JSON の一覧を自分で読む関数（8 回目の再監査 C F3）。歌詞の本文は出力しない
+Object.assign(CHECKED, {
+  // 歌手を省くと AWA・TuneCore は引かない。LRCLIB の失敗は search-unavailable（キャッシュしない）、本当の 0 件は no-match
+  'src/services/lyrics.ts#lrclibSearch': { call: (b) => getLyrics({ title: '作り物の歌' }, { fetchFn: (async () => new Response(bodyOf(b))) as unknown as typeof fetch, sleep: async () => {} }),
+    unrecognised: (r) => (r as { reason?: string }).reason === 'search-unavailable', shells: [
+      ['記録はあるが欄の名前が全部変わった一覧', [{ id: 1, name: '作り物の歌', artist: '作り物の歌手', lyricsPlain: 'x' }]],
+      ['記録はあるが歌詞の欄が無い一覧', [{ id: 1, trackName: '作り物の歌', artistName: '作り物の歌手', lyricsPlain: 'x' }]],
+    ] },
+  'src/services/music.ts#searchMusic': { call: (b) => viaFetch(b, () => searchMusic({ query: '作り物', noCache: true })), shells: [
+    ['結果はあるが項目の欄の名前が全部変わった答え', { resultCount: 2, results: [{ idV2: 1, nameV2: 'a' }, { idV2: 2, nameV2: 'b' }] }],
+  ] },
+  // 指紋の照会（Shazam が当てた曲を iTunes につなぐ）。iTunes を読めないときは 502（iTunes lookup failed）
+  'src/services/song_recognition.ts#itunesResults': { call: (b) => {
+    const { uri, sampleMs } = signatureUri(toneBursts(1000, 12));
+    const fetchFn = (async (url: string) => new Response(url.startsWith('https://amp.shazam.com/') ? JSON.stringify(SHAZAM_HIT) : bodyOf(b))) as unknown as typeof fetch;
+    return recognizeSignature({ signature: uri.slice(DATA_URI_PREFIX.length), sampleMs }, { fetchFn });
+  }, shells: [
+    ['結果はあるが項目の欄の名前が全部変わった答え', { resultCount: 1, results: [{ wrapperTypeV2: 'track', trackIdV2: 1700000001, trackNameV2: 't', artistNameV2: 'a' }] }],
+  ] },
+} satisfies Record<string, Check>);
+
 /** 呼ばずに認める（理由は今の呼ぶ側について本当のこと。上流の本文を読まない補助も、ここ） */
 const ALLOWED: Record<string, string> = {
   'src/extractor/markdown_sections.ts#parseMarkdownSections': 'Sora が作った Markdown を節に分ける（上流の応答をじかに読まない）',
@@ -232,6 +263,37 @@ const ALLOWED: Record<string, string> = {
   'src/services/disaster.ts#parseQuakeCoordinate': '気象庁の地震の JSON の、震源の座標の文字列（1 つの欄の値）を読む補助。読めない値は座標を省くだけ（地震の一覧の形は呼ぶ側が確かめる）',
   'src/services/country_intel/providers/cctv_news.ts#parseFocusDate': '記事の欄の日付の文字列を読む補助（ページの本文ではない）',
   'src/services/country_intel/providers/gdelt_events.ts#parseSqlDate': 'GDELT の行の日付の値を読む補助（ページの本文ではない）',
+  // 上流の JSON を読む関数（jsonReaders）のうち、値を CHECKED の parse* に渡すだけのもの・1 つの値を読むもの
+  'src/services/song_recognition.ts#sendSignature': 'Shazam の答えを、そのまま parseShazamResponse（CHECKED。当たりはあるが曲の欄の名前が変わった殻）に渡す',
+  'src/services/yahoo_realtime_api.ts#searchYahooRealtimePage': '投稿の一覧を parseYahooRealtimePayload（CHECKED。投稿の欄の名前が変わった殻）で読む',
+  'src/services/geocoding.ts#fetchJson': 'JSON を返すだけ。呼ぶ側が parseLocation・parseGsiLocation（CHECKED。座標の欄の名前が変わった殻）で読む',
+  'src/services/gov.ts#fetchGovApiJson': 'JSON を返すだけ。法令の一覧は呼ぶ側が parseGovLawList（CHECKED。一覧はあるが法令の欄の名前が変わった殻）で読む',
+  'src/services/country_intel/providers/fediverse.ts#postJson': 'JSON を返すだけ。呼ぶ側が parseMisskeyNotes（CHECKED）で読む',
+  'src/services/country_intel/providers/nager.ts#run': '祝日の一覧を parseNagerResponse（CHECKED）で読む',
+  'src/services/country_intel/providers/worldbank.ts#run': '系列を parseWorldBankIndicator（CHECKED）で読む',
+  'src/services/x_detail.ts#fetchStatus': '1 つの投稿を読む（一覧ではない）。投稿（id の欄）の無い答えは失敗',
+  'src/services/gov.ts#getLawData': '1 つの法令の本文（law_full_text）を読む（一覧ではない）。law_full_text の無い答えは失敗',
+  'src/services/disaster.ts#fetchElevationAndCoordinates': '1 つの値（標高）を読む（一覧ではない）。elevation の無い答えは失敗',
+  'src/services/tracking/carriers/fedex.ts#getFedExAccessToken': 'API のトークン（1 つの値。結果ではない）を読む',
+};
+
+/**
+ * 上流の JSON を読む関数（jsonReaders）のうち、担当の外で、項目の欄の名前を変えた殻をまだ確かめていないもの（8 回目の再監査 C F3 の報告で、取りまとめに渡した）。
+ * 確かめたら CHECKED か ALLOWED へ移す
+ */
+const HANDED_OVER: Record<string, string> = {
+  'src/services/disaster.ts#fetchJmaQuake': '気象庁の地震の一覧と各報（データの側）',
+  'src/services/disaster.ts#fetchEarthquakesFromP2p': 'P2P地震情報の一覧（データの側）',
+  'src/services/disaster.ts#fetchWeatherWarnings': '気象庁の警報の報の一覧（データの側）',
+  'src/services/life.ts#fetchWeatherForecast': '気象庁の予報の時系列（データの側）',
+  'src/services/gov.ts#searchDietMinutes': '国会会議録の発言の一覧（データの側）',
+  'src/services/traffic.ts#fetchFlightStatus': '空港の運航の一覧（データの側）',
+  'src/services/tracking/carriers/dhl.ts#track': 'DHL の API の荷物の一覧（データの側）',
+  'src/services/tracking/carriers/fedex.ts#track': 'FedEx の API の照会の結果の一覧（データの側）',
+  'src/services/tracking/carriers/ups.ts#track': 'UPS の API の荷物の一覧（データの側）',
+  'src/services/hts_data.ts#fetchExport': 'USITC の HTS の全件の行（貿易）',
+  'src/services/poi.ts#searchOpenPoi': 'OpenPOI の場所の一覧（場所）',
+  'src/services/social/transport.ts#getJson': 'Weibo の JSON（国の情報の SNS。呼ぶ側が一覧を読む）',
 };
 
 /**
@@ -247,6 +309,38 @@ const GAPS: Record<string, Check & { reason: string }> = {};
  */
 function parsers(): string[] {
   return project().exportedFunctions(/^parse[A-Z]/, { local: true }).map((f) => `${f.file}#${f.name}`).sort();
+}
+
+/** 場所を囲む関数の宣言（ast_calls の enclosingName と同じ決め方） */
+function ownerNode(node: ts.Node): ts.Node | undefined {
+  for (let q = node.parent; q; q = q.parent) {
+    if ((ts.isFunctionDeclaration(q) || ts.isMethodDeclaration(q) || ts.isGetAccessor(q) || ts.isSetAccessor(q)) && q.name) return q;
+    if (ts.isConstructorDeclaration(q) || ts.isPropertyDeclaration(q)) return q;
+    if ((ts.isArrowFunction(q) || ts.isFunctionExpression(q)) && (ts.isVariableDeclaration(q.parent) || ts.isPropertyAssignment(q.parent))) return q;
+  }
+  return undefined;
+}
+
+/**
+ * 上流の応答を JSON として読む関数（「ファイル#囲む関数」。8 回目の再監査 C F3）。読み口は、src の read(Json|Text)* のうち、最初の引数が Response のもの
+ * （型検査器で数える）。readJson* を呼ぶ関数と、readText* と JSON.parse を同じ関数で呼ぶ関数を返す（読み口どうしの呼び出しは除く）
+ */
+function jsonReaders(): string[] {
+  const p = project();
+  const readers = p.exportedFunctions(/^read(Json|Text)[A-Z]/, { local: true }).filter((f) => {
+    const first = p.checker.getTypeAtLocation(f.node).getCallSignatures()[0]?.parameters[0];
+    return first !== undefined && p.checker.typeToString(p.checker.getTypeOfSymbolAtLocation(first, f.node)) === 'Response';
+  });
+  const readerKeys = new Set(readers.map((f) => `${f.file}#${f.name}`));
+  const found = new Set<string>();
+  for (const reader of readers) {
+    for (const site of p.references({ file: reader.file, name: reader.name })) {
+      const key = `${site.file}#${site.owner}`;
+      if (readerKeys.has(key) || (site.kind !== 'call' && site.kind !== 'alias-call')) continue;
+      if (/^readJson/.test(reader.name) || ownerNode(site.node)?.getText().includes('JSON.parse(')) found.add(key);
+    }
+  }
+  return [...found].sort();
 }
 
 /** 約束を守らなかった入力の一覧（空なら守った）。inputs を省くと、関係のない HTML と空の本文 */
@@ -268,9 +362,9 @@ async function violations(check: Check, inputs: ReadonlyArray<readonly [string, 
 }
 
 describe('上流を読む parse* は、関係のないページ・空の本文を、正しい空の答えにしない', () => {
-  test('parse*（export していないものも）は全部、CHECKED・ALLOWED・GAPS のどれか 1 つにある（足りない・余計な・重なった項目が無い）', () => {
-    const found = parsers();
-    const listed = [...Object.keys(CHECKED), ...Object.keys(ALLOWED), ...Object.keys(GAPS)];
+  test('parse*（export していないものも）と上流の JSON を読む関数は全部、CHECKED・ALLOWED・GAPS・HANDED_OVER のどれか 1 つにある（足りない・余計な・重なった項目が無い）', () => {
+    const found = [...new Set([...parsers(), ...jsonReaders()])];
+    const listed = [...Object.keys(CHECKED), ...Object.keys(ALLOWED), ...Object.keys(GAPS), ...Object.keys(HANDED_OVER)];
     expect(found.filter((key) => !listed.includes(key))).toEqual([]);
     expect(listed.filter((key) => !found.includes(key))).toEqual([]);
     expect(listed.filter((key, i) => listed.indexOf(key) !== i)).toEqual([]);
@@ -291,6 +385,10 @@ describe('上流を読む parse* は、関係のないページ・空の本文�
   test('CHECKED の項目は、どれも殻の入力（shells）か、殻の無い理由（noShell）のどちらか 1 つを持つ', () => {
     const wrong = Object.entries(CHECKED).filter(([, c]) => (c.shells?.length ?? 0) > 0 === (c.noShell !== undefined)).map(([key]) => key);
     expect(wrong).toEqual([]);
+  });
+
+  test('上流の JSON を読む関数の CHECKED の項目は、項目の欄の名前を変えた殻（shells）を持つ（8 回目の再監査 C F3）', () => {
+    expect(jsonReaders().filter((key) => key in CHECKED && !(CHECKED[key].shells?.length))).toEqual([]);
   });
 
   test('GAPS は今も約束を守っていない（直したら CHECKED へ移す）', async () => {

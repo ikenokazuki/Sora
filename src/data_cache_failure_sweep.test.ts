@@ -2,8 +2,12 @@ import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } f
 import { Hono } from 'hono';
 import * as cacheModule from './cache.js';
 import { CACHE_TTL_EMPTY, clearCache } from './cache.js';
-import { DATA_CACHE_SWEEP_SCOPE } from './test_fixtures/data_cache_scope.js';
-import { project, type MethodSite, type Site } from './test_fixtures/ast_calls.js';
+import * as httpFetcher from './http_fetcher.js';
+import { clearYahooSearchCache } from './retrieval/yahoo_cache.js';
+import * as yahoo from './services/yahoo.js';
+import { DATA_CACHE_SWEEP_SCOPE, DATA_NO_CACHE_SCOPE } from './test_fixtures/data_cache_scope.js';
+import { functionsTakingField, project, type MethodSite, type Site } from './test_fixtures/ast_calls.js';
+import { makeZip } from './test_fixtures/address/zip.js';
 import { externalApiFixtureResponse } from './test_fixtures/external_apis.js';
 import { type Answer, carriers, egov, gsi, html, json, kokkai, transit } from './test_fixtures/data_upstreams.js';
 import { PROVIDER_UPSTREAMS } from './test_fixtures/country_intel_upstreams.js';
@@ -19,6 +23,7 @@ import { resetFedexTokenForTest } from './services/tracking/carriers/fedex.js';
 import type { ProviderCache, ProviderResult } from './services/country_intel/provider_registry.js';
 import { resetProviderHttpState } from './services/country_intel/provider_http.js';
 import { researchCountryContext } from './services/country_intel/report.js';
+import { defaultCountryIntelProviderIds, researchCountryWithDefaults } from './services/country_intel/runtime.js';
 import { publicDataRoutes } from './routes/public_data.js';
 
 /**
@@ -33,6 +38,8 @@ import { publicDataRoutes } from './routes/public_data.js';
  * 壊した回の結果に欠けの印（warnings など）があるときだけ。
  * 壊した回（キャッシュは空）は、正しい回で尋ねた上流に必ず尋ねる（尋ねないなら、キャッシュの外に覚えた結果を返している）。
  * 退避先（壊した回で初めて尋ねた上流）は、ほかの上流を全部壊して、その 1 つだけが答える回も回す（2 段目より後の退避先まで届く）
+ * noCache を受け取るデータの側の入口（DATA_NO_CACHE_SCOPE。型検査器で数える）は、noCache: true で 2 回呼び、2 回目も、1 回目が尋ねた上流に
+ * 同じ回数以上尋ねることを求める（中のキャッシュを読まない。8 回目の再監査 C F2）。国の情報の既定の実行口は、既定の提供元ごとに、本物の組み立て（runtime.ts）で回す
  */
 
 type Mode = '503' | 'timeout' | 'html' | 'json' | 'empty';
@@ -40,8 +47,8 @@ const MODES: Mode[] = ['503', 'timeout', 'html', 'json', 'empty'];
 
 interface Scenario {
   name: string;
-  /** 公開の関数を 1 回呼ぶ（上流は globalThis.fetch か、渡す fetch を通る） */
-  call(fetch: (url: string, init?: RequestInit) => Promise<Response>): Promise<unknown>;
+  /** 公開の関数を 1 回呼ぶ（上流は globalThis.fetch か、渡す fetch を通る）。noCache は、その関数の noCache の欄に渡す */
+  call(fetch: (url: string, init?: RequestInit) => Promise<Response>, noCache?: boolean): Promise<unknown>;
   /** 上流の正しい答え（無い URL は undefined） */
   healthy(url: URL, init?: RequestInit): Answer;
   /** 欠けの印（結果を見て、欠けていると呼び出し元に分かるか） */
@@ -78,15 +85,15 @@ const TRACKING_NUMBER: Record<string, string> = { ups: '1Z999AA10123456784', dhl
 // ---- 場面 ----
 
 const lawSearch = (keyword: string): Scenario => ({
-  name: `searchLaws ${keyword}`, call: () => searchLaws({ keyword }), healthy: egov, marked: (r) => has(r, 'warnings'),
+  name: `searchLaws ${keyword}`, call: (_fetch, noCache) => searchLaws({ keyword, noCache }), healthy: egov, marked: (r) => has(r, 'warnings'),
 });
 const quakes: Scenario = {
-  name: 'fetchRecentEarthquakes', call: () => fetchRecentEarthquakes({ limit: 2 }), healthy: (url) => externalApiFixtureResponse(url),
+  name: 'fetchRecentEarthquakes', call: (_fetch, noCache) => fetchRecentEarthquakes({ limit: 2, noCache }), healthy: (url) => externalApiFixtureResponse(url),
   // 気象庁が使えないときの P2P 地震情報（source: p2pquake）と、詳細の取れない地震（津波の有無は不明）は、1 分だけ残す
   marked: (r) => (r as { earthquakes: Array<{ source: string; tsunami: string }> }).earthquakes.some((e) => e.source === 'p2pquake' || e.tsunami.includes('詳細を取得できませんでした')),
 };
 const elevation = (where: { address?: string; lat?: number; lon?: number }): Scenario => ({
-  name: `fetchElevationAndCoordinates ${where.address ?? 'lat/lon'}`, call: () => fetchElevationAndCoordinates(where), healthy: gsi,
+  name: `fetchElevationAndCoordinates ${where.address ?? 'lat/lon'}`, call: (_fetch, noCache) => fetchElevationAndCoordinates({ ...where, noCache }), healthy: gsi,
   marked: (r) => (r as { needsVerification?: boolean }).needsVerification === true,
   // 共有の地名検索は Nominatim の前に 1 秒待つ。同じ作り方の、待たない地名検索を呼ぶたびに作って使う（中身は同じ道）
   setup: () => {
@@ -95,12 +102,12 @@ const elevation = (where: { address?: string; lat?: number; lon?: number }): Sce
   },
 });
 const geocode = (query: string): Scenario => ({
-  name: `createGeocoder ${query}`, call: () => createGeocoder({ sleep: async () => {}, local: async () => null })(query), healthy: gsi,
+  name: `createGeocoder ${query}`, call: (_fetch, noCache) => createGeocoder({ sleep: async () => {}, local: async () => null })(query, { noCache }), healthy: gsi,
   marked: (r) => (r as { needsVerification?: boolean }).needsVerification === true,
 });
 const tracking = (carrier: string): Scenario => ({
   name: `trackPackage ${carrier}`,
-  call: () => trackPackage({ trackingNumber: TRACKING_NUMBER[carrier] ?? '123456789012', carrier: carrier as never }),
+  call: (_fetch, noCache) => trackPackage({ trackingNumber: TRACKING_NUMBER[carrier] ?? '123456789012', carrier: carrier as never, noCache }),
   healthy: carriers,
   // 荷物の証拠（strong）の無い結果（not_found・unknown・weak）は verification で、照会できなかった候補が残る自動判別は resolvedCarrier.confidence で返す
   marked: (r) => {
@@ -128,14 +135,14 @@ const provider = (id: string): Scenario => {
   const fixture = PROVIDER_UPSTREAMS[id];
   return {
     name: `provider ${id}`,
-    async call(fetch) {
+    async call(fetch, noCache) {
       if (fixture.systemTime) setSystemTime(new Date(fixture.systemTime));
       try {
         resetProviderHttpState();
         // 提供元が返した結果（項目まで）も残す（退避先の答えが、正しい回と同じかを比べる）
         const base = fixture.create(fetch);
         let result: ProviderResult | undefined;
-        const report = await researchCountryContext(fixture.request as never, {
+        const report = await researchCountryContext({ ...fixture.request, noCache } as never, {
           providers: [{ ...base, run: async (input, signal) => (result = await base.run(input, signal)) }],
           cache: providerCache, tenantId: 'legacy', ...(fixture.sources ? { sources: fixture.sources } : {}),
         });
@@ -155,26 +162,26 @@ const provider = (id: string): Scenario => {
 /** 「ファイル 囲む関数」→ その関数のキャッシュの書き込みの数と、書き込みを通る場面（または、書き込みが決めごとを持たない理由） */
 const SITES: Record<string, { sites: number; scenarios: Scenario[] } | { sites: number; adapter: string }> = {
   'src/services/gov.ts searchLaws': { sites: 1, scenarios: [lawSearch('民法'), lawSearch('第14条')] },
-  'src/services/gov.ts getLawData': { sites: 1, scenarios: [{ name: 'getLawData', call: () => getLawData({ lawId: '129AC0000000089' }), healthy: egov, marked: never }] },
-  'src/services/gov.ts searchDietMinutes': { sites: 1, scenarios: [{ name: 'searchDietMinutes', call: () => searchDietMinutes({ keyword: '予算' }), healthy: kokkai, marked: never }] },
-  'src/services/disaster.ts fetchWeatherWarnings': { sites: 1, scenarios: [{ name: 'fetchWeatherWarnings', call: () => fetchWeatherWarnings({ city: '東京' }), healthy: (url) => externalApiFixtureResponse(url), marked: never }] },
+  'src/services/gov.ts getLawData': { sites: 1, scenarios: [{ name: 'getLawData', call: (_fetch, noCache) => getLawData({ lawId: '129AC0000000089', noCache }), healthy: egov, marked: never }] },
+  'src/services/gov.ts searchDietMinutes': { sites: 1, scenarios: [{ name: 'searchDietMinutes', call: (_fetch, noCache) => searchDietMinutes({ keyword: '予算', noCache }), healthy: kokkai, marked: never }] },
+  'src/services/disaster.ts fetchWeatherWarnings': { sites: 1, scenarios: [{ name: 'fetchWeatherWarnings', call: (_fetch, noCache) => fetchWeatherWarnings({ city: '東京', noCache }), healthy: (url) => externalApiFixtureResponse(url), marked: never }] },
   'src/services/disaster.ts fetchQuakeDetail': { sites: 1, scenarios: [quakes] },
   'src/services/disaster.ts fetchRecentEarthquakes': { sites: 1, scenarios: [quakes] },
   'src/services/disaster.ts fetchElevationAndCoordinates': { sites: 1, scenarios: [elevation({ lat: 35.676, lon: 139.745 }), elevation({ address: '東京都千代田区永田町1-7-1' })] },
   'src/services/traffic.ts fetchRoadTraffic': {
     sites: 2,
     scenarios: [
-      { name: 'fetchRoadTraffic road', call: () => fetchRoadTraffic({ road: '東名' }), healthy: (url) => externalApiFixtureResponse(url), marked: never },
-      { name: 'fetchRoadTraffic pref', call: () => fetchRoadTraffic({ pref: '東京' }), healthy: (url) => externalApiFixtureResponse(url), marked: never },
+      { name: 'fetchRoadTraffic road', call: (_fetch, noCache) => fetchRoadTraffic({ road: '東名', noCache }), healthy: (url) => externalApiFixtureResponse(url), marked: never },
+      { name: 'fetchRoadTraffic pref', call: (_fetch, noCache) => fetchRoadTraffic({ pref: '東京', noCache }), healthy: (url) => externalApiFixtureResponse(url), marked: never },
     ],
   },
-  'src/services/traffic.ts fetchFlightStatus': { sites: 1, scenarios: [{ name: 'fetchFlightStatus', call: () => fetchFlightStatus({ airport: '羽田' }), healthy: transit, marked: never }] },
+  'src/services/traffic.ts fetchFlightStatus': { sites: 1, scenarios: [{ name: 'fetchFlightStatus', call: (_fetch, noCache) => fetchFlightStatus({ airport: '羽田', noCache }), healthy: transit, marked: never }] },
   'src/services/life.ts searchTransitRoute': {
     sites: 1,
     // ルートを読めなかった結果（note つきの要約・本文の写し）は、1 分だけ残す
     scenarios: [{ name: 'searchTransitRoute', call: () => searchTransitRoute({ from: '渋谷', to: '新宿', date: '20261206', time: '1000' }), healthy: transit, marked: (r) => Boolean((r as { note?: string }).note) }],
   },
-  'src/services/life.ts fetchWeatherForecast': { sites: 1, scenarios: [{ name: 'fetchWeatherForecast', call: () => fetchWeatherForecast({ city: '東京' }), healthy: (url) => externalApiFixtureResponse(url), marked: (r) => has(r, 'warnings') }] },
+  'src/services/life.ts fetchWeatherForecast': { sites: 1, scenarios: [{ name: 'fetchWeatherForecast', call: (_fetch, noCache) => fetchWeatherForecast({ city: '東京', noCache }), healthy: (url) => externalApiFixtureResponse(url), marked: (r) => has(r, 'warnings') }] },
   'src/services/geocoding.ts createGeocoder': { sites: 1, scenarios: [geocode('東京都千代田区永田町1-7-1'), geocode('原宿'), geocode('架空の丘')] },
   'src/services/tracking/index.ts trackPackage': { sites: 1, scenarios: [...ALL_CARRIER_ADAPTERS.map((a) => tracking(a.code)), tracking('auto')] },
   'src/services/country_intel/provider_registry.ts runOne': { sites: 1, scenarios: Object.keys(PROVIDER_UPSTREAMS).map(provider) },
@@ -251,6 +258,7 @@ afterAll(() => resetFedexTokenForTest());
 /** キャッシュと、結果ではないモジュールの覚え（STORES のうち、消せるもの）を消す */
 function resetState(): void {
   clearCache();
+  clearYahooSearchCache();
   providerStore.clear();
   resetFedexTokenForTest();
 }
@@ -264,7 +272,7 @@ function failure(mode: Mode): Promise<Response> {
 }
 
 /** 1 回呼ぶ。broken の上流だけ mode で答え、尋ねた上流（メソッドと URL）と、答えの無かった URL を返す */
-async function runOnce(scenario: Scenario, broken?: { keys: ReadonlySet<string>; mode: Mode }) {
+async function runOnce(scenario: Scenario, broken?: { keys: ReadonlySet<string>; mode: Mode }, noCache?: boolean) {
   const asked: string[] = [];
   const unknown: string[] = [];
   const fake = async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
@@ -284,7 +292,7 @@ async function runOnce(scenario: Scenario, broken?: { keys: ReadonlySet<string>;
   let result: unknown;
   let error: unknown;
   try {
-    result = await scenario.call(fake as never);
+    result = await scenario.call(fake as never, noCache);
   } catch (e) {
     error = e;
   }
@@ -379,6 +387,147 @@ const scenarios = [...new Set(Object.values(SITES).flatMap((entry) => ('scenario
 for (const scenario of scenarios) {
   test(`${scenario.name}: 上流の失敗の結果を、直ったあとまでキャッシュから返さない`, async () => {
     expect(await sweep(scenario)).toEqual([]);
+  });
+}
+
+// ---- noCache: 中のキャッシュも読まない（8 回目の再監査 C F2）----
+
+/** SITES の項目の場面 */
+const scenariosOf = (site: string): Scenario[] => {
+  const entry = SITES[site];
+  if (!entry || !('scenarios' in entry)) throw new Error(`SITES に場面の無い項目: ${site}`);
+  return entry.scenarios;
+};
+const YAHOO_SERP = (url: URL) => html(`<html><head><title>「q」の検索結果 - Yahoo!検索</title></head><body><a href="https://news.example.jp/web/${Bun.hash(url.href).toString(36)}" class="sw-Card__titleInner"><h3><span>日本の発表</span></h3></a><p class="sw-Card__summary">日本 政府 発表</p></body></html>`);
+const YAHOO_REALTIME = () => json({ timeline: { head: { totalResultsAvailable: 1 }, entry: [
+  { id: '1900000000000000010', screenName: 'someone', displayText: '日本 の話題', createdAt: Math.floor(Date.now() / 1000) - 60, url: 'https://x.com/someone/status/1900000000000000010' },
+] } });
+/**
+ * 既定の組み立て（runtime.ts）で、上流の答え方が PROVIDER_UPSTREAMS（fetch を受け取る作りの提供元）と違う提供元の答え（無い提供元は、その表の答え）。
+ * 文字列は、既定の組み立てで回さない理由（今について本当のこと）
+ */
+const DEFAULT_WIRING: Record<string, ((url: URL, init?: RequestInit) => Answer) | string> = {
+  // 既定は書き出しの ZIP を本物の解凍（yauzl）で読む
+  gdelt_export: async (url) => (url.pathname.endsWith('.zip')
+    ? new Response(makeZip({ '20261206000000.export.CSV': await (await PROVIDER_UPSTREAMS.gdelt_export.healthy(url.href)).text() }))
+    : PROVIDER_UPSTREAMS.gdelt_export.healthy(url.href)),
+  // 既定は Yahoo の Web 検索（searchYahooWeb の直取得。結果の覚えを持つ）
+  official_web: (url) => (url.hostname === 'search.yahoo.co.jp' && url.pathname === '/search' ? YAHOO_SERP(url) : undefined),
+  // 既定は Yahoo のリアルタイム検索の JSON の直取得
+  yahoo_realtime: (url) => (url.hostname === 'search.yahoo.co.jp' && url.pathname.startsWith('/realtime/api/') ? YAHOO_REALTIME() : undefined),
+  social_posts: '既定のサービス（src/services/social）は、Weibo・Meta のページをブラウザと HTTP で読み、結果を覚えない（キャッシュの読み書きも、最上位の置き場も無い）。noCache で変わるのは提供元の共有キャッシュだけで、それは researchCountryContext の駆動が見る',
+};
+/** researchCountryWithDefaults を、既定の提供元 1 つだけを有効にして呼ぶ（取得器・検索器は本物の組み立て。上流の HTTP だけを作り物にする） */
+const defaultsProvider = (id: string): Scenario => {
+  const fixture = PROVIDER_UPSTREAMS[id];
+  const wiring = DEFAULT_WIRING[id];
+  return {
+    name: `researchCountryWithDefaults ${id}`,
+    async call(fetch, noCache) {
+      // Yahoo の 1 人の予算・混み具合は回ごとに戻す（結果の覚えは戻さない）。同梱のバイナリは使わない（回路を開き、呼ばれたら失敗にする）
+      yahoo.resetYahooCallGate();
+      yahoo.resetYahooWebPressure();
+      yahoo.tripYahooBreaker();
+      const spies: Array<{ mockRestore: () => void }> = [];
+      try {
+        spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, _t?: number, _r?: number, headers?: Record<string, string>) => ({ finalUrl: url, response: await fetch(url, { headers }) })) as never));
+        spies.push(spyOn(yahoo, 'callYahooMcp').mockRejectedValue(new Error('the bundled Yahoo binary is not used in this test')));
+        if (fixture.systemTime) setSystemTime(new Date(fixture.systemTime));
+        resetProviderHttpState();
+        const report = await researchCountryWithDefaults({ ...fixture.request, noCache, verbose: true } as never, { cache: providerCache, tenantId: 'legacy' },
+          { fetchFn: fetch, disabledProviders: defaultCountryIntelProviderIds.filter((other) => other !== id) });
+        const run = report.providerCoverage.find((r) => r.provider === id);
+        if (run?.status !== 'success') throw new Error(`${id}: ${JSON.stringify(run)?.slice(0, 200)}`);
+        return run;
+      } finally {
+        setSystemTime();
+        for (const spy of spies) spy.mockRestore();
+      }
+    },
+    healthy: (url, init) => (typeof wiring === 'function' ? wiring(url, init) : fixture.healthy(url.href, init)),
+    marked: never,
+    setup: () => {
+      const restoreEnv = withEnv({ SORA_INTEL_WEB_SEARCH: 'on', SORA_INTEL_SCRAPE: 'off' });
+      return () => {
+        restoreEnv();
+        yahoo.resetYahooBreaker();
+        yahoo.resetYahooWebPressure();
+        yahoo.resetYahooCallGate();
+      };
+    },
+  };
+};
+
+const PLAN_ONLY = '依頼の形・調べる計画を作るだけ（上流を呼ばない）';
+const PROVIDER_RUNS = scenariosOf('src/services/country_intel/provider_registry.ts runOne');
+const TRACKING = scenariosOf('src/services/tracking/index.ts trackPackage');
+const BROWSER_ONLY = 'ブラウザで公式の追跡のページを読む経路。キャッシュを読まない（noCache は TrackingContext の欄として受け取るだけ。キャッシュは trackPackage が持つ）';
+/**
+ * noCache を受け取るデータの側の入口（「ファイル#関数」）→ noCache: true で 2 回呼ぶ場面か、場面の要らない理由。
+ * 入口は、DATA_NO_CACHE_SCOPE のファイルの export した関数のうち、引数の型に noCache の欄があるもの（型検査器で数える）
+ */
+const NO_CACHE: Record<string, Scenario[] | string> = {
+  'src/services/gov.ts#searchLaws': scenariosOf('src/services/gov.ts searchLaws'),
+  'src/services/gov.ts#getLawData': scenariosOf('src/services/gov.ts getLawData'),
+  'src/services/gov.ts#searchDietMinutes': scenariosOf('src/services/gov.ts searchDietMinutes'),
+  'src/services/disaster.ts#fetchWeatherWarnings': scenariosOf('src/services/disaster.ts fetchWeatherWarnings'),
+  'src/services/disaster.ts#fetchRecentEarthquakes': scenariosOf('src/services/disaster.ts fetchRecentEarthquakes'),
+  'src/services/disaster.ts#fetchElevationAndCoordinates': scenariosOf('src/services/disaster.ts fetchElevationAndCoordinates'),
+  'src/services/traffic.ts#fetchRoadTraffic': scenariosOf('src/services/traffic.ts fetchRoadTraffic'),
+  'src/services/traffic.ts#fetchFlightStatus': scenariosOf('src/services/traffic.ts fetchFlightStatus'),
+  'src/services/life.ts#fetchWeatherForecast': scenariosOf('src/services/life.ts fetchWeatherForecast'),
+  // geocodeAddress は createGeocoder() そのもの（場面は、待ち時間と手元の住所の索引だけを替えた同じ作り）
+  'src/services/geocoding.ts#geocodeAddress': scenariosOf('src/services/geocoding.ts createGeocoder'),
+  'src/services/tracking/index.ts#trackPackage': TRACKING,
+  'src/services/tracking/index.ts#trackByCarrier': TRACKING.filter((s) => s.name !== 'trackPackage auto'),
+  'src/services/tracking/index.ts#trackPackageAuto': TRACKING.filter((s) => s.name === 'trackPackage auto'),
+  'src/services/tracking/carriers/dhl.ts#scrapeDhlByBrowser': BROWSER_ONLY,
+  'src/services/tracking/carriers/fedex.ts#scrapeFedexByBrowser': BROWSER_ONLY,
+  'src/services/tracking/carriers/ups.ts#scrapeUpsByBrowser': BROWSER_ONLY,
+  'src/services/country_intel/provider_registry.ts#runProviders': PROVIDER_RUNS,
+  'src/services/country_intel/provider_registry.ts#runProviderPass': PROVIDER_RUNS,
+  'src/services/country_intel/report.ts#researchCountryContext': PROVIDER_RUNS,
+  'src/services/country_intel/report.ts#normalizeCountryRequest': PLAN_ONLY,
+  'src/services/country_intel/query_planner.ts#planCountryResearch': PLAN_ONLY,
+  'src/services/country_intel/query_planner.ts#planCountryResearchPass1': PLAN_ONLY,
+  'src/services/country_intel/query_planner.ts#planCountryResearchPass2': PLAN_ONLY,
+  'src/services/country_intel/runtime.ts#researchCountryWithDefaults': defaultCountryIntelProviderIds.filter((id) => typeof DEFAULT_WIRING[id] !== 'string').map(defaultsProvider),
+};
+
+/** noCache: true で 2 回呼び、2 回目も、1 回目が尋ねた上流に同じ回数以上尋ねるか。問題の一覧を返す */
+async function bypasses(scenario: Scenario): Promise<string[]> {
+  const restore = scenario.setup?.() ?? (() => {});
+  try {
+    resetState();
+    const first = await runOnce(scenario, undefined, true);
+    if (first.error !== undefined || first.unknown.length > 0 || first.asked.length === 0) {
+      return [`${scenario.name}: 健全な上流で答えない（場面か作り物の誤り）: ${String(first.error ?? first.unknown[0] ?? '上流に尋ねない').slice(0, 200)}`];
+    }
+    resetFedexTokenForTest(); // 結果ではない覚え（STORES の FedEx のトークン）は消す。結果の覚えだけを見る
+    const second = await runOnce(scenario, undefined, true);
+    const count = (keys: readonly string[]) => keys.reduce((m, key) => m.set(key, (m.get(key) ?? 0) + 1), new Map<string, number>());
+    const again = count(second.asked);
+    const short = [...count(first.asked)].filter(([key, n]) => (again.get(key) ?? 0) < n).map(([key, n]) => `${key.slice(0, 120)} ${n} → ${again.get(key) ?? 0} 回`);
+    return short.length > 0 ? [`${scenario.name}: noCache の 2 回目が上流に尋ねない（中のキャッシュを読んだ）: ${short.join(', ')}`] : [];
+  } finally {
+    restore();
+  }
+}
+
+test('noCache を受け取るデータの側の入口は全部、NO_CACHE の場面か理由に結び付いている（足りない・余計な項目が無い）', () => {
+  const entries = functionsTakingField(project(), 'noCache').filter((e) => DATA_NO_CACHE_SCOPE.some((prefix) => e.startsWith(prefix)));
+  expect(entries.filter((e) => !(e in NO_CACHE))).toEqual([]);
+  expect(Object.keys(NO_CACHE).filter((e) => !entries.includes(e))).toEqual([]);
+  // 既定の組み立ての答え方・理由は、どれも既定の提供元のもの（使われない項目は落ちる）
+  expect(Object.keys(DEFAULT_WIRING).filter((id) => !(defaultCountryIntelProviderIds as readonly string[]).includes(id))).toEqual([]);
+});
+
+for (const [entry, drivers] of Object.entries(NO_CACHE)) {
+  if (typeof drivers === 'string') continue;
+  test(`noCache: ${entry} は、2 回目も上流に尋ねる（中のキャッシュを読まない）`, async () => {
+    const problems: string[] = [];
+    for (const driver of drivers) problems.push(...(await bypasses(driver)));
+    expect(problems).toEqual([]);
   });
 }
 

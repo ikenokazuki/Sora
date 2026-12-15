@@ -16,10 +16,10 @@ import { recognizeSong } from './services/song_recognition.js';
 import { defaultXDetailProvider, enrichRealtimeItemsWithXDetail } from './services/x_detail.js';
 import * as yahoo from './services/yahoo.js';
 import { attachVideoTranscripts, getYoutubeChannel, getYoutubeExcerpt, getYoutubePage, getYoutubeTranscript } from './services/youtube.js';
-import { project } from './test_fixtures/ast_calls.js';
+import { functionsTakingField, project } from './test_fixtures/ast_calls.js';
 import { cacheWriteSites } from './test_fixtures/cache_write_sites.js';
 import { SEARCH_CACHE_SCOPE } from './test_fixtures/cache_scope_search.js';
-import { DATA_CACHE_SWEEP_SCOPE } from './test_fixtures/data_cache_scope.js';
+import { DATA_NO_CACHE_SCOPE } from './test_fixtures/data_cache_scope.js';
 import { toneBursts } from './test_fixtures/audio.js';
 import { searchChiebukuroCached, searchImageCached, searchNewsCached, searchRealtimeCached, searchVideoCached, suggestKeywordsCached } from './yahoo_search_cache.js';
 
@@ -378,17 +378,9 @@ const NO_CACHE: Record<string, Driver[] | string> = {
   'src/yahoo_search_cache.ts#searchRealtimeCached': [...SITES['src/yahoo_search_cache.ts searchRealtimeCached'] as Driver[], realtimeAnchored, realtimeLongPost],
   'src/services/poi.ts#searchOpenPoi': '場所の検索（get_place・/places）。データの側の入口で、ただ 1 つのキャッシュ（座標の解決の geocodeAddress）に noCache をそのまま渡す（poi.ts の geocode の呼び出し）',
 };
-/** データの側（src/data_cache_failure_sweep.test.ts と、国の情報の提供元）の入口。ここでは見ない */
-const DATA_SIDE: readonly string[] = [...DATA_CACHE_SWEEP_SCOPE, 'src/services/country_intel/'];
-
-/** 引数の型に noCache の欄のある、export した関数（「ファイル#関数」） */
+/** 引数の型に noCache の欄のある、export した関数（「ファイル#関数」）。データの側（DATA_NO_CACHE_SCOPE）の入口は、src/data_cache_failure_sweep.test.ts の noCache の回が見る */
 function noCacheEntries(): string[] {
-  const p = project();
-  return p.exportedFunctions(/./).filter((f) => !DATA_SIDE.some((prefix) => f.file.startsWith(prefix))).filter((f) => p.checker.getTypeAtLocation(f.node).getCallSignatures()
-    .some((sig) => sig.parameters.some((param) => {
-      const t = p.checker.getTypeOfSymbolAtLocation(param, f.node);
-      return [t, ...(t.isUnion() ? t.types : [])].some((x) => x.getProperty('noCache'));
-    }))).map((f) => `${f.file}#${f.name}`).sort();
+  return functionsTakingField(project(), 'noCache').filter((e) => !DATA_NO_CACHE_SCOPE.some((prefix) => e.startsWith(prefix)));
 }
 
 // ---- 走らせる ----

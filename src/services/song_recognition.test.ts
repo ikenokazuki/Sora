@@ -255,6 +255,15 @@ describe('recognizeSignature', () => {
     }
   });
 
+  // 以前は、項目はあるのに 1 つも読めない iTunes の一覧（欄の名前の変化など）を、iTunes に無い曲（itunes: null）にしていた（8 回目の再監査 C F3）
+  test('an iTunes list whose items cannot be read is an iTunes failure; an empty list is still "not on iTunes"', async () => {
+    const renamed = () => Response.json({ resultCount: 1, results: [{ wrapperTypeV2: 'track', trackIdV2: 1700000001, trackNameV2: 't', artistNameV2: 'a' }] });
+    const { fn } = fakeFetch({ shazam: () => Response.json(HIT), lookup: renamed, search: renamed });
+    await expect(recognizeSignature(sig(), { fetchFn: fn })).rejects.toThrow('iTunes lookup failed');
+    const { fn: none } = fakeFetch({ shazam: () => Response.json(HIT), lookup: () => Response.json({ resultCount: 0, results: [] }) });
+    expect(await recognizeSignature(sig(), { fetchFn: none })).toMatchObject({ found: true, itunes: null, itunesMatch: null });
+  });
+
   test('never caches nor merges requests for the same signature', async () => {
     const { fn, calls } = fakeFetch({ shazam: () => Response.json(HIT) });
     const input = sig();

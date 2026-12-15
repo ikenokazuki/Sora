@@ -4,7 +4,7 @@ import { errorMessage, ResourceBusyError } from '../errors.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { DEFAULT_MAX_BODY_BYTES, readBodyWithLimit, readJsonWithLimit } from '../net/safe_transport.js';
 import { AudioDecodeError, AudioTooLongError, UNPROBED_MAX_BYTES, decodeAudioWindows, type DecodedWindows } from './audio_decode.js';
-import { toMusicItem, type MusicItem } from './music.js';
+import { isReadableItunesItem, toMusicItem, type MusicItem } from './music.js';
 import { DATA_URI_PREFIX, MIN_WINDOW_SECONDS, SignatureTooShortError, WINDOW_SECONDS, checkSignatureBase64, signatureUri } from './shazam_signature.js';
 
 /**
@@ -238,6 +238,8 @@ async function itunesResults(url: string, fetchFn: typeof fetch): Promise<any[]>
   // 結果の一覧の無い応答は、iTunes に無い曲にせず、iTunes の失敗にする（短くだけ残す）
   const results = data?.results;
   if (!Array.isArray(results)) throw new Error('iTunes answered without a result list');
+  // 項目はあるのに 1 つも読めない一覧（欄の名前の変化など）も、iTunes に無い曲にせず、iTunes の失敗にする（本当の 0 件は 0 件のまま）
+  if (results.length > 0 && !results.some(isReadableItunesItem)) throw new Error('iTunes answered a list without a readable item');
   return results;
 }
 
