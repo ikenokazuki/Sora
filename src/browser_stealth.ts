@@ -4,6 +4,7 @@ import {
   captureScreenshot,
   getBrowser,
   isolatedRealm,
+  newBrowserContext,
   pageText,
   pruneInvisibleElements,
   renderedHtml,
@@ -535,7 +536,7 @@ async function renderWithStealthBrowser(
 
   try {
     const { browser } = await getBrowser(tenantId);
-    const context = await browser.createBrowserContext();
+    const context = await newBrowserContext(browser);
 
     try {
       const page: Page = await context.newPage();

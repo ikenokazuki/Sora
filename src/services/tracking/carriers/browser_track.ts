@@ -36,7 +36,7 @@ export async function renderTrackingPage(url: string, options: RenderOptions = {
   engine.recordBrowserUsage(tenantId);
   try {
     const { browser } = await engine.getBrowser(tenantId);
-    const context = await browser.createBrowserContext();
+    const context = await engine.newBrowserContext(browser);
     try {
       const page = await context.newPage();
       await stealth.applyStealthEvasions(page);
