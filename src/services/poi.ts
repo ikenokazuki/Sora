@@ -175,6 +175,8 @@ export async function searchOpenPoi(
       const item = normalizePoiItem(r);
       return item ? [item] : [];
     });
+  // 一覧はあるのに、名前の欄のある施設が 1 つも無い答えは、形の変化（件数だけの空の答えにしない）
+  if ((record.results as unknown[]).length > 0 && !(record.results as Array<{ name?: unknown } | null>).some((r) => typeof r?.name === 'string')) throw new Error('OpenPOI results have no readable item');
   const addressNotes = input.withAddress && pois.length > 0 ? await attachAddresses(pois, annotate) : {};
   return { ...(input.query ? { query: input.query } : {}), ...(centerResolved ? { centerResolved } : {}), count: record.count, pois, source: 'openpoi', attribution: OPENPOI_ATTRIBUTION, ...addressNotes };
 }
