@@ -189,6 +189,11 @@ export async function fetchWeatherWarnings(options: {
   if (used.length === 0) {
     throw new Error(`気象庁の警報データに ${target.name}（${target.code}）の欄がありません`);
   }
+  // 欄はあるのに、警報の種類の一覧（kinds）が無い・種類（番号か「解除」「なし」の状態）を 1 つも読めない報だけなら、形の変化（警報なしにしない）
+  const readableItem = (i: any) => Array.isArray(i?.kinds) && (i.kinds.length === 0 || i.kinds.some((k: any) => typeof k?.code === 'string' || INACTIVE_STATUSES.has(k?.status)));
+  if (!used.some((r) => r.items.some(readableItem))) {
+    throw new Error(`気象庁の警報データの ${target.name}（${target.code}）の欄の警報の種類を読めません`);
+  }
   // 読める発表日時が無ければ、前と同じく今の時刻
   const times: string[] = used.map((r) => r.time).filter((t) => typeof t === 'string' && !Number.isNaN(Date.parse(t)));
   const reportTime = times.length > 0 ? times.reduce((latest, t) => (Date.parse(t) > Date.parse(latest) ? t : latest)) : new Date().toISOString();
@@ -284,6 +289,8 @@ function quakeTsunami(comment: { Code?: unknown; Text?: unknown } | undefined): 
 
 /** 各報の JSON から、津波の欄と、震度3以上の観測点（強い順に 10 件まで）を取り出す。 */
 function summarizeQuakeDetail(detail: any): QuakeDetailSummary {
+  // 本文（Body）の無い報は、読めなかった詳細（津波「不明」の要約を 24 時間キャッシュしない）
+  if (!detail?.Body || typeof detail.Body !== 'object') throw new Error('気象庁の地震の報に本文（Body）がありません');
   const stations: Array<{ pref: string; addr: string; raw: number }> = [];
   for (const pref of detail?.Body?.Intensity?.Observation?.Pref ?? []) {
     for (const area of pref?.Area ?? []) {
@@ -326,6 +333,8 @@ async function fetchQuakeDetail(file: string, noCache: boolean): Promise<QuakeDe
 async function fetchEarthquakesFromJma(limit: number, minScaleRaw: number, noCache: boolean): Promise<EarthquakeItem[]> {
   const list = await fetchJmaQuake('list.json');
   if (!Array.isArray(list)) throw new Error('気象庁の地震情報の一覧が想定と違う形です');
+  // 報はあるのに、地震 ID・種類・最大震度・各報のファイルを 1 つも読めない一覧は、形の変化（0 件にせず、P2P地震情報へ退避する）
+  if (list.length > 0 && !list.some((e: any) => [e?.eid, e?.ttl, e?.maxi, e?.json].every((v) => typeof v === 'string'))) throw new Error('気象庁の地震情報の一覧の報を読めません');
   const events = new Map<string, { full?: JmaQuakeEntry; dest?: JmaQuakeEntry; scale?: JmaQuakeEntry }>();
   for (const e of list as JmaQuakeEntry[]) {
     if (typeof e?.eid !== 'string' || typeof e?.json !== 'string') continue;
@@ -380,6 +389,10 @@ async function fetchEarthquakesFromP2p(limit: number, minScaleRaw: number): Prom
   }
 
   const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 6000 }) as any[];
+  // 一覧でない答え・報はあるのに地震（code 551 と最大震度）を 1 つも読めない答えは、形の変化（0 件にしない）
+  if (!Array.isArray(data) || (data.length > 0 && !data.some((d) => d?.code === 551 && typeof d.earthquake?.maxScale === 'number'))) {
+    throw new Error('P2P地震情報の一覧の地震を読めません');
+  }
   const items: EarthquakeItem[] = [];
   /** まとめた地震（発生時刻・震源）と、その発生時刻。一覧は新しい報が先なので、最初の報（いちばん新しく、詳しい）だけを使う */
   const seen = new Set<string>();

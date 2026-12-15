@@ -674,6 +674,45 @@ describe('地震（get_disaster_info の earthquake、REST は /disaster/earthqu
     });
   });
 
+  describe('一覧はあるが項目を 1 つも読めない答え（欄の名前が変わった）は、0 件にしない（8 回目の再監査の取りまとめ）', () => {
+    const renamed = QUAKE.list.map((e) => Object.fromEntries(Object.entries(e).map(([k, v]) => [`${k}V2`, v])));
+    it('気象庁の一覧の報を読めなければ、P2P地震情報へ退避する', async () => {
+      clearCache();
+      const calls = stubFetch((url) => (url.hostname === 'www.jma.go.jp' ? renamed : p2pQuakes([30])(url)));
+      const r = await fetchRecentEarthquakes({ limit: 1 });
+      expect(r.earthquakes.map((e) => e.source)).toEqual(['p2pquake']);
+      expect(calls.some((c) => c.includes('p2pquake'))).toBe(true);
+      clearCache();
+    });
+
+    it('気象庁が落ちていて P2P の地震も読めなければエラーにし、0 件をキャッシュしない', async () => {
+      clearCache();
+      stubFetch((url) => (url.hostname === 'www.jma.go.jp' ? new Response('unavailable', { status: 503 }) : [{ id: 'q1', code: 551, earthquakeV2: { maxScale: 30 } }]));
+      await expect(fetchRecentEarthquakes({ limit: 2 })).rejects.toThrow(/P2P地震情報の一覧の地震を読めません/);
+      const calls = stubFetch(jmaDownP2pUp([30]));
+      expect((await fetchRecentEarthquakes({ limit: 2 })).count).toBe(1);
+      expect(calls.some((c) => c.includes('p2pquake'))).toBe(true);
+      clearCache();
+    });
+
+    it('P2P の本当の 0 件は 0 件のまま', async () => {
+      stubFetch(jmaDownP2pUp([]));
+      expect(await fetchRecentEarthquakes({ limit: 2, noCache: true })).toEqual({ count: 0, earthquakes: [] });
+    });
+
+    it('本文（Body）の無い報の詳細は、津波「不明」の要約をキャッシュせず、次は取り直す', async () => {
+      clearCache();
+      const noBody = (url: URL) => (url.pathname.endsWith('/list.json') ? QUAKE.list : { Control: {}, Head: {}, BodyV2: {} });
+      stubFetch((url) => (url.hostname === 'www.jma.go.jp' ? noBody(url) : undefined));
+      expect((await fetchRecentEarthquakes({ limit: 1, minIntensity: 1 })).earthquakes[0].tsunami).toBe('津波の有無は不明（詳細を取得できませんでした）');
+      // 地震の一覧のキャッシュの鍵は違う（minIntensity）。同じ地震の詳細の鍵だけが共通
+      const calls = stubFetch(jmaQuakes());
+      expect((await fetchRecentEarthquakes({ limit: 1 })).earthquakes[0].tsunami).toBe('津波の心配なし');
+      expect(quakeCalls(calls)).toHaveLength(2); // 一覧と、取り直した詳細
+      clearCache();
+    });
+  });
+
   it('どちらも取得に失敗したら 0 件ではなくエラーにし（両方の理由を書く）、失敗はキャッシュしない', async () => {
     clearCache();
     stubFetch(() => new Response('unavailable', { status: 503 }));
