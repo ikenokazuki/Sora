@@ -35,7 +35,7 @@ import {
   type RealtimeFocus,
 } from '../retrieval/realtime_anchor.js';
 import { envInt, envPath } from '../config.js';
-import { errorMessage, ResourceBusyError } from '../errors.js';
+import { BlockedDestinationError, errorMessage, ResourceBusyError } from '../errors.js';
 import { splitQueryUrls } from '../html_parser.js';
 import { stripTags } from '../strip_tags.js';
 import { isXUrl } from '../x_source_isolation.js';
@@ -206,6 +206,15 @@ export class YahooProviderError extends Error {
     super(message);
     this.name = 'YahooProviderError';
   }
+}
+
+/**
+ * Sora が選んだ Yahoo のページを取得して、手元の宛先の検査が断ったとき（名前を引けず IP を確かめられないなど）は、提供元の失敗として投げ直す。
+ * 呼び出し側の宛先を断ったのではないので、REST は 403 SSRF_BLOCKED でなく 502（やり直せる）。ほかの誤り（時間切れ・混み合い）は、そのまま投げる
+ */
+export function rethrowAsYahooFailure(err: unknown): never {
+  if (err instanceof BlockedDestinationError) throw new YahooProviderError(`Yahoo request failed: ${err.message}`);
+  throw err;
 }
 
 export { parseRetryAfterMs };
@@ -2303,7 +2312,7 @@ async function fetchYahooVideoDirect(options: YahooVideoSearchOptions): Promise<
     refund();
     throw error;
   }
-  const { response } = await fetchWithSafeRedirects(buildYahooVideoSearchUrl(options), YAHOO_DIRECT_TIMEOUT_MS, 5, { ...YAHOO_WEB_DIRECT_HEADERS });
+  const { response } = await fetchWithSafeRedirects(buildYahooVideoSearchUrl(options), YAHOO_DIRECT_TIMEOUT_MS, 5, { ...YAHOO_WEB_DIRECT_HEADERS }).catch(rethrowAsYahooFailure);
   if (!response.ok) {
     if (response.status === 429) tripYahooBreaker();
     throw new YahooProviderError(`Yahoo video search failed: ${response.status}`, response.status, parseRetryAfterMs(response.headers.get('retry-after')));

@@ -70,6 +70,7 @@ import {
   extractRealtimeIntentRequirements,
   DEFAULT_REALTIME_ITEM_CAP,
   hasXFallbackPage,
+  rethrowAsYahooFailure,
 } from './services/yahoo.js';
 import { isXUrl } from './x_source_isolation.js';
 import {
@@ -1899,7 +1900,7 @@ export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): 
   const cached = getFromCache<RealtimeTrends>(cacheKey);
   if (cached) return { ...cached, count: Math.min(cached.items.length, take), items: cached.items.slice(0, take) };
 
-  const res = await fetchWithSafeRedirects('https://search.yahoo.co.jp/realtime', TRENDS_TIMEOUT_MS);
+  const res = await fetchWithSafeRedirects('https://search.yahoo.co.jp/realtime', TRENDS_TIMEOUT_MS).catch(rethrowAsYahooFailure);
   if (!res?.response.ok) {
     throw new Error('Yahoo リアルタイムトレンドの取得に失敗しました');
   }
