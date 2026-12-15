@@ -432,6 +432,8 @@ export async function fetchFlightStatus(options: {
 
   const allFlights: FlightItem[] = [];
   let updatedAt: string | undefined;
+  /** 便の一覧はあるのに、便名と時刻の欄のある便が 1 つも無い（欄の名前が変わった） */
+  let unreadable = false;
 
   // Yahoo 路線情報は Next.js 化され、一覧は __NEXT_DATA__ 内の JSON で配信される。
   // 旧来の table/tr 構造はフォールバックとして残す。
@@ -467,11 +469,14 @@ export async function fetchFlightStatus(options: {
             detail: String(item.message ?? '').trim() || undefined,
           });
         }
+        unreadable = items.length > 0 && !items.some((i) => i?.flightNumber !== undefined && i?.diaTime !== undefined);
       }
     }
   } catch {
     // JSON パース失敗時は旧来の tr 解析へフォールバック
   }
+  // 空の欄の便を、順調に運航している答えにしない（上流の失敗。キャッシュしない）
+  if (unreadable) throw new Error(`フライト運航情報の便を読めません（ページの形式が変わった可能性があります）: ${url}`);
 
   if (allFlights.length === 0) {
     $('tr').each((_, tr) => {
