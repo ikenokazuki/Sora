@@ -42,6 +42,21 @@ import { parseWorldBankIndicator, WORLD_BANK_INDICATORS } from './services/count
 import { parseGdacsFeed } from './services/country_intel/providers/gdacs.js';
 import { parseMastodonStatuses, parseMisskeyNotes } from './services/country_intel/providers/fediverse.js';
 import type { ProviderInput } from './services/country_intel/provider_registry.js';
+import { createBlueskyProvider } from './services/country_intel/providers/bluesky.js';
+import { createUsgsProvider } from './services/country_intel/providers/usgs.js';
+import { createGdacsProvider } from './services/country_intel/providers/gdacs.js';
+import { fetchRecentEarthquakes, fetchWeatherWarnings } from './services/disaster.js';
+import { fetchWeatherForecast } from './services/life.js';
+import { searchDietMinutes } from './services/gov.js';
+import { fetchFlightStatus } from './services/traffic.js';
+import { trackPackage } from './services/tracking/index.js';
+import * as browserTrack from './services/tracking/carriers/browser_track.js';
+import { resetFedexTokenForTest } from './services/tracking/carriers/fedex.js';
+import { htsDataInfo, resetHtsDataForTest } from './services/hts_data.js';
+import { searchOpenPoi } from './services/poi.js';
+import * as httpFetcher from './http_fetcher.js';
+import { createSocialService } from './services/social/index.js';
+import { createProdMetaHttp, createProdWeiboHttp } from './services/social/transport.js';
 
 /**
  * 上流のページ・応答を読む関数（export した parse で始まる名前）の約束（v5 の前の 5 回目の再監査。C F3〜F5 の型）。
@@ -56,8 +71,8 @@ import type { ProviderInput } from './services/country_intel/provider_registry.j
  * CHECKED の call は、それを呼ぶ export した関数を、上流（fetch）だけを作り物にして呼ぶ。項目の一覧を読む parse には、一覧はあるが
  * 項目の欄の名前を変えた殻も渡す（項目を 1 つも読めないページは、0 件にしない）。
  * 8 回目の再監査（C F3）: parse* の名前でなくても、上流の応答（Response）を JSON として読む関数（readJson* を呼ぶ・readText* と JSON.parse を同じ関数で呼ぶ。
- * jsonReaders）も数える。CHECKED に入れるときは、項目の欄の名前を変えた殻（shells）が要る。値を parse* に渡すだけ・1 つの値を読むものは ALLOWED、
- * 担当の外で殻をまだ確かめていないものは HANDED_OVER に、理由を書く。
+ * jsonReaders）も数える。CHECKED に入れるときは、項目の欄の名前を変えた殻（shells）が要る。値を parse* に渡すだけ・1 つの値を読むものは ALLOWED に、理由を書く。
+ * 型が Response の値の .json() をじかに呼ぶ関数も、上流の JSON を読む関数として数える（8 回目の再監査の取りまとめ）。
  */
 
 const UNRELATED_PAGE = '<!doctype html><html lang="ja"><head><title>Service Unavailable</title></head><body><h1>ただいまメンテナンス中です</h1><p>しばらくしてから、もう一度お試しください。</p><a href="https://example.org/">トップへ</a></body></html>';
@@ -91,6 +106,59 @@ async function viaFetch<T>(b: unknown, run: () => Promise<T>): Promise<T> {
     clearCache();
   }
 }
+/** URL ごとの上流の答え（route が数を返したら、その HTTP の状態）を fetch の答えにして、export した呼ぶ側を通して読ませる（キャッシュは前も後も空にする） */
+async function viaRoute<T>(route: (url: URL) => unknown, run: () => Promise<T>): Promise<T> {
+  let fetchSpy: { mockRestore: () => void } | undefined;
+  try {
+    clearCache();
+    fetchSpy = spyOn(globalThis, 'fetch').mockImplementation((async (input: string | URL | Request) => {
+      const b = route(new URL(input instanceof Request ? input.url : String(input)));
+      return typeof b === 'number' ? new Response('', { status: b }) : new Response(bodyOf(b), { headers: { 'content-type': 'application/json' } });
+    }) as never);
+    return await run();
+  } finally {
+    fetchSpy?.mockRestore();
+    clearCache();
+  }
+}
+const CARRIER_KEYS: Record<string, string> = { SORA_TRACKING_DHL_API_KEY: 'k', SORA_TRACKING_FEDEX_CLIENT_ID: 'i', SORA_TRACKING_FEDEX_CLIENT_SECRET: 's', SORA_TRACKING_UPS_CLIENT_ID: 'i', SORA_TRACKING_UPS_CLIENT_SECRET: 's' };
+/** 運送会社の追跡 API（鍵を設定した運用）の照会の答えを b にして、trackPackage を通して読ませる（トークンは正しい答え。ブラウザは使えない） */
+async function viaCarrierApi(carrier: 'dhl' | 'fedex' | 'ups', trackingNumber: string, b: unknown) {
+  const saved = Object.fromEntries(Object.keys(CARRIER_KEYS).map((k) => [k, process.env[k]]));
+  const spies: Array<{ mockRestore: () => void }> = [];
+  try {
+    Object.assign(process.env, CARRIER_KEYS);
+    spies.push(spyOn(browserTrack, 'renderTrackingPage').mockImplementation(async () => undefined), spyOn(console, 'warn').mockImplementation(() => {}));
+    return await viaRoute((u) => (/\/oauth\/token$/.test(u.pathname) ? { access_token: 't', expires_in: 3600 } : b), () => trackPackage({ trackingNumber, carrier, noCache: true }));
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    resetFedexTokenForTest();
+  }
+}
+/** API を読めなかったときの答え（ブラウザも使えないので、API の失敗を書いた案内。「鍵が未設定」とは書かない） */
+const apiFailed = (r: unknown) => (r as { status: string }).status === 'unknown' && !/not configured/.test((r as { statusText: string }).statusText);
+/** Weibo の JSON の取得（本番の作り createProdWeiboHttp。fetchWithSafeRedirects だけを作り物にする）の答えを b にして、公開の social の検索を通して読ませる */
+async function viaWeiboSearch(b: unknown) {
+  let spy: { mockRestore: () => void } | undefined;
+  try {
+    spy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => ({ finalUrl: url, response: new Response(bodyOf(b)) })) as never);
+    const svc = createSocialService({ weiboHttp: createProdWeiboHttp(), sessionOpener: { openWeiboSession: async () => [{ name: 'SUB', value: 's', domain: 'm.weibo.cn' }] }, metaHttp: createProdMetaHttp(), webSearch: { search: async () => [] } });
+    // 締め切りまで 5 秒より短くして、空のページの取り直し（1.5 秒待つ）をしない
+    return await svc.search({ platform: 'weibo', query: '作り物', limit: 5, lookbackHours: 24 }, { signal: AbortSignal.timeout(10_000), deadlineAt: Date.now() + 4000 });
+  } finally {
+    spy?.mockRestore();
+  }
+}
+const providerFetch = (route: (url: URL) => unknown) => (async (url: string) => {
+  const b = route(new URL(url));
+  return typeof b === 'number' ? new Response('', { status: b }) : new Response(bodyOf(b), { headers: { 'content-type': 'application/json' } });
+}) as never;
+const INPUT_SOCIAL = { ...INPUT, request: { region: 'Japan', includeSocial: true } } as unknown as ProviderInput;
+const JMA_QUAKE_ENTRY = { eid: '20261108105319', ttl: '震源・震度情報', at: '2026-11-08T10:53:00+09:00', anm: '熊本県天草・芦北地方', cod: '+32.6+130.6-10000/', mag: '4.3', maxi: '4', json: '20261108105653_20261108105319_VXSE5k_1.json' };
+const P2P_QUAKE = { id: 'q1', code: 551, time: '2026/09/30 18:30:00.000', earthquake: { time: '2026/09/30 18:25:00', maxScale: 30, domesticTsunami: 'None', hypocenter: { name: '千葉県北西部', magnitude: 4.5, depth: 70, latitude: 35.6, longitude: 140.1 } } };
+const FAR = '2099-01-01T05:00:00+09:00';
+const flightPage = (diainfo: unknown[]) => nextData({ props: { pageProps: { updateTimeText: '12月6日 10時00分 時点', diainfoAirportParam: { domesticDepature: { diainfo } } } } });
 const ATOM = (entry: string) => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015"><title>テストの局</title>${entry}</feed>`;
 const NOMINATIM_HIT = [{ display_name: '作り物の地名', lat: '35.6', lon: '139.7' }];
 const SHAZAM_HIT = { matches: [{ id: '900001', offset: 61.25, timeskew: 0.0001, frequencyskew: 0 }], track: { key: '900001', title: '作り物の曲', subtitle: '作り物の歌手', trackadamid: '1700000001', sections: [] } };
@@ -193,8 +261,14 @@ const CHECKED: Record<string, Check> = {
     ['系列の欄が無い答え（頭の情報だけ）', [{ page: 1, pages: 1, total: 1 }]],
   ] },
   'src/services/country_intel/providers/gdacs.ts#parseGdacsFeed': { call: (b) => parseGdacsFeed(b, INPUT, NOW), shells: [['channel の名前が変わった RSS', '<?xml version="1.0"?><rss version="2.0"><channelV2><item><title>t</title></item></channelV2></rss>']] },
-  'src/services/country_intel/providers/fediverse.ts#parseMisskeyNotes': { call: (b) => parseMisskeyNotes(any(b), 'https://misskey.example'), shells: [['ノートの一覧を包む形に変わった答え', { notes: [{ id: '1', text: 't' }] }]] },
-  'src/services/country_intel/providers/fediverse.ts#parseMastodonStatuses': { call: (b) => parseMastodonStatuses(any(b)), shells: [['投稿の一覧を包む形に変わった答え', { statuses: [{ id: '1', url: 'https://example.org/a', content: 't' }] }]] },
+  'src/services/country_intel/providers/fediverse.ts#parseMisskeyNotes': { call: (b) => parseMisskeyNotes(any(b), 'https://misskey.example'), shells: [
+    ['ノートの一覧を包む形に変わった答え', { notes: [{ id: '1', text: 't' }] }],
+    ['一覧はあるがノートの欄の名前が変わった答え', [{ idV2: '1', textV2: '#Japan' }]],
+  ] },
+  'src/services/country_intel/providers/fediverse.ts#parseMastodonStatuses': { call: (b) => parseMastodonStatuses(any(b)), shells: [
+    ['投稿の一覧を包む形に変わった答え', { statuses: [{ id: '1', url: 'https://example.org/a', content: 't' }] }],
+    ['一覧はあるが投稿の欄の名前が変わった答え', [{ idV2: '1', urlV2: 'https://mastodon.example/@a/1', contentV2: '<p>#Japan</p>' }]],
+  ] },
 };
 
 // 上流の JSON の一覧を自分で読む関数（8 回目の再監査 C F3）。歌詞の本文は出力しない
@@ -215,6 +289,83 @@ Object.assign(CHECKED, {
     return recognizeSignature({ signature: uri.slice(DATA_URI_PREFIX.length), sampleMs }, { fetchFn });
   }, shells: [
     ['結果はあるが項目の欄の名前が全部変わった答え', { resultCount: 1, results: [{ wrapperTypeV2: 'track', trackIdV2: 1700000001, trackNameV2: 't', artistNameV2: 'a' }] }],
+  ] },
+} satisfies Record<string, Check>);
+
+// 上流の JSON の一覧を自分で読む関数のうち、8 回目の再監査で取りまとめに渡されたもの。一覧はあるが項目を 1 つも読めない答え・データの欄の無い答えは、
+// その領域の上流の失敗にする（キャッシュしない。退避先があれば退避先へ）
+Object.assign(CHECKED, {
+  'src/services/disaster.ts#fetchWeatherWarnings': { call: (b) => viaRoute(() => b, () => fetchWeatherWarnings({ city: '東京' })), shells: [
+    ['地域の欄はあるが警報の種類の欄の名前が変わった報', [{ reportDatetime: FAR, warning: { class10Items: [{ areaCode: '130010', kindsV2: [{ code: '10', status: '発表' }] }], class20Items: [] } }]],
+    ['種類はあるが番号の欄の名前が変わった報', [{ reportDatetime: FAR, warning: { class10Items: [{ areaCode: '130010', kinds: [{ codeV2: '10', status: '発表' }] }], class20Items: [] } }]],
+  ] },
+  // 気象庁の一覧を読めなければ P2P地震情報へ退避する（ここでは P2P も 503 なので、投げる）
+  'src/services/disaster.ts#fetchJmaQuake': { call: (b) => viaRoute((u) => (u.hostname === 'www.jma.go.jp' ? b : 503), () => fetchRecentEarthquakes()), shells: [
+    ['一覧はあるが報の欄の名前が全部変わった答え', [Object.fromEntries(Object.entries(JMA_QUAKE_ENTRY).map(([k, v]) => [`${k}V2`, v]))]],
+    ['報の最大震度の欄の名前が変わった答え', [{ ...JMA_QUAKE_ENTRY, maxi: undefined, maxInt: '4' }]],
+  ] },
+  'src/services/disaster.ts#fetchEarthquakesFromP2p': { call: (b) => viaRoute((u) => (u.hostname === 'api.p2pquake.net' ? b : 503), () => fetchRecentEarthquakes()), shells: [
+    ['地震の欄の名前が変わった報の一覧', [{ ...P2P_QUAKE, earthquake: undefined, earthquakeV2: P2P_QUAKE.earthquake }]],
+    ['報の種類の番号の欄の名前が変わった一覧', [{ ...P2P_QUAKE, code: undefined, codeV2: 551 }]],
+    ['最大震度の欄の名前が変わった報', [{ ...P2P_QUAKE, earthquake: { ...P2P_QUAKE.earthquake, maxScale: undefined, maxScaleV2: 30 } }]],
+  ] },
+  'src/services/life.ts#fetchWeatherForecast': { call: (b) => viaRoute(() => b, () => fetchWeatherForecast({ city: '東京' })), shells: [
+    ['予報の時系列はあるが地域の欄の名前が変わった答え', [{ reportDatetime: FAR, timeSeries: [{ timeDefines: [FAR], areas: [{ areaV2: { code: '130010', name: '東京地方' }, weatherCodesV2: ['100'], weathersV2: ['晴れ'] }] }] }]],
+    ['予報の時刻の並びの名前が変わった答え', [{ reportDatetime: FAR, timeSeries: [{ timeDefinesV2: [FAR], areas: [{ area: { code: '130010', name: '東京地方' }, weatherCodes: ['100'], weathers: ['晴れ'] }] }] }]],
+  ] },
+  'src/services/gov.ts#searchDietMinutes': { call: (b) => viaRoute(() => b, () => searchDietMinutes({ keyword: '作り物' })), shells: [
+    ['件数と一覧はあるが発言の欄の名前が全部変わった答え', { numberOfRecords: 1, speechRecord: [{ speechIDV2: 's1', speakerV2: '議員', speechV2: '予算について' }] }],
+  ] },
+  // 便が 1 件も読めない答えは「読み取れませんでした」（キャッシュしない）
+  'src/services/traffic.ts#fetchFlightStatus': { call: (b) => viaRoute(() => b, () => fetchFlightStatus({ airport: '羽田' })),
+    unrecognised: (r) => (r as { flights: unknown[]; summary: string }).flights.length === 0 && (r as { summary: string }).summary.includes('読み取れませんでした'), shells: [
+      ['便の一覧はあるが便の欄の名前が全部変わったページ', flightPage([{ diaTimeV2: '10:00', letterCodeV2: 'JL', flightNumberV2: '101', airlineNameV2: '日本航空', depatureNameV2: '大阪(伊丹)', displayStatusV2: '出発済み' }])],
+    ] },
+  'src/services/tracking/carriers/dhl.ts#track': { call: (b) => viaCarrierApi('dhl', '1234567890', b), unrecognised: apiFailed, shells: [
+    ['荷物の一覧の欄の名前が変わった答え', { shipmentsV2: [{ id: '1234567890', status: { description: 'In transit' } }] }],
+    ['荷物はあるが状態の欄の名前が変わった答え', { shipments: [{ id: '1234567890', statusV2: { description: 'Delivered' }, events: [] }] }],
+    ['荷物はあるが履歴の欄の名前が変わった答え', { shipments: [{ id: '1234567890', status: { description: 'In transit' }, events: [{ timestampV2: '2026-12-01T10:00:00', descriptionV2: 'Processed' }] }] }],
+  ] },
+  'src/services/tracking/carriers/fedex.ts#track': { call: (b) => viaCarrierApi('fedex', '123456789012', b), unrecognised: apiFailed, shells: [
+    ['照会の結果の欄の名前が変わった答え', { output: { completeTrackResultsV2: [{ trackResults: [{ latestStatusDetail: { description: 'In transit' } }] }] } }],
+    ['結果はあるが状態の欄の名前が変わった答え', { output: { completeTrackResults: [{ trackResults: [{ latestStatusDetailV2: { description: 'Delivered' }, scanEvents: [] }] }] } }],
+    ['結果はあるが履歴の欄の名前が変わった答え', { output: { completeTrackResults: [{ trackResults: [{ latestStatusDetail: { description: 'In transit' }, scanEvents: [{ dateV2: '2026-12-01T10:00:00Z', eventDescriptionV2: 'Departed' }] }] }] } }],
+  ] },
+  'src/services/tracking/carriers/ups.ts#track': { call: (b) => viaCarrierApi('ups', '1Z999AA10123456784', b), unrecognised: apiFailed, shells: [
+    ['荷物の照会はあるが荷物の欄の名前が変わった答え（warnings も無い）', { trackResponse: { shipment: [{ inquiryNumber: '1Z999AA10123456784', packageV2: [{ currentStatus: { description: 'In Transit' } }] }] } }],
+    ['荷物はあるが状態の欄の名前が変わった答え', { trackResponse: { shipment: [{ package: [{ currentStatusV2: { description: 'Delivered' }, activity: [] }] }] } }],
+    ['荷物はあるが履歴の欄の名前が変わった答え', { trackResponse: { shipment: [{ package: [{ currentStatus: { description: 'In Transit' }, activity: [{ dateV2: '20261201', statusV2: { description: 'Departed' } }] }] }] } }],
+  ] },
+  'src/services/hts_data.ts#fetchExport': { call: async (b) => {
+    try {
+      resetHtsDataForTest();
+      return await viaRoute(() => b, () => htsDataInfo());
+    } finally {
+      resetHtsDataForTest();
+    }
+  }, shells: [
+    ['行の数はあるが行の欄の名前が変わった全件', Array.from({ length: 120 }, (_, i) => ({ htsnoV2: `0902.10.${String(i).padStart(2, '0')}`, indent: '1', descriptionV2: 'Tea', general: 'Free', special: '', other: '' }))],
+  ] },
+  'src/services/poi.ts#searchOpenPoi': { call: (b) => searchOpenPoi({ query: '作り物' }, providerFetch(() => b)), shells: [
+    ['件数と一覧はあるが施設の欄の名前が変わった答え', { count: 2, results: [{ nameV2: '作り物の駅' }, { nameV2: '作り物の港' }] }],
+  ] },
+  // Weibo の検索（投稿の取得・コメントは src/services/social/index.test.ts）。読めないページは unavailable（empty にしない）
+  'src/services/social/transport.ts#getJson': { call: (b) => viaWeiboSearch(b), unrecognised: (r) => (r as { status: string }).status === 'unavailable', shells: [
+    ['検索の結果の欄（data）の名前が変わった答え', { ok: 1, dataV2: { cards: [{ card_type: 9, mblog: { id: '1', text: 'x' } }] } }],
+    ['投稿はあるが投稿の欄の名前が変わった答え', { ok: 1, data: { cards: [{ card_type: 9, mblog: { idV2: '1', bidV2: 'B1', textV2: 'x' } }] } }],
+  ] },
+  // 型が Response の値の .json() を呼ぶ提供元
+  'src/services/country_intel/providers/bluesky.ts#run': { call: (b) => createBlueskyProvider(providerFetch(() => b)).run(INPUT_SOCIAL, new AbortController().signal), shells: [
+    ['投稿の一覧はあるが投稿の欄の名前が変わった答え', { posts: [{ uriV2: 'at://did:plc:x/app.bsky.feed.post/1', authorV2: { did: 'did:plc:x' }, recordV2: { text: 'Japan' } }] }],
+  ] },
+  'src/services/country_intel/providers/usgs.ts#run': { call: (b) => createUsgsProvider(providerFetch(() => b)).run(INPUT, new AbortController().signal), shells: [
+    ['地震の一覧はあるが欄の名前が全部変わった答え', { features: [{ idV2: 'us1', propertiesV2: { mag: 5.1, place: 'near Tokyo, Japan', time: 1764979200000 } }] }],
+    ['地震の ID はあるが中身（properties）の名前が変わった答え', { features: [{ id: 'us1', propertiesV2: { mag: 5.1, place: 'near Tokyo, Japan', time: 1764979200000 } }] }],
+  ] },
+  // API を読めなければ RSS へ退避する（ここでは RSS は 503 なので、投げる）
+  'src/services/country_intel/providers/gdacs.ts#fetchGdacsApi': { call: (b) => createGdacsProvider(providerFetch((u) => (u.pathname.includes('/gdacsapi/') ? b : 503))).run(INPUT, new AbortController().signal), shells: [
+    ['災害の一覧はあるが中身（properties）の名前が変わった答え', { features: [{ propertiesV2: { eventtype: 'EQ', eventid: 1, country: 'Japan', url: { report: 'https://www.gdacs.org/report.aspx?eventid=1' } } }] }],
+    ['災害はあるが国と URL の欄の名前が変わった答え', { features: [{ properties: { eventtype: 'EQ', eventid: 1, countryV2: 'Japan', urlV2: { report: 'https://www.gdacs.org/report.aspx?eventid=1' } } }] }],
   ] },
 } satisfies Record<string, Check>);
 
@@ -275,25 +426,10 @@ const ALLOWED: Record<string, string> = {
   'src/services/gov.ts#getLawData': '1 つの法令の本文（law_full_text）を読む（一覧ではない）。law_full_text の無い答えは失敗',
   'src/services/disaster.ts#fetchElevationAndCoordinates': '1 つの値（標高）を読む（一覧ではない）。elevation の無い答えは失敗',
   'src/services/tracking/carriers/fedex.ts#getFedExAccessToken': 'API のトークン（1 つの値。結果ではない）を読む',
-};
-
-/**
- * 上流の JSON を読む関数（jsonReaders）のうち、担当の外で、項目の欄の名前を変えた殻をまだ確かめていないもの（8 回目の再監査 C F3 の報告で、取りまとめに渡した）。
- * 確かめたら CHECKED か ALLOWED へ移す
- */
-const HANDED_OVER: Record<string, string> = {
-  'src/services/disaster.ts#fetchJmaQuake': '気象庁の地震の一覧と各報（データの側）',
-  'src/services/disaster.ts#fetchEarthquakesFromP2p': 'P2P地震情報の一覧（データの側）',
-  'src/services/disaster.ts#fetchWeatherWarnings': '気象庁の警報の報の一覧（データの側）',
-  'src/services/life.ts#fetchWeatherForecast': '気象庁の予報の時系列（データの側）',
-  'src/services/gov.ts#searchDietMinutes': '国会会議録の発言の一覧（データの側）',
-  'src/services/traffic.ts#fetchFlightStatus': '空港の運航の一覧（データの側）',
-  'src/services/tracking/carriers/dhl.ts#track': 'DHL の API の荷物の一覧（データの側）',
-  'src/services/tracking/carriers/fedex.ts#track': 'FedEx の API の照会の結果の一覧（データの側）',
-  'src/services/tracking/carriers/ups.ts#track': 'UPS の API の荷物の一覧（データの側）',
-  'src/services/hts_data.ts#fetchExport': 'USITC の HTS の全件の行（貿易）',
-  'src/services/poi.ts#searchOpenPoi': 'OpenPOI の場所の一覧（場所）',
-  'src/services/social/transport.ts#getJson': 'Weibo の JSON（国の情報の SNS。呼ぶ側が一覧を読む）',
+  // 型が Response の値の .json() を呼ぶもの
+  'src/services/country_intel/providers/fediverse.ts#run': 'Mastodon の投稿の一覧を parseMastodonStatuses（CHECKED。一覧はあるが投稿の欄の名前が変わった殻）で読む。読めないインスタンスは gaps（partial）',
+  'src/services/country_intel/providers/wiki_current.ts#run': '1 つの値（頁の wikitext の文字列）を読む（項目の一覧ではない）。文字列の無い答えは 502',
+  'src/mcp.ts#sanitizeMcpResponse': 'Sora の MCP の答え（Sora が作った JSON-RPC）を整形する（上流の応答ではない）',
 };
 
 /**
@@ -323,7 +459,7 @@ function ownerNode(node: ts.Node): ts.Node | undefined {
 
 /**
  * 上流の応答を JSON として読む関数（「ファイル#囲む関数」。8 回目の再監査 C F3）。読み口は、src の read(Json|Text)* のうち、最初の引数が Response のもの
- * （型検査器で数える）。readJson* を呼ぶ関数と、readText* と JSON.parse を同じ関数で呼ぶ関数を返す（読み口どうしの呼び出しは除く）
+ * （型検査器で数える）。readJson* を呼ぶ関数と、readText* と JSON.parse を同じ関数で呼ぶ関数と、型が Response の値の .json() を呼ぶ関数を返す（読み口どうしの呼び出しは除く）
  */
 function jsonReaders(): string[] {
   const p = project();
@@ -339,6 +475,12 @@ function jsonReaders(): string[] {
       if (readerKeys.has(key) || (site.kind !== 'call' && site.kind !== 'alias-call')) continue;
       if (/^readJson/.test(reader.name) || ownerNode(site.node)?.getText().includes('JSON.parse(')) found.add(key);
     }
+  }
+  // 型が Response の値（null・undefined を除いて）の .json() をじかに呼ぶ場所
+  for (const site of p.methodCalls(['json'])) {
+    const key = `${site.file}#${site.owner}`;
+    if (readerKeys.has(key) || p.checker.typeToString(p.checker.getNonNullableType(p.checker.getTypeAtLocation(site.receiver))) !== 'Response') continue;
+    found.add(key);
   }
   return [...found].sort();
 }
@@ -362,9 +504,9 @@ async function violations(check: Check, inputs: ReadonlyArray<readonly [string, 
 }
 
 describe('上流を読む parse* は、関係のないページ・空の本文を、正しい空の答えにしない', () => {
-  test('parse*（export していないものも）と上流の JSON を読む関数は全部、CHECKED・ALLOWED・GAPS・HANDED_OVER のどれか 1 つにある（足りない・余計な・重なった項目が無い）', () => {
+  test('parse*（export していないものも）と上流の JSON を読む関数は全部、CHECKED・ALLOWED・GAPS のどれか 1 つにある（足りない・余計な・重なった項目が無い）', () => {
     const found = [...new Set([...parsers(), ...jsonReaders()])];
-    const listed = [...Object.keys(CHECKED), ...Object.keys(ALLOWED), ...Object.keys(GAPS), ...Object.keys(HANDED_OVER)];
+    const listed = [...Object.keys(CHECKED), ...Object.keys(ALLOWED), ...Object.keys(GAPS)];
     expect(found.filter((key) => !listed.includes(key))).toEqual([]);
     expect(listed.filter((key) => !found.includes(key))).toEqual([]);
     expect(listed.filter((key, i) => listed.indexOf(key) !== i)).toEqual([]);
