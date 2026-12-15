@@ -105,6 +105,11 @@ export const dhlAdapter: TrackingCarrierAdapter = {
         if (res.ok) {
           const data = await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
           const shipment = data?.shipments?.[0];
+          // 荷物の一覧の欄の無い答え・荷物の状態か履歴を読めない答えは、API の失敗（既定の「配送状況確認済」「通過」を答えにしない。下の退避先へ）
+          const apiEvents = shipment?.events;
+          if (!Array.isArray(data?.shipments) || (shipment && (!(shipment.status?.description || shipment.status?.statusCode) || (apiEvents?.length > 0 && !apiEvents.some((e: any) => e?.timestamp || e?.description || e?.statusCode))))) {
+            throw new Error('DHL API response has no readable shipment');
+          }
 
           if (shipment) {
             const rawEvents = shipment.events || [];
