@@ -50,6 +50,9 @@ export function buildWeiboSearchUrl(query: string, page: number): string {
   return 'https://m.weibo.cn/api/container/getIndex?' + params.toString();
 }
 
+/** 投稿の id（か bid）と本文を読める */
+const readableWeiboPost = (post: any): boolean => Boolean(post?.id ?? post?.bid) && typeof post?.text === 'string';
+
 export function extractMblogs(payload: any): any[] {
   const out: any[] = [];
   const walk = (cards: any[]): void => {
@@ -78,7 +81,10 @@ export async function fetchWeiboSearchPage(http: WeiboHttp, session: SimpleCooki
   const { status, data } = await http.getJson(buildWeiboSearchUrl(query, page), WEIBO_PWA_HEADERS, session, 10000, signal);
   if (status === 429) throw new WeiboRateLimitedError();
   checkWeiboEnvelope(data);
+  // 結果の欄（data.cards）の無い答え・投稿はあるのに id と本文を 1 つも読めない答えは、読めなかったページ（0 件にしない）
+  if (!Array.isArray(data?.data?.cards)) throw new Error('Weibo search: the answer has no cards');
   const posts = extractMblogs(data);
+  if (posts.length > 0 && !posts.some(readableWeiboPost)) throw new Error('Weibo search: no readable post');
   return { posts, empty: posts.length === 0 };
 }
 
@@ -115,7 +121,9 @@ export async function fetchWeiboStatus(http: WeiboHttp, bid: string, signal: Abo
   const { status, data } = await http.getJson('https://m.weibo.cn/statuses/show?id=' + encodeURIComponent(bid), WEIBO_PWA_HEADERS, [], 10000, signal);
   if (status === 429) throw new WeiboRateLimitedError();
   checkWeiboEnvelope(data);
-  return data?.data;
+  // 投稿（id と本文）の無い答えは、読めなかった（空の投稿を答えにしない）
+  if (!readableWeiboPost(data?.data)) throw new Error('Weibo status: the answer has no readable post');
+  return data.data;
 }
 
 export async function fetchWeiboExtend(http: WeiboHttp, bid: string, signal: AbortSignal): Promise<string> {
@@ -148,6 +156,8 @@ export async function fetchWeiboHotComments(http: WeiboHttp, numericId: string, 
       ...(parseWeiboTime(c?.created_at) ? { publishedAt: parseWeiboTime(c.created_at) as string } : {}),
       postId: numericId,
     })).filter((c: SocialComment) => c.id && c.text);
+    // コメントはあるのに、id と本文の欄のあるコメントが 1 つも無い一覧は、読めなかった（コメント 0 件にしない）
+    if (list.length > 0 && !list.some((c: any) => c?.id !== undefined && typeof c?.text === 'string')) return { comments: [], state: 'failed', reason: 'comments unreadable' };
     return comments.length ? { comments, state: 'fetched' } : { comments: [], state: 'empty' };
   } catch (e) {
     if (e instanceof WeiboRateLimitedError || e instanceof ResourceBusyError) throw e;
