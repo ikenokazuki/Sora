@@ -1,4 +1,4 @@
-import puppeteer, { type Browser, type Page } from 'puppeteer-core';
+import puppeteer, { type Browser, type BrowserContext, type BrowserContextOptions, type Page } from 'puppeteer-core';
 import { execFileSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { promises as dnsPromises } from 'dns';
@@ -134,6 +134,17 @@ interface LaunchArg {
 
 /** 共有ブラウザの鍵。tenant の ID（名前・key:<ハッシュ>・legacy など）には現れない */
 const SHARED_KEY = '*shared*';
+
+/**
+ * ページが始めたダウンロードは、どの文脈でも断る。断らないと、Chromium は HOME の Downloads に一時のファイルとして受けてから消し、
+ * 文脈を閉じる途中だと残していた（ページが Sora の機械のディスクに書けた）。既定の文脈は起動で、作る文脈は newBrowserContext で断る
+ */
+const DENY_DOWNLOADS = { policy: 'deny' } as const;
+
+/** ブラウザの文脈を作る、ただ 1 つの場所（ダウンロードを断る。browser_downloads.test.ts が、ほかで作らないことを確かめる） */
+export function newBrowserContext(browser: Browser, options: BrowserContextOptions = {}): Promise<BrowserContext> {
+  return browser.createBrowserContext({ ...options, downloadBehavior: DENY_DOWNLOADS });
+}
 
 /** owner は、tenant ごとのプロセスの tenant（出口のゲートウェイが、そのプロセスの接続を、その tenant の分に数える）。共有のプロセスは undefined */
 function launchBrowser(slot: number | undefined, arg: LaunchArg, owner?: string): Promise<Browser> {
@@ -484,6 +495,7 @@ async function launchStealthChromium(proxy: string | undefined, bypass: string |
         // true にする一因（実測で確認済み）。--disable-popup-blocking/--disable-default-apps
         // は通常のブラウザでは有効な設定で、無効化されていること自体が検出材料になりうる。
         ignoreDefaultArgs: ['--enable-automation', '--disable-popup-blocking', '--disable-default-apps'],
+        downloadBehavior: DENY_DOWNLOADS,
         ...(profile ? { userDataDir: profile } : {}),
         // コンテナは UTC のため、ロケールが ja-JP でも時刻が UTC になる。日本の IP と ja-JP に合わせる（Worker にも届く）。
         // 落とすときは、起動用バイナリに、本物の Chromium と落とし先を伝える（起動用バイナリが消してから Chromium を exec する）。HOME は、書ける場所にする

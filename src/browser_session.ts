@@ -1,7 +1,7 @@
 import type { Page, Browser, BrowserContext } from 'puppeteer-core';
 import { randomUUID, createHash, timingSafeEqual } from 'crypto';
 import { browserDeadlineSettings, runWithBrowserDeadline } from './browser_deadline.js';
-import { captureScreenshot, isolatedRealm, maybeRotateSharedBrowser, pageText, renderedHtml, toBrowserUrl } from './browser_engine.js';
+import { captureScreenshot, isolatedRealm, maybeRotateSharedBrowser, newBrowserContext, pageText, renderedHtml, toBrowserUrl } from './browser_engine.js';
 import { BodyTooLargeError } from './net/safe_transport.js';
 import { throwIfNetworkFailure, watchMainFrameFailure } from './browser_stealth.js';
 import {
@@ -256,7 +256,7 @@ async function createBrowserSession(options: BrowserSessionOptions, tenantId: st
     }
     browserInstance = (await getBrowser(tenantId)).browser;
     // 共有ブラウザは全ページでCookieJarを共有するため、セッションごとに独立した
-    context = await browserInstance.createBrowserContext();
+    context = await newBrowserContext(browserInstance);
     const page = await context.newPage();
     const created: BrowserSession = {
       id,
@@ -739,7 +739,7 @@ export async function handleBrowserSessionAction(
     recordBrowserUsage(options.tenantId);
     try {
       browserInstance = (await getBrowser(options.tenantId)).browser;
-      context = await browserInstance.createBrowserContext();
+      context = await newBrowserContext(browserInstance);
       page = await context.newPage();
       await setupPageSecurity(page, !needScreenshot);
 

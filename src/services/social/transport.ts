@@ -49,7 +49,7 @@ export function createProdMetaHttp(): MetaHttp {
 export function createProdSessionOpener(tenantId?: string): WeiboSessionOpener {
   return {
     async openWeiboSession(signal: AbortSignal): Promise<SimpleCookie[]> {
-      const { getBrowser, closeSharedBrowser, browserSemaphore, recordBrowserUsage } = await import('../../browser_engine.js');
+      const { getBrowser, closeSharedBrowser, browserSemaphore, newBrowserContext, recordBrowserUsage } = await import('../../browser_engine.js');
       const { applyStealthEvasions } = await import('../../browser_stealth.js');
       const { setupPageSecurity } = await import('../../browser_engine.js');
       // ブラウザの枠の下で開く（呼んだ利用者の枠として数える。待っている間に中止されたら、待ちから外れる）
@@ -57,7 +57,7 @@ export function createProdSessionOpener(tenantId?: string): WeiboSessionOpener {
       recordBrowserUsage(tenantId);
       try {
         const { browser } = await getBrowser(tenantId);
-        const context = await browser.createBrowserContext();
+        const context = await newBrowserContext(browser);
         try {
           const page = await context.newPage();
           await applyStealthEvasions(page);
@@ -89,7 +89,7 @@ export function createProdSessionOpener(tenantId?: string): WeiboSessionOpener {
 export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
   return {
     async readPage(url, timeoutMs, signal) {
-      const { getBrowser, browserSemaphore, pageText, recordBrowserUsage, renderedHtml, toBrowserUrl } = await import('../../browser_engine.js');
+      const { getBrowser, browserSemaphore, newBrowserContext, pageText, recordBrowserUsage, renderedHtml, toBrowserUrl } = await import('../../browser_engine.js');
       const target = toBrowserUrl(url); // ブラウザで開くのは http・https だけ。枠もブラウザも使う前に断る
       const { applyStealthEvasions, watchMainFrameFailure } = await import('../../browser_stealth.js');
       const { setupPageSecurity } = await import('../../browser_engine.js');
@@ -98,7 +98,7 @@ export function createProdMetaBrowser(tenantId?: string): MetaBrowser {
       recordBrowserUsage(tenantId);
       try {
         const { browser } = await getBrowser(tenantId);
-        const context = await browser.createBrowserContext();
+        const context = await newBrowserContext(browser);
         try {
           const page = await context.newPage();
           await applyStealthEvasions(page);

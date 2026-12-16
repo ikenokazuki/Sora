@@ -1,5 +1,5 @@
 import type { Browser, Page } from 'puppeteer-core';
-import { browserSemaphore, getBrowser, recordBrowserUsage, resolveChromiumPath } from '../browser_engine.js';
+import { browserSemaphore, getBrowser, newBrowserContext, recordBrowserUsage, resolveChromiumPath } from '../browser_engine.js';
 import { limits } from '../security/limits.js';
 import { SAMPLE_RATE, WINDOW_SECONDS } from './shazam_signature.js';
 
@@ -36,7 +36,7 @@ const DEAD_PROXY = 'http://127.0.0.1:9';
  * ブラウザ全体のプロキシ・出口のゲートウェイの設定より、コンテキストの設定が優先されるので、ゲートウェイの有無によらず、どこへもつながらない。
  */
 export function createOfflineContext(browser: Browser) {
-  return browser.createBrowserContext({ proxyServer: DEAD_PROXY, proxyBypassList: ['<-loopback>'] });
+  return newBrowserContext(browser, { proxyServer: DEAD_PROXY, proxyBypassList: ['<-loopback>'] });
 }
 
 /**
