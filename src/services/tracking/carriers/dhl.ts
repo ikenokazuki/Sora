@@ -206,19 +206,20 @@ const DHL_READY = [
 export type DhlPageParse =
   | { notFound: true }
   | { challenge: true }
-  | { status: TrackingResult['status']; statusText: string; events: TrackingEvent[] }
+  | { status: TrackingResult['status']; statusText: string; events: TrackingEvent[]; statusLines: number }
   | undefined;
 
 /** DHL追跡ページの描画結果を分類する（純粋関数）。未観測の否定形は unknown に留める。 */
 export function parseDhlTrackPage(html: string, title: string): DhlPageParse {
   const text = scopedBodyText(html);
   if (looksLikeChallenge(title, text)) return { challenge: true };
-  const { status, headline } = pageStatus(text);
+  const { status, headline, statusLines } = pageStatus(text);
   if (status !== 'unknown') {
     return {
       status,
       statusText: headline ?? 'DHL tracking (browser)',
       events: extractDatedEvents(text),
+      statusLines,
     };
   }
   if (DHL_NO_RESULT.test(text) && !DHL_POSITIVE.test(text)) return { notFound: true };
@@ -239,8 +240,9 @@ export async function scrapeDhlByBrowser(num: string, trackingUrl: string, conte
       trackingUrl, details: { serviceType: 'DHL Express', retrieval: 'scrape' },
     };
   }
-  // 尋ねた番号の出ていないページ（保守の知らせなど）は、日付と状態の語があっても、この荷物の答えにしない（案内に戻る）
-  if (!mentionsTrackingNumber(page.bodyText, num)) return undefined;
+  // 尋ねた番号の出ていないページ（保守の知らせなど）と、状態を言う行が 1 行だけのページ（番号を見出しに残した保守の知らせの 1 文と見分けられない）は、
+  // 日付と状態の語があっても、この荷物の答えにしない（案内に戻る）
+  if (!mentionsTrackingNumber(page.bodyText, num) || parsed.statusLines < 2) return undefined;
   return {
     carrier: 'dhl', carrierName: dhlAdapter.name, trackingNumber: num,
     status: parsed.status, statusText: parsed.statusText, events: parsed.events,

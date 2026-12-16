@@ -329,7 +329,7 @@ function fedexContainsAny(text: string, phrases: string[]): boolean {
 export type FedexPageParse =
   | { notFound: true }
   | { challenge: true }
-  | { status: TrackingResult['status']; statusText: string; events: TrackingEvent[] }
+  | { status: TrackingResult['status']; statusText: string; events: TrackingEvent[]; statusLines: number }
   | undefined;
 
 /** FedEx追跡ページの描画結果を分類する（純粋関数）。 */
@@ -337,12 +337,13 @@ export function parseFedexTrackPage(html: string, finalUrl: string, title: strin
   const text = scopedBodyText(html);
   if (looksLikeChallenge(title, text)) return { challenge: true };
   if (finalUrl.includes('no-results-found') || fedexContainsAny(text, FEDEX_NOT_FOUND)) return { notFound: true };
-  const { status, headline } = pageStatus(text);
+  const { status, headline, statusLines } = pageStatus(text);
   if (status === 'unknown') return undefined;
   return {
     status,
     statusText: headline ?? 'FedEx tracking (browser)',
     events: extractDatedEvents(text),
+    statusLines,
   };
 }
 
@@ -360,8 +361,9 @@ export async function scrapeFedexByBrowser(num: string, trackingUrl: string, con
       trackingUrl, details: { serviceType: 'FedEx Express/Ground', retrieval: 'scrape' },
     };
   }
-  // 尋ねた番号の出ていないページ（保守の知らせなど）は、日付と状態の語があっても、この荷物の答えにしない（案内に戻る）
-  if (!mentionsTrackingNumber(page.bodyText, num)) return undefined;
+  // 尋ねた番号の出ていないページ（保守の知らせなど）と、状態を言う行が 1 行だけのページ（番号を見出しに残した保守の知らせの 1 文と見分けられない）は、
+  // 日付と状態の語があっても、この荷物の答えにしない（案内に戻る）
+  if (!mentionsTrackingNumber(page.bodyText, num) || parsed.statusLines < 2) return undefined;
   return {
     carrier: 'fedex', carrierName: fedexAdapter.name, trackingNumber: num,
     status: parsed.status, statusText: parsed.statusText, events: parsed.events,
