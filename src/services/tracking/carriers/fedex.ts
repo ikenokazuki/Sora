@@ -206,6 +206,11 @@ export const fedexAdapter: TrackingCarrierAdapter = {
           if (trackRes.ok) {
             const data = await readJsonWithLimit(trackRes, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 10000, signal });
             const trackResult = data?.output?.completeTrackResults?.[0]?.trackResults?.[0];
+            // 照会の結果の無い答え・状態も誤りも無い結果・履歴を読めない結果は、API の失敗（既定の「配送状況確認済」「通過」を答えにしない。下の退避先へ）
+            const apiScans = trackResult?.scanEvents;
+            if (!trackResult || (!trackResult.latestStatusDetail?.description && !trackResult.error) || (apiScans?.length > 0 && !apiScans.some((e: any) => e?.date || e?.eventDescription || e?.derivedStatus))) {
+              throw new Error('track response has no readable result');
+            }
             // 見つからない・形の誤った番号は、200 の中の trackResults[].error で答える（状態の欄は無い）
             const trackError = trackResult && !trackResult.latestStatusDetail ? trackResult.error : undefined;
             if (trackError && /NOTFOUND|INVALID/i.test(String(trackError.code ?? ''))) {

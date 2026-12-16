@@ -167,6 +167,8 @@ async function fetchExport(): Promise<HtsExportRow[]> {
   if (!res.ok) throw new Error(`USITC HTS全件データの取得に失敗しました (HTTP ${res.status}): ${HTS_EXPORT_URL}`);
   const rows = (await readJsonWithLimit(res, HTS_EXPORT_MAX_BYTES, { timeoutMs: FETCH_TIMEOUT_MS })) as HtsExportRow[];
   if (!Array.isArray(rows) || rows.length < 100) throw new Error('USITC HTS全件データの形式が想定と違います（行数が少なすぎます）');
+  // 行はあるのに、コードと説明の欄のある行が 1 つも無い全件は、形の変化（空の行のデータベースを作らない）
+  if (!rows.some((r) => typeof r?.htsno === 'string' && typeof r.description === 'string')) throw new Error('USITC HTS全件データの行のコードと説明を読めません');
   return rows;
 }
 

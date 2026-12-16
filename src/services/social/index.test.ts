@@ -1,5 +1,7 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import * as httpFetcher from '../../http_fetcher.js';
 import { createSocialService, type SocialDeps } from './index.js';
+import { createProdWeiboHttp } from './transport.js';
 
 const mblog = (id: string, created_at = 'Fri Sep 25 22:29:20 +0800 2026') => ({
   id, bid: 'B' + id, text: 'post ' + id, created_at, user: { screen_name: 'a' }, comments_count: Number(id),
@@ -139,5 +141,38 @@ describe('F6 discovery failure is unavailable, not empty', () => {
     const r = await svc.search({ platform: 'threads', query: 'nosuchpostxyz', limit: 5, lookbackHours: 24 }, ctx());
     expect(r.status).toBe('empty');
     expect(r.items).toHaveLength(0);
+  });
+});
+
+describe('Weibo の答えの、投稿・コメントの欄の名前が変わったら（本番の取得の作り。8 回目の再監査の取りまとめ）', () => {
+  // 上流の本文（URL ごと）。fetchWithSafeRedirects だけを作り物にし、本番の createProdWeiboHttp で JSON を読む
+  let answer: (url: string) => unknown = () => ({});
+  let spy: { mockRestore: () => void } | undefined;
+  beforeEach(() => {
+    spy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => ({ finalUrl: url, response: new Response(JSON.stringify(answer(url))) })) as never);
+  });
+  afterEach(() => spy?.mockRestore());
+  const svc = () => createSocialService(baseDeps({ weiboHttp: createProdWeiboHttp(), now: Date.now }));
+  const live = () => ({ signal: AbortSignal.timeout(10000), deadlineAt: Date.now() + 30000 });
+
+  test('投稿の欄（data）の無い答えは、空の投稿の ok にせず unavailable', async () => {
+    answer = () => ({ ok: 1, dataV2: mblog('9') });
+    const r = await svc().fetch({ url: 'https://m.weibo.cn/detail/9', commentLimit: 0 }, live());
+    expect(r.status).toBe('unavailable');
+    expect(r.failures.join(' ')).toContain('no readable post');
+  });
+
+  test('コメントはあるが欄の名前が全部変わった一覧は、コメント 0 件（empty）にせず failed', async () => {
+    answer = (url) => (url.includes('/comments/') ? { ok: 1, data: { data: [{ idV2: 'c1', textV2: 'いいね' }] } } : { ok: 1, data: mblog('9') });
+    const r = await svc().fetch({ url: 'https://m.weibo.cn/detail/9', commentLimit: 3 }, live());
+    expect(r.post?.text).toBe('post 9');
+    expect(r.post?.comments).toMatchObject({ state: 'failed', reason: 'comments unreadable' });
+  });
+
+  test('コメントの本当の 0 件・本文の空のコメントだけの一覧は empty のまま', async () => {
+    for (const comments of [[], [{ id: 'c1', text: '' }]]) {
+      answer = (url) => (url.includes('/comments/') ? { ok: 1, data: { data: comments } } : { ok: 1, data: mblog('9') });
+      expect((await svc().fetch({ url: 'https://m.weibo.cn/detail/9', commentLimit: 3 }, live())).post?.comments?.state).toBe('empty');
+    }
   });
 });

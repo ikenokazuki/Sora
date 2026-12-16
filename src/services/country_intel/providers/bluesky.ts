@@ -103,6 +103,10 @@ export function createBlueskyProvider(fetchFn?: ProviderFetch): CountryIntelProv
       }
       const data = (await res.json()) as BlueskySearchFixture;
       if (!Array.isArray(data.posts)) throw new ProviderHttpError(502, undefined, 'Bluesky envelope missing posts');
+      // 投稿はあるのに、URI・投稿者・本文を 1 つも読めない答えは、形の変化（投稿 0 件にしない。DID で絞る前に確かめる）
+      if (data.posts.length > 0 && !data.posts.some((p) => typeof p?.uri === 'string' && typeof p.author?.did === 'string' && typeof p.record?.text === 'string')) {
+        throw new ProviderHttpError(502, undefined, 'Bluesky posts unreadable');
+      }
       const dids = configuredDids();
       return { items: dids ? parseBlueskySearchResponse(data, input, dids, new Date()) : [], coverage: ['social_observations'] };
     },

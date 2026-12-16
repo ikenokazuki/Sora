@@ -117,6 +117,11 @@ export const upsAdapter: TrackingCarrierAdapter = {
             // 荷物の照会の答え（trackResponse.shipment）の無い 200 は、読めなかった答え（「荷物なし」にせず、下の退避先へ）
             if (!shipment) throw new Error('UPS track API: unexpected response (no trackResponse.shipment)');
             const pkg = shipment.package?.[0];
+            // 荷物の欄も「見つからない」の知らせ（warnings）も無い答え・荷物の状態か履歴を読めない答えは、読めなかった答え（既定の「荷物なし」「配送状況確認済」「通過」にしない）
+            const apiActivity = pkg?.activity;
+            if (pkg ? !pkg.currentStatus?.description || (apiActivity?.length > 0 && !apiActivity.some((a: any) => a?.date || a?.status?.description || a?.status?.type)) : !shipment.warnings?.length) {
+              throw new Error('UPS track API: unexpected response (no readable package)');
+            }
             // 見つからない番号は、200 で荷物の無い shipment と warnings（"Tracking Information Not Found" など）を返す
             if (!pkg) {
               return {

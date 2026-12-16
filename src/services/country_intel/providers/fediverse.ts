@@ -34,6 +34,8 @@ export interface FediversePost { url: string; title: string; text: string; autho
 export function parseMisskeyNotes(data: unknown, host: string): FediversePost[] {
   // 配列でない答え（誤りの JSON など）は、取得の失敗（投稿が無いという答えにしない）。空の配列は 0 件
   if (!Array.isArray(data)) throw new ProviderHttpError(502, undefined, 'Misskey: the answer is not a list of notes');
+  // 一覧はあるのに、id と本文の欄のあるノートが 1 つも無い答え（欄の名前が変わった）も、取得の失敗。本文の空のノートは落とすだけ
+  if (data.length > 0 && !data.some((n) => typeof n?.id === 'string' && n.text !== undefined)) throw new ProviderHttpError(502, undefined, 'Misskey: no readable note');
   return data.flatMap((note): FediversePost[] => {
     if (!note || typeof note !== 'object') return [];
     const n = note as Record<string, unknown>;
@@ -54,6 +56,7 @@ export function parseMisskeyNotes(data: unknown, host: string): FediversePost[] 
 export function parseMastodonStatuses(data: unknown): FediversePost[] {
   // 配列でない答えは、取得の失敗（parseMisskeyNotes と同じ）
   if (!Array.isArray(data)) throw new ProviderHttpError(502, undefined, 'Mastodon: the answer is not a list of statuses');
+  if (data.length > 0 && !data.some((st) => st?.url !== undefined && st?.content !== undefined)) throw new ProviderHttpError(502, undefined, 'Mastodon: no readable status');
   return data.flatMap((status): FediversePost[] => {
     if (!status || typeof status !== 'object') return [];
     const s = status as Record<string, unknown>;

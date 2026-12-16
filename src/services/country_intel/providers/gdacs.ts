@@ -234,6 +234,10 @@ async function fetchGdacsApi(
   if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'GDACS unexpected content type');
   const data = (await res.json()) as GdacsFixture;
   if (!Array.isArray(data.features)) throw new ProviderHttpError(502, undefined, 'GDACS envelope missing features');
+  // 災害はあるのに、URL と国の欄を 1 つも読めない答えは、形の変化（地域で絞る前に確かめる。0 件にせず RSS へ退避する）
+  if (data.features.length > 0 && !data.features.some((f) => f?.properties && resolveGdacsUrl(f.properties) && (typeof f.properties.country === 'string' || Array.isArray(f.properties.affectedcountries)))) {
+    throw new ProviderHttpError(502, undefined, 'GDACS features unreadable');
+  }
   return { items: (input, now) => parseGdacsApi(data, input, now) };
 }
 

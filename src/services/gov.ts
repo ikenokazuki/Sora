@@ -574,6 +574,8 @@ export async function searchDietMinutes(options: {
     meetingUrl: r.meetingURL || undefined,
     pdfUrl: r.pdfURL || undefined,
   }));
+  // 発言はあるのに、発言の ID と本文の欄のある発言が 1 つも無い答えは、形の変化（空の発言を答えにしない）
+  if (speechRecords.length > 0 && !speechRecords.some((r) => (r?.speechID ?? r?.speechId) !== undefined && typeof r?.speech === 'string')) throw new Error('国会会議録 API の応答の発言を読めません');
 
   const result: DietMinutesSearchResult = {
     count: items.length,

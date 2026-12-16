@@ -66,6 +66,10 @@ export function createUsgsProvider(fetchFn?: ProviderFetch): CountryIntelProvide
       if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'USGS unexpected content type');
       const data = (await res.json()) as UsgsFixture;
       if (!Array.isArray(data.features)) throw new ProviderHttpError(502, undefined, 'USGS envelope missing features');
+      // 地震はあるのに、発生時刻と記録（URL か ID）を 1 つも読めない答えは、形の変化（「M? - unknown location」や 0 件にしない）
+      if (data.features.length > 0 && !data.features.some((f) => typeof f?.properties?.time === 'number' && (typeof f.properties.url === 'string' || typeof f.id === 'string'))) {
+        throw new ProviderHttpError(502, undefined, 'USGS features unreadable');
+      }
       return { items: parseUsgsResponse(data, input, new Date()), coverage: ['disasters'] };
     },
   };
