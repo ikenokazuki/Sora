@@ -47,12 +47,15 @@ describe('本文の抽出が使えないことが、scrape の応答で分かる
       else process.env[key] = value;
     }
   });
+  // 試験が差し替える childDropProbe の欄は、部品の restore() に頼らず、ここでも戻す
+  const savedProbe = { ...childDropProbe };
   beforeEach(() => {
     fake = installFakePdfLauncher();
     warn = spyOn(console, 'warn').mockImplementation(() => {});
   });
   afterEach(() => {
     fake.restore();
+    Object.assign(childDropProbe, savedProbe);
     warn.mockRestore();
   });
 

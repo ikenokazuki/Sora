@@ -56,6 +56,14 @@
  * - p.stringValues(expr): string[] | undefined — 式の型が文字列の literal（の合併）なら、その値（CDP のメソッド名を定数で渡す形など）。
  * - functionsTakingField(p, field): string[] — export した関数のうち、どれかの引数の型（合併型ならそのどれか）が欄 field を持つもの（「ファイル#名前」）。
  *   noCache を受け取る入口を数える（検索の側は src/cache_failure_sweep.test.ts、データの側は src/data_cache_failure_sweep.test.ts）。
+ * - p.possibleStrings(expr, { as, open }): string[] | undefined — 型で決まらない名前も、宣言と値の流れをたどって集める（8 回目の再監査。
+ *   for (const k of KEYS) delete process.env[k] の k の名前など）。as: 'value'（式の値。既定）・'element'（for…of で回す要素）・'key'（オブジェクトの欄の名前）。
+ *   型で決まれば stringValues と同じ。決まらなければ、const の初期値・for…of の変数（[k, v] の k も）・配列のメソッド（map・forEach・filter など）の
+ *   関数の引数・名前のある関数の引数（全部の呼び出しの引数）・配列の literal（...x も）・x.slice()・x.splice(0)・x.map((k) => [k, …])・
+ *   Object.keys(o)・Object.entries(o) の [k]・Object.fromEntries(…)・オブジェクトの literal の欄（...o も）・型に文字列の添字の無いオブジェクトの欄・
+ *   置き場の変数に足すもの（最初の値と、x.push(…)・o[k] = …・o.k = …・o = …・Object.assign(o, …)）をたどる。
+ *   open(o) が真のオブジェクト（process.env のように、どの名前も持ちうるもの）の欄の名前は '*'。
+ *   解けないもの（undefined）: let の値・条件で選ぶ変数・値として外へ出る関数の引数・ほかの関数（lib の外）に渡す置き場・x.filter(…)・12 段より深いもの。
  * - enclosingName(node): string — その場所を囲む関数の名前（関数・メソッド・get/set・クラスの欄（初期化が関数でなくても）・
  *   変数か欄に入れた無名関数の名前・'constructor'、どれでもなければ '(top)'）。名前の無いコールバックは飛ばして外の名前にする。
  *
@@ -131,17 +139,22 @@ export interface Project {
   exportedFunctions(pattern: RegExp, options?: { local?: boolean }): ExportedFunction[];
   moduleStores(files: readonly string[]): Store[];
   stringValues(expr: ts.Expression): string[] | undefined;
+  possibleStrings(expr: ts.Expression, options?: { as?: 'value' | 'element' | 'key'; open?: (o: ts.Expression) => boolean }): string[] | undefined;
 }
 
 const projects = new Map<string, Project>();
 /** 組が違っても、同じファイル（lib・node_modules の型）は 1 回だけ読む */
 const sourceFiles = new Map<string, ts.SourceFile>();
 
-/** ファイルの組のプログラム（組ごとに、プロセスで 1 回だけ作る） */
-export function project(globs: readonly string[] = SRC_GLOBS): Project {
-  const key = globs.join('\n');
+/**
+ * ファイルの組のプログラム（組と noResolve ごとに、プロセスで 1 回だけ作る）。
+ * noResolve: true は import の先を読まない（組のファイルと lib だけ。ほかのファイルの宣言・型はわからない。8 回目の再監査）。
+ * 試験のファイルのように、import の先が src のほぼ全部になる組を、そのファイルの中だけで調べるとき（作るのが約半分になる）
+ */
+export function project(globs: readonly string[] = SRC_GLOBS, { noResolve = false }: { noResolve?: boolean } = {}): Project {
+  const key = `${globs.join('\n')}\n${noResolve}`;
   let found = projects.get(key);
-  if (!found) projects.set(key, (found = build(globs)));
+  if (!found) projects.set(key, (found = build(globs, noResolve)));
   return found;
 }
 
@@ -227,7 +240,7 @@ function isDeclarationName(n: ts.Node): boolean {
 const squash = (text: string) => text.replace(/\s+/g, ' ');
 const byPlace = (a: Place, b: Place) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column;
 
-function build(globs: readonly string[]): Project {
+function build(globs: readonly string[], noResolve: boolean): Project {
   const include = globs.filter((g) => !g.startsWith('!')).map((g) => new Bun.Glob(g));
   const exclude = globs.filter((g) => g.startsWith('!')).map((g) => new Bun.Glob(g.slice(1)));
   const files = new Set<string>();
@@ -235,7 +248,7 @@ function build(globs: readonly string[]): Project {
   const sorted = [...files].sort();
 
   const config = ts.parseJsonConfigFileContent(ts.readConfigFile(`${REPO_ROOT}/tsconfig.json`, ts.sys.readFile).config, ts.sys, REPO_ROOT);
-  const options: ts.CompilerOptions = { ...config.options, noEmit: true, composite: false, incremental: false };
+  const options: ts.CompilerOptions = { ...config.options, noEmit: true, composite: false, incremental: false, noResolve };
   const host = ts.createCompilerHost(options, true);
   const readSource = host.getSourceFile.bind(host);
   host.getSourceFile = (name, version, onError, fresh) => {
@@ -403,6 +416,190 @@ function build(globs: readonly string[]): Project {
     const type = checker.getTypeAtLocation(expr);
     const parts = type.isUnion() ? type.types : [type];
     return parts.every((t) => t.isStringLiteral()) ? parts.map((t) => (t as ts.StringLiteralType).value) : undefined;
+  }
+
+  function possibleStrings(expr: ts.Expression, { as = 'value', open }: { as?: 'value' | 'element' | 'key'; open?: (o: ts.Expression) => boolean } = {}): string[] | undefined {
+    type Got = string[] | undefined;
+    const all = (parts: Got[]): Got => (parts.every((x) => x) ? [...new Set(parts.flat() as string[])] : undefined);
+    const busy = new Set<string>();
+    /** 同じ問いの途中で同じ問いに戻ったら（循環）、その道は何も足さない。深すぎれば解けない */
+    const once = (n: ts.Node, what: string, depth: number, f: () => Got): Got => {
+      const key = `${n.getSourceFile().fileName}:${n.pos}:${what}`;
+      if (depth > 12) return undefined;
+      if (busy.has(key)) return [];
+      busy.add(key);
+      try {
+        return f();
+      } finally {
+        busy.delete(key);
+      }
+    };
+    const declOf = (id: ts.Identifier) => resolveAlias(checker.getSymbolAtLocation(id))?.declarations?.[0];
+    const forOf = (d: ts.VariableDeclaration) => (ts.isVariableDeclarationList(d.parent) && ts.isForOfStatement(d.parent.parent) && d.parent.parent.initializer === d.parent ? d.parent.parent : undefined);
+    const constant = (d: ts.VariableDeclaration) => ts.isVariableDeclarationList(d.parent) && (d.parent.flags & ts.NodeFlags.Const) !== 0;
+    const objectCall = (e: ts.Expression, name: string) => {
+      const c = unwrap(e);
+      return ts.isPropertyAccessExpression(c) && c.name.text === name && ts.isIdentifier(c.expression) && c.expression.text === 'Object';
+    };
+    /** 名前のある関数の呼び出しの引数（値として外へ出る関数は、呼ぶ所を全部は見られないので undefined） */
+    const callArgs = (fn: ts.SignatureDeclaration, index: number): ts.Expression[] | undefined => {
+      const named = namedFunction(fn);
+      if (!named) return undefined;
+      const args: ts.Expression[] = [];
+      for (const hit of find(new Set([named.decl]), [named.name])) {
+        const { kind, node } = classify(referenceExpr(hit.name));
+        if (kind !== 'call' || !ts.isCallExpression(node)) return undefined;
+        const arg = node.arguments[index];
+        if (!arg || ts.isSpreadElement(arg)) return undefined;
+        args.push(arg);
+      }
+      return args;
+    };
+    /** 関数が返す式（アロー関数の本体・return） */
+    const returned = (fn: ts.FunctionLikeDeclaration): ts.Expression[] => {
+      if (fn.body && !ts.isBlock(fn.body)) return [fn.body];
+      const out: ts.Expression[] = [];
+      const visit = (n: ts.Node) => {
+        if (ts.isReturnStatement(n) && n.expression) out.push(n.expression);
+        if (!ts.isFunctionLike(n)) ts.forEachChild(n, visit);
+      };
+      if (fn.body) ts.forEachChild(fn.body, visit);
+      return out;
+    };
+    /** 置き場（変数）の参照（宣言の名前を除く） */
+    const uses = (d: ts.VariableDeclaration & { name: ts.Identifier }) => find(new Set([d]), [d.name.text]).map((h) => referenceExpr(h.name));
+    const ARRAY_CALLBACKS = new Set(['map', 'flatMap', 'forEach', 'filter', 'some', 'every', 'find']);
+    /** 引数 param（[k, v] なら、その at 番目）が受ける値 */
+    const parameter = (param: ts.ParameterDeclaration, at: number | undefined, depth: number): Got => {
+      const fn = param.parent;
+      const index = fn.parameters.indexOf(param);
+      const call = fn.parent;
+      if ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && ts.isCallExpression(call) && call.arguments.includes(fn)) {
+        const c = unwrap(call.expression);
+        if (index === 0 && ts.isPropertyAccessExpression(c) && ARRAY_CALLBACKS.has(c.name.text)) return element(c.expression, at, depth);
+        return undefined;
+      }
+      if (at !== undefined) return undefined;
+      const args = callArgs(fn, index);
+      return args && all(args.map((a) => value(a, depth)));
+    };
+    const value = (e0: ts.Expression, depth: number): Got => {
+      const e = unwrap(e0);
+      const typed = stringValues(e);
+      if (typed || !ts.isIdentifier(e)) return typed;
+      const d = declOf(e);
+      if (!d) return undefined;
+      return once(d, 'value', depth, () => {
+        if (ts.isVariableDeclaration(d)) {
+          const loop = forOf(d);
+          if (loop) return element(loop.expression, undefined, depth + 1);
+          return constant(d) && d.initializer ? value(d.initializer, depth + 1) : undefined;
+        }
+        if (ts.isBindingElement(d) && ts.isArrayBindingPattern(d.parent)) {
+          const at = d.parent.elements.indexOf(d);
+          const owner = d.parent.parent;
+          const loop = ts.isVariableDeclaration(owner) ? forOf(owner) : undefined;
+          if (loop) return element(loop.expression, at, depth + 1);
+          return ts.isParameter(owner) ? parameter(owner, at, depth + 1) : undefined;
+        }
+        return ts.isParameter(d) ? parameter(d, undefined, depth + 1) : undefined;
+      });
+    };
+    /** 配列の literal の at 番目 */
+    const tupleAt = (e0: ts.Expression, at: number, depth: number): Got => {
+      const e = unwrap(e0);
+      const el = ts.isArrayLiteralExpression(e) ? e.elements[at] : undefined;
+      return el && !ts.isSpreadElement(el) ? value(el, depth) : undefined;
+    };
+    /** for…of で回す要素（at があれば、要素の配列の at 番目） */
+    const element = (x0: ts.Expression, at: number | undefined, depth: number): Got => {
+      const x = unwrap(x0);
+      if (at === undefined) {
+        const el = checker.getIndexTypeOfType(checker.getTypeAtLocation(x), ts.IndexKind.Number);
+        const parts = el && (el.isUnion() ? el.types : [el]);
+        if (parts?.every((t) => t.isStringLiteral())) return parts.map((t) => (t as ts.StringLiteralType).value);
+      }
+      if (ts.isArrayLiteralExpression(x)) return all(x.elements.map((el) => (ts.isSpreadElement(el) ? element(el.expression, at, depth) : at === undefined ? value(el, depth) : tupleAt(el, at, depth))));
+      if (ts.isCallExpression(x)) {
+        const c = unwrap(x.expression);
+        const arg = x.arguments[0];
+        if (objectCall(c, 'keys') && arg && at === undefined) return keys(arg, depth);
+        if (objectCall(c, 'entries') && arg && at === 0) return keys(arg, depth);
+        if (ts.isPropertyAccessExpression(c) && (c.name.text === 'splice' || c.name.text === 'slice') && (!arg || (ts.isNumericLiteral(arg) && arg.text === '0'))) return element(c.expression, at, depth);
+        const fn = arg && unwrap(arg);
+        if (ts.isPropertyAccessExpression(c) && c.name.text === 'map' && fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) {
+          return all(returned(fn).map((r) => (at === undefined ? value(r, depth) : tupleAt(r, at, depth))));
+        }
+        return undefined;
+      }
+      if (!ts.isIdentifier(x)) return undefined;
+      const d = declOf(x);
+      if (!d || !ts.isVariableDeclaration(d) || !ts.isIdentifier(d.name) || forOf(d)) return undefined;
+      const store = d as ts.VariableDeclaration & { name: ts.Identifier };
+      // 配列の置き場: 最初の値と、push・unshift で足すもの（x = … で入れ直すものも）
+      return once(d, `element ${at}`, depth, () =>
+        all([
+          d.initializer ? element(d.initializer, at, depth + 1) : [],
+          ...uses(store).map((u): Got => {
+            const p = u.parent;
+            if (ts.isBinaryExpression(p) && p.left === u && p.operatorToken.kind === ts.SyntaxKind.EqualsToken) return element(p.right, at, depth + 1);
+            if (ts.isPropertyAccessExpression(p) && p.expression === u && (p.name.text === 'push' || p.name.text === 'unshift') && ts.isCallExpression(p.parent) && p.parent.expression === p) {
+              return all(p.parent.arguments.map((a) => (ts.isSpreadElement(a) ? element(a.expression, at, depth + 1) : at === undefined ? value(a, depth + 1) : tupleAt(a, at, depth + 1))));
+            }
+            if (ts.isCallExpression(p) && p.arguments.includes(u as ts.Expression)) return fromLibrary(p) ? [] : undefined;
+            return [];
+          }),
+        ]),
+      );
+    };
+    /** オブジェクトの欄の名前 */
+    const keys = (o0: ts.Expression, depth: number): Got => {
+      const o = unwrap(o0);
+      if (open?.(o)) return ['*'];
+      if (ts.isBinaryExpression(o) && (o.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || o.operatorToken.kind === ts.SyntaxKind.BarBarToken)) return all([keys(o.left, depth), keys(o.right, depth)]);
+      if (ts.isObjectLiteralExpression(o)) {
+        return all(o.properties.map((p): Got => {
+          if (ts.isSpreadAssignment(p)) return keys(p.expression, depth);
+          if (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteralLike(p.name))) return [p.name.text];
+          return p.name && ts.isComputedPropertyName(p.name) ? value(p.name.expression, depth) : undefined;
+        }));
+      }
+      // 型で決まる欄（Partial<Record<'A' | 'B', string>> など。文字列の添字のある型・配列は決まらない）
+      const t = checker.getNonNullableType(checker.getTypeAtLocation(o));
+      const parts = t.isUnion() ? t.types : [t];
+      if (parts.every((x) => x.flags & ts.TypeFlags.Object && !checker.getIndexInfoOfType(x, ts.IndexKind.String) && !checker.isArrayType(x) && !checker.isTupleType(x))) return [...new Set(parts.flatMap((x) => x.getProperties().map((s) => s.name)))];
+      if (ts.isCallExpression(o) && objectCall(o.expression, 'fromEntries') && o.arguments[0]) return element(o.arguments[0], 0, depth);
+      if (!ts.isIdentifier(o)) return undefined;
+      const d = declOf(o);
+      if (!d || !(ts.isParameter(d) || ts.isVariableDeclaration(d)) || !ts.isIdentifier(d.name)) return undefined;
+      const store = d as (ts.ParameterDeclaration | ts.VariableDeclaration) & { name: ts.Identifier };
+      return once(d, 'keys', depth, () => {
+        if (ts.isVariableDeclaration(store)) return all([store.initializer ? keys(store.initializer, depth + 1) : [], added(store, depth + 1)]);
+        const args = callArgs(store.parent, store.parent.parameters.indexOf(store));
+        return args && all([...args.map((a) => keys(a, depth + 1)), added(store, depth + 1)]);
+      });
+    };
+    /** 置き場のオブジェクトに足す名前: o[k] = …・o.k = …・o = …・Object.assign(o, …)。関数に渡すなら、その関数の中で足すもの（lib の関数は足さない。本体の見えない関数は解けない） */
+    const added = (store: (ts.ParameterDeclaration | ts.VariableDeclaration) & { name: ts.Identifier }, depth: number): Got =>
+      once(store, 'added', depth, () =>
+        all(find(new Set([store]), [store.name.text]).map((h): Got => {
+          const u = referenceExpr(h.name);
+          const p = u.parent;
+          const write = (n: ts.Node) => ts.isBinaryExpression(n.parent) && n.parent.left === n && n.parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+          if (write(u)) return keys((p as ts.BinaryExpression).right, depth + 1);
+          if (ts.isElementAccessExpression(p) && p.expression === u) return write(climb(p)) ? value(p.argumentExpression, depth + 1) : [];
+          if (ts.isPropertyAccessExpression(p) && p.expression === u) return write(climb(p)) ? [p.name.text] : [];
+          if ((ts.isCallExpression(p) || ts.isNewExpression(p)) && p.arguments?.includes(u as ts.Expression)) {
+            if (objectCall(p.expression, 'assign')) return p.arguments[0] === u ? all(p.arguments.slice(1).map((a) => keys(a, depth + 1))) : [];
+            if (fromLibrary(p)) return [];
+            const fn = calleeFunction(p);
+            const param = fn?.parameters[p.arguments.indexOf(u as ts.Expression)];
+            return param && ts.isIdentifier(param.name) ? added(param as ts.ParameterDeclaration & { name: ts.Identifier }, depth + 1) : undefined;
+          }
+          return ts.isReturnStatement(p) || ts.isArrayLiteralExpression(p) || ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p) || (ts.isArrowFunction(p) && p.body === u) ? undefined : [];
+        })),
+      );
+    return as === 'key' ? keys(expr, 0) : as === 'element' ? element(expr, undefined, 0) : value(expr, 0);
   }
 
   function methodCalls(wanted: Iterable<string>): MethodSite[] {
@@ -607,5 +804,5 @@ function build(globs: readonly string[]): Project {
     return out;
   }
 
-  return { program, checker, files: sorted, references, methodCalls, exportedFunctions, moduleStores, stringValues };
+  return { program, checker, files: sorted, references, methodCalls, exportedFunctions, moduleStores, stringValues, possibleStrings };
 }

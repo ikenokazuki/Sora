@@ -469,11 +469,14 @@ describe('withPdfUid（計画 → uid を借りる → 起動 → 返す）', ()
 
 describe('parsePdfToMarkdown（起動用バイナリ経由で、本物の別プロセスが動く）', () => {
   let fake: ReturnType<typeof installFakePdfLauncher>;
+  // 試験が差し替える pdfDropProbe の欄は、部品の restore() に頼らず、ここでも戻す
+  const original = { ...pdfDropProbe };
   beforeEach(() => {
     fake = installFakePdfLauncher();
   });
   afterEach(() => {
     fake.restore();
+    Object.assign(pdfDropProbe, original);
   });
 
   test('PDF を読める。起動用バイナリには uid と本物の実行ファイルが渡り、終わったら uid を片づける', async () => {
