@@ -181,8 +181,8 @@ function statusLines(bodyText: string): StatusLine[] {
   const lines = bodyText.split('\n').map((raw) => raw.replace(/\s+/g, ' ').trim());
   const stages = lines.map(stageLabels);
   const out: StatusLine[] = [];
-  /** 続いている段の名前だけの行（out の位置）と、最後の段の順 */
-  let run: number[] = [];
+  /** 続いている段の名前だけの行の最初の行（out の位置。-1 は無し）と、最後の段の順 */
+  let first = -1;
   let last = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -190,14 +190,13 @@ function statusLines(bodyText: string): StatusLine[] {
     if (status === 'delivered' && (BAR_DELIVERED_RE.test(line) || (line.match(STAGE_RE) ?? []).some((m) => statusFromText(m) !== 'delivered'))) status = undefined;
     if (status && status !== 'unknown' && stages[i] === 1) {
       const order = STAGE_ORDER[status] ?? 1;
-      if (run.length === 0 || last >= 2 || last > order) run = [];
-      run.push(out.length);
+      if (first < 0 || last >= 2 || last > order) first = out.length;
+      else out[first].bar = true; // 2 つめからの段は、最初の段と一緒に段にする（行ごとに 1 回だけ印を付ける）
       last = order;
-      out.push({ line, status, bar: false });
-      if (run.length >= 2) for (const k of run) out[k].bar = true;
+      out.push({ line, status, bar: first !== out.length });
       continue;
     }
-    if (status !== 'unknown' || !(stages[i] === 1 || /\d/.test(line) || !line)) run = [];
+    if (status !== 'unknown' || !(stages[i] === 1 || /\d/.test(line) || !line)) first = -1;
     if (!status || status === 'unknown' || stages[i] >= 2) continue;
     out.push({ line, status, bar: false });
   }
