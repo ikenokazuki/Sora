@@ -222,12 +222,21 @@ const COOKIE_SETTER_HOSTS_MAX = 16;
 const COOKIE_SETTER_CHARS_MAX = 64 * 1024;
 /**
  * 1 つの池のセッションが受けてよい Set-Cookie の行の数と字数（行と受けたホストの字。作ってからの合計で、付け直し・消す行も数える）。
- * 超えたセッションは池から外し（新しい取得には渡さない）、使っている取得が終わったら、変わった Cookie を保存して閉じる（countReceivedCookies）。
- * ジャーの Cookie は、保存から戻した分（1 行の上限 savedStateMaxBytes まで）と、受けた分（この上限と、超えた取得の残りの段の応答）まで。
+ * 超えたセッションでは、どの取得も次の段を送らない（countReceivedCookies）。送っている要求が終わったら、変わった Cookie を保存して閉じ（endHop）、
+ * 続きの段は、そのあとに保存から戻して作る池のセッションで送る（その取得が受けた Cookie も入れる。acquireHttpSession）。
+ * ジャーの Cookie は、保存から戻した分（1 行の上限 savedStateMaxBytes まで）と、受けた分（この上限と、超えたときに送っていた要求の応答。
+ * SESSION_FETCHES_IN_FLIGHT_MAX 本まで、超えた応答も含む）と、ほかのセッションから持ち込んだ分（この上限と同じ行・字数まで）まで。
+ * 1 つの応答は、HTTP/1.1 では 100 行未満、HTTP/2 では、ヘッダーの合計が
+ * 256KiB（Chrome の SETTINGS_MAX_HEADER_LIST_SIZE。1 行に 42 字を足して数える）までなので、約 6,000 行まで入ることがある。
  * Chrome は 1 サイトに約 180 個・全体で約 3,000 個まで持つ。付け直しも数えるので、行の数は 1 サイトの数の約 5 倍にした
  */
-const SESSION_SET_COOKIE_LINES_MAX = 1000;
-const SESSION_SET_COOKIE_CHARS_MAX = 128 * 1024;
+export const SESSION_SET_COOKIE_LINES_MAX = 1000;
+export const SESSION_SET_COOKIE_CHARS_MAX = 128 * 1024;
+/**
+ * 1 つの池のセッションで、同時に送る要求（転送の各段）の数。超えた段は、送っている要求の応答（ヘッダー）が来るまで待つ。
+ * 応答の Cookie は、待たずにジャーに入るので、上限を超えたあとに入る応答を、この数までにする（同時の取得の数によらない）
+ */
+export const SESSION_FETCHES_IN_FLIGHT_MAX = 4;
 
 interface PooledHttpSession {
   session: UniversalHttpSession;
@@ -254,14 +263,23 @@ interface PooledHttpSession {
   /** setters に入れたホスト（最初のホストを除く。COOKIE_SETTER_HOSTS_MAX まで）と、字数（COOKIE_SETTER_CHARS_MAX まで） */
   setterHosts: Set<string>;
   setterChars: number;
-  /** 受けた Set-Cookie の行の数と字数（作ってからの合計。SESSION_SET_COOKIE_LINES_MAX・SESSION_SET_COOKIE_CHARS_MAX を超えたら、池から外す） */
+  /** 受けた Set-Cookie の行の数と字数（作ってからの合計。SESSION_SET_COOKIE_LINES_MAX・SESSION_SET_COOKIE_CHARS_MAX を超えたら、次の段を送らない） */
   receivedLines: number;
   receivedChars: number;
+  /** 上限を超えたセッションから替えてきた取得が、持ち込んだ Cookie の行の数と字数（acquireHttpSession。受けた行には数えず、同じ上限まで） */
+  carriedLines: number;
+  carriedChars: number;
   /** 保存から Cookie を戻したか、応答で Set-Cookie を受けたか（取得を始めるときに、ジャーを写さずに、tenant の状態を使ったかを決める） */
   hasCookies: boolean;
   lastUsed: number;
   /** いまこのセッションを使っている取得の数（acquireHttpSession）。1 以上のものは、池の上限でも、期限でも閉じない */
   inUse: number;
+  /** いま送っている要求の数（応答のヘッダーを受けるか、失敗するまで。SESSION_FETCHES_IN_FLIGHT_MAX まで） */
+  inFlight: number;
+  /** 受けた Set-Cookie が上限を超えた（どの取得も、次の段をこのセッションで送らない。送っている要求が無くなったら閉じる。それまで池に残し、数に入れる） */
+  overCap: boolean;
+  /** 要求の枠が空いた・上限を超えた・閉じたことを、待っている取得に知らせる（起きた側が確かめ直す。wakeHttpSessionWaiters） */
+  changed: { promise: Promise<void>; resolve: () => void };
   /** 閉じた（closePooledHttpSession を 2 回目に呼んでも、何もしない） */
   closed: boolean;
   timer: ReturnType<typeof setTimeout>;
@@ -351,8 +369,8 @@ function parseSetCookie(header: string, url: URL): NativeCookie | undefined {
  * 直接つないだり、ほかの root で検証したりせず、取得を断る
  */
 export class NativeFetchSession implements UniversalHttpSession {
-  /** ホスト・名前・Path → Cookie（受けるたびに全体をたどらない） */
-  private cookies = new Map<string, NativeCookie>();
+  /** ホスト → 名前・Path → Cookie（受けるたびに全体をたどらない。要求には、そのホストの分だけを見る） */
+  private cookies = new Map<string, Map<string, NativeCookie>>();
 
   /**
    * proxyUrl: 通すプロキシ（出口のゲートウェイの、利用者の印を付けた URL〔egressProxyUrlFor〕か、運用者のプロキシ。作る側が渡す。
@@ -373,9 +391,11 @@ export class NativeFetchSession implements UniversalHttpSession {
 
   /** 同じ名前・ホスト・パスの Cookie を置き換える。期限の過ぎたもの（Max-Age=0 など）は、消すだけ */
   private store(cookie: NativeCookie): void {
-    const key = `${cookie.domain}\n${cookieKey(cookie)}`;
-    this.cookies.delete(key);
-    if (cookie.expiresAtMs === undefined || cookie.expiresAtMs > Date.now()) this.cookies.set(key, cookie);
+    const host = this.cookies.get(cookie.domain) ?? new Map<string, NativeCookie>();
+    host.delete(cookieKey(cookie));
+    if (cookie.expiresAtMs === undefined || cookie.expiresAtMs > Date.now()) host.set(cookieKey(cookie), cookie);
+    if (host.size > 0) this.cookies.set(cookie.domain, host);
+    else this.cookies.delete(cookie.domain);
   }
 
   /** 保存した Cookie を戻す（wreq-js の setCookie と同じく、属性なしのホストだけの Cookie。Path は、URL のパスの親） */
@@ -388,7 +408,7 @@ export class NativeFetchSession implements UniversalHttpSession {
 
   getAllCookies() {
     const now = Date.now();
-    return [...this.cookies.values()].filter((c) => c.expiresAtMs === undefined || c.expiresAtMs > now).map((c) => ({ ...c }));
+    return [...this.cookies.values()].flatMap((host) => [...host.values()]).filter((c) => c.expiresAtMs === undefined || c.expiresAtMs > now).map((c) => ({ ...c }));
   }
 
   async close() {
@@ -406,8 +426,10 @@ export class NativeFetchSession implements UniversalHttpSession {
     if (this.trustStore && target.protocol === 'https:') {
       throw new Error(`wreq-js を読めないため、SORA_FETCH_TRUST_STORE（${this.trustStore}）の root で https の証明書を確かめられません。取得しません`);
     }
-    const host = target.hostname.toLowerCase();
-    const cookieStr = this.getAllCookies().filter((c) => c.domain === host && cookieAppliesTo(c, target)).map((c) => `${c.name}=${c.value}`).join('; ');
+    // ジャー全体を写さず、このホストの Cookie だけを見る
+    const now = Date.now();
+    const cookieStr = [...(this.cookies.get(target.hostname.toLowerCase())?.values() ?? [])]
+      .filter((c) => (c.expiresAtMs === undefined || c.expiresAtMs > now) && cookieAppliesTo(c, target)).map((c) => `${c.name}=${c.value}`).join('; ');
     if (cookieStr && !headers.has('Cookie')) headers.set('Cookie', cookieStr);
     // 運用者のプロキシと出口のゲートウェイも通す（wreq が使えないときの代わりが、プロキシ・ゲートウェイを迂回する穴にならないように）
     const proxy = this.proxyUrl ?? (isEgressGatewayEnabled() ? (await getEgressGateway()).url : undefined);
@@ -440,6 +462,51 @@ function refreshHttpSessionTimer(pooled: PooledHttpSession): void {
     if (pooled.inUse === 0) void closePooledHttpSession(pooled);
   }, HTTP_SESSION_TTL_MS);
   if (pooled.timer.unref) pooled.timer.unref();
+}
+
+function newHttpSessionSignal(): PooledHttpSession['changed'] {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+/** 待っている取得を起こす（要求の枠が空いた・上限を超えた・閉じた） */
+function wakeHttpSessionWaiters(pooled: PooledHttpSession): void {
+  const { resolve } = pooled.changed;
+  pooled.changed = newHttpSessionSignal();
+  resolve();
+}
+
+/** 次の知らせ（wakeHttpSessionWaiters）まで待つ。取得の信号が止まったら、その理由で失敗する（時間切れは TimeoutError。REST では 408） */
+async function waitForHttpSessionChange(pooled: PooledHttpSession, signal?: AbortSignal): Promise<void> {
+  if (!signal) return pooled.changed.promise;
+  signal.throwIfAborted();
+  let onAbort!: () => void;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    await Promise.race([pooled.changed.promise, aborted]);
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+  }
+}
+
+/** 上限を超えた印を付ける（次の段を送らない）。送っている要求が無ければ、すぐ保存して閉じる（あれば、最後の要求が終わったときに endHop で閉じる） */
+function markOverCap(pooled: PooledHttpSession): void {
+  pooled.overCap = true;
+  if (pooled.inFlight === 0) void closePooledHttpSession(pooled);
+  else wakeHttpSessionWaiters(pooled);
+}
+
+/** 送った要求が終わった（応答のヘッダーを受けたか、失敗した）。上限を超えたセッションは、送っている要求が無くなったら閉じる（保存してから、待っている取得を起こす） */
+function endHop(pooled: PooledHttpSession): void {
+  pooled.inFlight--;
+  if (pooled.overCap && pooled.inFlight === 0) void closePooledHttpSession(pooled);
+  else wakeHttpSessionWaiters(pooled);
 }
 
 /**
@@ -546,6 +613,8 @@ async function closePooledHttpSession(pooled: PooledHttpSession): Promise<void> 
       }
     } catch {}
   }
+  // 保存のあと（上限を超えたセッションの続きの段は、保存から戻した新しいセッションで送る）
+  wakeHttpSessionWaiters(pooled);
   try {
     await pooled.session.close();
   } catch {}
@@ -617,10 +686,13 @@ export async function getOrCreateHttpSession(
 ): Promise<UniversalHttpSession> {
   const split = plainHttp && !scope;
   const key = poolKeyFor(tenantId, domain, scope, plainHttp);
-  const existing = httpSessionPool.get(key);
-  if (existing) {
-    refreshHttpSessionTimer(existing);
-    return existing.session;
+  for (let existing = httpSessionPool.get(key); existing; existing = httpSessionPool.get(key)) {
+    if (!existing.overCap) {
+      refreshHttpSessionTimer(existing);
+      return existing.session;
+    }
+    // 上限を超えたセッションは、送っている要求が終わって閉じる（変わった Cookie を保存する）のを待ってから、新しいものを作る（保存から戻すので、続きの段にも送れる）
+    await waitForHttpSessionChange(existing);
   }
 
   // 同じキーの作成が途中なら、それを待つ（2 つ作ると、片方は池に入らず、そのセッションに付いた Cookie が取り残される）
@@ -663,55 +735,154 @@ function rememberCookieSetters(pooled: PooledHttpSession, url: string, setCookie
   }
 }
 
+/** Set-Cookie の行の字数（行と受けたホストの字。上限の字数の数え方） */
+function setCookieChars(url: string, setCookies: readonly string[]): number {
+  const hostChars = new URL(url).hostname.length;
+  let chars = 0;
+  for (const line of setCookies) chars += line.length + hostChars;
+  return chars;
+}
+
 /**
  * 応答の Set-Cookie の行を数える（行の数と、行と受けたホストの字数。ジャーの Cookie は、どれも 1 つの行から作られ、その字とホストより大きくならない）。
- * 上限（SESSION_SET_COOKIE_LINES_MAX・SESSION_SET_COOKIE_CHARS_MAX）を超えたら、池から外す（閉じない。使っている取得は使い続け、
- * 最後の取得が使い終えたときに、acquireHttpSession の release が保存して閉じる）。手間は行の数に比例するだけ（ジャーを写さない）
+ * 上限（SESSION_SET_COOKIE_LINES_MAX・SESSION_SET_COOKIE_CHARS_MAX）を超えたら、どの取得も次の段をこのセッションで送らない（overCap。閉じるのは、
+ * 送っている要求が無くなったときの endHop）。手間は行の数に比例するだけ（ジャーを写さない）
  */
 function countReceivedCookies(pooled: PooledHttpSession, url: string, setCookies: readonly string[]): void {
   if (setCookies.length === 0) return;
   pooled.hasCookies = true;
-  const hostChars = new URL(url).hostname.length;
   pooled.receivedLines += setCookies.length;
-  for (const line of setCookies) pooled.receivedChars += line.length + hostChars;
-  if (pooled.receivedLines <= SESSION_SET_COOKIE_LINES_MAX && pooled.receivedChars <= SESSION_SET_COOKIE_CHARS_MAX) return;
-  if (httpSessionPool.get(pooled.key) === pooled) httpSessionPool.delete(pooled.key);
+  pooled.receivedChars += setCookieChars(url, setCookies);
+  if (pooled.overCap || (pooled.receivedLines <= SESSION_SET_COOKIE_LINES_MAX && pooled.receivedChars <= SESSION_SET_COOKIE_CHARS_MAX)) return;
+  markOverCap(pooled);
 }
 
 /**
  * 池のセッションを、使っている印を付けて受け取る（release で外す。外すまで、池の上限でも期限でも閉じない）。
  * 受け取ってから印を付けるまでの間に、ほかの取得の追い出しで閉じられていたら、取り直す（続けば、池が使っている最中のもので埋まっているので断る）。
- * 渡すのは、要求だけ（閉じるのは池だけ）。hadCookies は、受け取ったときに、保存から戻した Cookie か、前に受けた Cookie を持っていたか
+ * 渡すのは、要求だけ（閉じるのは池だけ）。hadCookies は、受け取ったときに、保存から戻した Cookie か、前に受けた Cookie を持っていたか。
+ * 要求（転送の各段）は、1 つのセッションで同時に SESSION_FETCHES_IN_FLIGHT_MAX 本まで送り、超えた段は空くのを待つ。
+ * 受けた Set-Cookie が上限を超えたセッションでは、次の段を送らず、超えたセッションが閉じて（保存して）から作る池のセッションに替え、
+ * この取得が受けた Cookie（新しいものから、上限の行・字数まで）を入れてから送る（転送の続きの段で、その Cookie を送れるように）。
+ * 替えた先の持ち込みの上限に入りきらなければ、そのセッションにも上限を超えた印を付けて、さらに次へ替える
  */
 async function acquireHttpSession(domain: string, browser: BrowserProfile, proxyUrl: string | undefined, tenantId: string, scope: string | undefined, plainHttp: boolean): Promise<{ session: Pick<UniversalHttpSession, 'fetch'>; hadCookies: boolean; release: () => void }> {
   const key = poolKeyFor(tenantId, domain, scope, plainHttp);
-  for (let attempt = 0; attempt < 3; attempt++) {
-    await getOrCreateHttpSession(domain, browser, proxyUrl, tenantId, scope, plainHttp);
-    const pooled = httpSessionPool.get(key);
-    if (!pooled) continue;
-    pooled.inUse++;
-    let released = false;
-    const release = () => {
-      if (released) return;
-      released = true;
-      pooled.inUse--;
-      if (httpSessionPool.get(key) === pooled) refreshHttpSessionTimer(pooled);
-      // 池に無い（上限を超えて外した）セッションは、最後の取得が使い終えたときに閉じる（閉じたものは、何もしない）
-      else if (pooled.inUse === 0) void closePooledHttpSession(pooled);
-    };
-    // 応答ごと（転送の各段も）に、Cookie を出したホストを覚え（閉じるときに、ホストだけの Cookie を、出したホストの行に入れる）、受けた行を数える
-    const session: Pick<UniversalHttpSession, 'fetch'> = {
-      fetch: async (url, init) => {
+  const take = async (): Promise<PooledHttpSession> => {
+    for (let missing = 0; missing < 3;) {
+      await getOrCreateHttpSession(domain, browser, proxyUrl, tenantId, scope, plainHttp);
+      const pooled = httpSessionPool.get(key);
+      if (!pooled) { missing++; continue; }
+      // 間に、ほかの取得が上限を超えた印を付けた（数えない。次の getOrCreateHttpSession が、閉じるのを待ってから作る）
+      if (pooled.overCap) continue;
+      pooled.inUse++;
+      return pooled;
+    }
+    throw httpSessionPoolBusyError();
+  };
+  const unuse = (pooled: PooledHttpSession) => {
+    pooled.inUse--;
+    if (httpSessionPool.get(key) === pooled && !pooled.overCap) refreshHttpSessionTimer(pooled);
+  };
+  let current = await take();
+  const hadCookies = current.hasCookies;
+  // この取得が受けた Set-Cookie（応答ごと。新しいものから、上限の行・字数まで残す。応答 1 つは、上限を超えても残す）
+  const own: Array<{ url: string; lines: readonly string[]; chars: number }> = [];
+  let ownLines = 0;
+  let ownChars = 0;
+  const remember = (url: string, setCookies: readonly string[]) => {
+    if (setCookies.length === 0) return;
+    const chars = setCookieChars(url, setCookies);
+    own.push({ url, lines: setCookies, chars });
+    ownLines += setCookies.length;
+    ownChars += chars;
+    while (own.length > 1 && (ownLines > SESSION_SET_COOKIE_LINES_MAX || ownChars > SESSION_SET_COOKIE_CHARS_MAX)) {
+      const dropped = own.shift()!;
+      ownLines -= dropped.lines.length;
+      ownChars -= dropped.chars;
+    }
+  };
+  // 選んだ Cookie を、替えた先のセッションに入れ、出したホストを覚える（閉じるときに、その行に保存する）
+  const replay = (next: PooledHttpSession, picked: Map<string, { url: string; line: string; cookie: NativeCookie }>) => {
+    const now = Date.now();
+    for (const { url, line, cookie } of picked.values()) {
+      // 平文の http にも送るセッション（http のものと、http・https を分けない資格情報つきのもの）には、https だけの Cookie を入れない（戻すときと同じ）
+      const live = cookie.expiresAtMs === undefined || cookie.expiresAtMs > now;
+      if (live && !(needsHttps(cookie) && (next.plainHttp || next.scope))) next.session.setCookie(cookie.name, cookie.value, restoreUrlFor(cookie, cookie.domain));
+      rememberCookieSetters(next, url, [line]);
+    }
+    if (picked.size > 0) next.hasCookies = true;
+  };
+  // 替えた先のセッションに、この取得が受けた Cookie を入れる（保存から戻すときと同じく、名前・値・ホスト・Path だけ）。
+  // そのセッションが持ち込みを受ける上限の行・字数に、全部が入らなければ入れずに false（そのセッションでは送らず、次のセッションへ）。
+  // 持ち込みの無いセッションには、入るだけ入れる（落ちるのは、応答 1 つで上限を超えたときの古いものだけ）。手間は、持ち込む行の数（上限まで）に比例する
+  const carry = (next: PooledHttpSession): boolean => {
+    const picked = new Map<string, { url: string; line: string; cookie: NativeCookie }>();
+    let chars = 0;
+    pick: for (let r = own.length - 1; r >= 0; r--) {
+      const { url, lines } = own[r];
+      const target = new URL(url);
+      const hostChars = target.hostname.length;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        const cookie = parseSetCookie(lines[i], target);
+        if (!cookie) continue;
+        const id = `${cookie.domain}\n${cookieKey(cookie)}`;
+        if (picked.has(id)) continue;
+        const lineChars = lines[i].length + hostChars;
+        if (next.carriedLines + picked.size >= SESSION_SET_COOKIE_LINES_MAX || next.carriedChars + chars + lineChars > SESSION_SET_COOKIE_CHARS_MAX) {
+          if (next.carriedLines > 0) return false;
+          break pick;
+        }
+        chars += lineChars;
+        picked.set(id, { url, line: lines[i], cookie });
+      }
+    }
+    next.carriedLines += picked.size;
+    next.carriedChars += chars;
+    replay(next, picked);
+    return true;
+  };
+  // 次の段を送るセッション（上限を超えていないもの）を決めて、要求の枠を取る
+  const nextHop = async (signal?: AbortSignal): Promise<PooledHttpSession> => {
+    for (;;) {
+      if (current.overCap) {
+        const next = await take();
+        unuse(current);
+        current = next;
+        if (next.hasCookies) markTenantStateUsed();
+        if (!carry(next)) markOverCap(next);
+        continue;
+      }
+      if (current.inFlight < SESSION_FETCHES_IN_FLIGHT_MAX) {
+        current.inFlight++;
+        return current;
+      }
+      await waitForHttpSessionChange(current, signal);
+    }
+  };
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    unuse(current);
+  };
+  // 応答ごと（転送の各段も）に、Cookie を出したホストを覚え（閉じるときに、ホストだけの Cookie を、出したホストの行に入れる）、受けた行を数える
+  const session: Pick<UniversalHttpSession, 'fetch'> = {
+    fetch: async (url, init) => {
+      const pooled = await nextHop(init?.signal);
+      try {
         const res = await pooled.session.fetch(url, init);
         const setCookies: readonly string[] = res?.headers?.getSetCookie?.() ?? [];
         rememberCookieSetters(pooled, url, setCookies);
         countReceivedCookies(pooled, url, setCookies);
+        remember(url, setCookies);
         return res;
-      },
-    };
-    return { session, hadCookies: pooled.hasCookies, release };
-  }
-  throw httpSessionPoolBusyError();
+      } finally {
+        endHop(pooled);
+      }
+    },
+  };
+  return { session, hadCookies, release };
 }
 
 /** 新しいセッションを作り、保存済み Cookie を戻して、プールに入れる。呼ぶのは getOrCreateHttpSession だけ（同じキーでは同時に 2 回呼ばない） */
@@ -749,7 +920,8 @@ async function createPooledHttpSession(
 
   const pooled: PooledHttpSession = {
     session, domain, tenantId, key, scope, plainHttp, restored, restoredJar, setters: new Map(), setterHosts: new Set(), setterChars: 0,
-    receivedLines: 0, receivedChars: 0, hasCookies: restored.length > 0, lastUsed: Date.now(), inUse: 0, closed: false, timer: setTimeout(() => {}, 0),
+    receivedLines: 0, receivedChars: 0, carriedLines: 0, carriedChars: 0, hasCookies: restored.length > 0, lastUsed: Date.now(), inUse: 0, inFlight: 0, overCap: false, changed: newHttpSessionSignal(),
+    closed: false, timer: setTimeout(() => {}, 0),
   };
   clearTimeout(pooled.timer);
   httpSessionPool.set(key, pooled);

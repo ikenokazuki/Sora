@@ -12,6 +12,8 @@ const profile = 'chrome_142';
 const hop = (k: number) => `127.0.${1 + Math.floor((k - 1) / 250)}.${((k - 1) % 250) + 1}`;
 /** /jar の s 回目の、step 段目の転送先（close-cost の試験のホストと重ならない） */
 const jarHop = (s: number, step: number) => hop(400 + s * 2 + step);
+/** /carry の id 番の取得の転送先（ほかの試験のホストと重ならない） */
+const carryHop = (id: number) => hop(600 + id);
 const prevAllow = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
 let server: ReturnType<typeof Bun.serve>;
 beforeAll(() => {
@@ -36,6 +38,28 @@ beforeAll(() => {
         }
         headers.set('content-type', 'text/html');
         return new Response('<html><body><main><p>jar page</p></main></body></html>', { headers });
+      }
+      // /carry: 最初のホストは f{id} を出して、転送先 X（取得ごとに別）へ。X の 1 段目は need{id} と、ほかの 89 個（1 つ 800 字。2 つの取得の分で、受けた字数の上限・持ち込みの字数の上限を超える。Path が違うので、続きの段には送らない）を出して、
+      // 同じ X の 2 段目へ。2 段目は need{id} を、3 段目（最初のホスト）は f{id} を、受けた Cookie に求める（無ければ本文は missing）
+      if (url.pathname === '/carry') {
+        const id = Number(url.searchParams.get('id'));
+        const step = Number(url.searchParams.get('step') ?? 0);
+        const sent = req.headers.get('cookie') ?? '';
+        const next = (host: string, n: number) => {
+          headers.set('location', `http://${host}:${server.port}/carry?id=${id}&step=${n}`);
+          return new Response(null, { status: 302, headers });
+        };
+        if (step === 0) {
+          headers.append('set-cookie', `f${id}=1; Path=/`);
+          return next(carryHop(id), 1);
+        }
+        if (step === 1) {
+          headers.append('set-cookie', `need${id}=1; Path=/`);
+          for (let i = 0; i < 89; i++) headers.append('set-cookie', `junk${id}_${i}=${'v'.repeat(800)}; Path=/junk`);
+          return next(carryHop(id), 2);
+        }
+        if (step === 2) return sent.includes(`need${id}=1`) ? next('127.0.0.1', 3) : new Response('missing need');
+        return new Response(sent.includes(`f${id}=1`) ? 'ok' : 'missing first');
       }
       // /hop: n 段の転送（段ごとに別のホスト）。転送先は、同じ名前の Cookie を 2 つの Path で出す（名前 → 値で引くと、1 つにまとまる）
       const k = Number(url.searchParams.get('k') ?? 0);
@@ -217,7 +241,25 @@ describe('池のセッションを閉じる手間（Cookie を出したホスト
   });
 });
 
-describe('池のセッションのジャーの上限（受けた Set-Cookie が 1,000 行・128K 字を超えたセッションは、池から外し、使い終わりに保存して閉じる）', () => {
+describe('池のセッションのジャーの上限（受けた Set-Cookie が 1,000 行・128K 字を超えたセッションでは、次の段を送らず、送っている要求が終わったら保存して閉じる）', () => {
+  test('同じ池のキーの同時の取得で、転送の途中にセッションが上限を超えても、続きの段には、その取得が前の段で受けた Cookie を送る（ほかのホストのものも、最初のホストのものも）', async () => {
+    const tenant = 'name:carry';
+    const ids = Array.from({ length: 16 }, (_, i) => i);
+    try {
+      clearThrottledHosts();
+      // 2 本目の 1 段目で上限（128K 字）を超える。超えたあとの段は、新しいセッションで送る。持ち込みも 2 本分は入らないので、2 本目はさらに次のセッションへ替わる
+      // （入るだけ入れると、新しいものから入れて need が落ちる）
+      const bodies = await Promise.all(ids.map(async (id) => {
+        const { response } = await fetchWithSafeRedirects(`http://127.0.0.1:${server.port}/carry?id=${id}`, 20_000, 5, undefined, undefined, tenant);
+        return response.text();
+      }));
+      expect(bodies).toEqual(ids.map(() => 'ok'));
+    } finally {
+      await closeHttpSession('127.0.0.1', tenant);
+      for (const host of ['127.0.0.1', ...ids.map(carryHop)]) dbDeleteTenantSession(tenant, host, '');
+    }
+  }, 60_000);
+
   test('REST の /scrape を続けても、共有の（legacy の）セッションのジャーは上限の中。外したセッションは、その取得の終わりに保存して閉じ、行は Cookie を出したホストのもの', async () => {
     const hosts = (s: number) => [jarHop(s, 1), jarHop(s, 2)];
     const row = (host: string) => (dbGetTenantCookies('legacy', host) ?? []).map((c) => `${c.name}=${c.value}`).sort();

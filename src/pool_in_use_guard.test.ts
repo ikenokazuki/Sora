@@ -191,8 +191,9 @@ const DROPS: Record<string, Handling> = {
   'src/http_fetcher.ts evictOldestHttpSessionIfNeeded :: closePooledHttpSession(oldest) #2': { share: 'static-pool' },
   'src/http_fetcher.ts closeHttpSession :: closePooledHttpSession(pooled)': { forwards: true },
   'src/http_fetcher.ts closePooledHttpSession :: pooled.session.close()': { forwards: true },
-  'src/http_fetcher.ts countReceivedCookies :: httpSessionPool.delete(pooled.key)': { reason: 'Cookie の上限を超えたセッションを池から外すだけ（閉じない）。使っている取得は使い続け、閉じるのは下の release の行' },
-  'src/http_fetcher.ts release :: closePooledHttpSession(pooled)': { guard: 'pooled.inUse === 0' },
+  // Cookie の上限を超えたセッション（どの取得も次の段を送らない）を、送っている要求が無くなったときに閉じる（印を付けたときに無ければ、そのとき）。使っている取得は、次の段で池の新しいセッションに替える
+  'src/http_fetcher.ts endHop :: closePooledHttpSession(pooled)': { guard: 'pooled.inFlight === 0' },
+  'src/http_fetcher.ts markOverCap :: closePooledHttpSession(pooled)': { guard: 'pooled.inFlight === 0' },
   'src/http_fetcher.ts fetchWithSafeRedirects :: throwaway.close()': { reason: '取得ごとの使い捨てのセッション（池に入らない。この取得だけが使う）を、取得の終わりに閉じる' },
   // MCP のセッション（mcp.ts）
   'src/mcp.ts closeSession :: this.sessions.delete(id)': { forwards: true },
