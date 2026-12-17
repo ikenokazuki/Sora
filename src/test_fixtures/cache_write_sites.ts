@@ -38,6 +38,7 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/browser_cdp_transport.ts largeReplies': 'CDP の応答の大きさの測りの印（応答の中身は持たない）',
   'src/browser_engine.ts cachedChromiumMajorVersion': '手元の Chromium の版（--version の出力。上流の答えでない）',
   'src/browser_engine.ts warnedLaunchMessages': FLAG,
+  'src/browser_stealth.ts mainDocuments': 'ページごとの、主のフレームで最後に確定した文書の ID（CDP の loaderId。ページが無くなれば消える WeakMap。上流の答えでない）',
   'src/cache.ts memoryCache': '共有のキャッシュそのもの（書き込むのは setToCache。CACHE_WRITERS で呼ぶ場所を数える）',
   'src/cache.ts memoryBytes': COUNTER,
   'src/cache.ts cacheHits': COUNTER,

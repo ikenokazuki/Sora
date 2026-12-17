@@ -1,4 +1,4 @@
-import type { Page, CookieParam, Frame, HTTPRequest, Protocol } from 'puppeteer-core';
+import type { Page, CDPSession, CookieParam, Frame, HTTPRequest, Protocol } from 'puppeteer-core';
 import {
   browserSemaphore,
   captureScreenshot,
@@ -374,8 +374,30 @@ export class BrowserHttpError extends Error {
   }
 }
 
-/** 主のフレームのいまの文書（puppeteer が覚える、文書を読み込んだ移動の ID。同じ文書の中の移動（pushState・#）では変わらない）。分からなければ空 */
-const mainDocumentId = (page: Page): string => (page.mainFrame() as unknown as { _loaderId?: string })._loaderId ?? '';
+/** puppeteer が覚える主のフレームの文書の ID。新しい文書の読み込み（lifecycle の init）でだけ変わり、戻る・進むのキャッシュからの復元では前の文書のまま */
+const puppeteerDocumentId = (page: Page): string => (page.mainFrame() as unknown as { _loaderId?: string })._loaderId ?? '';
+/** ページごとの、主のフレームで最後に確定した文書の ID（CDP の loaderId）と、そのときの puppeteer の ID。trackMainDocument が書く */
+const mainDocuments = new WeakMap<Page, { id: string; puppeteer: string }>();
+/**
+ * 主のフレームのいまの文書（文書を読み込んだ移動の ID。同じ文書の中の移動（pushState・#）では変わらない）。分からなければ空。
+ * 確定のどの種類（戻る・進むのキャッシュからの復元も）でも変わる。記録のあとで puppeteer の ID が変わったら（ページの CDP の接続が替わったときなど）、そちら
+ */
+const mainDocumentId = (page: Page): string => {
+  const current = puppeteerDocumentId(page);
+  const seen = mainDocuments.get(page);
+  return seen?.puppeteer === current ? seen.id : current;
+};
+/** ページの主のフレームの確定を、ページを閉じるまで覚える（ページごとに 1 回だけ付ける） */
+function trackMainDocument(page: Page): void {
+  if (mainDocuments.has(page)) return;
+  mainDocuments.set(page, { id: puppeteerDocumentId(page), puppeteer: puppeteerDocumentId(page) });
+  // CDP の接続の無いページ（試験の偽のページ）は、puppeteer の ID だけを使う（本物のページで外れたら、移動の結果の表の lateBack の行が落ちる）
+  const client = (page as unknown as { _client?: () => CDPSession | undefined })._client?.();
+  if (typeof client?.on !== 'function') return;
+  client.on('Page.frameNavigated', (event) => {
+    if (!event.frame.parentId) mainDocuments.set(page, { id: event.frame.loaderId, puppeteer: puppeteerDocumentId(page) });
+  });
+}
 /** 文書を読み込む移動の要求の ID は、その文書の ID と同じ（puppeteer の isNavigationRequest の決まり） */
 const navigationDocumentId = (request: HTTPRequest): string => (request as unknown as { id: string }).id;
 
@@ -390,7 +412,8 @@ const navigationDocumentId = (request: HTTPRequest): string => (request as unkno
  * 本文の無い HTTP の誤りの応答（Chrome が「HTTP ERROR 403」の画面を出す）は、応答が届いている。httpError が 'unavailable'（HTTP の状態を返す scrape）なら、
  * 投げずに、その応答の URL を返す（誤りの画面の URL を返さない）。'fail'（browser_action）なら BrowserHttpError。
  * 読み取り・撮影のあとの移動も見るため、check は、最後の読み取りのあとでもう一度呼ぶ。readFrom（読み始めるときの document()）を渡すと、そのあとで別の文書が確定していたら
- * （開けるページへ移ったときも）、読んだ本文と、いまのページ（URL・画像）が別の文書なので、やり直せる失敗にする（同じ文書の中の移動は、失敗にしない）。
+ * （開けるページへ移ったときも、戻る・進むのキャッシュから前のページを戻したときも）、読んだ本文と、いまのページ（URL・画像）が別の文書なので、やり直せる失敗にする
+ * （同じ文書の中の移動は、失敗にしない）。
  * stop で覚えるのをやめる（続けて使うセッションのページ）
  */
 export function watchMainFrameFailure(page: Page): {
@@ -402,6 +425,7 @@ export function watchMainFrameFailure(page: Page): {
   failure: Promise<void>;
   stop: () => void;
 } {
+  trackMainDocument(page);
   let failed: { url: string; error: string; status?: number; document: string } | undefined;
   let navigated = false;
   const { promise: failure, resolve: notify } = Promise.withResolvers<void>();
@@ -595,7 +619,7 @@ async function renderWithStealthBrowser(
 
       // 主のフレームの文書ごとの HTTP の状態と種類（リダイレクトの後の最後のもの）。エラーの画面を本文と見分ける・PDF を見分けるのに、読んだ文書のものを使う
       // （確定しない移動（204・ダウンロード）の応答で、読んだ文書の状態・種類を書き換えない）。確定しない移動を繰り返すページでも増えないよう、
-      // いまの文書のほかは、新しい 8 件だけを持つ
+      // いまの文書を含めて 8 件までを持つ（いまの文書は消さず、ほかの古いものから消す）
       const byDocument = new Map<string, { status: number; contentType?: string }>();
       page.on('response', (response) => {
         if (!response.request().isNavigationRequest() || response.frame() !== page.mainFrame()) return;
