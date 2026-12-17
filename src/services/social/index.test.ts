@@ -60,12 +60,14 @@ describe('social search weibo', () => {
     expect(r.failures.join(' ')).toContain('renewing');
   });
   test('rate limit is unavailable, never empty', async () => {
+    let calls = 0;
     const svc = createSocialService(baseDeps({
-      weiboHttp: { getJson: async () => ({ status: 429, data: {} }) },
+      weiboHttp: { getJson: async () => { calls++; return { status: 429, data: {} }; } },
     }));
     const r = await svc.search({ platform: 'weibo', query: 'q', limit: 10, lookbackHours: 24 }, ctx());
     expect(r.status).toBe('unavailable');
     expect(r.items).toHaveLength(0);
+    expect(calls).toBe(1); // 429 は取り直さない
   });
 });
 
@@ -167,6 +169,25 @@ describe('Weibo の答えの、投稿・コメントの欄の名前が変わっ�
     const r = await svc().fetch({ url: 'https://m.weibo.cn/detail/9', commentLimit: 3 }, live());
     expect(r.post?.text).toBe('post 9');
     expect(r.post?.comments).toMatchObject({ state: 'failed', reason: 'comments unreadable' });
+  });
+
+  // 8 回目の直しで、結果の欄（cards）の無い答えを読めないページの失敗にしたので、空のページと同じ取り直しをしなくなっていた（9 回目の再監査 C M4）
+  test('検索の最初のページが読めない答え（{}・投稿の欄の名前が変わった答え）なら、空のページと同じく取り直す', async () => {
+    for (const first of [{}, { ok: 1, data: { cards: [{ card_type: 9, mblog: { idV2: '7', bidV2: 'B7', textV2: 'x' } }] } }]) {
+      let calls = 0;
+      answer = () => (++calls === 1 ? first : searchPayload([mblog('7', new Date(Date.now() - 60_000).toUTCString())]));
+      const r = await svc().search({ platform: 'weibo', query: 'q', limit: 10, lookbackHours: 24 }, live());
+      expect(r.items).toHaveLength(1);
+      expect(calls).toBe(3); // 読めない最初のページ・取り直した最初のページ・2 ページ目
+    }
+  });
+
+  test('読めない答えが続くときの取り直しは、空のページと同じ回数まで（そのあとは unavailable）', async () => {
+    let calls = 0;
+    answer = () => { calls++; return {}; };
+    const r = await svc().search({ platform: 'weibo', query: 'q', limit: 10, lookbackHours: 24 }, live());
+    expect(r.status).toBe('unavailable');
+    expect(calls).toBe(3);
   });
 
   test('コメントの本当の 0 件・本文の空のコメントだけの一覧は empty のまま', async () => {
