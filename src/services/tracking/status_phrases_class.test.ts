@@ -106,9 +106,16 @@ const IN_TRANSIT_PAGES: Record<string, string> = {
   '配達できなかった知らせ': page(`<h2>Delivery Exception</h2><p>The package cannot be delivered. We will try again.</p>${DEPARTED}`),
   ...Object.fromEntries(NOT_DELIVERED.map((text) => [`見出し「${text}」`, page(`<h1>${text}</h1>${DEPARTED}`)])),
 };
+/** 再監査 9 回目: 段の名前だけの配達済みの見出しの後に、別の状態の行（段の下に日付のある表示・古い順の履歴）が続く配達済みのページ */
+const BARE_HEADLINE: Record<string, string> = {
+  '見出しの後に、段ごとに日付の行のある進み具合の表示': '<h1>DELIVERED</h1><p>Monday, 12/15/26 at 10:32 AM</p><div>FROM</div><div>MEMPHIS, TN US</div><div>Label Created</div><div>12/10/26 3:00 PM</div><div>ON THE WAY</div><div>12/12/26</div><div>OUT FOR DELIVERY</div><div>12/15/26</div><div>DELIVERED</div><div>12/15/26</div>',
+  '見出しの後に、古い順の履歴': '<h1>Delivered</h1><p>12/15/2026</p><table><tr><td>December 10, 2026 15:00</td><td>Label Created</td></tr><tr><td>December 12, 2026 08:00</td><td>Departed from Facility, Louisville</td></tr><tr><td>December 15, 2026 10:30</td><td>Delivered, Front door, TOKYO</td></tr></table>',
+  '日本語の見出しの後に、段ごとに日付の行のある表示': '<h1>配達済み</h1><ol><li>ラベル作成済み</li><li>12/10</li><li>出荷済み</li><li>12/11</li><li>輸送中</li><li>12/12</li><li>配達済み</li><li>12/15</li></ol>',
+};
 const DELIVERED_PAGES: Record<string, string> = {
   '見出し': page('<h1>Delivered</h1><p>Your package was delivered on January 5, 2026 at 10:30 AM.</p><ul><li>January 5, 2026 10:30 Delivered, Front door</li></ul>'),
   '進み具合の表示の後の見出し': page('<ol><li>Label Created</li><li>On the Way</li><li>Out for Delivery</li><li>Delivered</li></ol><h1>Delivered</h1><p>Your package was delivered on January 5, 2026.</p>'),
+  ...Object.fromEntries(Object.entries(BARE_HEADLINE).map(([name, body]) => [name, page(body)])),
 };
 
 describe('描いた追跡ページの状態（ページを読む関数の全部）', () => {
@@ -134,10 +141,10 @@ describe('描いた追跡ページの状態（ページを読む関数の全部�
  * unknown は、状態の語に無い段の名前（statusFromText が unknown にする。運送会社が段の名前を変えた形）、subs は段の間の日付・小見出しの行。
  * 運送会社の URL が求める言語は、全部ここに要る
  */
-interface Locale { stages: [string, string]; other: string; unknown: [string, string]; subs: [string, string, string]; transit: string; history: string; delivered: string; date: string }
+interface Locale { stages: [string, string]; other: string; unknown: [string, string]; subs: [string, string, string]; transit: string; history: string; delivered: string; date: string; days: [string, string, string]; place: string }
 const LOCALES: Record<string, Locale> = {
-  en: { stages: ['Label Created', 'On the Way'], other: 'Shipment Ready', unknown: ['Label Printed', 'Package Prepared'], subs: ['12/01', 'Mon 12/02', 'Estimated'], transit: 'In Transit', history: 'December 1, 2026 10:00 Departed from Facility, Louisville', delivered: 'Delivered', date: 'December 1, 2026 10:00' },
-  ja: { stages: ['受付', '輸送中'], other: 'ラベル作成済み', unknown: ['ラベル作成済み', '出荷済み'], subs: ['12/01', '12月2日', '予定'], transit: '輸送中', history: '2026/12/01 10:00 出発 東京', delivered: '配達済み', date: '2026/12/01 10:00' },
+  en: { stages: ['Label Created', 'On the Way'], other: 'Shipment Ready', unknown: ['Label Printed', 'Package Prepared'], subs: ['12/01', 'Mon 12/02', 'Estimated'], transit: 'In Transit', history: 'December 1, 2026 10:00 Departed from Facility, Louisville', delivered: 'Delivered', date: 'December 1, 2026 10:00', days: ['December 1, 2026 10:00', 'December 2, 2026 10:00', 'December 3, 2026 10:00'], place: 'Louisville' },
+  ja: { stages: ['受付', '輸送中'], other: 'ラベル作成済み', unknown: ['ラベル作成済み', '出荷済み'], subs: ['12/01', '12月2日', '予定'], transit: '輸送中', history: '2026/12/01 10:00 出発 東京', delivered: '配達済み', date: '2026/12/01 10:00', days: ['2026/12/01 10:00', '2026/12/02 10:00', '2026/12/03 10:00'], place: '東京' },
 };
 /** 1 行の進み具合の表示の、段の区切り */
 const SEPARATORS = [' › ', ' > ', ' » ', ' → ', ' | ', ' / ', '・'];
@@ -202,6 +209,40 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
         }
       }
     }
+    expect(wrong).toEqual([]);
+  });
+
+  test('状態の語だけの見出しを、進み具合の表示（隣り合う段・1 行・段の間に日付の行。知る段・知らない段の名前）と履歴（新しい順・古い順）の前でも後でも、見出しの状態で読む', async () => {
+    const wrong: string[] = [];
+    let count = 0;
+    for (const lang of LANGS) {
+      const { stages, unknown, subs, transit, delivered, days, place } = LOCALES[lang];
+      const bars = (a: string, b: string): Record<string, string> => ({
+        隣り合う段: `<ol><li>${a}</li><li>${b}</li><li>${delivered}</li></ol>`,
+        '1 行': `<div>${a} › ${b} › ${delivered}</div>`,
+        段の間に日付の行: `<ol><li>${a}</li><li>${subs[0]}</li><li>${b}</li><li>${subs[1]}</li><li>${delivered}</li><li>${subs[2]}</li></ol>`,
+      });
+      for (const { term, status } of TERMS.filter((t) => t.lang === lang)) {
+        // 履歴（古い順）: 見出しの状態までの行（受付 → 輸送中 → 見出しの語）
+        const row = (k: number, text: string) => `<tr><td>${days[k]} ${text} ${place}</td></tr>`;
+        const oldest = status === 'registered' ? [row(2, term)] : status === 'in_transit' ? [row(0, stages[0]), row(2, term)] : [row(0, stages[0]), row(1, transit), row(2, term)];
+        for (const [names, [a, b]] of [['知る段', stages], ['知らない段', unknown]] as const) {
+          for (const [style, bar] of Object.entries(bars(a, b))) {
+            for (const [order, rows] of [['新しい順', [...oldest].reverse()], ['古い順', oldest]] as const) {
+              const table = `<table>${rows.join('')}</table>`;
+              for (const [where, html] of [['前', page(`<h2>${term}</h2>${bar}${table}`)], ['後', page(`${bar}<h2>${term}</h2>${table}`)]] as const) {
+                count++;
+                for (const f of found.pages) {
+                  const got = await statusOf(f, html);
+                  if (got !== status) wrong.push(`${f.at}: ${lang} 見出し「${term}」が${names}の${style}の${where}、履歴は${order}で ${got}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(count).toBeGreaterThan(500);
     expect(wrong).toEqual([]);
   });
 
@@ -293,6 +334,14 @@ describe('描いたページの状態（trackPackage から。ブラウザで描
       const got = await through((num) => `<p>追跡番号 ${num}</p>${bar}<h2>輸送中</h2><table><tr><td>2026/12/02 10:00 出発 東京</td></tr></table>`);
       expect(Object.keys(got).length).toBeGreaterThanOrEqual(3);
       expect(Object.values(got)).toEqual(Object.keys(got).map(() => 'in_transit strong'));
+    }
+  });
+
+  test('段の名前だけの配達済みの見出しの後に、別の状態の行（段の下に日付のある表示・古い順の履歴）が続くページは、配達済み', async () => {
+    for (const [name, body] of Object.entries(BARE_HEADLINE)) {
+      const got = await through((num) => `<p>追跡番号 ${num}</p>${body}`);
+      expect(Object.keys(got).length).toBeGreaterThanOrEqual(3);
+      expect([name, Object.values(got).map((r) => r.split(' ')[0])]).toEqual([name, Object.keys(got).map(() => 'delivered')]);
     }
   });
 

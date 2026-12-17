@@ -164,39 +164,64 @@ const BAR_DELIVERED_RE = new RegExp(`[>›»→|・/＞]\\s*(?:delivered|${STATU
 /** 段の名前のほかに、日付・時刻と区切りしか無い行（「配達済み」「Delivered 12/05」。進み具合の表示の 1 段と見分けられない） */
 const onlyStage = (line: string) => line.replace(STAGE_RE, '').replace(/[\d\s>›»→|・/,.:\-–—年月日時分]+/g, '') === '';
 
+/** 進み具合の表示の段の順（受付 → 輸送中 → 配達済み・返送）。配達済み・返送は最後の段で、同じ表示の段はその後に来ない */
+const STAGE_ORDER: Record<string, number> = { registered: 0, in_transit: 1, delivered: 2, returned: 2 };
+
+interface StatusLine { line: string; status: TrackingStatus; bar: boolean }
+
 /**
  * 状態を言う行（見出しの候補。上から順に）: statusFromText が unknown でない、160 字までの行。日本語の 2〜3 字の見出し「輸送中」も読む。
- * 欄の名前（「発送元」「受付日」など、状態の語に日・元・先の付いた行）は飛ばす。
- * 進み具合の表示は飛ばす: 段の名前を 2 つ以上並べた 1 行と、段の名前だけの行が 2 行以上続くところ（「Label Created / On the Way / Delivered」など）。
+ * 欄の名前（「発送元」「受付日」など、状態の語に日・元・先の付いた行）は飛ばす。段の名前を 2 つ以上並べた 1 行（進み具合の表示）も飛ばす。
  * 配達済みの語のほかの段の名前（輸送中など）も並べた行と、区切り（›・> など）のあとに配達済みの段がある行は、知らない段の名前が混ざった
- * 進み具合の表示として、配達済みの見出しにしない
+ * 進み具合の表示として、配達済みの見出しにしない。
+ * 段の名前だけの行が、段の順（受付 → 輸送中 → 配達済み）に 2 つ以上続くところは、進み具合の表示の段（bar）にする。間に入ってよいのは、
+ * 状態を言わない日付の行と、状態に数えない段の名前だけ。配達済み・返送の後と、順が戻るところで表示は切れる（表示の前後の、段の名前だけの見出しは段にしない）
  */
-function statusLines(bodyText: string): Array<{ line: string; status: TrackingStatus }> {
+function statusLines(bodyText: string): StatusLine[] {
   const lines = bodyText.split('\n').map((raw) => raw.replace(/\s+/g, ' ').trim());
   const stages = lines.map(stageLabels);
-  const out: Array<{ line: string; status: TrackingStatus }> = [];
+  const out: StatusLine[] = [];
+  /** 続いている段の名前だけの行（out の位置）と、最後の段の順 */
+  let run: number[] = [];
+  let last = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.length > 160 || LABEL_RE.test(line)) continue;
-    if (stages[i] >= 2 || (stages[i] === 1 && (stages[i - 1] > 0 || stages[i + 1] > 0))) continue;
-    const status = statusFromText(line);
-    if (status === 'unknown') continue;
-    if (status === 'delivered' && (BAR_DELIVERED_RE.test(line) || (line.match(STAGE_RE) ?? []).some((m) => statusFromText(m) !== 'delivered'))) continue;
-    out.push({ line, status });
+    let status: TrackingStatus | undefined = line.length > 160 || LABEL_RE.test(line) ? undefined : statusFromText(line);
+    if (status === 'delivered' && (BAR_DELIVERED_RE.test(line) || (line.match(STAGE_RE) ?? []).some((m) => statusFromText(m) !== 'delivered'))) status = undefined;
+    if (status && status !== 'unknown' && stages[i] === 1) {
+      const order = STAGE_ORDER[status] ?? 1;
+      if (run.length === 0 || last >= 2 || last > order) run = [];
+      run.push(out.length);
+      last = order;
+      out.push({ line, status, bar: false });
+      if (run.length >= 2) for (const k of run) out[k].bar = true;
+      continue;
+    }
+    if (status !== 'unknown' || !(stages[i] === 1 || /\d/.test(line) || !line)) run = [];
+    if (!status || status === 'unknown' || stages[i] >= 2) continue;
+    out.push({ line, status, bar: false });
   }
   return out;
 }
 
 /**
- * 状態の見出し: 状態を言う行（statusLines）の最初の行。ただし、段の名前（と日付）だけの配達済みの行は、ほかの段の名前を知らない進み具合の表示の
- * 最後の段かもしれないので、次の状態の行が別の状態を言えば、そちらを見出しにする（配達済みにして 24 時間キャッシュしない）。
+ * 状態の見出し: 状態を言う行（statusLines）のうち、進み具合の表示の段でない最初の行。ただし、段の名前（と日付）だけの配達済みの行は、ほかの段の名前を
+ * 知らない進み具合の表示の最後の段かもしれないので、次の行が別の状態を言い、その後に日付つきの配達済みの行（古い順の履歴の最後の行）も無ければ、
+ * 次の行を見出しにする（配達済みにして 24 時間キャッシュしない）。
  * 状態は、この 1 行だけで決める（ページ全体の字に当てると、「will be delivered」・段の名前の「Delivered」などで配達済みになる）
  */
 export function findStatusHeadline(bodyText: string): string | undefined {
   return headlineOf(statusLines(bodyText));
 }
-function headlineOf(found: Array<{ line: string; status: TrackingStatus }>): string | undefined {
-  return found.find(({ line, status }, k) => !(status === 'delivered' && onlyStage(line) && found[k + 1] && found[k + 1].status !== 'delivered'))?.line;
+function headlineOf(found: StatusLine[]): string | undefined {
+  const rest = found.filter((f) => !f.bar);
+  /** その行より後に、日付つきの配達済みの行があるか（後ろから 1 回で数える） */
+  const laterDelivered: boolean[] = [];
+  for (let k = rest.length - 1, seen = false; k >= 0; k--) {
+    laterDelivered[k] = seen;
+    if (rest[k].status === 'delivered' && /\d/.test(rest[k].line)) seen = true;
+  }
+  return rest.find(({ line, status }, k) => !(status === 'delivered' && onlyStage(line) && rest[k + 1] && rest[k + 1].status !== 'delivered' && !laterDelivered[k]))?.line;
 }
 
 /**
