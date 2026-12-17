@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { clearCache } from './cache.js';
 import { project } from './test_fixtures/ast_calls.js';
@@ -9,14 +10,14 @@ import { parseDhlTrackPage } from './services/tracking/carriers/dhl.js';
 import { parseS10TrackingNumber } from './services/tracking/postal.js';
 import { parseYahooVideoHtml, parseYahooWebHtml } from './services/yahoo.js';
 import { parseRetryAfterMs, parseYahooRealtimePayload } from './services/yahoo_realtime_api.js';
-import { getYoutubeChannel } from './services/youtube.js';
+import { getYoutubeChannel, getYoutubeTranscript } from './services/youtube.js';
 import { searchTransitRoute } from './services/life.js';
 import { searchLaws } from './services/gov.js';
 import { createGeocoder } from './services/geocoding.js';
 import { sagawaAdapter } from './services/tracking/carriers/sagawa.js';
 import { parseLyricsPage, parseReleasePage } from './services/lyrics_linkcore.js';
 import { parseAwaTrackPage } from './services/lyrics_awa.js';
-import { parseTikTokVideoUrl, parseWebVtt } from './services/tiktok.js';
+import { getTiktokPage, parseTikTokVideoUrl, parseWebVtt } from './services/tiktok.js';
 import { parseShazamResponse } from './services/song_recognition.js';
 import { parseYouTubeChannelRef, parseYouTubeUrl } from './html_parser.js';
 import { getLyrics } from './services/lyrics.js';
@@ -45,6 +46,7 @@ import type { ProviderInput } from './services/country_intel/provider_registry.j
 import { createBlueskyProvider } from './services/country_intel/providers/bluesky.js';
 import { createUsgsProvider } from './services/country_intel/providers/usgs.js';
 import { createGdacsProvider } from './services/country_intel/providers/gdacs.js';
+import { createEonetProvider } from './services/country_intel/providers/eonet.js';
 import { fetchRecentEarthquakes, fetchWeatherWarnings } from './services/disaster.js';
 import { fetchWeatherForecast } from './services/life.js';
 import { searchDietMinutes } from './services/gov.js';
@@ -73,6 +75,9 @@ import { createProdMetaHttp, createProdWeiboHttp } from './services/social/trans
  * 8 回目の再監査（C F3）: parse* の名前でなくても、上流の応答（Response）を JSON として読む関数（readJson* を呼ぶ・readText* と JSON.parse を同じ関数で呼ぶ。
  * jsonReaders）も数える。CHECKED に入れるときは、項目の欄の名前を変えた殻（shells）が要る。値を parse* に渡すだけ・1 つの値を読むものは ALLOWED に、理由を書く。
  * 型が Response の値の .json() をじかに呼ぶ関数も、上流の JSON を読む関数として数える（8 回目の再監査の取りまとめ）。
+ * 9 回目の再監査（C M3・D F2）: JSON.parse の呼び出しは全部数え（readBodyWithLimit・res.text() のあと、HTML に埋め込んだ JSON、名前を問わない）、
+ * 型の名前が Response で終わる値（Puppeteer の HTTPResponse も）の .json() も数える。鍵は囲む関数の宣言ごと（同じ名前の宣言は @目印 で分ける）。
+ * 殻は、包みだけでなく、正しい答え（手元の fixtures）の項目の欄の名前を全部変えたもの（renamed）も渡す。
  */
 
 const UNRELATED_PAGE = '<!doctype html><html lang="ja"><head><title>Service Unavailable</title></head><body><h1>ただいまメンテナンス中です</h1><p>しばらくしてから、もう一度お試しください。</p><a href="https://example.org/">トップへ</a></body></html>';
@@ -162,6 +167,37 @@ const flightPage = (diainfo: unknown[]) => nextData({ props: { pageProps: { upda
 const ATOM = (entry: string) => `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom" xmlns:yt="http://www.youtube.com/xml/schemas/2015"><title>テストの局</title>${entry}</feed>`;
 const NOMINATIM_HIT = [{ display_name: '作り物の地名', lat: '35.6', lon: '139.7' }];
 const SHAZAM_HIT = { matches: [{ id: '900001', offset: 61.25, timeskew: 0.0001, frequencyskew: 0 }], track: { key: '900001', title: '作り物の曲', subtitle: '作り物の歌手', trackadamid: '1700000001', sections: [] } };
+/** 正しい答えの項目の、欄の名前を全部変える（9 回目の再監査 D F2。包みだけを変えた殻では、項目を読めない一覧を見落とす） */
+const renamed = (item: object) => Object.fromEntries(Object.entries(item).map(([k, v]) => [`${k}V2`, v]));
+/** 国の情報の提供元の、手元の正しい答え（src/services/country_intel/fixtures） */
+const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./services/country_intel/fixtures/${name}`, import.meta.url), 'utf8'));
+const NAGER_OK = fixture('nager.json');
+const WORLD_BANK_OK = fixture('worldbank.json');
+const EONET_OK = fixture('eonet.json');
+const YT_ID = 'PcYtContrct';
+const YT_TRACK = { baseUrl: `https://www.youtube.com/api/timedtext?v=${YT_ID}&lang=ja`, languageCode: 'ja', name: { simpleText: '日本語' } };
+const ytPlayer = (tracks: unknown[]) => ({ playabilityStatus: { status: 'OK' }, videoDetails: { videoId: YT_ID, title: '作り物の動画', lengthSeconds: '60' }, captions: { playerCaptionsTracklistRenderer: { captionTracks: tracks } } });
+const YT_JSON3 = { events: [{ tStartMs: 0, dDurationMs: 2000, segs: [{ utf8: '作り物の字幕' }] }] };
+/** YouTube の字幕（getYoutubeTranscript）を、player の答え（省けば 500）・動画のページ・字幕の本文を作り物にして読ませる（キャッシュは残さない） */
+async function viaYoutube(o: { player?: unknown; watch?: string; captions?: unknown }) {
+  try {
+    return await getYoutubeTranscript({ url: YT_ID, noCache: true }, {
+      fetchFn: (async (url: string) => {
+        const path = new URL(url).pathname;
+        if (path === '/youtubei/v1/player') return o.player === undefined ? new Response('', { status: 500 }) : new Response(bodyOf(o.player));
+        if (path === '/api/timedtext') return new Response(bodyOf(o.captions));
+        throw new Error(`unexpected fetch ${url}`);
+      }) as unknown as typeof fetch,
+      fetchWatchPage: async () => o.watch ?? '<html><body></body></html>',
+    });
+  } finally {
+    clearCache();
+  }
+}
+/** 字幕を読めない答え（unavailable）。字幕の無い動画（none）にしない */
+const transcriptUnreadable = (r: unknown) => (r as { transcript?: { status?: string } }).transcript?.status === 'unavailable';
+const TT_URL = 'https://www.tiktok.com/@parser_contract/video/7000000000000000777';
+const tiktokPage = (video: object) => `<html><body><script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify({ __DEFAULT_SCOPE__: { 'webapp.video-detail': { statusCode: 0, itemInfo: { itemStruct: { desc: '作り物の動画', createTime: '1760000000', author: { uniqueId: 'parser_contract' }, video: { duration: 30, ...video } } } } } })}</script></body></html>`;
 
 /** 実際に呼んで確かめる（キーは「ファイル#関数名」）。unrecognised を省くと、null・undefined だけを「読めない」とみなす */
 const CHECKED: Record<string, Check> = {
@@ -202,8 +238,10 @@ const CHECKED: Record<string, Check> = {
   })('作り物市1-2-3'), unrecognised: (r) => (r as { degraded?: boolean }).degraded === true, shells: [
     ['住所の座標の欄の名前が変わった答え', [{ geometryV2: { coordinates: [139.7, 35.6] }, properties: { title: '作り物市' } }]],
   ] },
-  'src/services/tracking/carriers/sagawa.ts#parseSearchResult': { call: (b) => viaFetch(b, () => sagawaAdapter.track('123456789012')), unrecognised: (r) => (r as { status?: string }).status === 'error', shells: [
+  // 荷物の欄を読めない結果は unknown（状態を決めない。確かめた答えにしないので、短くだけキャッシュ）でもよい
+  'src/services/tracking/carriers/sagawa.ts#parseSearchResult': { call: (b) => viaFetch(b, () => sagawaAdapter.track('123456789012')), unrecognised: (r) => ['error', 'unknown'].includes((r as { status?: string }).status ?? ''), shells: [
     ['アクションの戻り値の欄の名前が変わった答え', '0:["$@1",[]]\n1:{"okV2":true,"resultsV2":[{"status":"配達完了"}]}\n'],
+    ['結果はあるが荷物の欄の名前が全部変わった答え', `0:["$@1",[]]\n1:${JSON.stringify({ ok: true, results: [renamed({ status: '配達完了', dateLines: [{ label: '配達完了日', value: '12月1日' }], history: [{ status: '配達完了', date: '12/1', office: 'B' }] })] })}\n`],
   ] },
   'src/services/yahoo_realtime_api.ts#parseYahooRealtimePayload': { call: (b) => parseYahooRealtimePayload(b), shells: [
     ['投稿の一覧の欄の名前が変わった答え', { timeline: { head: { totalResultsAvailable: 3 }, entries: [{ id: '1', displayText: 'x' }] } }],
@@ -245,20 +283,25 @@ const CHECKED: Record<string, Check> = {
   'src/net/ip_policy.ts#parseIpv4ToUint32': { call: (b) => parseIpv4ToUint32(b), noShell: NOT_A_PAGE },
   'src/net/egress_gateway.ts#parseUpstreamProxyUrl': { call: (b) => parseUpstreamProxyUrl(b), noShell: NOT_A_PAGE },
   'src/events.ts#parseEventTime': { call: (b) => parseEventTime(b, 'start'), noShell: NOT_A_PAGE },
-  'src/security/api_keys.ts#parseApiKeyFile': { call: (b) => parseApiKeyFile(b), unrecognised: (r) => (r as { errors: string[] }).errors.length > 0, noShell: '運用者の API キーのファイルを読む（上流の応答ではない）' },
+  // 運用者の API キーのファイル（上流の応答ではない）。JSON の一覧なので、項目の欄の名前を変えた殻も渡す
+  'src/security/api_keys.ts#parseApiKeyFile': { call: (b) => parseApiKeyFile(b), unrecognised: (r) => (r as { errors: string[] }).errors.length > 0, shells: [
+    ['鍵の一覧はあるが鍵の欄の名前が全部変わったファイル', JSON.stringify({ keys: [renamed({ name: 'ops', key: 'k'.repeat(32) })] })],
+  ] },
   'src/services/postal_code.ts#parseChomeRange': { call: (b) => parseChomeRange(b), noShell: NOT_A_PAGE },
   'src/services/social/weibo.ts#parseWeiboTime': { call: (b) => parseWeiboTime(b), noShell: NOT_A_PAGE },
-  'src/services/country_intel/providers/wallstreet_live.ts#parseWallstreetLiveJson': { call: (b) => parseWallstreetLiveJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ data: { itemsV2: [{ title: 't', uri: 'https://example.org/a' }] } })]] },
-  'src/services/country_intel/providers/weibo_hot.ts#parseWeiboHotJson': { call: (b) => parseWeiboHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ data: { realtimeV2: [{ word: 't', num: 1 }] } })]] },
-  'src/services/country_intel/providers/weibo_hot.ts#parseNewsnowWeiboMirror': { call: (b) => parseNewsnowWeiboMirror(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ itemsV2: [{ title: 't' }] })]] },
-  'src/services/country_intel/providers/zhihu_hot.ts#parseZhihuHotJson': { call: (b) => parseZhihuHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ dataV2: [{ target: { title_area: { text: 't' } } }] })]] },
-  'src/services/country_intel/providers/toutiao_hot.ts#parseToutiaoHotJson': { call: (b) => parseToutiaoHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ dataV2: [{ Title: 't' }] })]] },
-  'src/services/country_intel/providers/thepaper_hot.ts#parseThepaperHotJson': { call: (b) => parseThepaperHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ data: { hotNewsV2: [{ contId: '1', name: 't' }] } })]] },
-  'src/services/country_intel/providers/cctv_news.ts#parseCctvNewsJsonp': { call: (b) => parseCctvNewsJsonp(b, 'world'), shells: [['一覧の欄の名前が変わった答え', `world(${JSON.stringify({ data: { listV2: [{ title: 't', url: 'https://example.org/a' }] } })})`]] },
-  'src/services/country_intel/providers/nager.ts#parseNagerDetails': { call: (b) => parseNagerDetails(any(b), INPUT, NOW), shells: [['祝日の一覧を包む形に変わった答え', { holidays: [{ date: '2026-01-01', localName: 't' }] }]] },
-  'src/services/country_intel/providers/nager.ts#parseNagerResponse': { call: (b) => parseNagerResponse(any(b), INPUT), shells: [['祝日の一覧を包む形に変わった答え', { holidays: [{ date: '2026-01-01', localName: 't' }] }]] },
-  'src/services/country_intel/providers/worldbank.ts#parseWorldBankIndicator': { call: (b) => parseWorldBankIndicator(any(b), WORLD_BANK_INDICATORS[0], 'https://api.worldbank.org/x', INPUT, NOW), shells: [
+  'src/services/country_intel/providers/wallstreet_live.ts#parseWallstreetLiveJson': { call: (b) => parseWallstreetLiveJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ data: { itemsV2: [{ title: 't', uri: 'https://example.org/a' }] } })], ['一覧はあるが項目の欄の名前が全部変わった答え', JSON.stringify({ data: { items: [renamed({ id: 1, title: 't', content_text: 'x', uri: 'https://example.org/a' })] } })]] },
+  'src/services/country_intel/providers/weibo_hot.ts#parseWeiboHotJson': { call: (b) => parseWeiboHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ data: { realtimeV2: [{ word: 't', num: 1 }] } })], ['一覧はあるが項目の欄の名前が全部変わった答え', JSON.stringify({ data: { realtime: [renamed({ word: 't', note: 't', word_scheme: '#t#', num: 1 })] } })]] },
+  'src/services/country_intel/providers/weibo_hot.ts#parseNewsnowWeiboMirror': { call: (b) => parseNewsnowWeiboMirror(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ itemsV2: [{ title: 't' }] })], ['一覧はあるが項目の欄の名前が全部変わった答え', JSON.stringify({ items: [renamed({ id: '1', title: 't', url: 'https://example.org/a' })] })]] },
+  'src/services/country_intel/providers/zhihu_hot.ts#parseZhihuHotJson': { call: (b) => parseZhihuHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ dataV2: [{ target: { title_area: { text: 't' } } }] })], ['一覧はあるが項目の欄の名前が全部変わった答え', JSON.stringify({ data: [renamed({ target: { title_area: { text: 't' }, link: { url: 'https://example.org/a' } } })] })]] },
+  'src/services/country_intel/providers/toutiao_hot.ts#parseToutiaoHotJson': { call: (b) => parseToutiaoHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ dataV2: [{ Title: 't' }] })], ['一覧はあるが項目の欄の名前が全部変わった答え', JSON.stringify({ data: [renamed({ ClusterIdStr: '1', Title: 't', Url: 'https://example.org/a' })] })]] },
+  'src/services/country_intel/providers/thepaper_hot.ts#parseThepaperHotJson': { call: (b) => parseThepaperHotJson(b), shells: [['一覧の欄の名前が変わった答え', JSON.stringify({ data: { hotNewsV2: [{ contId: '1', name: 't' }] } })], ['一覧はあるが項目の欄の名前が全部変わった答え', JSON.stringify({ data: { hotNews: [renamed({ contId: '1', name: 't' })] } })]] },
+  'src/services/country_intel/providers/cctv_news.ts#parseCctvNewsJsonp': { call: (b) => parseCctvNewsJsonp(b, 'world'), shells: [['一覧の欄の名前が変わった答え', `world(${JSON.stringify({ data: { listV2: [{ title: 't', url: 'https://example.org/a' }] } })})`], ['一覧はあるが項目の欄の名前が全部変わった答え', `world(${JSON.stringify({ data: { list: [renamed({ title: 't', url: 'https://example.org/a' })] } })})`]] },
+  'src/services/country_intel/providers/nager.ts#parseNagerDetails': { call: (b) => parseNagerDetails(any(b), INPUT, NOW), shells: [['祝日の一覧を包む形に変わった答え', { holidays: [{ date: '2026-01-01', localName: 't' }] }], ['一覧はあるが祝日の欄の名前が全部変わった答え', NAGER_OK.map(renamed)]] },
+  'src/services/country_intel/providers/nager.ts#parseNagerResponse': { call: (b) => parseNagerResponse(any(b), INPUT), shells: [['祝日の一覧を包む形に変わった答え', { holidays: [{ date: '2026-01-01', localName: 't' }] }], ['一覧はあるが祝日の欄の名前が全部変わった答え', NAGER_OK.map(renamed)]] },
+  // undefined は「値の無い指標」（本当の答え）なので、読めない答えは投げる
+  'src/services/country_intel/providers/worldbank.ts#parseWorldBankIndicator': { call: (b) => parseWorldBankIndicator(any(b), WORLD_BANK_INDICATORS[0], 'https://api.worldbank.org/x', INPUT, NOW), unrecognised: () => false, shells: [
     ['系列の欄が無い答え（頭の情報だけ）', [{ page: 1, pages: 1, total: 1 }]],
+    ['系列はあるが観測の欄の名前が全部変わった答え', [WORLD_BANK_OK[0], WORLD_BANK_OK[1].map(renamed)]],
   ] },
   'src/services/country_intel/providers/gdacs.ts#parseGdacsFeed': { call: (b) => parseGdacsFeed(b, INPUT, NOW), shells: [['channel の名前が変わった RSS', '<?xml version="1.0"?><rss version="2.0"><channelV2><item><title>t</title></item></channelV2></rss>']] },
   'src/services/country_intel/providers/fediverse.ts#parseMisskeyNotes': { call: (b) => parseMisskeyNotes(any(b), 'https://misskey.example'), shells: [
@@ -320,6 +363,8 @@ Object.assign(CHECKED, {
   'src/services/traffic.ts#fetchFlightStatus': { call: (b) => viaRoute(() => b, () => fetchFlightStatus({ airport: '羽田' })),
     unrecognised: (r) => (r as { flights: unknown[]; summary: string }).flights.length === 0 && (r as { summary: string }).summary.includes('読み取れませんでした'), shells: [
       ['便の一覧はあるが便の欄の名前が全部変わったページ', flightPage([{ diaTimeV2: '10:00', letterCodeV2: 'JL', flightNumberV2: '101', airlineNameV2: '日本航空', depatureNameV2: '大阪(伊丹)', displayStatusV2: '出発済み' }])],
+      // 要約（「順調に運航」）を決める欄だけの名前が変わったページ（9 回目の再監査 D F3）
+      ['便はあるが運航の状態の欄の名前が変わったページ', flightPage([{ diaTime: '10:00', letterCode: 'JL', flightNumber: '101', airlineName: '日本航空', depatureName: '大阪(伊丹)', displayStatusV2: '欠航' }])],
     ] },
   'src/services/tracking/carriers/dhl.ts#track': { call: (b) => viaCarrierApi('dhl', '1234567890', b), unrecognised: apiFailed, shells: [
     ['荷物の一覧の欄の名前が変わった答え', { shipmentsV2: [{ id: '1234567890', status: { description: 'In transit' } }] }],
@@ -350,7 +395,7 @@ Object.assign(CHECKED, {
     ['件数と一覧はあるが施設の欄の名前が変わった答え', { count: 2, results: [{ nameV2: '作り物の駅' }, { nameV2: '作り物の港' }] }],
   ] },
   // Weibo の検索（投稿の取得・コメントは src/services/social/index.test.ts）。読めないページは unavailable（empty にしない）
-  'src/services/social/transport.ts#getJson': { call: (b) => viaWeiboSearch(b), unrecognised: (r) => (r as { status: string }).status === 'unavailable', shells: [
+  'src/services/social/transport.ts#getJson@JSON.parse(text)': { call: (b) => viaWeiboSearch(b), unrecognised: (r) => (r as { status: string }).status === 'unavailable', shells: [
     ['検索の結果の欄（data）の名前が変わった答え', { ok: 1, dataV2: { cards: [{ card_type: 9, mblog: { id: '1', text: 'x' } }] } }],
     ['投稿はあるが投稿の欄の名前が変わった答え', { ok: 1, data: { cards: [{ card_type: 9, mblog: { idV2: '1', bidV2: 'B1', textV2: 'x' } }] } }],
   ] },
@@ -366,6 +411,31 @@ Object.assign(CHECKED, {
   'src/services/country_intel/providers/gdacs.ts#fetchGdacsApi': { call: (b) => createGdacsProvider(providerFetch((u) => (u.pathname.includes('/gdacsapi/') ? b : 503))).run(INPUT, new AbortController().signal), shells: [
     ['災害の一覧はあるが中身（properties）の名前が変わった答え', { features: [{ propertiesV2: { eventtype: 'EQ', eventid: 1, country: 'Japan', url: { report: 'https://www.gdacs.org/report.aspx?eventid=1' } } }] }],
     ['災害はあるが国と URL の欄の名前が変わった答え', { features: [{ properties: { eventtype: 'EQ', eventid: 1, countryV2: 'Japan', urlV2: { report: 'https://www.gdacs.org/report.aspx?eventid=1' } } }] }],
+  ] },
+} satisfies Record<string, Check>);
+
+// JSON.parse で上流の本文を読む関数のうち、9 回目の再監査（C M3・D F2）で数えるようにしたもの。殻は、正しい答えの項目の欄の名前を全部変えたもの
+Object.assign(CHECKED, {
+  'src/services/country_intel/providers/eonet.ts#run': { call: (b) => createEonetProvider(providerFetch(() => b)).run(INPUT, new AbortController().signal), shells: [
+    ['出来事の一覧はあるが欄の名前が全部変わった答え', { events: EONET_OK.events.map(renamed) }],
+  ] },
+  'src/services/youtube.ts#fetchPlayer': { call: (b) => viaYoutube({ player: b, captions: YT_JSON3 }), unrecognised: transcriptUnreadable, shells: [
+    ['字幕の一覧はあるが字幕の欄の名前が全部変わった player の答え', ytPlayer([renamed(YT_TRACK)])],
+  ] },
+  // player が使えないときに読む、動画のページに埋め込まれた答え
+  'src/services/youtube.ts#extractInitialPlayerResponse': { call: (b) => viaYoutube({ watch: b, captions: YT_JSON3 }), unrecognised: transcriptUnreadable, shells: [
+    ['字幕の一覧はあるが字幕の欄の名前が全部変わった動画のページ', `<html><script>var ytInitialPlayerResponse = ${JSON.stringify(ytPlayer([renamed(YT_TRACK)]))};</script></html>`],
+  ] },
+  'src/services/youtube.ts#fetchCaptions': { call: (b) => viaYoutube({ player: ytPlayer([YT_TRACK]), captions: b }), unrecognised: transcriptUnreadable, shells: [
+    ['event はあるが欄の名前が全部変わった字幕（json3）', { events: YT_JSON3.events.map(renamed) }],
+  ] },
+  // 埋め込みのデータの無いページは undefined（scrape はふつうのページとして読む）。字幕の取得の失敗（captionFailed）も「読めない」とみなす
+  'src/services/tiktok.ts#readItem': { call: async (b) => {
+    const page = await getTiktokPage(b, TT_URL);
+    return page?.captionFailed ? undefined : page;
+  }, shells: [
+    ['字幕の一覧はあるが字幕の欄の名前が全部変わった動画のページ', tiktokPage({ claInfo: { captionInfos: [renamed({ url: 'https://v16-webapp.tiktok.com/a.vtt', languageCode: 'ja', isAutoGen: true, isOriginalCaption: true })] } })],
+    ['字幕の一覧（subtitleInfos）はあるが欄の名前が全部変わった動画のページ', tiktokPage({ subtitleInfos: [renamed({ Url: 'https://v16-webapp.tiktok.com/a.vtt', LanguageCodeName: 'jpn-JP', Format: 'webvtt', Source: 'ASR' })] })],
   ] },
 } satisfies Record<string, Check>);
 
@@ -389,7 +459,7 @@ const ALLOWED: Record<string, string> = {
   'src/services/country_intel/providers/gdelt_files.ts#parseGdeltExport': '呼ぶ側は zip を開いてから渡す（HTML・空の本文は開けずに DECOMPRESS_FAILED）',
   'src/services/country_intel/providers/gdelt_files.ts#parseGdeltLastUpdate': '呼ぶ側は一覧が空なら 502（GDELT export list is empty）にする',
   'src/services/country_intel/providers/gdelt_events.ts#parseGdeltEventsResponse': 'parseGdeltExport の行（Sora の側で作った値）だけを受け取る',
-  'src/services/country_intel/providers/eonet.ts#parseEonetResponse': '呼ぶ側が JSON と events の配列を確かめてから渡す（違えば 502）',
+  'src/services/country_intel/providers/eonet.ts#parseEonetResponse': '呼ぶ側（run。CHECKED）が、JSON・events の配列と、id と URL を読める出来事が 1 つはあることを確かめてから渡す（違えば 502）',
   'src/services/country_intel/providers/bluesky.ts#parseBlueskySearchResponse': '呼ぶ側が posts の配列を確かめてから渡す（違えば 502）',
   'src/services/country_intel/providers/usgs.ts#parseUsgsResponse': '呼ぶ側が JSON の型と features の配列を確かめてから渡す（違えば 502）',
   'src/services/country_intel/providers/gdacs.ts#parseGdacsApi': '同上（GDACS の API。型と features の配列）',
@@ -430,6 +500,42 @@ const ALLOWED: Record<string, string> = {
   'src/services/country_intel/providers/fediverse.ts#run': 'Mastodon の投稿の一覧を parseMastodonStatuses（CHECKED。一覧はあるが投稿の欄の名前が変わった殻）で読む。読めないインスタンスは gaps（partial）',
   'src/services/country_intel/providers/wiki_current.ts#run': '1 つの値（頁の wikitext の文字列）を読む（項目の一覧ではない）。文字列の無い答えは 502',
   'src/mcp.ts#sanitizeMcpResponse': 'Sora の MCP の答え（Sora が作った JSON-RPC）を整形する（上流の応答ではない）',
+  // JSON.parse を呼ぶ関数（9 回目の再監査で数えるようにしたもの）のうち、上流の項目の一覧を読まないもの
+  'src/services/social/transport.ts#getJson@readJsonWithLimit': 'Meta の oEmbed の JSON（1 つの投稿の文。一覧ではない）。文が無ければ呼ぶ側が警告を付け、ページにも本文が無ければ "no readable body" の失敗にする',
+  'src/browser_stealth.ts#renderWithStealthBrowser': 'TimeTree の予定の JSON（Puppeteer の HTTPResponse.json()）は、描いたページに足すだけ。読めない・予定を読めない答えは足さず、描いたページをそのまま読む（enrichTimeTreeHtml。0 件の答えを作らない）',
+  'src/html_parser.ts#convertHtmlToMarkdown': 'ページの JSON-LD（題名・日付などの付け足しの情報）。読めない JSON-LD は省くだけで、本文は HTML から読む',
+  'src/services/hts_archive.ts#runCheck': 'USITC の全件は行を読まず、受けたバイト列のまま保存する（配列で 100 行以上かだけを確かめる）。版の一覧は現行版（status: current）の名前を読めなければ失敗（lastError）にする',
+  'src/services/hts_archive.ts#readArchiveIndex': 'Sora が書いた版の一覧のファイル（index.json）を読む（上流の応答ではない）',
+  'src/services/cross_index.ts#download': '取得した索引の SHA-256 を、Sora に書き込んだ値と照らしてから読む（中身が変われば失敗。上流の形は変わりえない）',
+  'src/services/country_intel/providers/baidu_hot.ts#jsonHotEntries': '呼ぶ側は空なら次の段（HTML・TopHub）へ進み、全部の段が空なら 502（envelope unexpected）にする',
+  'src/services/yahoo.ts#yahooResultHasData': '同梱の検索バイナリの答えに項目があるかを、混雑の判定のためだけに見る（答えには使わない）',
+  'src/services/yahoo.ts#callYahooMcp': '同梱の検索バイナリ（Sora と一緒に配る子のプロセス）の JSON-RPC の行を読む。一覧の中身は呼ぶ側（binaryListJson など）が読む',
+  'src/services/yahoo.ts#binaryListJson': '同梱の検索バイナリの答え。一覧の欄の無い答えは投げる（呼ぶ側は raw・失敗）。項目の形はバイナリが作る（Yahoo のページを読むのはバイナリ）',
+  'src/services/yahoo.ts#readRealtimeProviderList': '既定の取得（callYahooRealtimeJson）が Sora の側で JSON にした投稿の一覧を読み戻す。投稿の一覧は parseYahooRealtimePayload（CHECKED。投稿の欄の名前が変わった殻）が読む',
+  'src/services/hts_model.ts#instantiateHtsModel': '同梱の関税分類モデル（WebAssembly）の出力を読む（上流の応答ではない）',
+  'src/extractor/rs_trafilatura.ts#runRs': '同梱の本文の抜き出し（rs-trafilatura の子のプロセス）の出力を読む。本文の欄が無ければ undefined で、ほかの抜き出しを使う',
+  'src/html_convert.ts#readChildLine': 'HTML の変換の子のプロセスの行を読む（上流の応答ではない。形の合わない行は約束違反として捨てる）',
+  'src/html_convert_protocol.ts#decodeConvertRequest': 'HTML の変換の子が、親（Sora）からの頼み方の行を読む（上流の応答ではない）',
+  'src/pdf_child.ts#handleLine': 'PDF の解析の子のプロセスの行を読む（上流の応答ではない）',
+  'src/browser_cdp_transport.ts##failedPaused': '手元の Chromium の CDP の通知を読む（上流の応答ではない）',
+  'src/browser_session.ts#evaluateResult': 'Sora が JSON.stringify した値を、長さを確かめて戻す（上流の応答ではない）',
+  'src/mcp.ts#transform': 'Sora の MCP の答え（Sora が作った SSE の data の行）を整形する（上流の応答ではない）',
+  'src/db.ts#dbGetCache': 'Sora が書いたキャッシュの行を読む（上流の応答ではない）',
+  'src/db.ts#dbGetTenantCookies': 'Sora が保存した Cookie の行を読む（上流の応答ではない）',
+  'src/db.ts#dbGetTenantStorage': 'Sora が保存した localStorage の行を読む（上流の応答ではない）',
+  'src/services/country_intel/db.ts#getCountryContext': 'Sora が保存した国の情報の報告を読む（上流の応答ではない）',
+  'src/services/country_intel/db.ts#toEvidenceDetail': 'Sora が保存した根拠の詳細を読む（上流の応答ではない）',
+  'src/services/country_intel/db.ts#decodePageCursor': 'Sora が出した続きの印（カーソル）を読む。読めなければ RangeError（上流の応答ではない）',
+  'src/services/address_data.ts#master': 'Sora が作って保存した住所のデータ（ja.json）を読む（上流の応答ではない。上流の CSV は作るときに読む）',
+  'src/services/address_data.ts#towns': '同上（town.json）',
+  'src/services/address_data.ts#numbers': '同上（ranges.json）',
+  'src/services/address_data.ts#mlit': '同上（index.json）',
+  'src/services/address_jobs.ts#buildIndex': '同上（Sora が作った全国マスターの ja.json）',
+  'src/services/address_jobs.ts#buildNum': '同上（Sora が作った町字の town.json）',
+  'src/services/address_normalize.ts#json': '同上（住所の正規化の部品に渡す、Sora が作ったデータのファイル）',
+  'src/services/address_normalize.ts#withJapaneseTown': '同上（town.json）',
+  'src/services/address_normalize.ts#serveCity': '同上（town.json）',
+  'src/services/address_store.ts#read': 'Sora が書いた住所のデータの状態のファイルを読む（上流の応答ではない）',
 };
 
 /**
@@ -458,8 +564,12 @@ function ownerNode(node: ts.Node): ts.Node | undefined {
 }
 
 /**
- * 上流の応答を JSON として読む関数（「ファイル#囲む関数」。8 回目の再監査 C F3）。読み口は、src の read(Json|Text)* のうち、最初の引数が Response のもの
- * （型検査器で数える）。readJson* を呼ぶ関数と、readText* と JSON.parse を同じ関数で呼ぶ関数と、型が Response の値の .json() を呼ぶ関数を返す（読み口どうしの呼び出しは除く）
+ * 上流の応答を JSON として読む場所を囲む関数（「ファイル#囲む関数」。8 回目の再監査 C F3、9 回目の再監査 C M3・D F2 で広げた）。型検査器で数える場所は、
+ * ① src の read(Json|Text)* のうち最初の引数が Response のもの（読み口）の、readJson* の呼び出し、
+ * ② JSON.parse の呼び出しの全部（readBodyWithLimit・res.text()・readText* のあと、HTML に埋め込んだ JSON、読む関数と分けた関数、名前を問わない）、
+ * ③ 型の名前が Response で終わる値（fetch の Response・Puppeteer の HTTPResponse。null・undefined を除いて）の .json()。読み口の中の場所は除く。
+ * 鍵は囲む関数の宣言ごと。同じ「ファイル#囲む関数」の宣言が 2 つ以上あるとき（2 つのオブジェクトの欄の getJson など）は、表の鍵に「@目印」を付けて分ける。
+ * 目印は、その宣言の字にだけある字（どれにも合わない・2 つ以上に合う目印の鍵は、見つからない鍵として落ちる）。
  */
 function jsonReaders(): string[] {
   const p = project();
@@ -468,21 +578,35 @@ function jsonReaders(): string[] {
     return first !== undefined && p.checker.typeToString(p.checker.getTypeOfSymbolAtLocation(first, f.node)) === 'Response';
   });
   const readerKeys = new Set(readers.map((f) => `${f.file}#${f.name}`));
-  const found = new Set<string>();
-  for (const reader of readers) {
-    for (const site of p.references({ file: reader.file, name: reader.name })) {
-      const key = `${site.file}#${site.owner}`;
-      if (readerKeys.has(key) || (site.kind !== 'call' && site.kind !== 'alias-call')) continue;
-      if (/^readJson/.test(reader.name) || ownerNode(site.node)?.getText().includes('JSON.parse(')) found.add(key);
+  /** 「ファイル#囲む関数」→ 囲む関数の宣言（最上位なら、そのファイル） */
+  const decls = new Map<string, Set<ts.Node>>();
+  const add = (site: { file: string; owner: string; node: ts.Node }) => {
+    const key = `${site.file}#${site.owner}`;
+    if (readerKeys.has(key)) return;
+    decls.set(key, (decls.get(key) ?? new Set()).add(ownerNode(site.node) ?? site.node.getSourceFile()));
+  };
+  for (const reader of readers.filter((f) => /^readJson/.test(f.name))) {
+    for (const site of p.references({ file: reader.file, name: reader.name })) if (site.kind === 'call' || site.kind === 'alias-call') add(site);
+  }
+  for (const site of p.methodCalls(['parse'])) if (site.receiverType === 'JSON') add(site);
+  for (const site of p.methodCalls(['json'])) {
+    if (/Response$/.test(p.checker.typeToString(p.checker.getNonNullableType(p.checker.getTypeAtLocation(site.receiver))))) add(site);
+  }
+  const listed = [...Object.keys(CHECKED), ...Object.keys(ALLOWED), ...Object.keys(GAPS)];
+  const found: string[] = [];
+  for (const [key, nodes] of decls) {
+    if (nodes.size === 1) {
+      found.push(key);
+      continue;
+    }
+    const only = (anchor: string) => [...nodes].filter((n) => n.getText().includes(anchor)).length === 1;
+    for (const node of nodes) {
+      const hits = listed.filter((k) => k.startsWith(`${key}@`) && node.getText().includes(k.slice(key.length + 1)) && only(k.slice(key.length + 1)));
+      const line = node.getSourceFile().getLineAndCharacterOfPosition(node.getStart()).line + 1;
+      found.push(hits.length === 1 ? hits[0] : `${key}@（${line} 行目の宣言。同じ名前の関数がほかにもあるので、表の鍵に @目印 を付ける）`);
     }
   }
-  // 型が Response の値（null・undefined を除いて）の .json() をじかに呼ぶ場所
-  for (const site of p.methodCalls(['json'])) {
-    const key = `${site.file}#${site.owner}`;
-    if (readerKeys.has(key) || p.checker.typeToString(p.checker.getNonNullableType(p.checker.getTypeAtLocation(site.receiver))) !== 'Response') continue;
-    found.add(key);
-  }
-  return [...found].sort();
+  return found.sort();
 }
 
 /** 約束を守らなかった入力の一覧（空なら守った）。inputs を省くと、関係のない HTML と空の本文 */
