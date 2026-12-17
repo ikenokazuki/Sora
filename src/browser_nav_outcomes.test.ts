@@ -22,7 +22,8 @@ import { within } from './test_fixtures/wait.js';
  * - セッションは止まったままにならない（次の呼び出しが 200 で、url を渡せばまた開ける）
  * JavaScript の移動がダウンロード・204 なら、ページは元のまま（元のページの本文が正しい答え）
  * 本文が切れた文書のあとの、確定しない移動（転送のあとのダウンロード・204）と同じ文書の中の移動（pushState・#）は、切れた文書のまま（失敗）。
- * 読み取りのあとで開けるページへ移ったら、失敗か、url・本文・画像がどれも同じ文書（読んだページ）のもの。同じ文書の中の移動だけなら、成功
+ * 読み取りのあとで開けるページへ移ったら、失敗か、url・本文・画像がどれも同じ文書（読んだページ）のもの。同じ文書の中の移動だけなら、成功。
+ * 戻る・進むのキャッシュから前のページを戻す移動（history.back()）も、別の文書への移動に数える（読んだあとなら失敗、読む前なら戻したページの状態）
  * 本文のある 404 のページ・開けるページが、あとで確定しない移動（204・PDF のダウンロード・ほかのダウンロード）をしても、HTTP の状態・種類は読んだページのもの
  * （contentStatus・警告・キャッシュの長さが、確定しなかった移動の応答で変わらない）
  * 入口の一覧は手で書くが、ページを移動させる呼び出し（goto など）は、下の試験が src から数え、この表の入口か、理由のある例外に当たることを求める
@@ -31,14 +32,17 @@ import { within } from './test_fixtures/wait.js';
 type Outcome =
   | 'refused' | 'unresolved' | 'empty404' | 'empty500' | 'body404' | 'download' | 'noContent' | 'truncated' | 'chunkCut' | 'aboutBlank' | 'lateNav'
   | 'cutThenDownload' | 'cutThenNoContent' | 'cutThenPush' | 'lateNavOk' | 'latePush'
-  | 'body404ThenNoContent' | 'body404ThenPdf' | 'body404ThenDownload' | 'okThenNoContent' | 'okThenPdf' | 'okThenDownload';
-const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent', 'truncated', 'chunkCut', 'aboutBlank', 'lateNav', 'cutThenDownload', 'cutThenNoContent', 'cutThenPush', 'lateNavOk', 'latePush', 'body404ThenNoContent', 'body404ThenPdf', 'body404ThenDownload', 'okThenNoContent', 'okThenPdf', 'okThenDownload'];
+  | 'body404ThenNoContent' | 'body404ThenPdf' | 'body404ThenDownload' | 'okThenNoContent' | 'okThenPdf' | 'okThenDownload' | 'lateBack' | 'backBeforeRead';
+const OUTCOMES: Outcome[] = ['refused', 'unresolved', 'empty404', 'empty500', 'body404', 'download', 'noContent', 'truncated', 'chunkCut', 'aboutBlank', 'lateNav', 'cutThenDownload', 'cutThenNoContent', 'cutThenPush', 'lateNavOk', 'latePush', 'body404ThenNoContent', 'body404ThenPdf', 'body404ThenDownload', 'okThenNoContent', 'okThenPdf', 'okThenDownload', 'lateBack', 'backBeforeRead'];
 /** 本文が切れた文書が、そのあとで自分で動く（転送のあとのダウンロード・204、同じ文書の中の移動）。行き先は、切れた文書のスクリプトが決める */
 const CUT_THEN: Partial<Record<Outcome, string>> = { cutThenDownload: '/download', cutThenNoContent: '/noContent', cutThenPush: 'push' };
-/** 本文のあるページ（その HTTP の状態）が、そのあとで確定しない移動（行き先）をする。ページは元のまま */
+/**
+ * 本文のあるページ（その HTTP の状態）が、そのあとで確定しない移動（行き先）をする。ページは元のまま。
+ * backBeforeRead は、本文のある 404 のページへ移り、そのページが読み取りの前に history.back() で元のページを戻す（戻る・進むのキャッシュ。読むのは元のページ）
+ */
 const PAGE_THEN: Partial<Record<Outcome, [status: number, to: string]>> = {
   body404ThenNoContent: [404, '/noContent'], body404ThenPdf: [404, '/pdf'], body404ThenDownload: [404, '/download'],
-  okThenNoContent: [200, '/noContent'], okThenPdf: [200, '/pdf'], okThenDownload: [200, '/download'],
+  okThenNoContent: [200, '/noContent'], okThenPdf: [200, '/pdf'], okThenDownload: [200, '/download'], backBeforeRead: [200, '/back404'],
 };
 const ENTRIES = ['scrape:browser', 'scrape:auto', 'scrape:renderJs', 'action:oneShot', 'action:session', 'action:navigate'] as const;
 type Entry = (typeof ENTRIES)[number];
@@ -47,7 +51,7 @@ function variants(entry: Entry, outcome: Outcome): boolean[] {
   // 空のページへは、JavaScript でしか移れない（url は http・https だけ）
   if (outcome === 'aboutBlank') return entry === 'scrape:renderJs' ? [] : [true];
   // 撮影の前のスクロールで移るページは、画像を撮る入口だけ（auto は、静的に取れた本文を返し、撮れなかった画像を省く）
-  if (outcome === 'lateNav' || outcome === 'lateNavOk') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false] : [];
+  if (outcome === 'lateNav' || outcome === 'lateNavOk' || outcome === 'lateBack') return ['scrape:browser', 'action:oneShot', 'action:session'].includes(entry) ? [false] : [];
   // 同じ文書の中の移動は、失敗にしないことを確かめる（代表の入口だけ）
   if (outcome === 'latePush') return ['scrape:browser', 'action:oneShot'].includes(entry) ? [false] : [];
   // 本文が切れた文書のあとの移動は、browser_action（scrape は、失敗の知らせですぐに確かめる）。同じ文書の中の移動は、1 回きりだけ
@@ -114,10 +118,15 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
         if (pathname === '/ok') return html(`<main><h1>見出し</h1><p>${FILLER}</p></main>`);
         // 高いページ（はじめのページ）。Sora の自動スクロール（8 画面）では届かず、全体の撮影の前のスクロールで届く位置で、つながらない宛先・開けるページ（低い）へ移るか、
         // 同じ文書の中で移る
-        const late = ({ lateNav: `location.href = ${JSON.stringify(refused)}`, lateNavOk: `location.href = '/ok?r=' + Math.random()`, latePush: `history.pushState(null, '', '/pushed'); location.hash = 'x'` } as Record<string, string>)[pathname.slice(1)];
+        // lateBackTall は、前のページ（/lateBack）へ戻る（戻る・進むのキャッシュから、前の文書をそのまま戻す）
+        const late = ({ lateNav: `location.href = ${JSON.stringify(refused)}`, lateNavOk: `location.href = '/ok?r=' + Math.random()`, latePush: `history.pushState(null, '', '/pushed'); location.hash = 'x'`, lateBackTall: 'history.back()' } as Record<string, string>)[pathname.slice(1)];
         // scroll の知らせは、次の描画のときに届く。負荷の下では、Sora が下にいる 60ms の間に描画が無く、知らせが上に戻ってから届いて、ページが移らなかった
         // （2026-12-10、全件の試験で lateNav が本文になった。移る要求も無かった）。5ms ごとの時計は、Sora の 60ms の時計より先に動くので、下にいる間に見る
         if (late) return html(`<main style="height:12000px"><h1>はじめのページ</h1><p>${FILLER}</p></main><script>let moved = false; const move = () => { if (scrollY > 9500 && !moved) { moved = true; ${late}; } }; addEventListener('scroll', move); setInterval(move, 5);</script>`);
+        // 低いページが、すぐに高いページ（lateBackTall）へ移る。戻されたとき（キャッシュが使えず読み直したときも）は、もう移らない
+        if (pathname === '/lateBack') return html(`<main><h1>戻り先のページ</h1><p>${FILLER}</p></main><script>if (!sessionStorage.moved) { sessionStorage.moved = 1; setTimeout(() => { location.href = '/lateBackTall?r=${searchParams.get('r')}'; }, 50); }</script>`);
+        // 本文のある 404 のページが、すぐに前のページへ戻る
+        if (pathname === '/back404') return html(`<main><h1>見つかりません</h1><p>${FILLER}</p></main><script>setTimeout(() => history.back(), 50);</script>`, 404);
         if (pathname === '/redirect') return new Response(null, { status: 302, headers: { location: searchParams.get('to') ?? '/' } });
         if (pathname === '/empty404') return new Response(null, { status: 404 });
         if (pathname === '/empty500') return new Response(null, { status: 500 });
@@ -128,7 +137,8 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
           const to = searchParams.get('to') ?? '/';
           const r = searchParams.get('r');
           const move = to === '/noContent' ? `for (let i = 1; i <= 12; i++) { location.href = '/noContent?r=${r}&i=' + i; await fetch('/served?r=${r}&n=' + i); }` : `location.href = ${JSON.stringify(to)};`;
-          return html(`<main><h1>読んだページ</h1><p>${FILLER}</p></main><script>setTimeout(async () => { ${move} }, 50);</script>`, Number(searchParams.get('status')));
+          // 戻されたとき（backBeforeRead。キャッシュが使えず読み直したときも）は、もう移らない
+          return html(`<main><h1>読んだページ</h1><p>${FILLER}</p></main><script>if (!sessionStorage.moved) { sessionStorage.moved = 1; setTimeout(async () => { ${move} }, 50); }</script>`, Number(searchParams.get('status')));
         }
         if (pathname === '/served') {
           for (let i = 0; i < 500 && (served.get(searchParams.get('r') ?? '') ?? 0) < Number(searchParams.get('n')); i++) await Bun.sleep(10);
@@ -193,11 +203,12 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
     const fail = (why: string) => bad.push(`${row}: ${why}`);
     const realUrl = (u: unknown) => typeof u === 'string' && /^https?:/.test(u);
     // 撮影の前のスクロールで移るページは、画像を求めたときだけ移る
-    const shot = outcome === 'lateNav' || outcome === 'lateNavOk' || outcome === 'latePush';
-    // 読み取りのあとで、開けるページ（低い /ok）へ移る・同じ文書の中で移る。成功なら、url・本文・画像が、どれも読んだページ（はじめのページ。高さ 12000px）のもの
-    const oneDocument = outcome === 'lateNavOk' || outcome === 'latePush';
+    const shot = outcome === 'lateNav' || outcome === 'lateNavOk' || outcome === 'latePush' || outcome === 'lateBack';
+    // 読み取りのあとで、開けるページ（低い /ok）へ移る・同じ文書の中で移る・前の低いページ（/lateBack）へ戻る。
+    // 成功なら、url・本文・画像が、どれも読んだページ（はじめのページ。高さ 12000px）のもの
+    const oneDocument = outcome === 'lateNavOk' || outcome === 'latePush' || outcome === 'lateBack';
     const sameDocument = (url: unknown, content: unknown, screenshot: unknown) => {
-      if (typeof url !== 'string' || new URL(url).pathname === '/ok') fail(`url が読んだページのものでない（${url}）`);
+      if (typeof url !== 'string' || ['/ok', '/lateBack'].includes(new URL(url).pathname)) fail(`url が読んだページのものでない（${url}）`);
       if (!String(content).includes('はじめのページ')) fail('本文が読んだページのものでない');
       const png = Buffer.from(typeof screenshot === 'string' ? screenshot : '', 'base64');
       const height = png.length >= 24 ? png.readUInt32BE(20) : 0;
@@ -370,5 +381,38 @@ test('移動の要求の値を覚える場所は、文書の ID で覚える（N
   const matches = (key: string, s: (typeof sites)[number]) => key.startsWith(`${s.at} `) && s.line.includes(key.slice(s.at.length + 1));
   expect(sites.filter((s) => !keyed.has(s.at) && !Object.keys(NAVIGATION_EVENTS).some((key) => matches(key, s))).map((s) => `${s.where} ${s.line.trim().slice(0, 100)}`)).toEqual([]);
   expect(Object.keys(NAVIGATION_EVENTS).map((key) => [key, sites.filter((s) => matches(key, s)).length]).filter(([, n]) => n !== 1)).toEqual([]);
+  // 型の検査器は上の試験と共有する。単独で約 10 秒（組み立て）。負荷の下の 3 倍を超える
+}, 300_000);
+
+test('主のフレームの文書の ID（mainDocumentId）は、どの種類の確定（戻る・進むのキャッシュからの復元も）の loaderId から取り、見張りはどれもそれを付ける', () => {
+  // puppeteer の Frame._loaderId は、新しい文書の読み込み（lifecycle の init）でだけ変わり、復元（type BackForwardCacheRestore）では前の文書のまま。
+  // 読んだ文書の決まり（読んだあとの移動・読んだ文書の HTTP の状態）が復元で抜けた（9 回目の再監査 B F1）
+  const p = project();
+  const file = 'src/browser_stealth.ts';
+  // Page.frameNavigated を聞くのは 1 か所（trackMainDocument）。その処理は、種類（type）で選ばずに、確定した文書の loaderId を置き場 mainDocuments に書く
+  const subscriptions = p
+    .methodCalls(['on', 'once', 'addListener', 'prependListener'])
+    .filter((s) => ts.isCallExpression(s.node) && s.node.arguments[0] !== undefined && p.stringValues(s.node.arguments[0])?.includes('Page.frameNavigated'));
+  expect(subscriptions.map((s) => s.at)).toEqual([`${file} trackMainDocument`]);
+  const call = subscriptions[0]?.node;
+  const handler = call && ts.isCallExpression(call) ? call.arguments[1] : undefined;
+  if (!handler) throw new Error('Page.frameNavigated の処理が無い');
+  const inside = (node: ts.Node) => node.getSourceFile() === handler.getSourceFile() && node.pos >= handler.pos && node.end <= handler.end;
+  const store = p.moduleStores([file]).find((s) => s.name === 'mainDocuments');
+  expect(store?.writes.filter((w) => w.how === 'set' && inside(w.node) && /\.frame\.loaderId\b/.test(w.text)).length).toBe(1);
+  const typeReads: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isPropertyAccessExpression(node) && node.name.text === 'type') typeReads.push(node.getText());
+    ts.forEachChild(node, visit);
+  };
+  visit(handler);
+  expect(typeReads).toEqual([]);
+  // mainDocumentId は、その置き場を読む。puppeteer の _loaderId を読むのは、置き場の側の puppeteerDocumentId だけ（ほかの読み手が復元を見落とさない）
+  if (!store) throw new Error('置き場 mainDocuments が無い');
+  expect(p.references({ declaration: store.node }).some((r) => r.at === `${file} mainDocumentId`)).toBe(true);
+  expect([...new Set(p.methodCalls(['_loaderId']).map((s) => s.at))]).toEqual([`${file} puppeteerDocumentId`]);
+  expect([...new Set(p.references({ file, name: 'puppeteerDocumentId' }).map((r) => `${r.at} ${r.kind}`))].sort()).toEqual([`${file} mainDocumentId call`, `${file} trackMainDocument call`]);
+  // 文書の ID を使う見張り（watchMainFrameFailure）は、作るたびに trackMainDocument を呼ぶ（ページごとに 1 回だけ付き、ページを閉じるまで覚える）
+  expect(p.references({ file, name: 'trackMainDocument' }).map((r) => `${r.at} ${r.kind}`)).toEqual([`${file} watchMainFrameFailure call`]);
   // 型の検査器は上の試験と共有する。単独で約 10 秒（組み立て）。負荷の下の 3 倍を超える
 }, 300_000);
