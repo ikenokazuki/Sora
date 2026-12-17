@@ -156,8 +156,23 @@ function stageLabels(line: string): number {
   const found = line.match(STAGE_RE) ?? [];
   return line.replace(STAGE_RE, '').replace(/[\s>›»→|・/,.:\-–—]+/g, '') === '' ? found.length : 0;
 }
-/** 状態の語に、日付・場所の欄の名前の字（日・元・先・日時）が続く行（「発送元」「受付日 2026/12/01」「配達完了日」）。欄の名前で、状態ではない */
-const LABEL_RE = new RegExp(`^(?:${STATUS_TERMS.map(([, re]) => re.source).join('|')})(?:日時|日|元|先)(?:[\\s:：]|$)`, 'i');
+/**
+ * 状態の語に、欄の名前の字（番号・時刻・住所・予定・日・元・先など。重ねてもよい）がすぐ続く行（「受付番号」「発送元住所」「配達完了時刻 --」「到着予定日」）。
+ * 欄の名前で、状態ではない。字の後は、空白・区切り・行の終わりだけ（「発送元へ返送」は状態）
+ */
+const LABEL_RE = new RegExp(`^(?:${STATUS_TERMS.map(([, re]) => re.source).join('|')})(?:番号|時刻|時間|日時|日付|日|元|先|住所|予定|場所|店|者)+(?:[\\s:：]|$)`, 'i');
+/** 【】でくくった字（欄・節の名前）。状態の語がこの中にしか無い行（「【発送元】東京都」）は、状態を言っていない */
+const BRACKET_RE = /【[^】\n]{0,40}】/g;
+/** 値が空の欄: 「--」などの記号だけの値（「配達完了 --」、次の行が「--」）と、区切りで終わる行（「配達完了：」） */
+const EMPTY_VALUE_RE = /(?:^|[\s:：])[-–—―－‐]{1,3}$|[:：]$/;
+const DASHES_RE = /^[-–—―－‐]{1,3}$/;
+
+/** 欄の名前の行（状態の行に見えても、状態を言っていない）。値が空の形は、日付・時刻の数字の無い行だけ（履歴の行の、場所の欄が「-」のものは状態の行） */
+function isLabel(line: string, next = ''): boolean {
+  if (LABEL_RE.test(line)) return true;
+  if (line.includes('【') && statusFromText(line.replace(BRACKET_RE, ' ')) === 'unknown') return true;
+  return !/\d/.test(line) && (EMPTY_VALUE_RE.test(line) || DASHES_RE.test(next));
+}
 
 /** 1 行の進み具合の表示の区切り（›・>・→ など）のあとの、配達済みの段（「ラベル作成済み › 出荷済み › 配達済み」。配達済みの見出しは、区切りのあとに来ない） */
 const BAR_DELIVERED_RE = new RegExp(`[>›»→|・/＞]\\s*(?:delivered|${STATUS_TERMS.filter(([status]) => status === 'delivered').map(([, re]) => re.source).join('|')})`, 'i');
@@ -171,7 +186,7 @@ interface StatusLine { line: string; status: TrackingStatus; bar: boolean }
 
 /**
  * 状態を言う行（見出しの候補。上から順に）: statusFromText が unknown でない、160 字までの行。日本語の 2〜3 字の見出し「輸送中」も読む。
- * 欄の名前（「発送元」「受付日」など、状態の語に日・元・先の付いた行）は飛ばす。段の名前を 2 つ以上並べた 1 行（進み具合の表示）も飛ばす。
+ * 欄の名前（isLabel。「受付番号」「発送元」「【発送元】」「配達完了時刻 --」など）は飛ばす。段の名前を 2 つ以上並べた 1 行（進み具合の表示）も飛ばす。
  * 配達済みの語のほかの段の名前（輸送中など）も並べた行と、区切り（›・> など）のあとに配達済みの段がある行は、知らない段の名前が混ざった
  * 進み具合の表示として、配達済みの見出しにしない。
  * 段の名前だけの行が、段の順（受付 → 輸送中 → 配達済み）に 2 つ以上続くところは、進み具合の表示の段（bar）にする。間に入ってよいのは、
@@ -186,7 +201,7 @@ function statusLines(bodyText: string): StatusLine[] {
   let last = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    let status: TrackingStatus | undefined = line.length > 160 || LABEL_RE.test(line) ? undefined : statusFromText(line);
+    let status: TrackingStatus | undefined = line.length > 160 || isLabel(line, lines[i + 1]) ? undefined : statusFromText(line);
     if (status === 'delivered' && (BAR_DELIVERED_RE.test(line) || (line.match(STAGE_RE) ?? []).some((m) => statusFromText(m) !== 'delivered'))) status = undefined;
     if (status && status !== 'unknown' && stages[i] === 1) {
       const order = STAGE_ORDER[status] ?? 1;
