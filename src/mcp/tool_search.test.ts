@@ -50,7 +50,9 @@ describe('search_tools detail / activate', () => {
   test.each(['names', 'summary', 'schema'] as const)('detail:"%s" ends with the pointer to the REST API', async (detail) => {
     const server = createMcpServer({ deferTools: true });
     const text = (await search(server, { query: '荷物追跡', detail, activate: false })).content[0].text as string;
-    expect(text.trimEnd().endsWith('GET /tools/<name> で入力のスキーマ。手順はスキル sora-skill://sora-client）。')).toBe(true);
+    expect(text).toContain('GET /tools/<name> で入力のスキーマ。手順はスキル sora-skill://sora-client）。');
+    // REST の操作の名前が MCP のツール名と違うことも、同じ案内の中で伝える（v5 でまとめたツールの名前は GET /tools/<name> で 404 になる）
+    expect(text.trimEnd().endsWith('REST の操作の名前は v4 までのツール名のままです（例: lookup_address ではなく normalize_address）。GET /tools?q=<語> で探してください。')).toBe(true);
   });
 
   test('the default activation output also carries the pointer', async () => {

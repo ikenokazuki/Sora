@@ -44,7 +44,7 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
     '- **Host Deferred Loading**: If the host provides tool discovery, use the host-provided tool search to load a missing definition; Sora search_tools is then not needed.',
     '- **Legacy Sora Activation**: Otherwise, if the server uses deferred activation, call search_tools with relevant keywords, then wait for the host to load its input schema before calling the tool (a name in search output alone is not callable).',
     '- **Unavailable Modules**: If discovery cannot find the tool, its module may be disabled; use a safe available fallback without inventing data.',
-    '- **Code Execution (preferred)**: If you can run code that reaches this server, call its REST API (`GET /tools` lists operations, `GET /tools/<name>` gives an input schema; see skill `sora-skill://sora-client`) and print only what you need. Otherwise call the MCP tools directly.',
+    '- **Code Execution (preferred)**: If you can run code that reaches this server, call its REST API (`GET /tools` lists operations, `GET /tools/<name>` gives an input schema; operation names are the pre-v5 tool names, e.g. `normalize_address` not `lookup_address`, so find them with `GET /tools?q=<word>`; see skill `sora-skill://sora-client`) and print only what you need. Otherwise call the MCP tools directly.',
   );
 
   if (hasWeb || hasBrowser || hasWatch || hasMedia) {
