@@ -91,6 +91,16 @@ describe('searchYahooVideo with a period or a platform', () => {
     expect(yahoo.isYahooBreakerOpen()).toBe(true);
   });
 
+  test('REST: a Yahoo 429 is a retryable 502 whose Retry-After covers the open breaker; the refusal while it is open stays 500', async () => {
+    const spy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => ({ finalUrl: url, response: new Response('busy', { status: 429, headers: { 'retry-after': '30' } }) })) as never);
+    cleanups.push(() => spy.mockRestore(), () => yahoo.resetYahooBreaker());
+    const post = () => app.request('/search/video', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query: '君と見るそら 429', updated: 'day', noCache: true }) });
+    const first = await post();
+    expect([first.status, ((await first.json()) as { retryable?: boolean }).retryable, first.headers.get('retry-after')]).toEqual([502, true, String(Math.ceil(yahoo.yahooBreakerCooldownMs() / 1000))]);
+    const again = await post();
+    expect([again.status, again.headers.get('retry-after')]).toEqual([500, null]);
+  });
+
   test('does not send a request while the Yahoo breaker is open', async () => {
     const spy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockResolvedValue({ finalUrl: 'x', response: new Response(nextData(pageItems)) } as never);
     cleanups.push(() => spy.mockRestore(), () => yahoo.resetYahooBreaker());

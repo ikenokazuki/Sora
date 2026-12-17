@@ -71,6 +71,8 @@ import {
   DEFAULT_REALTIME_ITEM_CAP,
   hasXFallbackPage,
   rethrowAsYahooFailure,
+  YahooProviderError,
+  parseRetryAfterMs,
 } from './services/yahoo.js';
 import { isXUrl } from './x_source_isolation.js';
 import {
@@ -1901,8 +1903,9 @@ export async function fetchRealtimeTrends(limit: number = DEFAULT_TREND_LIMIT): 
   if (cached) return { ...cached, count: Math.min(cached.items.length, take), items: cached.items.slice(0, take) };
 
   const res = await fetchWithSafeRedirects('https://search.yahoo.co.jp/realtime', TRENDS_TIMEOUT_MS).catch(rethrowAsYahooFailure);
-  if (!res?.response.ok) {
-    throw new Error('Yahoo リアルタイムトレンドの取得に失敗しました');
+  // Yahoo の失敗（503・429 など）は、提供元の失敗（REST はやり直せる 502 と Yahoo の Retry-After）
+  if (!res.response.ok) {
+    throw new YahooProviderError(`Yahoo リアルタイムトレンドの取得に失敗しました（HTTP ${res.response.status}）`, res.response.status, parseRetryAfterMs(res.response.headers.get('retry-after')));
   }
 
   const html = await readTextWithLimit(res.response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: TRENDS_TIMEOUT_MS });

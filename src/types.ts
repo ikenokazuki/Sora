@@ -3025,7 +3025,7 @@ export function generateOpenApiDocument() {
               description: '投稿が見つからない（未検証の推測は返さない）',
             },
             '502': {
-              description: 'FxTwitter の失敗（5xx・429・時間切れ・通信の失敗）。code は SEARCH_UPSTREAM_ERROR で、取り直せる（retryable: true）',
+              description: 'FxTwitter の失敗（5xx・429・時間切れ・通信の失敗）。code は SEARCH_UPSTREAM_ERROR で、取り直せる（retryable: true）。FxTwitter の Retry-After を付ける',
             },
           },
         },

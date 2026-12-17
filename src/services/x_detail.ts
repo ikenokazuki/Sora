@@ -17,6 +17,7 @@ import { currentCaller } from '../security/caller.js';
 import { tokenizeAndSelectTerms, type ParsedSection } from '../extractor/markdown_sections.js';
 import { parseXDiscoverySeed } from '../x_source_isolation.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
+import { parseRetryAfterMs } from './yahoo_realtime_api.js';
 
 export interface XPostDetail {
   statusId: string;
@@ -38,7 +39,8 @@ export interface XPostDetailProvider {
 
 /** 提供元（FxTwitter）の失敗。投稿が無いのではないので、取り直せる */
 export class XDetailUpstreamError extends Error {
-  constructor(message: string) {
+  /** retryAfterMs: FxTwitter の Retry-After（REST の 502 に付ける） */
+  constructor(message: string, readonly retryAfterMs?: number) {
     super(`FxTwitter から投稿を取得できませんでした（${message}）。時間をおいて再試行してください`);
     this.name = 'XDetailUpstreamError';
   }
@@ -100,7 +102,7 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
         if (!res.ok) {
           await res.body?.cancel().catch(() => {});
           // 5xx・429 は提供元の失敗。ほかの 4xx（404 など）は、見つからない・見られない投稿
-          if (res.status >= 500 || res.status === 429) throw new XDetailUpstreamError(`HTTP ${res.status}`);
+          if (res.status >= 500 || res.status === 429) throw new XDetailUpstreamError(`HTTP ${res.status}`, parseRetryAfterMs(res.headers.get('retry-after')));
           return null;
         }
 
