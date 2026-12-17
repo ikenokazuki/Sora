@@ -658,7 +658,7 @@ v4.2.0 から更新する運用者は、次の順に進めてください。詳�
   - 新しいページ・prerender の文書の要求は、ブラウザ全体の割り込み（文書の要求だけ）で、ページの要求と同じ検査に通します。
   - Service Worker・Worker の通信と WebSocket は、Sora が断る範囲を、Chromium のローカルネットワークの守り（公開のページからローカルの宛先への要求を止める）に、ローカルの範囲として教えて止めます（`--ip-address-space-overrides`）。公開のページから、その範囲へは届きません。Chromium 148 と、公開イメージの 156 で確かめました。それより古い Chromium では、効かないことがあります。
 - **運用の確認を足しました。** 週 1 回、リリースのイメージの Chromium・Bun・distroless の土台と CI の Bun を新しい版と比べ、遅れていれば issue で知らせます（#79）。CI の Bun を 1.4.2 から 1.4.4 に上げました（brotli の範囲外書き込みなど、2026-10 の勧告 3 件の修正を含む版、#80）。また、週 1 回、上流の wreq-util に、いまの上限より新しい Chrome のプロファイルが入ったかを見て、入っていれば、その rev で試しにイメージをビルドし、ブラウザと静的取得の ClientHello を比べて、通れば更新の PR を作ります（マージは人が決めます。手順は `docs/browser-alignment.md`、#87）。
-- **OpenAPI の宣言を、実際の応答に合わせました（応答は変えていません）。** `/traffic/flight` の `source` は、実際に返す `yahoo-transit` です（これまでは返さない `airport_official`・`flight_radar` でした）。null を返す `numberSource`（住所の 3 経路と `/geo/poi`）の列挙にも、`null` を足しました。
+- **OpenAPI の宣言を、実際の応答に合わせました（応答は変えていません）。** `/traffic/flight` の `source` は、実際に返す `yahoo-transit` です（これまでは返さない `airport_official`・`flight_radar` でした）。null を返す `numberSource`（`/geo/address/normalize`、`/geo/reverse` とその `alternatives`、`/geo/poi`）の列挙にも、`null` を足しました。
 
 # Sora v4.2.0 — HTS の推測の判例を手元の索引から引くようにし、町名がローマ字の住所を読めるようにした
 
