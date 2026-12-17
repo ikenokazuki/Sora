@@ -93,6 +93,18 @@ describe('配達済みの判定（追跡の状態を決める関数の全部）'
     }
     expect(wrong).toEqual([]);
   });
+
+  test('API の状態の文を読む関数は、状態の語の表（ページを読む statusFromText と同じ表）の全部で、statusFromText と同じ状態を返す', async () => {
+    const api = found.status.filter((f) => f.name !== 'statusFromText' && f.name !== 'saysDelivered' && !(f.at in JAPANESE_ONLY));
+    expect(api.map((f) => f.at)).toEqual(expect.arrayContaining(['ups', 'fedex', 'dhl'].map((c) => `src/services/tracking/carriers/${c}.ts determineStatus`)));
+    expect(TERMS.filter((t) => t.status === 'registered').length).toBeGreaterThanOrEqual(5);
+    const wrong: string[] = [];
+    for (const f of api) {
+      const fn = await load(f);
+      for (const { term } of TERMS) for (const t of [term, `${term[0].toUpperCase()}${term.slice(1)}`]) if (fn(t) !== statusFromText(t)) wrong.push(`${f.at}: "${t}" で ${String(fn(t))}（ページは ${statusFromText(t)}）`);
+    }
+    expect(wrong).toEqual([]);
+  });
 });
 
 const page = (body: string) => `<!DOCTYPE html><html><head><title>Tracking</title></head><body><header><nav>Track</nav></header><main>${body}</main><footer>Copyright</footer></body></html>`;
