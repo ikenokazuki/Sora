@@ -226,6 +226,11 @@ async function fetchCaptions(url: URL, fetchFn: typeof fetch): Promise<CaptionOu
     const json = JSON.parse(body) as Json3 | null;
     // events の無い応答（エラーの知らせなど）も、字幕の無い動画にせず、読めない字幕にする（再監査 5 回目）
     if (!Array.isArray(json?.events)) return { failed: 'blocked' };
+    // 表示窓の定義でない event があるのに、文の欄（segs の utf8）を持つ event が 1 つも無い答えも、読めない字幕（欄の名前の変化。再監査 9 回目）。
+    // 表示窓の定義だけ・改行だけの event の字幕は、本当に文の無い字幕のまま
+    const windowDefinition = (ev: object) => 'wpWinPosId' in ev || 'wsWinStyleId' in ev;
+    const hasText = (ev: { segs?: unknown }) => Array.isArray(ev.segs) && ev.segs.some((s) => typeof s?.utf8 === 'string');
+    if (json.events.some((ev) => !windowDefinition(ev)) && !json.events.some(hasText)) return { failed: 'blocked' };
     return { paragraphs: json3ToParagraphs(json) };
   } catch {
     return { failed: 'blocked' }; // PO トークンの要る URL は 200 で空の本文を返す

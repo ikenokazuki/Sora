@@ -35,7 +35,10 @@ export function parseWorldBankResponse(fixture: WorldBankFixture, input: Provide
 }
 
 export function parseWorldBankIndicator(fixture: WorldBankFixture, indicator: WorldBankIndicator, sourceUrl: string, input: ProviderInput, now = new Date()): { metric: TemporalMetric; detail: EvidenceDetail } | undefined {
-  const rows = Array.isArray(fixture) && Array.isArray(fixture[1]) ? fixture[1] : [];
+  if (!Array.isArray(fixture) || !Array.isArray(fixture[1])) throw new ProviderHttpError(502, undefined, 'WorldBank envelope missing observations');
+  const rows = fixture[1];
+  // 観測の行はあるのに、年（date）と値（value。値の無い年は null）の欄を持つ行が 1 つも無い答えは、形の変化（「データなし」にしない）。値が全部 null の系列は、本当にデータの無い指標
+  if (rows.length > 0 && !rows.some((r) => typeof r?.date === 'string' && 'value' in r)) throw new ProviderHttpError(502, undefined, 'WorldBank observations unreadable');
   const points: WorldBankSeriesPoint[] = rows
     .filter((r) => r.date && typeof r.value === 'number')
     .map((r) => ({ date: r.date as string, value: r.value as number }))
@@ -85,7 +88,6 @@ export function createWorldBankProvider(fetchFn?: ProviderFetch, indicators: rea
           if (!res.ok) throw new ProviderHttpError(res.status);
           if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'WorldBank unexpected content type');
           const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal: fetchSignal })) as WorldBankFixture;
-          if (!Array.isArray(data) || !Array.isArray(data[1])) throw new ProviderHttpError(502, undefined, 'WorldBank envelope missing observations');
           const parsed = parseWorldBankIndicator(data, indicator, url, input, new Date());
           if (parsed) items.push({ metric: parsed.metric, detail: parsed.detail });
         } catch (e) {

@@ -149,6 +149,27 @@ describe('scrapeUrl with a TikTok video URL', () => {
     expect(ttl()).toBe(CACHE_TTL_DEFAULT);
   });
 
+  // 以前は、字幕の一覧があるのに URL の欄のある項目が 1 つも無いページ（項目の欄の名前の変化）を、字幕の無い動画にして 30 分キャッシュしていた（9 回目の再監査 C M1）
+  test('a caption list with no item that has a URL is a caption failure (warning, 1 minute), not a video without captions', async () => {
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    cleanups.push(() => set.mockRestore());
+    const calls = stubCaptionFetch();
+    const renamed = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v]) => [`${k}V2`, v]));
+    const pages = [
+      pageHtml({ subtitleInfos: [], claInfo: { enableAutoCaption: true, captionInfos: [renamed({ url: CAPTION_URL, languageCode: 'ja', isAutoGen: true, isOriginalCaption: true, captionFormat: 'webvtt' })] } }),
+      pageHtml({ subtitleInfos: [renamed({ Url: CAPTION_URL, LanguageCodeName: 'jpn-JP', Format: 'webvtt', Source: 'ASR' })] }),
+    ];
+    for (const [i, html] of pages.entries()) {
+      stubBrowser(html);
+      const r = await scrapeUrl({ tenantId: 'legacy', url: `https://www.tiktok.com/@test_user/video/700000000000000010${i}` });
+      expect(r.warnings).toEqual([expect.stringContaining('字幕を取得できませんでした')]);
+      expect(r.content).toContain('字幕を取得できませんでした');
+      expect(r.content).not.toContain('字幕（自動字幕を含む）がありません');
+      expect(set.mock.calls.at(-1)?.[3]).toBe(CACHE_TTL_EMPTY);
+    }
+    expect(calls).toEqual([]);
+  });
+
   // 以前は、本文の予算の断り（Sora の側の混み合い）を「字幕を取得できませんでした」のページにして、共有のキャッシュに 1 分入れていた
   test('a caption read refused by the body budget is thrown as busy (429), not cached as a page without captions', async () => {
     const set = spyOn(tenantCache, 'setToTenantCache');

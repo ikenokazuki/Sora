@@ -417,6 +417,34 @@ describe('getYoutubeTranscript: YouTube refuses or cannot be reached', () => {
     expect(r.transcript).toMatchObject({ status: 'unavailable', reason: 'request-failed' });
   });
 
+  // 以前は、event はあるのに文の欄（segs の utf8）を 1 つも読めない字幕（欄の名前の変化）を、字幕の無い動画にして 1 分キャッシュしていた（9 回目の再監査 C M2）
+  test('a json3 body whose events carry no readable text field is an unreadable caption (not cached), not a video without captions', async () => {
+    const renamed = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v]) => [`${k}V2`, v]));
+    const auto = autoJson3([[0, ['今日', 'は']], [3000, ['いい', '天気']]]);
+    for (const body of [
+      { events: manualJson3([[0, 'こんにちは'], [1500, '続き']]).events.map(renamed) }, // event の欄の名前が全部変わった
+      { events: auto.events.map((ev) => ('segs' in ev ? { ...ev, segs: undefined, segsV2: ev.segs } : ev)) }, // 表示窓の定義は残り、文の event の segs が変わった
+      { events: manualJson3([[0, 'こんにちは']]).events.map((ev) => ({ ...ev, segs: ev.segs.map(renamed) })) }, // seg の utf8 が変わった
+    ]) {
+      const id = vid();
+      const f = fakeYoutube({ player: player({ tracks: [track('ja')] }), captions: { ja: body } });
+      expect((await getYoutubeTranscript({ url: id }, f.deps)).transcript).toMatchObject({ status: 'unavailable', reason: 'blocked' });
+      const before = f.calls.length;
+      await getYoutubeTranscript({ url: id }, f.deps);
+      expect(f.calls.length).toBeGreaterThan(before);
+    }
+  });
+
+  // 本当に文の無い字幕（event の無い一覧・表示窓の定義だけ・改行だけの event）は、これまでどおり字幕の無い動画
+  test('a json3 track that really has no text (no events, only the window definition, only newline events) is still a video without captions', async () => {
+    const windowOnly = { wireMagic: 'pb3', events: [{ tStartMs: 0, dDurationMs: 999_999, id: 1, wpWinPosId: 1, wsWinStyleId: 1 }] };
+    const newlines = { wireMagic: 'pb3', events: [...windowOnly.events, { tStartMs: 2000, dDurationMs: 3000, wWinId: 1, aAppend: 1, segs: [{ utf8: '\n' }] }] };
+    for (const body of [manualJson3([]), windowOnly, newlines]) {
+      const { deps } = fakeYoutube({ player: player({ tracks: [track('ja')] }), captions: { ja: body } });
+      expect((await getYoutubeTranscript({ url: vid() }, deps)).transcript).toMatchObject({ status: 'none', reason: 'no-captions' });
+    }
+  });
+
   test('throws "login required (bot check)" when the player asks for a bot check and the watch page is unusable', async () => {
     const failed = fakeYoutube({ player: botCheck, watch: new Error('watch page HTTP 429') });
     await expect(getYoutubeTranscript({ url: vid() }, failed.deps)).rejects.toThrow('login required (bot check)');

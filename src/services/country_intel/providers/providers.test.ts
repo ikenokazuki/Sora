@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, setSystemTime, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseGdeltEventsResponse } from './gdelt_events.js';
@@ -6,6 +6,9 @@ import { buildGdacsUrl, parseGdacsResponse } from './gdacs.js';
 import { buildWorldBankUrl, parseWorldBankResponse } from './worldbank.js';
 import { buildNagerUrl, parseNagerResponse } from './nager.js';
 import type { ProviderInput } from '../provider_registry.js';
+import { resetProviderHttpState } from '../provider_http.js';
+import { researchCountryContext } from '../report.js';
+import { PROVIDER_UPSTREAMS } from '../../../test_fixtures/country_intel_upstreams.js';
 
 const fixtureDir = join(import.meta.dir, '..', 'fixtures');
 const load = (name: string) => JSON.parse(readFileSync(join(fixtureDir, name), 'utf8'));
@@ -42,4 +45,40 @@ describe('structured providers', () => {
     expect(item.calendar?.type).toBe('public_holiday');
     expect(item.calendar?.official).toBe(true);
   });
+});
+
+// 以前は、一覧はあるのに項目の欄の名前が全部変わった答え（EONET・World Bank・Nager）を、0 件の成功にして共有のキャッシュに入れていた（9 回目の再監査 D F2）。
+// 報告の入口（researchCountryContext）から、上流（fetch）だけを作り物にして確かめる
+describe('一覧はあるが項目を 1 つも読めない答えは、提供元の失敗（本当に空の一覧は 0 件のまま）', () => {
+  const renamed = (o: object) => Object.fromEntries(Object.entries(o).map(([k, v]) => [`${k}V2`, v]));
+  /** 正しい答えの本文（PROVIDER_UPSTREAMS の healthy）の一覧を、change で書き換えて返す */
+  const changed = (id: string, change: (body: any) => unknown) => async (url: string, init?: RequestInit) => Response.json(change(await (await PROVIDER_UPSTREAMS[id].healthy(url, init)).json()));
+  const CASES: Array<[string, (body: any) => unknown, (body: any) => unknown]> = [
+    ['eonet', (b) => ({ ...b, events: b.events.map(renamed) }), (b) => ({ ...b, events: [] })],
+    ['worldbank', (b) => [b[0], b[1].map(renamed)], (b) => [b[0], b[1].map((r: object) => ({ ...r, value: null }))]],
+    ['nager', (b) => b.map(renamed), () => []],
+  ];
+  async function run(id: string, fetch: (url: string, init?: RequestInit) => Promise<Response>) {
+    const fixture = PROVIDER_UPSTREAMS[id];
+    const writes: number[] = [];
+    const cache = { get: () => undefined, set: (_k: string, _v: unknown, ttl: number) => { writes.push(ttl); } };
+    try {
+      if (fixture.systemTime) setSystemTime(new Date(fixture.systemTime));
+      resetProviderHttpState();
+      const report = await researchCountryContext(fixture.request as never, { providers: [fixture.create(fetch)], cache: cache as never, tenantId: 'legacy' });
+      return { run: report.providerCoverage.find((r) => r.provider === id), writes };
+    } finally {
+      setSystemTime();
+    }
+  }
+  for (const [id, unreadable, empty] of CASES) {
+    test(id, async () => {
+      const bad = await run(id, changed(id, unreadable));
+      expect(bad.run).toMatchObject({ status: 'unavailable', itemCount: 0 });
+      expect(bad.writes).toEqual([]);
+      const none = await run(id, changed(id, empty));
+      expect(none.run).toMatchObject({ status: 'success', itemCount: 0 });
+      expect((await run(id, changed(id, (b) => b))).run?.itemCount).toBeGreaterThan(0);
+    });
+  }
 });

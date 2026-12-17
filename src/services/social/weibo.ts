@@ -20,6 +20,8 @@ export class WeiboAuthError extends Error {
 export class WeiboRateLimitedError extends Error {
   constructor(message = 'Weibo rate limited') { super(message); this.name = 'WeiboRateLimitedError'; }
 }
+/** 読めない検索のページ（結果の欄の無い答え・投稿を 1 つも読めない答え）。訪問者の応答は揺れるので、最初のページなら空のページと同じく取り直す（index.ts） */
+class WeiboUnreadablePageError extends Error {}
 
 /** HTMLの改行・引用・絵文字altを維持した簡易テキスト化。 */
 export function stripWeiboHtml(html: string): string {
@@ -82,17 +84,18 @@ export async function fetchWeiboSearchPage(http: WeiboHttp, session: SimpleCooki
   if (status === 429) throw new WeiboRateLimitedError();
   checkWeiboEnvelope(data);
   // 結果の欄（data.cards）の無い答え・投稿はあるのに id と本文を 1 つも読めない答えは、読めなかったページ（0 件にしない）
-  if (!Array.isArray(data?.data?.cards)) throw new Error('Weibo search: the answer has no cards');
+  if (!Array.isArray(data?.data?.cards)) throw new WeiboUnreadablePageError('Weibo search: the answer has no cards');
   const posts = extractMblogs(data);
-  if (posts.length > 0 && !posts.some(readableWeiboPost)) throw new Error('Weibo search: no readable post');
+  if (posts.length > 0 && !posts.some(readableWeiboPost)) throw new WeiboUnreadablePageError('Weibo search: no readable post');
   return { posts, empty: posts.length === 0 };
 }
 
-/** 新着検索。最大3ページ、重複排除、期間外除外は呼び出し側で行う。 */
-export async function searchWeibo(http: WeiboHttp, session: SimpleCookie[], query: string, limit: number, signal: AbortSignal): Promise<{ posts: any[]; failures: string[] }> {
+/** 新着検索。最大3ページ、重複排除、期間外除外は呼び出し側で行う。unreadableFirstPage は、最初のページが読めない答えだった（呼ぶ側が空のページと同じく取り直す） */
+export async function searchWeibo(http: WeiboHttp, session: SimpleCookie[], query: string, limit: number, signal: AbortSignal): Promise<{ posts: any[]; failures: string[]; unreadableFirstPage: boolean }> {
   const posts: any[] = [];
   const seen = new Set<string>();
   const failures: string[] = [];
+  let unreadableFirstPage = false;
   for (let page = 1; page <= 3; page++) {
     if (signal.aborted) break;
     try {
@@ -111,10 +114,11 @@ export async function searchWeibo(http: WeiboHttp, session: SimpleCookie[], quer
       // Sora の側の混み合い（順番・予算・外への接続）は、ページの失敗にせず投げる（呼んだ側が noteBusy し、共有のキャッシュに入れない）
       if (e instanceof WeiboAuthError || e instanceof WeiboRateLimitedError || e instanceof ResourceBusyError) throw e;
       failures.push('page ' + page + ': ' + String((e as Error)?.message ?? e).slice(0, 160));
+      unreadableFirstPage = page === 1 && e instanceof WeiboUnreadablePageError;
       break;
     }
   }
-  return { posts: posts.slice(0, limit), failures };
+  return { posts: posts.slice(0, limit), failures, unreadableFirstPage };
 }
 
 export async function fetchWeiboStatus(http: WeiboHttp, bid: string, signal: AbortSignal): Promise<any> {

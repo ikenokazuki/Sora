@@ -432,7 +432,7 @@ export async function fetchFlightStatus(options: {
 
   const allFlights: FlightItem[] = [];
   let updatedAt: string | undefined;
-  /** 便の一覧はあるのに、便名と時刻の欄のある便が 1 つも無い（欄の名前が変わった） */
+  /** 便の一覧はあるのに、便名・時刻・運航の状態（要約の「順調」を決める）の欄のある便が 1 つも無い（欄の名前が変わった） */
   let unreadable = false;
 
   // Yahoo 路線情報は Next.js 化され、一覧は __NEXT_DATA__ 内の JSON で配信される。
@@ -469,7 +469,7 @@ export async function fetchFlightStatus(options: {
             detail: String(item.message ?? '').trim() || undefined,
           });
         }
-        unreadable = items.length > 0 && !items.some((i) => i?.flightNumber !== undefined && i?.diaTime !== undefined);
+        unreadable = items.length > 0 && !items.some((i) => i?.flightNumber !== undefined && i?.diaTime !== undefined && i?.displayStatus !== undefined);
       }
     }
   } catch {

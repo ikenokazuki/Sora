@@ -255,8 +255,9 @@ export function createSocialService(deps: SocialDeps) {
         const r = await searchWeibo(deps.weiboHttp, (session as { cookies: SimpleCookie[] }).cookies, input.query, input.limit, ctx.signal);
         raw = r.posts;
         failures.push(...r.failures);
-        if (raw.length === 0 && r.failures.length === 0 && attempt < 2 && remaining(ctx, now()) > 5000) {
-          failures.push('transient empty first page; retrying once');
+        // 最初のページが読めない答え（結果の欄の無い答えなど）も、空のページと同じく取り直す（429・要認証・通信の失敗は取り直さない）
+        if (raw.length === 0 && (r.failures.length === 0 || r.unreadableFirstPage) && attempt < 2 && remaining(ctx, now()) > 5000) {
+          failures.push(r.unreadableFirstPage ? 'transient unreadable first page; retrying once' : 'transient empty first page; retrying once');
           await new Promise((resolve) => setTimeout(resolve, 1500));
           continue;
         }
