@@ -110,6 +110,10 @@ export const dhlAdapter: TrackingCarrierAdapter = {
           if (!Array.isArray(data?.shipments) || (shipment && (!(shipment.status?.description || shipment.status?.statusCode) || (apiEvents?.length > 0 && !apiEvents.some((e: any) => e?.timestamp || e?.description || e?.statusCode))))) {
             throw new Error('DHL API response has no readable shipment');
           }
+          // 荷物の一覧が空の 200 は、404 と同じく、その番号の荷物は無いという答え（案内の文で「鍵が未設定」と言わない）
+          if (!shipment) {
+            return { carrier, carrierName: dhlAdapter.name, trackingNumber: num, status: 'not_found', statusText: 'DHL: no shipment with given tracking number found', events: [], trackingUrl };
+          }
 
           if (shipment) {
             const rawEvents = shipment.events || [];

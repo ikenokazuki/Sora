@@ -219,6 +219,13 @@ describe('UPS・FedEx・DHL の API の応答', () => {
     expect([r.status, r.statusText]).toEqual(['not_found', expect.stringContaining('No shipment with given tracking number found')]);
   });
 
+  test('DHL の API が 200 で荷物の一覧を空（shipments: []）で答えたら not_found（「鍵が設定されていない」と言わない）', async () => {
+    api = () => Response.json({ shipments: [] });
+    const r = await trackPackage({ trackingNumber: '1234567890', carrier: 'dhl', noCache: true });
+    expect([r.status, r.statusText]).toEqual(['not_found', expect.stringContaining('no shipment')]);
+    expect(r.statusText).not.toContain('not configured');
+  });
+
   test('鍵を断られたら（401）、「鍵が設定されていない」と言わず、API の失敗と理由を書く', async () => {
     api = () => new Response('{"errors":[{"code":"10401","message":"ClientId is Invalid"}]}', { status: 401 });
     const ups = await trackPackage({ trackingNumber: '1Z999AA10123456784', carrier: 'ups', noCache: true });
