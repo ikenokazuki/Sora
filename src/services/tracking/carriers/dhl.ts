@@ -12,16 +12,14 @@ import { cleanTrackingNumber } from '../normalization.js';
 import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_transport.js';
 import { evaluateTrackingVerification } from '../verification.js';
 
-/** API の状態の文の状態（配達済みかは saysDelivered。否定・未来の delivered は数えない） */
+/** API の状態の文の状態。ブラウザで読むページと同じ状態の語の表（statusFromText。否定・未来の delivered は配達済みにしない）で読み、表に無い文は各社の語と輸送中 */
 export function determineStatus(text: string): TrackingResult['status'] {
   if (!text) return 'unknown';
+  const status = statusFromText(text);
+  if (status !== 'unknown') return status;
   const lower = text.toLowerCase();
-  if (saysDelivered(lower) || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
-  if (lower.includes('delivery') || lower.includes('with delivery courier') || text.includes('配達中')) return 'in_transit';
-  if (lower.includes('transit') || lower.includes('departed') || lower.includes('arrived') || lower.includes('processed') || text.includes('輸送中')) return 'in_transit';
-  if (lower.includes('exception') || lower.includes('delay') || lower.includes('held') || lower.includes('clearance') || text.includes('保留')) return 'in_transit';
-  if (lower.includes('return') || text.includes('返送')) return 'returned';
-  return 'in_transit';
+  if (lower.includes('delivery') || lower.includes('transit')) return 'in_transit';
+  return lower.includes('return') ? 'returned' : 'in_transit';
 }
 
 /** DHL の統合の追跡 API の鍵（無ければ API を使わずにブラウザで照会する）。 */
@@ -110,6 +108,10 @@ export const dhlAdapter: TrackingCarrierAdapter = {
           if (!Array.isArray(data?.shipments) || (shipment && (!(shipment.status?.description || shipment.status?.statusCode) || (apiEvents?.length > 0 && !apiEvents.some((e: any) => e?.timestamp || e?.description || e?.statusCode))))) {
             throw new Error('DHL API response has no readable shipment');
           }
+          // 荷物の一覧が空の 200 は、404 と同じく、その番号の荷物は無いという答え（案内の文で「鍵が未設定」と言わない）
+          if (!shipment) {
+            return { carrier, carrierName: dhlAdapter.name, trackingNumber: num, status: 'not_found', statusText: 'DHL: no shipment with given tracking number found', events: [], trackingUrl };
+          }
 
           if (shipment) {
             const rawEvents = shipment.events || [];
@@ -196,8 +198,8 @@ import {
   mentionsTrackingNumber,
   pageStatus,
   renderTrackingPage,
-  saysDelivered,
   scopedBodyText,
+  statusFromText,
 } from './browser_track.js';
 import { errorMessage, ResourceBusyError } from '../../../errors.js';
 

@@ -125,7 +125,7 @@ export function saysDelivered(text: string): boolean {
 }
 
 /**
- * 状態を言う語（英語の配達済みは saysDelivered）。statusFromText は上から順に当てる。どの語も、進み具合の表示の段の名前にも数える
+ * 状態を言う語（英語の配達済みは saysDelivered）。statusFromText は上から順に当てる。UPS・FedEx・DHL の API の状態の文も、この表で読む（各社の determineStatus）。どの語も、進み具合の表示の段の名前にも数える
  * （下の STAGE_RE はここから作る。段の名前に無い語を足すと、進み具合の最後の段「配達済み」などが見出しになり、配達済みを 24 時間キャッシュする）。
  * 語の間は字数を限る（.* にすると、長い 1 行で手間が字数の 2 乗になる。STAGE_RE は行の長さで絞る前に、全部の行に当てる）
  */
@@ -133,7 +133,7 @@ const STATUS_TERMS: ReadonlyArray<readonly [TrackingStatus, RegExp]> = [
   ['delivered', /配達完了|お届け完了|お届け済み|配達済み|配達済|受取完了|受取済/],
   ['in_transit', /out for delivery|with delivery courier|配達中|持出中/i],
   ['returned', /return to sender|returned|返送|返品/i],
-  ['registered', /label created|shipment information received|shipping label.{0,40}created|受付|引受|集荷|pre-shipment|order processed/i],
+  ['registered', /label created|created a label|shipment information received|shipment information sent|shipping label.{0,40}created|受付|引受|集荷|pre-shipment|order processed/i],
   ['in_transit', /in transit|on the way|arrived|departed|processed|picked up|at (local )?facility|clearance|customs|delay|exception|held|輸送中|通過|中継|発送|出発|到着|通関|遅延|保留|保管中/i],
 ];
 
@@ -147,7 +147,7 @@ export function statusFromText(text: string): TrackingStatus {
 
 /** 進み具合の表示（段の名前を並べたもの）に出る段の名前（状態の語の全部と、状態に数えない段）。今の段は色でしか分からないので、字からは状態に数えない */
 const STAGES = [
-  'shipment information sent', 'shipped', 'we have your package', 'delivered', 'arriving', 'ready for pickup',
+  'shipped', 'we have your package', 'delivered', 'arriving', 'ready for pickup',
   ...STATUS_TERMS.map(([, re]) => re.source),
 ];
 const STAGE_RE = new RegExp(STAGES.join('|'), 'gi');
@@ -156,47 +156,86 @@ function stageLabels(line: string): number {
   const found = line.match(STAGE_RE) ?? [];
   return line.replace(STAGE_RE, '').replace(/[\s>›»→|・/,.:\-–—]+/g, '') === '' ? found.length : 0;
 }
-/** 状態の語に、日付・場所の欄の名前の字（日・元・先・日時）が続く行（「発送元」「受付日 2026/12/01」「配達完了日」）。欄の名前で、状態ではない */
-const LABEL_RE = new RegExp(`^(?:${STATUS_TERMS.map(([, re]) => re.source).join('|')})(?:日時|日|元|先)(?:[\\s:：]|$)`, 'i');
+/**
+ * 状態の語に、欄の名前の字（番号・時刻・住所・予定・日・元・先など。重ねてもよい）がすぐ続く行（「受付番号」「発送元住所」「配達完了時刻 --」「到着予定日」）。
+ * 欄の名前で、状態ではない。字の後は、空白・区切り・行の終わりだけ（「発送元へ返送」は状態）
+ */
+const LABEL_RE = new RegExp(`^(?:${STATUS_TERMS.map(([, re]) => re.source).join('|')})(?:番号|時刻|時間|日時|日付|日|元|先|住所|予定|場所|店|者)+(?:[\\s:：]|$)`, 'i');
+/** 【】でくくった字（欄・節の名前）。状態の語がこの中にしか無い行（「【発送元】東京都」）は、状態を言っていない */
+const BRACKET_RE = /【[^】\n]{0,40}】/g;
+/** 値が空の欄: 「--」などの記号だけの値（「配達完了 --」、次の行が「--」）と、区切りで終わる行（「配達完了：」） */
+const EMPTY_VALUE_RE = /(?:^|[\s:：])[-–—―－‐]{1,3}$|[:：]$/;
+const DASHES_RE = /^[-–—―－‐]{1,3}$/;
+
+/** 欄の名前の行（状態の行に見えても、状態を言っていない）。値が空の形は、日付・時刻の数字の無い行だけ（履歴の行の、場所の欄が「-」のものは状態の行） */
+function isLabel(line: string, next = ''): boolean {
+  if (LABEL_RE.test(line)) return true;
+  if (line.includes('【') && statusFromText(line.replace(BRACKET_RE, ' ')) === 'unknown') return true;
+  return !/\d/.test(line) && (EMPTY_VALUE_RE.test(line) || DASHES_RE.test(next));
+}
 
 /** 1 行の進み具合の表示の区切り（›・>・→ など）のあとの、配達済みの段（「ラベル作成済み › 出荷済み › 配達済み」。配達済みの見出しは、区切りのあとに来ない） */
 const BAR_DELIVERED_RE = new RegExp(`[>›»→|・/＞]\\s*(?:delivered|${STATUS_TERMS.filter(([status]) => status === 'delivered').map(([, re]) => re.source).join('|')})`, 'i');
 /** 段の名前のほかに、日付・時刻と区切りしか無い行（「配達済み」「Delivered 12/05」。進み具合の表示の 1 段と見分けられない） */
 const onlyStage = (line: string) => line.replace(STAGE_RE, '').replace(/[\d\s>›»→|・/,.:\-–—年月日時分]+/g, '') === '';
 
+/** 進み具合の表示の段の順（受付 → 輸送中 → 配達済み・返送）。配達済み・返送は最後の段で、同じ表示の段はその後に来ない */
+const STAGE_ORDER: Record<string, number> = { registered: 0, in_transit: 1, delivered: 2, returned: 2 };
+
+interface StatusLine { line: string; status: TrackingStatus; bar: boolean }
+
 /**
  * 状態を言う行（見出しの候補。上から順に）: statusFromText が unknown でない、160 字までの行。日本語の 2〜3 字の見出し「輸送中」も読む。
- * 欄の名前（「発送元」「受付日」など、状態の語に日・元・先の付いた行）は飛ばす。
- * 進み具合の表示は飛ばす: 段の名前を 2 つ以上並べた 1 行と、段の名前だけの行が 2 行以上続くところ（「Label Created / On the Way / Delivered」など）。
+ * 欄の名前（isLabel。「受付番号」「発送元」「【発送元】」「配達完了時刻 --」など）は飛ばす。段の名前を 2 つ以上並べた 1 行（進み具合の表示）も飛ばす。
  * 配達済みの語のほかの段の名前（輸送中など）も並べた行と、区切り（›・> など）のあとに配達済みの段がある行は、知らない段の名前が混ざった
- * 進み具合の表示として、配達済みの見出しにしない
+ * 進み具合の表示として、配達済みの見出しにしない。
+ * 段の名前だけの行が、段の順（受付 → 輸送中 → 配達済み）に 2 つ以上続くところは、進み具合の表示の段（bar）にする。間に入ってよいのは、
+ * 状態を言わない日付の行と、状態に数えない段の名前だけ。配達済み・返送の後と、順が戻るところで表示は切れる（表示の前後の、段の名前だけの見出しは段にしない）
  */
-function statusLines(bodyText: string): Array<{ line: string; status: TrackingStatus }> {
+function statusLines(bodyText: string): StatusLine[] {
   const lines = bodyText.split('\n').map((raw) => raw.replace(/\s+/g, ' ').trim());
   const stages = lines.map(stageLabels);
-  const out: Array<{ line: string; status: TrackingStatus }> = [];
+  const out: StatusLine[] = [];
+  /** 続いている段の名前だけの行の最初の行（out の位置。-1 は無し）と、最後の段の順 */
+  let first = -1;
+  let last = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
-    if (line.length > 160 || LABEL_RE.test(line)) continue;
-    if (stages[i] >= 2 || (stages[i] === 1 && (stages[i - 1] > 0 || stages[i + 1] > 0))) continue;
-    const status = statusFromText(line);
-    if (status === 'unknown') continue;
-    if (status === 'delivered' && (BAR_DELIVERED_RE.test(line) || (line.match(STAGE_RE) ?? []).some((m) => statusFromText(m) !== 'delivered'))) continue;
-    out.push({ line, status });
+    let status: TrackingStatus | undefined = line.length > 160 || isLabel(line, lines[i + 1]) ? undefined : statusFromText(line);
+    if (status === 'delivered' && (BAR_DELIVERED_RE.test(line) || (line.match(STAGE_RE) ?? []).some((m) => statusFromText(m) !== 'delivered'))) status = undefined;
+    if (status && status !== 'unknown' && stages[i] === 1) {
+      const order = STAGE_ORDER[status] ?? 1;
+      if (first < 0 || last >= 2 || last > order) first = out.length;
+      else out[first].bar = true; // 2 つめからの段は、最初の段と一緒に段にする（行ごとに 1 回だけ印を付ける）
+      last = order;
+      out.push({ line, status, bar: first !== out.length });
+      continue;
+    }
+    if (status !== 'unknown' || !(stages[i] === 1 || /\d/.test(line) || !line)) first = -1;
+    if (!status || status === 'unknown' || stages[i] >= 2) continue;
+    out.push({ line, status, bar: false });
   }
   return out;
 }
 
 /**
- * 状態の見出し: 状態を言う行（statusLines）の最初の行。ただし、段の名前（と日付）だけの配達済みの行は、ほかの段の名前を知らない進み具合の表示の
- * 最後の段かもしれないので、次の状態の行が別の状態を言えば、そちらを見出しにする（配達済みにして 24 時間キャッシュしない）。
+ * 状態の見出し: 状態を言う行（statusLines）のうち、進み具合の表示の段でない最初の行。ただし、段の名前（と日付）だけの配達済みの行は、ほかの段の名前を
+ * 知らない進み具合の表示の最後の段かもしれないので、次の行が別の状態を言い、その後に日付つきの配達済みの行（古い順の履歴の最後の行）も無ければ、
+ * 次の行を見出しにする（配達済みにして 24 時間キャッシュしない）。
  * 状態は、この 1 行だけで決める（ページ全体の字に当てると、「will be delivered」・段の名前の「Delivered」などで配達済みになる）
  */
 export function findStatusHeadline(bodyText: string): string | undefined {
   return headlineOf(statusLines(bodyText));
 }
-function headlineOf(found: Array<{ line: string; status: TrackingStatus }>): string | undefined {
-  return found.find(({ line, status }, k) => !(status === 'delivered' && onlyStage(line) && found[k + 1] && found[k + 1].status !== 'delivered'))?.line;
+function headlineOf(found: StatusLine[]): string | undefined {
+  const rest = found.filter((f) => !f.bar);
+  /** その行より後に、日付つきの配達済みの行があるか（後ろから 1 回で数える） */
+  const laterDelivered: boolean[] = [];
+  for (let k = rest.length - 1, seen = false; k >= 0; k--) {
+    laterDelivered[k] = seen;
+    if (rest[k].status === 'delivered' && /\d/.test(rest[k].line)) seen = true;
+  }
+  return rest.find(({ line, status }, k) => !(status === 'delivered' && onlyStage(line) && rest[k + 1] && rest[k + 1].status !== 'delivered' && !laterDelivered[k]))?.line;
 }
 
 /**

@@ -93,6 +93,18 @@ describe('配達済みの判定（追跡の状態を決める関数の全部）'
     }
     expect(wrong).toEqual([]);
   });
+
+  test('API の状態の文を読む関数は、状態の語の表（ページを読む statusFromText と同じ表）の全部で、statusFromText と同じ状態を返す', async () => {
+    const api = found.status.filter((f) => f.name !== 'statusFromText' && f.name !== 'saysDelivered' && !(f.at in JAPANESE_ONLY));
+    expect(api.map((f) => f.at)).toEqual(expect.arrayContaining(['ups', 'fedex', 'dhl'].map((c) => `src/services/tracking/carriers/${c}.ts determineStatus`)));
+    expect(TERMS.filter((t) => t.status === 'registered').length).toBeGreaterThanOrEqual(5);
+    const wrong: string[] = [];
+    for (const f of api) {
+      const fn = await load(f);
+      for (const { term } of TERMS) for (const t of [term, `${term[0].toUpperCase()}${term.slice(1)}`]) if (fn(t) !== statusFromText(t)) wrong.push(`${f.at}: "${t}" で ${String(fn(t))}（ページは ${statusFromText(t)}）`);
+    }
+    expect(wrong).toEqual([]);
+  });
 });
 
 const page = (body: string) => `<!DOCTYPE html><html><head><title>Tracking</title></head><body><header><nav>Track</nav></header><main>${body}</main><footer>Copyright</footer></body></html>`;
@@ -106,9 +118,16 @@ const IN_TRANSIT_PAGES: Record<string, string> = {
   '配達できなかった知らせ': page(`<h2>Delivery Exception</h2><p>The package cannot be delivered. We will try again.</p>${DEPARTED}`),
   ...Object.fromEntries(NOT_DELIVERED.map((text) => [`見出し「${text}」`, page(`<h1>${text}</h1>${DEPARTED}`)])),
 };
+/** 再監査 9 回目: 段の名前だけの配達済みの見出しの後に、別の状態の行（段の下に日付のある表示・古い順の履歴）が続く配達済みのページ */
+const BARE_HEADLINE: Record<string, string> = {
+  '見出しの後に、段ごとに日付の行のある進み具合の表示': '<h1>DELIVERED</h1><p>Monday, 12/15/26 at 10:32 AM</p><div>FROM</div><div>MEMPHIS, TN US</div><div>Label Created</div><div>12/10/26 3:00 PM</div><div>ON THE WAY</div><div>12/12/26</div><div>OUT FOR DELIVERY</div><div>12/15/26</div><div>DELIVERED</div><div>12/15/26</div>',
+  '見出しの後に、古い順の履歴': '<h1>Delivered</h1><p>12/15/2026</p><table><tr><td>December 10, 2026 15:00</td><td>Label Created</td></tr><tr><td>December 12, 2026 08:00</td><td>Departed from Facility, Louisville</td></tr><tr><td>December 15, 2026 10:30</td><td>Delivered, Front door, TOKYO</td></tr></table>',
+  '日本語の見出しの後に、段ごとに日付の行のある表示': '<h1>配達済み</h1><ol><li>ラベル作成済み</li><li>12/10</li><li>出荷済み</li><li>12/11</li><li>輸送中</li><li>12/12</li><li>配達済み</li><li>12/15</li></ol>',
+};
 const DELIVERED_PAGES: Record<string, string> = {
   '見出し': page('<h1>Delivered</h1><p>Your package was delivered on January 5, 2026 at 10:30 AM.</p><ul><li>January 5, 2026 10:30 Delivered, Front door</li></ul>'),
   '進み具合の表示の後の見出し': page('<ol><li>Label Created</li><li>On the Way</li><li>Out for Delivery</li><li>Delivered</li></ol><h1>Delivered</h1><p>Your package was delivered on January 5, 2026.</p>'),
+  ...Object.fromEntries(Object.entries(BARE_HEADLINE).map(([name, body]) => [name, page(body)])),
 };
 
 describe('描いた追跡ページの状態（ページを読む関数の全部）', () => {
@@ -134,10 +153,10 @@ describe('描いた追跡ページの状態（ページを読む関数の全部�
  * unknown は、状態の語に無い段の名前（statusFromText が unknown にする。運送会社が段の名前を変えた形）、subs は段の間の日付・小見出しの行。
  * 運送会社の URL が求める言語は、全部ここに要る
  */
-interface Locale { stages: [string, string]; other: string; unknown: [string, string]; subs: [string, string, string]; transit: string; history: string; delivered: string; date: string }
+interface Locale { stages: [string, string]; other: string; unknown: [string, string]; subs: [string, string, string]; transit: string; history: string; delivered: string; date: string; days: [string, string, string]; place: string }
 const LOCALES: Record<string, Locale> = {
-  en: { stages: ['Label Created', 'On the Way'], other: 'Shipment Ready', unknown: ['Label Printed', 'Package Prepared'], subs: ['12/01', 'Mon 12/02', 'Estimated'], transit: 'In Transit', history: 'December 1, 2026 10:00 Departed from Facility, Louisville', delivered: 'Delivered', date: 'December 1, 2026 10:00' },
-  ja: { stages: ['受付', '輸送中'], other: 'ラベル作成済み', unknown: ['ラベル作成済み', '出荷済み'], subs: ['12/01', '12月2日', '予定'], transit: '輸送中', history: '2026/12/01 10:00 出発 東京', delivered: '配達済み', date: '2026/12/01 10:00' },
+  en: { stages: ['Label Created', 'On the Way'], other: 'Shipment Ready', unknown: ['Label Printed', 'Package Prepared'], subs: ['12/01', 'Mon 12/02', 'Estimated'], transit: 'In Transit', history: 'December 1, 2026 10:00 Departed from Facility, Louisville', delivered: 'Delivered', date: 'December 1, 2026 10:00', days: ['December 1, 2026 10:00', 'December 2, 2026 10:00', 'December 3, 2026 10:00'], place: 'Louisville' },
+  ja: { stages: ['受付', '輸送中'], other: 'ラベル作成済み', unknown: ['ラベル作成済み', '出荷済み'], subs: ['12/01', '12月2日', '予定'], transit: '輸送中', history: '2026/12/01 10:00 出発 東京', delivered: '配達済み', date: '2026/12/01 10:00', days: ['2026/12/01 10:00', '2026/12/02 10:00', '2026/12/03 10:00'], place: '東京' },
 };
 /** 1 行の進み具合の表示の、段の区切り */
 const SEPARATORS = [' › ', ' > ', ' » ', ' → ', ' | ', ' / ', '・'];
@@ -205,6 +224,40 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
     expect(wrong).toEqual([]);
   });
 
+  test('状態の語だけの見出しを、進み具合の表示（隣り合う段・1 行・段の間に日付の行。知る段・知らない段の名前）と履歴（新しい順・古い順）の前でも後でも、見出しの状態で読む', async () => {
+    const wrong: string[] = [];
+    let count = 0;
+    for (const lang of LANGS) {
+      const { stages, unknown, subs, transit, delivered, days, place } = LOCALES[lang];
+      const bars = (a: string, b: string): Record<string, string> => ({
+        隣り合う段: `<ol><li>${a}</li><li>${b}</li><li>${delivered}</li></ol>`,
+        '1 行': `<div>${a} › ${b} › ${delivered}</div>`,
+        段の間に日付の行: `<ol><li>${a}</li><li>${subs[0]}</li><li>${b}</li><li>${subs[1]}</li><li>${delivered}</li><li>${subs[2]}</li></ol>`,
+      });
+      for (const { term, status } of TERMS.filter((t) => t.lang === lang)) {
+        // 履歴（古い順）: 見出しの状態までの行（受付 → 輸送中 → 見出しの語）
+        const row = (k: number, text: string) => `<tr><td>${days[k]} ${text} ${place}</td></tr>`;
+        const oldest = status === 'registered' ? [row(2, term)] : status === 'in_transit' ? [row(0, stages[0]), row(2, term)] : [row(0, stages[0]), row(1, transit), row(2, term)];
+        for (const [names, [a, b]] of [['知る段', stages], ['知らない段', unknown]] as const) {
+          for (const [style, bar] of Object.entries(bars(a, b))) {
+            for (const [order, rows] of [['新しい順', [...oldest].reverse()], ['古い順', oldest]] as const) {
+              const table = `<table>${rows.join('')}</table>`;
+              for (const [where, html] of [['前', page(`<h2>${term}</h2>${bar}${table}`)], ['後', page(`${bar}<h2>${term}</h2>${table}`)]] as const) {
+                count++;
+                for (const f of found.pages) {
+                  const got = await statusOf(f, html);
+                  if (got !== status) wrong.push(`${f.at}: ${lang} 見出し「${term}」が${names}の${style}の${where}、履歴は${order}で ${got}`);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(count).toBeGreaterThan(500);
+    expect(wrong).toEqual([]);
+  });
+
   test('3 字・2 字の日本語の見出し（輸送中・配達中・受付など）を読み、あとの文の「お届け済み」で配達済みにしない', async () => {
     const short = TERMS.filter((t) => t.lang === 'ja' && t.term.length <= 3 && t.status !== 'delivered');
     expect(short.map((t) => t.term)).toContain('配達中');
@@ -219,19 +272,56 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
     expect(wrong).toEqual([]);
   });
 
-  test('状態の語に「日」「元」「先」の付いた欄の名前（発送元・受付日・配達完了日など）を見出しにしない（欄と値の組の後の見出しで決める）', async () => {
+  /** 欄の名前の形（状態の語に欄の名前の字が続く・【】の中の状態の語・値が空か「--」）。値は欄の名前の字に合わせる */
+  const NOUNS = ['番号', '時刻', '時間', '住所', '予定', '日', '日時', '日付', '元', '先', '場所', '店', '者', '元住所', '予定日'];
+  const labelValue = (noun: string) => (/[日時刻定]/.test(noun) ? '2026/12/01 10:00' : noun === '番号' ? 'A-1234' : '東京都');
+  const labels = (term: string, lang: string): Record<string, string> => ({
+    ...(lang === 'ja' ? {
+      ...Object.fromEntries(NOUNS.map((noun) => [`${term}${noun}`, `<dl><dt>${term}${noun}</dt><dd>${labelValue(noun)}</dd></dl>`])),
+      ...Object.fromEntries(NOUNS.map((noun) => [`${term}${noun}（表）`, `<table><tr><th>${term}${noun}</th><td>${labelValue(noun)}</td></tr></table>`])),
+      [`【${term}】`]: `<dl><dt>【${term}】</dt><dd>東京都</dd></dl>`,
+      [`【${term}】（1 行）`]: `<p>【${term}】東京都</p>`,
+    } : {}),
+    [`${term} の値が --`]: `<dl><dt>${term}</dt><dd>--</dd></dl>`,
+    [`${term} の値が --（表）`]: `<table><tr><th>${term}</th><td>--</td></tr></table>`,
+    [`${term} の値が空`]: `<p>${term}${lang === 'ja' ? '：' : ':'}</p>`,
+  });
+
+  test('欄の名前（状態の語に番号・時刻・住所・予定・日・元・先などが続く・【】の中の状態の語・値が空か「--」）を見出しにしない（欄と値の組の後の見出しで決める）', async () => {
     const ja = TERMS.filter((t) => t.lang === 'ja');
-    expect(ja.map((t) => t.term)).toEqual(expect.arrayContaining(['発送', '受付', '集荷', '到着', '返品']));
-    const headlines = [LOCALES.ja.delivered, LOCALES.ja.transit];
+    expect(ja.map((t) => t.term)).toEqual(expect.arrayContaining(['発送', '受付', '集荷', '到着', '返品', '配達完了']));
     const wrong: string[] = [];
-    for (const { term } of ja) {
-      for (const suffix of ['日', '元', '先']) {
-        const value = suffix === '日' ? '2026/12/01' : '東京都';
-        for (const headline of headlines) {
-          const html = page(`<dl><dt>${term}${suffix}</dt><dd>${value}</dd></dl><h1>${headline}</h1><table><tr><td>${LOCALES.ja.date} ${headline} 大阪</td></tr></table>`);
+    let count = 0;
+    for (const lang of LANGS) {
+      const { delivered, transit, date, place } = LOCALES[lang];
+      for (const { term, status: termStatus } of TERMS.filter((t) => t.lang === lang)) {
+        for (const [label, html] of Object.entries(labels(term, lang))) {
+          // 見出しは、欄の語と別の状態のもの（欄を見出しにすると、状態が変わって見つかる）
+          for (const headline of [termStatus === 'delivered' ? transit : delivered]) {
+            const body = page(`${html}<h1>${headline}</h1><table><tr><td>${date} ${headline} ${place}</td></tr></table>`);
+            count++;
+            for (const f of found.pages) {
+              const status = await statusOf(f, body);
+              if (status !== statusFromText(headline)) wrong.push(`${f.at}: 欄「${label}」の後の見出し「${headline}」で ${status}`);
+            }
+          }
+        }
+      }
+    }
+    expect(count).toBeGreaterThan(800);
+    expect(wrong).toEqual([]);
+  });
+
+  test('欄の名前の形でない状態の行（語だけ・日時つき・【】の外の語）は、見出しとして読む', async () => {
+    const wrong: string[] = [];
+    for (const lang of LANGS) {
+      const { date, place } = LOCALES[lang];
+      for (const { term, status } of TERMS.filter((t) => t.lang === lang)) {
+        for (const headline of [term, `${term} 12/15 10:00`, `【お知らせ】${term}`]) {
+          const html = page(`<h1>${headline}</h1><table><tr><td>${date} ${term} ${place}</td></tr></table>`);
           for (const f of found.pages) {
-            const status = await statusOf(f, html);
-            if (status !== statusFromText(headline)) wrong.push(`${f.at}: 欄「${term}${suffix}」の後の見出し「${headline}」で ${status}`);
+            const got = await statusOf(f, html);
+            if (got !== status) wrong.push(`${f.at}: 見出し「${headline}」で ${got}`);
           }
         }
       }
@@ -293,6 +383,28 @@ describe('描いたページの状態（trackPackage から。ブラウザで描
       const got = await through((num) => `<p>追跡番号 ${num}</p>${bar}<h2>輸送中</h2><table><tr><td>2026/12/02 10:00 出発 東京</td></tr></table>`);
       expect(Object.keys(got).length).toBeGreaterThanOrEqual(3);
       expect(Object.values(got)).toEqual(Object.keys(got).map(() => 'in_transit strong'));
+    }
+  });
+
+  test('段の名前だけの配達済みの見出しの後に、別の状態の行（段の下に日付のある表示・古い順の履歴）が続くページは、配達済み', async () => {
+    for (const [name, body] of Object.entries(BARE_HEADLINE)) {
+      const got = await through((num) => `<p>追跡番号 ${num}</p>${body}`);
+      expect(Object.keys(got).length).toBeGreaterThanOrEqual(3);
+      expect([name, Object.values(got).map((r) => r.split(' ')[0])]).toEqual([name, Object.keys(got).map(() => 'delivered')]);
+    }
+  });
+
+  test('欄の名前（受付番号・発送元住所・【発送元】・値が「--」の配達完了時刻）の後の見出しで決める（輸送中のページを配達済みにしない）', async () => {
+    const cases: Array<[string, string, string]> = [
+      ['<dl><dt>受付番号</dt><dd>A123</dd></dl>', '配達済み', '2026/12/12 10:00 配達済み 大阪'],
+      ['<dl><dt>発送元住所</dt><dd>東京都</dd></dl>', '配達済み', '2026/12/12 10:00 配達済み 大阪'],
+      ['<dl><dt>【発送元】</dt><dd>東京都</dd></dl>', '配達済み', '2026/12/12 10:00 配達済み 大阪'],
+      ['<dl><dt>発送日</dt><dd>2026/12/10</dd><dt>配達完了時刻</dt><dd>--</dd></dl>', '輸送中', '2026/12/12 10:00 出発 大阪'],
+    ];
+    for (const [labels, headline, row] of cases) {
+      const got = await through((num) => `<p>追跡番号 ${num}</p>${labels}<h1>${headline}</h1><table><tr><td>${row}</td></tr></table>`);
+      expect(Object.keys(got).length).toBeGreaterThanOrEqual(3);
+      expect([labels, Object.values(got)]).toEqual([labels, Object.keys(got).map(() => `${statusFromText(headline)} strong`)]);
     }
   });
 

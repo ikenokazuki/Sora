@@ -219,6 +219,13 @@ describe('UPS・FedEx・DHL の API の応答', () => {
     expect([r.status, r.statusText]).toEqual(['not_found', expect.stringContaining('No shipment with given tracking number found')]);
   });
 
+  test('DHL の API が 200 で荷物の一覧を空（shipments: []）で答えたら not_found（「鍵が設定されていない」と言わない）', async () => {
+    api = () => Response.json({ shipments: [] });
+    const r = await trackPackage({ trackingNumber: '1234567890', carrier: 'dhl', noCache: true });
+    expect([r.status, r.statusText]).toEqual(['not_found', expect.stringContaining('no shipment')]);
+    expect(r.statusText).not.toContain('not configured');
+  });
+
   test('鍵を断られたら（401）、「鍵が設定されていない」と言わず、API の失敗と理由を書く', async () => {
     api = () => new Response('{"errors":[{"code":"10401","message":"ClientId is Invalid"}]}', { status: 401 });
     const ups = await trackPackage({ trackingNumber: '1Z999AA10123456784', carrier: 'ups', noCache: true });
@@ -258,6 +265,23 @@ describe('否定の delivered（undelivered・not delivered）を配達済みに
     for (const text of NEGATED) expect([text, statusFromText(text)]).not.toEqual([text, 'delivered']);
     expect(statusFromText('Delivered')).toBe('delivered');
     expect(statusFromText('Your package was delivered on January 5')).toBe('delivered');
+  });
+
+  test.each(['ups', 'fedex', 'dhl'])('%s の追跡 API の、ラベルを作っただけの状態の文は registered（ブラウザで読むページと同じ。trackPackage から）', async (carrier) => {
+    const before = Object.fromEntries(Object.keys(ENV[carrier]).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, ENV[carrier]);
+    try {
+      const number = carrier === 'ups' ? '1Z999AA10123456784' : '1234567890';
+      for (status of ['Label created', 'Shipment information received', 'Order Processed: Ready for UPS', 'Shipper created a label, UPS has not received the package yet.', 'Shipment information sent to FedEx']) {
+        const r = await trackPackage({ trackingNumber: number, carrier: carrier as never, noCache: true });
+        expect([status, r.status, statusFromText(status)]).toEqual([status, 'registered', 'registered']);
+      }
+    } finally {
+      for (const [k, v] of Object.entries(before)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 
   test.each(['ups', 'fedex', 'dhl'])('%s の追跡 API の状態の文（trackPackage から）', async (carrier) => {

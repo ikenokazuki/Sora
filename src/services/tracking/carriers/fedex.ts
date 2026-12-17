@@ -13,16 +13,14 @@ import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../../../net/safe_tra
 import { evaluateTrackingVerification } from '../verification.js';
 import { currentCaller } from '../../../security/caller.js';
 
-/** API の状態の文の状態（配達済みかは saysDelivered。否定・未来の delivered は数えない） */
+/** API の状態の文の状態。ブラウザで読むページと同じ状態の語の表（statusFromText。否定・未来の delivered は配達済みにしない）で読み、表に無い文は各社の語と輸送中 */
 export function determineStatus(text: string): TrackingResult['status'] {
   if (!text) return 'unknown';
+  const status = statusFromText(text);
+  if (status !== 'unknown') return status;
   const lower = text.toLowerCase();
-  if (saysDelivered(lower) || text.includes('配達完了') || text.includes('お届け完了')) return 'delivered';
-  if (lower.includes('out for delivery') || lower.includes('on fedex vehicle for delivery') || text.includes('配達中')) return 'in_transit';
-  if (lower.includes('in transit') || lower.includes('departed') || lower.includes('arrived') || lower.includes('picked up') || lower.includes('left fedex origin') || text.includes('輸送中')) return 'in_transit';
-  if (lower.includes('exception') || lower.includes('delay') || lower.includes('held') || lower.includes('clearance') || text.includes('保留')) return 'in_transit';
-  if (lower.includes('return') || text.includes('返送')) return 'returned';
-  return 'in_transit';
+  if (lower.includes('on fedex vehicle for delivery') || lower.includes('left fedex origin')) return 'in_transit';
+  return lower.includes('return') ? 'returned' : 'in_transit';
 }
 
 let cachedToken: string | null = null;
@@ -315,8 +313,8 @@ import {
   mentionsTrackingNumber,
   pageStatus,
   renderTrackingPage,
-  saysDelivered,
   scopedBodyText,
+  statusFromText,
 } from './browser_track.js';
 import { errorMessage, ResourceBusyError } from '../../../errors.js';
 
