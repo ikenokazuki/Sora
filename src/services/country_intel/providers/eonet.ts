@@ -67,6 +67,10 @@ export function createEonetProvider(fetchFn?: ProviderFetch): CountryIntelProvid
         throw new ProviderHttpError(502, undefined, 'EONET unexpected content type');
       }
       if (!Array.isArray(data.events)) throw new ProviderHttpError(502, undefined, 'EONET envelope missing events');
+      // 出来事はあるのに、ID と URL（link か sources の url）を 1 つも読めない答えは、形の変化（0 件にしない）
+      if (data.events.length > 0 && !data.events.some((e) => typeof e?.id === 'string' && (typeof e.link === 'string' || typeof e.sources?.[0]?.url === 'string'))) {
+        throw new ProviderHttpError(502, undefined, 'EONET events unreadable');
+      }
       return { items: parseEonetResponse(data, input, new Date()), coverage: ['disasters'] };
     },
   };

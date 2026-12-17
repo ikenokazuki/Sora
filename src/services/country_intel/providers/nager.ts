@@ -12,6 +12,10 @@ export function buildNagerUrl(year: number, countryCode: string): string {
 }
 export interface NagerParsed { calendar: CalendarEvent; detail: EvidenceDetail; }
 export function parseNagerDetails(fixture: NagerHoliday[], input: ProviderInput, now = new Date()): NagerParsed[] {
+  // 祝日はあるのに、日付と名前（localName か name）の欄を持つ祝日が 1 つも無い答えは、形の変化（0 件にしない）
+  if (fixture?.length > 0 && !fixture.some((h) => typeof h?.date === 'string' && (typeof h.localName === 'string' || typeof h.name === 'string'))) {
+    throw new ProviderHttpError(502, undefined, 'Nager holidays unreadable');
+  }
   return (fixture ?? []).flatMap((h, index) => {
     if (!h.date) return [];
     const id = 'nager:' + (h.countryCode ?? input.region.countryCode ?? 'unknown') + ':' + h.date;
@@ -50,7 +54,7 @@ export function createNagerProvider(fetchFn?: ProviderFetch): CountryIntelProvid
       const now = Date.now();
       const periodDays = input.request.period === '7d' ? 7 : input.request.period === '90d' ? 90 : 30;
       const years = [...new Set([new Date(now - periodDays * 86_400_000).getUTCFullYear(), new Date(now).getUTCFullYear()])];
-      const data: NagerHoliday[] = [];
+      const items: AcquisitionItem[] = [];
       // 年は順に取るので、実行の時間の上限より前に切り上げ、止まった年を待って、取れた年の祝日まで捨てない
       const { cutoff, signal: fetchSignal } = providerCutoff(input, signal);
       for (const year of years) {
@@ -66,15 +70,15 @@ export function createNagerProvider(fetchFn?: ProviderFetch): CountryIntelProvid
           if (!(res.headers.get('content-type') ?? '').includes('json')) throw new ProviderHttpError(502, undefined, 'Nager unexpected content type');
           const holidays = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: PROVIDER_BODY_TIMEOUT_MS, signal: fetchSignal })) as NagerHoliday[];
           if (!Array.isArray(holidays)) throw new ProviderHttpError(502, undefined, 'Nager envelope missing holidays');
-          data.push(...holidays);
+          items.push(...parseNagerResponse(holidays, input)); // 年ごとに読む（読めない年を、読めた年の祝日に紛れさせない）
         } catch (e) {
           rethrowIfBusy(e); // 切り上げと重なっても、Sora の側の混み合いは欠けた結果にしない
           if (signal.aborted || !cutoff.aborted) throw e;
-          if (data.length === 0) throw cutoff.reason;
-          return { items: parseNagerResponse(data, input), coverage: ['calendar'], status: 'partial' as const, gaps: [cutoffGap('calendar', String(year))], cacheable: false };
+          if (items.length === 0) throw cutoff.reason;
+          return { items, coverage: ['calendar'], status: 'partial' as const, gaps: [cutoffGap('calendar', String(year))], cacheable: false };
         }
       }
-      return { items: parseNagerResponse(data, input), coverage: ['calendar'] };
+      return { items, coverage: ['calendar'] };
     },
   };
 }
