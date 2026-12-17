@@ -52,7 +52,8 @@ describe('crawl のパターンの照合の予算', () => {
     links = [`${origin}/docs/a`, `${origin}/docs/b`, `${origin}/other/c`];
     const result = await crawl({ includePatterns: ['/docs/**'] });
     expect(result.pages.map((page) => new URL(page.url).pathname).toSorted()).toEqual(['/', '/docs/a', '/docs/b']);
-    expect(getSecurityMetrics().sora_amplification_limit_hit_total ?? 0).toBe(0);
+    // 上限に当たらなかったことは、この crawl の警告で見る（全体の数え値には、同じプロセスで先に動いたテストファイルの分が残っていることがある。リセットは afterEach だけ）
+    expect((result.warnings ?? []).filter((w) => w.includes('照合が上限に達した'))).toEqual([]);
   }, 60_000);
 
   test('予算を使い切ったら、新しいリンクをたどらない（起点のページだけ）。上限に当たったと数える', async () => {
@@ -62,6 +63,7 @@ describe('crawl のパターンの照合の予算', () => {
     expect(requests.filter((path) => path.startsWith('/docs/'))).toEqual([]);
     // 3 つのリンクがあっても、予算の上限に当たったと数えるのは 1 回だけ（リンクごとに数えない）
     expect(getSecurityMetrics().sora_amplification_limit_hit_total).toBe(1);
+    expect((result.warnings ?? []).filter((w) => w.includes('照合が上限に達した'))).toHaveLength(1);
   }, 60_000);
 
   test('exclude でも同じ: 予算を使い切ったら、除外の判定ができないので、たどらない（除外のパターンを素通りしない）', async () => {
