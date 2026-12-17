@@ -131,7 +131,7 @@ describe.skipIf(!resolveChromiumPath())('移動の失敗を成功として返さ
         if (pathname === '/empty404') return new Response(null, { status: 404 });
         if (pathname === '/empty500') return new Response(null, { status: 500 });
         if (pathname === '/body404') return html(`<main><h1>見つかりません</h1><p>${'そのページはありません。'.repeat(30)}</p></main>`, 404);
-        // 本文のあるページが、すぐに確定しない移動をする。204 へは 12 回（Sora が文書ごとに覚える応答の数（いまの文書のほか 8 件）を超える）。
+        // 本文のあるページが、すぐに確定しない移動をする。204 へは 12 回（Sora が文書ごとに覚える応答の数（いまの文書を含めて 8 件）を超える）。
         // 前の 204 を返し終えてから次へ移る（続けて移ると、前の移動が取り消されて応答が届かない）
         if (pathname === '/then') {
           const to = searchParams.get('to') ?? '/';

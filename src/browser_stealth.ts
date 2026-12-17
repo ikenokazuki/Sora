@@ -616,7 +616,7 @@ async function renderWithStealthBrowser(
 
       // 主のフレームの文書ごとの HTTP の状態と種類（リダイレクトの後の最後のもの）。エラーの画面を本文と見分ける・PDF を見分けるのに、読んだ文書のものを使う
       // （確定しない移動（204・ダウンロード）の応答で、読んだ文書の状態・種類を書き換えない）。確定しない移動を繰り返すページでも増えないよう、
-      // いまの文書のほかは、新しい 8 件だけを持つ
+      // いまの文書を含めて 8 件までを持つ（いまの文書は消さず、ほかの古いものから消す）
       const byDocument = new Map<string, { status: number; contentType?: string }>();
       page.on('response', (response) => {
         if (!response.request().isNavigationRequest() || response.frame() !== page.mainFrame()) return;
