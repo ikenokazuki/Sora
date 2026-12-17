@@ -36,7 +36,7 @@ curl -s "${auth[@]}" -H 'Content-Type: application/json' \
   -d '{"zipcode":"100-0014"}' "$base/geo/postal-code"                    # 3. 呼ぶ
 ```
 
-- `GET /tools` は `{ count, tools: [{ name, method, path, category, summary }] }`（既定のモジュールで約 7KB）。`name` は OpenAPI の `operationId` と同じ。`SORA_MODULES` で無効なモジュールの操作は出ない。
+- `GET /tools` は `{ count, tools: [{ name, method, path, category, summary }] }`（既定のモジュールで約 7KB）。`name` は OpenAPI の `operationId` と同じ。v5.0.0 で MCP のツールをまとめたが、`name` は v4 までのツール名のまま（例: MCP の `lookup_address` は `normalize_address`・`reverse_geocode`・`search_postal_code`）。instructions・`search_tools` の案内・スキルにも、この違いと `GET /tools?q=<語>` で探すことを書いている。`SORA_MODULES` で無効なモジュールの操作は出ない。
 - `GET /tools/<name>` は、本文のスキーマ（`request.schema`）、path・query の引数（`parameters`）、文書にあるエラー（`errors`）、別名や GET の形（`alternatives`）を返す。応答のスキーマは大きいことがある（中央値 約 1.9KB、最大 約 70KB）ので、`?response=true` のときだけ付く。
 - 失敗は HTTP の 4xx / 5xx と、`{ error, code, status, retryable, details? }` の JSON（認証の 401、日次上限の 429、Origin の検査の 403、本文が 10MB を超える 413 も同じ形）。`retryable` が true のときだけ再試行する。
 - OpenAPI（`GET /openapi.json`、約 600KB）の各操作には、`operationId`・`tags`（カテゴリ）・共通のエラー応答・認証（Bearer と `X-API-Key`、キー未設定のサーバーは認証なし）を宣言している。スキーマは各操作の中に直接あり（`$ref` なし）、1 つの操作の定義だけで完結する。
@@ -83,15 +83,15 @@ v2.40.0 から型付き TypeScript クライアントを配っていた `GET /cl
 
 **固定で文脈に載る量（`tools/list`、`bun scripts/measure-context.ts`）**
 
-2026-12-06 に測り直した（v5.0.0 の前の 4 回目の再監査の直しの後。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
+2026-12-17 に測り直した（REST の操作名が v4 までのツール名のままであることを、instructions と `search_tools` の案内に足した後。2026-12-06 の値〔4 回目の再監査の直しの後〕は既定 23,326・全ツール 57,681・`instructions` 8,792。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
 
 | | 文字数 |
 |---|---|
 | 既定（13 ツール） | 23,326 |
-| 全ツール（33 ツール） | 57,681 |
-| `instructions` | 8,792 |
+| 全ツール（33 ツール） | 57,679 |
+| `instructions` | 8,923 |
 
-`search_tools` の応答（クエリ「住所」）: 既定 681、`names` 377、`summary` 626、`schema` 3,649 文字（前の値は既定 649、`names` 390、`summary` 594、`schema` 2,624。当たるのは `get_place_info`・`search_poi`・`lookup_address`）。
+`search_tools` の応答（クエリ「住所」）: 既定 776、`names` 474、`summary` 721、`schema` 3,744 文字（末尾の案内に、REST の操作名の一文を足した。前の値は既定 681、`names` 377、`summary` 626、`schema` 3,649。その前は既定 649、`names` 390、`summary` 594、`schema` 2,624。当たるのは `get_place_info`・`search_poi`・`lookup_address`）。
 
 以下の `search_deep` の表は、2026-10-26 に実際の通信で測った値（測り直していない）。
 

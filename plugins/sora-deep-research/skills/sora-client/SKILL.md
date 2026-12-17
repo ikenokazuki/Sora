@@ -25,6 +25,7 @@ description: >
 ## 使い方（3 手）
 
 1. **操作を探す**: `GET /tools` が、全部の操作 `{ name, method, path, category, summary }` を返す（約 7KB）。語で絞るなら `GET /tools?q=郵便番号`（空白で区切った語をすべて含むものだけ。名前・パス・カテゴリ・概要を見る）、カテゴリなら `GET /tools?category=trade`。
+   - 操作の名前（`name`）は、MCP のツール名と同じとは限らない。v5.0.0 で MCP のツールをまとめたが、REST の操作の名前は v4 までのツール名のまま（例: MCP の `lookup_address` は、REST では `normalize_address`・`reverse_geocode`・`search_postal_code`）。MCP のツール名で `GET /tools/<name>` を引くと 404 になるので、`GET /tools?q=<語>` で探す。
 2. **入力を見る**: `GET /tools/<name>` が、本文の JSON スキーマ（`request.schema`）、path・query の引数（`parameters`）、別名や GET の形（`alternatives`）を返す。成功時の応答のスキーマも要るときだけ `?response=true`（大きいことがある）。
 3. **呼ぶ**: 一覧の `method` と `path` に、スキーマのとおりの JSON を送る。`path` の `{id}` は、その値に置き換える。
 
