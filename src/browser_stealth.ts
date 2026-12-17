@@ -391,7 +391,10 @@ const mainDocumentId = (page: Page): string => {
 function trackMainDocument(page: Page): void {
   if (mainDocuments.has(page)) return;
   mainDocuments.set(page, { id: puppeteerDocumentId(page), puppeteer: puppeteerDocumentId(page) });
-  (page as unknown as { _client(): CDPSession })._client().on('Page.frameNavigated', (event) => {
+  // CDP の接続の無いページ（試験の偽のページ）は、puppeteer の ID だけを使う（本物のページで外れたら、移動の結果の表の lateBack の行が落ちる）
+  const client = (page as unknown as { _client?: () => CDPSession | undefined })._client?.();
+  if (typeof client?.on !== 'function') return;
+  client.on('Page.frameNavigated', (event) => {
     if (!event.frame.parentId) mainDocuments.set(page, { id: event.frame.loaderId, puppeteer: puppeteerDocumentId(page) });
   });
 }
