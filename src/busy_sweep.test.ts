@@ -441,6 +441,8 @@ const REST: Record<string, Case> = {
 
 /** 同じ経路の、別の分岐を通す入力（REST の表は経路ごとに 1 行なので、足りない分岐はここに足す） */
 const REST_MORE: Record<string, Case[]> = {
+  // 期間を指定した動画の検索（同梱のバイナリでなく、Yahoo の動画の検索のページを直に読む）
+  'POST /search/video': [{ body: { query: 'すいーぷ八d', updated: 'day', noCache: true }, upstream: yahooVideoPage }],
   // 結果のページも読む Web 検索（キャッシュに書く。混み合いの回の欠けた応答は、書かないこと）
   'POST /search/web': [{ body: { query: 'すいーぷ二f', formats: ['markdown'], limit: 2 }, inResult: { doc: '`/search/web` の `formats`', marker: /"scrapeError":"[^"]*\[busy-sweep\]/ } }],
   // 地名の座標化: 番地まである住所（国土地理院）と、地名（Nominatim の順番・予算。1.1 秒の間隔を回ごとに待つので、この行だけで約 4 秒）
@@ -481,6 +483,12 @@ const REST_MORE: Record<string, Case[]> = {
   'POST /social/search': [{ body: { platform: 'weibo', query: 'すいーぷ' }, inResult: { doc: '`/social/*`（`status: "unavailable"`）' } }],
 };
 
+/** Yahoo の動画の検索のページ（期間・動画サイトを指定したときの直取得）: 1 件 */
+function yahooVideoPage(u: URL): Response | undefined {
+  if (u.hostname !== 'search.yahoo.co.jp' || u.pathname !== '/video/search') return undefined;
+  return html(`<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { initialState: { domainState: { videoAlgo: { items: [{ id: 'v1', title: '動画', refererUrl: 'https://www.youtube.com/watch?v=sweepBusy01', duration: '1:00' }] } } } } })}</script>`);
+}
+
 /** 歌詞の取得元の答え方: Yahoo の site: の検索で、指した取得元だけが当たる */
 function lyricsVia(via: 'awa' | 'linkcore'): (u: URL) => Response | undefined {
   const AWA_ID = '0123456789abcdef0123';
@@ -513,7 +521,7 @@ const MCP: Record<string, McpCase[]> = {
   search_social_posts: [{ args: { platform: 'threads', query: 'えむ' }, inResult: REST['POST /social/search'].inResult }],
   fetch_social_post: [{ args: { statusId: '1900000000000000002' } }],
   browser_action: [{ args: { url: 'https://example.com/' }, free: { status: 'isError', why: NO_BROWSER.why } }],
-  search_media: [{ args: { type: 'image', query: 'えむ三' } }, { args: { type: 'video', query: 'えむ四' } }, { args: { type: 'news', query: 'えむ五' } }],
+  search_media: [{ args: { type: 'image', query: 'えむ三' } }, { args: { type: 'video', query: 'えむ四' } }, { args: { type: 'video', query: 'えむ四d', updated: 'day' }, upstream: yahooVideoPage }, { args: { type: 'news', query: 'えむ五' } }],
   search_chiebukuro: [{ args: { query: 'えむ六' } }],
   search_keywords: [{ args: { query: 'えむ七' } }, { args: {} }],
   search_realtime: [{ args: { query: 'えむ八' } }],
@@ -779,7 +787,6 @@ const UNREACHED: Array<{ kind: SourceKind; at: string; anchor: string; why: stri
   { kind: 'fetch', at: 'src/services/tracking/carriers/sagawa.ts refreshActionId', anchor: 'fetch(new URL(src', why: '同上' },
   { kind: 'static', at: 'src/services/social/transport.ts getJson', anchor: 'cookies.length', why: 'Weibo の API は、ブラウザで開いた匿名のセッションのあと（総当たりはブラウザを起動しない。混み合いは busy_reaudit5.test.ts が作り物のセッションで見る）' },
   { kind: 'static', at: 'src/services/tiktok.ts fetchCaptionText', anchor: 'fetchWithSafeRedirects(url', why: 'TikTok の字幕は、ブラウザで描画したページの字幕の URL のあと（総当たりはブラウザを起動しない）' },
-  { kind: 'static', at: 'src/services/yahoo.ts fetchYahooVideoDirect', anchor: 'fetchWithSafeRedirects(buildYahooVideoSearchUrl', why: '動画の検索の直取得は、同梱のバイナリが使えないときだけ（総当たりは callYahooMcp を作り物にする）' },
   { kind: 'process', at: 'src/browser_pool.ts get', anchor: 'handle.get(arg)', why: 'strict だけの、利用者ごとのブラウザのプロセス（総当たりは standard で動き、getBrowser の BrowserHandle.get で同じ断りを注入する）' },
 ];
 
