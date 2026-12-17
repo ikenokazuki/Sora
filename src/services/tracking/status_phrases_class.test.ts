@@ -274,11 +274,11 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
 
   /** 欄の名前の形（状態の語に欄の名前の字が続く・【】の中の状態の語・値が空か「--」）。値は欄の名前の字に合わせる */
   const NOUNS = ['番号', '時刻', '時間', '住所', '予定', '日', '日時', '日付', '元', '先', '場所', '店', '者', '元住所', '予定日'];
-  const valueOf = (noun: string) => (/[日時刻定]/.test(noun) ? '2026/12/01 10:00' : noun === '番号' ? 'A-1234' : '東京都');
+  const labelValue = (noun: string) => (/[日時刻定]/.test(noun) ? '2026/12/01 10:00' : noun === '番号' ? 'A-1234' : '東京都');
   const labels = (term: string, lang: string): Record<string, string> => ({
     ...(lang === 'ja' ? {
-      ...Object.fromEntries(NOUNS.map((noun) => [`${term}${noun}`, `<dl><dt>${term}${noun}</dt><dd>${valueOf(noun)}</dd></dl>`])),
-      ...Object.fromEntries(NOUNS.map((noun) => [`${term}${noun}（表）`, `<table><tr><th>${term}${noun}</th><td>${valueOf(noun)}</td></tr></table>`])),
+      ...Object.fromEntries(NOUNS.map((noun) => [`${term}${noun}`, `<dl><dt>${term}${noun}</dt><dd>${labelValue(noun)}</dd></dl>`])),
+      ...Object.fromEntries(NOUNS.map((noun) => [`${term}${noun}（表）`, `<table><tr><th>${term}${noun}</th><td>${labelValue(noun)}</td></tr></table>`])),
       [`【${term}】`]: `<dl><dt>【${term}】</dt><dd>東京都</dd></dl>`,
       [`【${term}】（1 行）`]: `<p>【${term}】東京都</p>`,
     } : {}),
