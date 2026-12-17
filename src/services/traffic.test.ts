@@ -80,6 +80,20 @@ describe('get_flight_status の要約', () => {
     expect(requested.length).toBe(2);
   });
 
+  // 以前は、運航の状態の欄（displayStatus）の名前が変わると全便の状態が空になり、「順調に運航」と 3 分キャッシュしていた（9 回目の再監査 D F3）
+  test('どの便も運航の状態の欄を読めない一覧は、順調と言わず失敗にする（キャッシュしない）。空の状態の文は読めた状態のまま', async () => {
+    const renamedStatus = ({ displayStatus, ...rest }: ReturnType<typeof flight>) => ({ ...rest, displayStatusV2: displayStatus });
+    stubPage(flightPage('domesticDepature', [renamedStatus(flight('33', '那覇', '羽田', '欠航')), renamedStatus(flight('44', '福岡', '羽田', '遅れ'))]));
+    const res = await app.request('/traffic/flight?airport=HND');
+    expect(res.status).toBe(500);
+    expect(await res.text()).not.toContain('順調');
+    await expect(fetchFlightStatus({ airport: '羽田' })).rejects.toThrow('便を読めません');
+    expect(requested.length).toBe(2);
+
+    stubPage(flightPage('domesticDepature', [flight('33', '那覇', '羽田', ''), renamedStatus(flight('44', '福岡', '羽田'))]));
+    expect((await fetchFlightStatus({ airport: '羽田', noCache: true })).count).toBe(2);
+  });
+
   test('絞り込みで 0 件になったら、順調とは言わず条件に合う便が無いと返す', async () => {
     stubPage(flightPage('domesticDepature', [flight('33', '那覇', '羽田')]));
     for (const opts of [{ flightNumber: 'NH999' }, { keyword: 'パリ' }]) {
