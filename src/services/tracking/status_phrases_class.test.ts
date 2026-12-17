@@ -294,9 +294,10 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
     let count = 0;
     for (const lang of LANGS) {
       const { delivered, transit, date, place } = LOCALES[lang];
-      for (const { term } of TERMS.filter((t) => t.lang === lang)) {
+      for (const { term, status: termStatus } of TERMS.filter((t) => t.lang === lang)) {
         for (const [label, html] of Object.entries(labels(term, lang))) {
-          for (const headline of [delivered, transit]) {
+          // 見出しは、欄の語と別の状態のもの（欄を見出しにすると、状態が変わって見つかる）
+          for (const headline of [termStatus === 'delivered' ? transit : delivered]) {
             const body = page(`${html}<h1>${headline}</h1><table><tr><td>${date} ${headline} ${place}</td></tr></table>`);
             count++;
             for (const f of found.pages) {
@@ -307,7 +308,7 @@ describe('進み具合の表示の段の名前（状態の語の全部・運送�
         }
       }
     }
-    expect(count).toBeGreaterThan(1000);
+    expect(count).toBeGreaterThan(800);
     expect(wrong).toEqual([]);
   });
 
