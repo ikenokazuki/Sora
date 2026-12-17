@@ -111,7 +111,10 @@ searchRoutes.post('/realtime/post', async (c) => {
     }
     return c.json(result);
   } catch (err) {
-    if (err instanceof XDetailUpstreamError) return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
+    if (err instanceof XDetailUpstreamError) {
+      if (err.retryAfterMs) c.header('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+      return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
+    }
     return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'X投稿の取得に失敗しました', 'SEARCH_ERROR', 500);
   }
 });
@@ -123,8 +126,11 @@ searchRoutes.post('/search/trend', async (c) => {
     if (!parsed.success) return formatError(c, inputErrorMessage(parsed.error), 'INVALID_INPUT', 400);
     return c.json(await fetchRealtimeTrends(parsed.data.limit));
   } catch (err) {
-    // Yahoo の失敗（Sora が選んだ宛先を、名前を引けずに断ったときも）は、やり直せる 502
-    if (err instanceof YahooProviderError) return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
+    // Yahoo の失敗（Sora が選んだ宛先を、名前を引けずに断ったときも）は、やり直せる 502。Yahoo の Retry-After を付ける
+    if (err instanceof YahooProviderError) {
+      if (err.retryAfterMs) c.header('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+      return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
+    }
     return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Search trend failed', 'SEARCH_ERROR', 500);
   }
 });
@@ -218,7 +224,10 @@ searchRoutes.post('/search/video', async (c) => {
     const transcripts = isModuleActive('youtube') ? parsed.data.transcripts ?? 0 : 0;
     return c.json(await searchVideoCached({ ...parsed.data, transcripts }));
   } catch (err) {
-    if (err instanceof YahooProviderError) return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
+    if (err instanceof YahooProviderError) {
+      if (err.retryAfterMs) c.header('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
+      return formatError(c, err.message, 'SEARCH_UPSTREAM_ERROR', 502, true);
+    }
     return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Video search failed', 'SEARCH_ERROR', 500);
   }
 });

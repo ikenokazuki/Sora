@@ -577,6 +577,8 @@ test('/media/inspect-image の断った宛先は、/scrape と同じ 403 SSRF_BL
  * 検査: 静的な取得（fetchWithSafeRedirects）の呼び出しを型検査器で全部数え、どれも FETCH_SITES に、宛先を選ぶのが誰かを書く（当たらない行・2 か所に当たる行は落ちる）。
  * Sora が選ぶもののうち REST の依頼（row）のあるものは、その呼び出しだけを本物の誤り（名前を引けない宛先を断った誤り・時間切れ）にして呼び、
  * 403 にならず、やり直せる 5xx か 408、または結果の中の失敗（200）で返ることを確かめる。その呼び出しに届いたかは、作り物の取得で取ったスタックの行で見る。
+ * 同じ呼び出しが上流の 503 と 429（Retry-After つき）を受けたときは、やり直せる 502（403・やり直せない 500 にしない）か結果の中の失敗（200）で返し、
+ * 502 には上流の Retry-After 以上の Retry-After を付けることも確かめる（9 回目の再監査 E 1）。
  * 見ないもの: 大域の fetch（手元の宛先の検査を通らないので、断った宛先の誤りを投げない。時間切れは種類で 408）、ブラウザで開くページ、
  * 依頼の無い行（ブラウザのあとの取得。理由を書く）、取得の失敗の文の中身
  */
@@ -634,6 +636,10 @@ async function realFetchFailures(): Promise<{ dns: unknown; hang: unknown }> {
   }
 }
 
+/** 上流の失敗の答え（Sora が選んだ宛先が、503 と、Retry-After つきの 429 を返す） */
+interface UpstreamAnswer { status: number; retryAfter?: string }
+const UPSTREAM_ANSWERS: Record<string, UpstreamAnswer> = { 'upstream 503': { status: 503 }, 'upstream 429': { status: 429, retryAfter: '30' } };
+
 /** 作り物の Web 検索の結果のページ（歌詞の 2 つの取得元の入口が、1 件ずつ載る） */
 const LYRICS_SERP = '<html><head><title>作り物 - Yahoo!検索</title></head><body>'
   + [['https://s.awa.fm/track/0123456789abcdef0123', '”作り物の曲” by 作り物の歌手 - トラック・歌詞情報'], ['https://linkco.re/AbCd1234', '作り物の曲 by 作り物の歌手 | TuneCore Japan']]
@@ -645,7 +651,7 @@ describe('Sora が選んだ宛先の、名前を引けない失敗と時間切�
   const spies: Array<{ mockRestore(): void }> = [];
   let failures: { dns: unknown; hang: unknown };
   /** いま壊す呼び出し（その行の範囲）と、そこへ投げる誤り */
-  let target: { file: string; lines: [number, number]; failure: unknown } | undefined;
+  let target: { file: string; lines: [number, number]; failure?: unknown; answer?: UpstreamAnswer } | undefined;
   let reached = false;
   const resetYahoo = () => {
     clearCache();
@@ -667,6 +673,8 @@ describe('Sora が選んだ宛先の、名前を引けない失敗と時間切�
     spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
       if (fromTarget()) {
         reached = true;
+        const answer = target!.answer;
+        if (answer) return { finalUrl: url, response: new Response('作り物の上流の失敗', { status: answer.status, headers: answer.retryAfter ? { 'retry-after': answer.retryAfter } : {} }) };
         throw target!.failure;
       }
       const u = new URL(url);
@@ -699,20 +707,40 @@ describe('Sora が選んだ宛先の、名前を引けない失敗と時間切�
     await withEnv({ SORA_MODULES: 'all,lyrics', SORA_YAHOO_MIN_INTERVAL_MS: '1' }, async () => {
       for (const entry of FETCH_SITES.filter((e) => e.row)) {
         const site = sites.find((s) => s.at === entry.at && s.text.includes(entry.anchor))!;
-        for (const [mode, failure] of Object.entries(failures)) {
+        const modes: Array<{ mode: string; failure?: unknown; answer?: UpstreamAnswer }> = [...Object.entries(failures).map(([mode, failure]) => ({ mode, failure })), ...Object.entries(UPSTREAM_ANSWERS).map(([mode, answer]) => ({ mode, answer }))];
+        for (const { mode, failure, answer } of modes) {
           resetYahoo();
-          target = { file: site.file, lines: [lineOf(site.node), lineOf(site.node, true)], failure };
+          target = { file: site.file, lines: [lineOf(site.node), lineOf(site.node, true)], failure, answer };
           reached = false;
           const res = await within(20_000, Promise.resolve(app.request(entry.row!.path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...entry.row!.body, noCache: true }) })));
           const json = (await res.json()) as { code?: string; retryable?: boolean };
-          const ok = res.status === 200 || res.status === 408 || (res.status >= 500 && json.retryable === true);
+          const retryAfter = res.headers.get('retry-after');
+          const ok = answer
+            ? res.status === 200 || (res.status === 502 && json.retryable === true && (!answer.retryAfter || Number(retryAfter) >= Number(answer.retryAfter)))
+            : res.status === 200 || res.status === 408 || (res.status >= 500 && json.retryable === true);
           if (!reached) wrong.push(`${entry.at} ${mode}: 依頼 ${entry.row!.path} が、この呼び出しに届かなかった（${res.status} ${json.code ?? ''}）`);
-          else if (!ok) wrong.push(`${entry.at} ${mode}: ${entry.row!.path} → ${res.status} ${json.code ?? ''} retryable=${json.retryable}`);
+          else if (!ok) wrong.push(`${entry.at} ${mode}: ${entry.row!.path} → ${res.status} ${json.code ?? ''} retryable=${json.retryable} Retry-After=${retryAfter}`);
         }
       }
     });
     expect(wrong).toEqual([]);
   }, 120_000);
+});
+
+// Yahoo の Retry-After を落とさない（9 回目の再監査 E 1）。#226 で動画の検索の Yahoo の失敗を 502 にしたとき、リアルタイム検索と違い、Retry-After を付けなかった。
+// 検査: YahooProviderError を種類で見る catch（catch 節と .catch(…) に渡す関数）を型検査器で全部数え、どれも retryAfterMs を読むことを求める
+test('YahooProviderError を種類で見る catch は、どれも retryAfterMs を読む', () => {
+  const tests = project().references({ file: 'src/services/yahoo.ts', name: 'YahooProviderError' })
+    .filter((s) => ts.isBinaryExpression(s.node.parent) && s.node.parent.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword && s.node.parent.right === s.node);
+  const isCatch = (n: ts.Node) => ts.isCatchClause(n)
+    || (ts.isFunctionLike(n) && ts.isCallExpression(n.parent) && ts.isPropertyAccessExpression(n.parent.expression) && n.parent.expression.name.text === 'catch');
+  const inCatch = tests.flatMap((s) => {
+    let n: ts.Node | undefined = s.node;
+    while (n && !isCatch(n)) n = n.parent;
+    return n ? [{ s, n }] : [];
+  });
+  expect(inCatch.length).toBeGreaterThan(0);
+  expect(inCatch.filter(({ n }) => !/\.retryAfterMs\b/.test(n.getText())).map(({ s }) => `${s.at} :${s.line} ${s.text}`)).toEqual([]);
 });
 
 // 本物の経路（REST → 取得 → 手元の宛先の検査）。名前の解決だけを失敗させる（どこへもつながない）

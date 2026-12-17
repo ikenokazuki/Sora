@@ -2314,8 +2314,11 @@ async function fetchYahooVideoDirect(options: YahooVideoSearchOptions): Promise<
   }
   const { response } = await fetchWithSafeRedirects(buildYahooVideoSearchUrl(options), YAHOO_DIRECT_TIMEOUT_MS, 5, { ...YAHOO_WEB_DIRECT_HEADERS }).catch(rethrowAsYahooFailure);
   if (!response.ok) {
-    if (response.status === 429) tripYahooBreaker();
-    throw new YahooProviderError(`Yahoo video search failed: ${response.status}`, response.status, parseRetryAfterMs(response.headers.get('retry-after')));
+    const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+    if (response.status !== 429) throw new YahooProviderError(`Yahoo video search failed: ${response.status}`, response.status, retryAfterMs);
+    tripYahooBreaker();
+    // ブレーカーが開いている間のやり直しは断る（REST は 500）ので、Retry-After はその間を含める
+    throw new YahooProviderError(`Yahoo video search failed: ${response.status}`, response.status, Math.max(retryAfterMs ?? 0, yahooBreakerCooldownMs()) || undefined);
   }
   const items = parseYahooVideoHtml(await readTextWithLimit(response, DEFAULT_MAX_BODY_BYTES, { timeoutMs: YAHOO_DIRECT_TIMEOUT_MS })).slice(0, options.limit ?? VIDEO_PAGE_SIZE);
   return { ok: true, provider: 'yahoo_japan', vertical: 'video', query: options.query, page: options.page ?? 1, count: items.length, items };

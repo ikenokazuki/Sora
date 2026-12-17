@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import type { z } from 'zod';
 import { errorMessage } from '../errors.js';
-import { getYoutubeChannel, getYoutubeTranscript, YoutubeInputError } from '../services/youtube.js';
+import { getYoutubeChannel, getYoutubeTranscript, YoutubeInputError, YoutubeUpstreamError } from '../services/youtube.js';
 import { YoutubeChannelRequestSchema, YoutubeTranscriptRequestSchema } from '../types.js';
 import { busyResponse, formatError } from './utils.js';
 
@@ -24,6 +24,7 @@ const handle = <S extends z.ZodType>(schema: S, run: (input: z.infer<S>) => Prom
     return c.json(await run(parsed.data));
   } catch (err) {
     if (err instanceof YoutubeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
+    if (err instanceof YoutubeUpstreamError && err.retryAfterMs) c.header('Retry-After', String(Math.ceil(err.retryAfterMs / 1000)));
     return busyResponse(c, err) ?? formatError(c, errorMessage(err) || 'YouTube lookup failed', 'YOUTUBE_UPSTREAM_ERROR', 502, true);
   }
 };

@@ -6,6 +6,7 @@ import { errorMessage, ResourceBusyError } from '../errors.js';
 import { parseTimestampChapters, parseYouTubeChannelRef, parseYouTubeUrl } from '../html_parser.js';
 import { fetchWithSafeRedirects } from '../http_fetcher.js';
 import { readBodyWithLimit } from '../net/safe_transport.js';
+import { parseRetryAfterMs } from './yahoo_realtime_api.js';
 import { currentCaller } from '../security/caller.js';
 import { extractTermsWithBigrams, scorePassage } from '../extractor/hierarchical_bm25.js';
 import { DEFAULT_MAX_CHARS, type MediaInfo, type YoutubeChannelResultSchema, type YoutubeExcerptSchema, type YoutubeTranscriptResultSchema } from '../types.js';
@@ -116,9 +117,17 @@ async function fetchPlayer(videoId: string, fetchFn: typeof fetch): Promise<Play
   return JSON.parse(new TextDecoder().decode(await readBodyWithLimit(res, PLAYER_MAX_BYTES, { timeoutMs: PLAYER_TIMEOUT_MS }))) as PlayerResponse;
 }
 
+/** YouTube の失敗。retryAfterMs: YouTube の Retry-After（REST の 502 に付ける） */
+export class YoutubeUpstreamError extends Error {
+  constructor(message: string, readonly retryAfterMs?: number) {
+    super(message);
+    this.name = 'YoutubeUpstreamError';
+  }
+}
+
 async function defaultFetchWatchPage(url: string): Promise<string> {
   const { response } = await fetchWithSafeRedirects(url, WATCH_TIMEOUT_MS, 3);
-  if (!response.ok) throw new Error(`watch page HTTP ${response.status}`);
+  if (!response.ok) throw new YoutubeUpstreamError(`watch page HTTP ${response.status}`, parseRetryAfterMs(response.headers.get('retry-after')));
   return new TextDecoder().decode(await readBodyWithLimit(response, WATCH_MAX_BYTES, { timeoutMs: WATCH_TIMEOUT_MS }));
 }
 
@@ -248,7 +257,8 @@ async function lookup(videoId: string, lang: string, deps: YoutubeDeps): Promise
     const bot = [fromPlayer, page].find((p) => isBotCheck(p?.playabilityStatus));
     if (bot) throw new Error(`YouTube login required (bot check): ${bot.playabilityStatus?.reason}`);
     const cause = playerOut.status === 'rejected' ? errorMessage(playerOut.reason) : pageOut.status === 'rejected' ? errorMessage(pageOut.reason) : 'no usable player response';
-    throw new Error(`YouTube request failed: ${cause}`);
+    const retryAfterMs = Math.max(0, ...[playerOut, pageOut].map((o) => (o.status === 'rejected' && o.reason instanceof YoutubeUpstreamError && o.reason.retryAfterMs) || 0));
+    throw new YoutubeUpstreamError(`YouTube request failed: ${cause}`, retryAfterMs || undefined);
   }
 
   const details = source.videoDetails ?? {};
@@ -672,7 +682,7 @@ async function defaultFetchChannelPage(url: string): Promise<string | undefined>
   if (response.status === 404 || consent || !response.ok) {
     await response.body?.cancel().catch(() => {});
     if (response.status === 404) return undefined;
-    throw new Error(consent ? 'consent page redirect' : `channel page HTTP ${response.status}`);
+    throw consent ? new Error('consent page redirect') : new YoutubeUpstreamError(`channel page HTTP ${response.status}`, parseRetryAfterMs(response.headers.get('retry-after')));
   }
   return new TextDecoder().decode(await readBodyWithLimit(response, CHANNEL_PAGE_MAX_BYTES, { timeoutMs: WATCH_TIMEOUT_MS }));
 }
@@ -751,7 +761,8 @@ async function lookupChannel(ref: NonNullable<ReturnType<typeof parseYouTubeChan
     return { record, ttlMs: videos.length > 0 ? CACHE_TTL_DEFAULT : CACHE_TTL_EMPTY };
   } catch (err) {
     if (err instanceof ResourceBusyError) throw err;
-    throw new Error(`YouTube request failed: ${errorMessage(err) || err}`); // 同意の画面・ブロック・429/5xx・読めない応答。found: false にせず、キャッシュもしない
+    // 同意の画面・ブロック・429/5xx・読めない応答。found: false にせず、キャッシュもしない
+    throw new YoutubeUpstreamError(`YouTube request failed: ${errorMessage(err) || err}`, err instanceof YoutubeUpstreamError ? err.retryAfterMs : undefined);
   }
 }
 

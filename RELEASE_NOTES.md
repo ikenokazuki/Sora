@@ -146,7 +146,7 @@
   - REST の `/browser/action`・`/scrape`・`/scrape/stream`・`/map`・`/crawl` の誤りのコード（403 `FORBIDDEN`・`SSRF_BLOCKED`、408 `TIMEOUT`。`/scrape/batch` は 403 だけ）を、誤りの文でなく誤りの種類で決めます。これまでは、文に入る URL のパス（`/permission`・`/timeout` など）の語で、つながらないだけの失敗が、やり直せない 403 や 408 になっていました（v4.2.0 にもある不具合）。
   - その種類での分類のあと、静的な取得の `timeoutMs` の時間切れ（wreq-js は中止として投げる）と、PDF の解析・ページの変換の別プロセスの時間の上限が、文書の 408 `TIMEOUT` でなく 500 `SCRAPE_ERROR` になっていたのを直しました（v5.0.0 の前の変更による不具合）。呼び出し側の中止は、これまでどおり 408 にしません。
   - `/media/inspect-image` は、Sora が断った宛先を 500 `MEDIA_ERROR` でなく 403 `SSRF_BLOCKED` で返します（`/scrape` と同じ。v4.2.0 にもある不具合）。ほかの REST の経路（検索・天気・住所・荷物・貿易・監視・SNS・国の情報など）の 500 の失敗も、同じ種類での分類を先に通り、断った宛先は 403、時間切れは 408 `TIMEOUT`（やり直せる）になります。
-  - Sora が選ぶ Yahoo のページ（`/search/trend`、`updated`・`platform` 付きの `/search/video`）の名前を引けないときは、403 でなく 502 `SEARCH_UPSTREAM_ERROR`（やり直せる）です（`/search/video` は Yahoo の誤りの 500 も）。
+  - Sora が選ぶ Yahoo のページ（`/search/trend`、`updated`・`platform` 付きの `/search/video`）の名前を引けないときと、Yahoo が誤り（503・429 など）を返したときは、403・500 でなく 502 `SEARCH_UPSTREAM_ERROR`（やり直せる）です。上流が `Retry-After` を送ったときは、その 502 に付けます（`/realtime/post`・`/youtube/*` の 502 も。`/search/video` の 429 は、ブレーカーが開いている間を含めた秒数）。
   - ブラウザで開く取得（`mode: "browser"`・`renderJs`・`browser_action`）で、URL のどこかに広告・計測の一覧の語（`sentry.io`・`doubleclick.net` など）を含むページと、`.mp4` などで終わるページを開けなかったのを直しました。一覧は、ページの中の要求の宛先のホスト名で比べ、ページそのものは止めません。v4.2.0 にもある不具合です。
   - パスが `.pdf` で終わる URL が HTML（404 の画面・閲覧用のページ）を返したとき、PDF として読んで 500 にしていたのを直しました。PDF かは、`Content-Type` と中身の先頭（`%PDF-`）で決めます（`Content-Type` が PDF でないときは、先頭の 1KB だけを先に読み、残りは PDF の解析の順番が来てから読みます。先読みと残りで、1 つの `timeoutMs` を分け合います）。HTML は、ほかのページと同じに読みます（404 は `contentStatus: "unavailable"`）。
   - パスが `.pdf` で終わる URL を `mode: "browser"`・`renderJs` で取得すると、空の本文（`text/html`・`unavailable`）を警告なしで返していたのを直しました。まず静的に取得し、PDF なら PDF として読んで、ブラウザを使わなかったことを `warnings` に書きます。HTML なら、頼まれたとおりブラウザで描画します。パスが `.pdf` でない URL（`.pdf` へ転送する URL を含む）は、ブラウザで開いて PDF だったと分かったとき、本文は空のまま、そのことを `warnings` で知らせます（`mode: "browser"`・`renderJs` を外すと、PDF として読みます）。
@@ -658,7 +658,7 @@ v4.2.0 から更新する運用者は、次の順に進めてください。詳�
   - 新しいページ・prerender の文書の要求は、ブラウザ全体の割り込み（文書の要求だけ）で、ページの要求と同じ検査に通します。
   - Service Worker・Worker の通信と WebSocket は、Sora が断る範囲を、Chromium のローカルネットワークの守り（公開のページからローカルの宛先への要求を止める）に、ローカルの範囲として教えて止めます（`--ip-address-space-overrides`）。公開のページから、その範囲へは届きません。Chromium 148 と、公開イメージの 156 で確かめました。それより古い Chromium では、効かないことがあります。
 - **運用の確認を足しました。** 週 1 回、リリースのイメージの Chromium・Bun・distroless の土台と CI の Bun を新しい版と比べ、遅れていれば issue で知らせます（#79）。CI の Bun を 1.4.2 から 1.4.4 に上げました（brotli の範囲外書き込みなど、2026-10 の勧告 3 件の修正を含む版、#80）。また、週 1 回、上流の wreq-util に、いまの上限より新しい Chrome のプロファイルが入ったかを見て、入っていれば、その rev で試しにイメージをビルドし、ブラウザと静的取得の ClientHello を比べて、通れば更新の PR を作ります（マージは人が決めます。手順は `docs/browser-alignment.md`、#87）。
-- **OpenAPI の宣言を、実際の応答に合わせました（応答は変えていません）。** `/traffic/flight` の `source` は、実際に返す `yahoo-transit` です（これまでは返さない `airport_official`・`flight_radar` でした）。null を返す `numberSource`（住所の 3 経路と `/geo/poi`）の列挙にも、`null` を足しました。
+- **OpenAPI の宣言を、実際の応答に合わせました（応答は変えていません）。** `/traffic/flight` の `source` は、実際に返す `yahoo-transit` です（これまでは返さない `airport_official`・`flight_radar` でした）。null を返す `numberSource`（`/geo/address/normalize`、`/geo/reverse` とその `alternatives`、`/geo/poi`）の列挙にも、`null` を足しました。
 
 # Sora v4.2.0 — HTS の推測の判例を手元の索引から引くようにし、町名がローマ字の住所を読めるようにした
 
