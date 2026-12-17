@@ -248,10 +248,10 @@ describe('(2) GitHub のリリースの本文（切ったあとに残る部分�
   const cut = body.lastIndexOf('\n（GitHub のリリースの本文は');
   const kept = cut < 0 ? body : body.slice(0, cut);
 
-  /** 項目の太字の書き出しと見出し（参照の先） */
+  /** 項目と段落の太字の書き出しと見出し（参照の先。README は「**DB の書き込みの計数。**」のように段落を太字で始める） */
   function targets(md: string): Array<{ text: string; index: number }> {
     const out: Array<{ text: string; index: number }> = [];
-    for (const m of md.matchAll(/^(?:#{1,6}\s+(.+)|\s*- (?:<a [^>]*><\/a>)?\*\*(.+?)\*\*)/gm)) out.push({ text: (m[1] ?? m[2]!).trim(), index: m.index });
+    for (const m of md.matchAll(/^(?:#{1,6}\s+(.+)|\s*(?:- )?(?:<a [^>]*><\/a>)?\*\*(.+?)\*\*)/gm)) out.push({ text: (m[1] ?? m[2]!).trim(), index: m.index });
     return out;
   }
   const plain = (s: string) => s.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
@@ -329,9 +329,12 @@ describe('(2) GitHub のリリースの本文（切ったあとに残る部分�
     }).map((p) => p.anchor)).toEqual([]);
   });
 
-  test('README・docs の「RELEASE_NOTES.md の「…」」も、項目の太字の書き出しか見出しと、字面で同じ', () => {
+  test('README・docs の「RELEASE_NOTES.md の「…」」と、README の位置の参照（下の「…」・上の「…」）も、項目・段落の太字の書き出しか見出しと、字面で同じ', () => {
     const files = repoFiles('**/*.md').filter((f) => f !== 'RELEASE_NOTES.md');
-    expect(files.flatMap((file) => unresolved(file, read(file)).filter((line) => line.includes('RELEASE_NOTES')))).toEqual([]);
+    // README は位置の参照も全部（RELEASE_NOTES の行だけを見ていたので、先の無い「下の「LLM に渡る量の目安」」が漏れた）。
+    // docs/ の位置の参照は、表の行・コード・一覧を指すもの（「上の「判例を要約した文」」「次の項目」）や、ディレクトリの「下の `hts`」で、見出しと比べられない
+    expect(files.flatMap((file) => unresolved(file, read(file)).filter((line) => file === 'README.md' || line.includes('RELEASE_NOTES')))).toEqual([]);
+    expect(positionalRefs(README).length).toBeGreaterThan(0);
   });
 });
 
