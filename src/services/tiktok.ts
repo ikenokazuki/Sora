@@ -98,6 +98,13 @@ function pickCaption(item: TikTokItem): { url: string; auto: boolean } | undefin
   return { url, auto: original ? original.isAutoGen !== false : subtitle?.Source === 'ASR' };
 }
 
+/** 字幕の一覧はあるのに、URL の欄のある項目が 1 つも無い（項目の欄の名前が変わった。字幕の無い動画にしない） */
+function captionListUnreadable(item: TikTokItem): boolean {
+  const captions = item.video?.claInfo?.captionInfos ?? [];
+  const subtitles = item.video?.subtitleInfos ?? [];
+  return captions.length + subtitles.length > 0 && !captions.some((c) => typeof c?.url === 'string') && !subtitles.some((s) => typeof s?.Url === 'string');
+}
+
 async function fetchCaptionText(url: string): Promise<string> {
   const { response } = await fetchWithSafeRedirects(url, CAPTION_TIMEOUT_MS, 5);
   if (!response.ok) {
@@ -148,6 +155,9 @@ export async function getTiktokPage(html: string, url: string, options: { title?
       transcript = `## 字幕\n\n${FETCH_FAILED}（${errorMessage(err) || err}）`;
       captionFailed = true;
     }
+  } else if (captionListUnreadable(item)) {
+    transcript = `## 字幕\n\n${FETCH_FAILED}（字幕の一覧の項目を読めません）`;
+    captionFailed = true;
   }
   return { title, content: `${head}\n\n${transcript}`, description: desc ? desc.slice(0, 200) : undefined, publishedTime, author, contentStatus, ...(captionFailed ? { captionFailed: true as const } : {}) };
 }
