@@ -36,7 +36,7 @@ const post = (path: string, body: unknown) =>
 // 消した引数: ここに無い引数は MCP のスキーマに出ない
 const expectedProps: Record<string, string[]> = {
   check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
-  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd'],
+  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'htsPrefix'],
   lookup_hts: ['htsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'htsPrefix'],
   track_package: ['trackingNumber', 'carrier', 'preferredCarriers', 'noCache'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
@@ -98,6 +98,10 @@ describe('貿易・荷物・監視の REST の引数', () => {
   test('ProductComplianceRequestSchema drops the GCC fields', () => {
     const parsed = ProductComplianceRequestSchema.parse({ productName: 'x', generateGcc: true, sku: 'S', certifier: { name: 'n' } }) as Record<string, unknown>;
     for (const field of ['generateGcc', 'sku', 'certifier']) expect(parsed[field], field).toBeUndefined();
+  });
+
+  test('ProductComplianceRequestSchema keeps htsPrefix (the decision point tells the caller to re-run with it)', () => {
+    expect(ProductComplianceRequestSchema.parse({ productName: 'x', htsPrefix: '9405' }).htsPrefix).toBe('9405');
   });
 
   test('POST /trade/cpsc-check と /trade/fda-check は、消した引数を送ってもエラーにならない', async () => {
