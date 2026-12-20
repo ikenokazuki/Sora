@@ -47,7 +47,7 @@ jobs:
       # Bun は test.yml と同じ版にする（上げるときは、test.yml・live-tools.yml と一緒に）
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.4.4
+          bun-version: 1.5.0
       - run: bun install --frozen-lockfile
       - id: trial
         env:

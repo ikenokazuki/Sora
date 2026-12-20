@@ -4,7 +4,9 @@
 ARG WREQ_MAX_CHROME_PROFILE=154
 
 # Stage 1: Build Application Bundle (Bun)
-FROM docker.io/oven/bun:1 AS builder
+# Bun の版は固定し、CI の bun-version とそろえる（src/containerfile_pins.test.ts が、食い違いを落とす）。浮動の oven/bun:1 だと、新しい版が出た時点で、
+# CI で確かめていない版のイメージになる（2026-12-18 の 1.5.0 で、イメージの確認が落ちて、公開が止まった）。上げるときは、CI の bun-version と一緒に
+FROM docker.io/oven/bun:1.5.0 AS builder
 WORKDIR /app
 COPY package.json bun.lock* ./
 # 依存に当てるパッチ（package.json の patchedDependencies）は、bun install の前に要る
@@ -46,7 +48,7 @@ RUN cd /src/rust && cargo build --release --locked \
 # server.js は wreq-js の JS を取り込んで（bun build）、native を bare の @wreq-js/binding-<target> から探す（../rust/wreq-js.<target>.node は
 # server.js からの相対になり、見つからない）。だから、このパッケージの中のファイルを置き換える。ファイルが無ければ、ここで落とす
 # （wreq-js のパッケージの構成が変わったとき、黙って npm のものを使い続けないため）。
-FROM docker.io/oven/bun:1 AS prod-deps
+FROM docker.io/oven/bun:1.5.0 AS prod-deps
 WORKDIR /app
 COPY package.json bun.lock* ./
 COPY patches ./patches
