@@ -26,6 +26,7 @@ description: >
 
 1. **操作を探す**: `GET /tools` が、全部の操作 `{ name, method, path, category, summary }` を返す（約 7KB）。語で絞るなら `GET /tools?q=郵便番号`（空白で区切った語をすべて含むものだけ。名前・パス・カテゴリ・概要を見る）、カテゴリなら `GET /tools?category=trade`。
    - 操作の名前（`name`）は、MCP のツール名と同じとは限らない。v5.0.0 で MCP のツールをまとめたが、REST の操作の名前は v4 までのツール名のまま（例: MCP の `lookup_address` は、REST では `normalize_address`・`reverse_geocode`・`search_postal_code`）。MCP のツール名で `GET /tools/<name>` を引くと 404 になるので、`GET /tools?q=<語>` で探す。
+   - 名前が同じ操作でも、v5.0.0 で MCP に足したモード（`scrape` の `urls`・`crawl_site` の `listOnly`・`search_laws` の `lawId`・`fetch_social_post` の X・`get_country_context` の `part`）は持たない。REST は知らない欄を黙って捨てる（例: `POST /crawl` に `listOnly: true` を送ると、一覧ではなく本文の巡回が走る）ので、手順 2 のスキーマにある欄だけを送る。別の操作を使う: URL の一覧は `POST /map`、複数 URL は `POST /scrape/batch`、法令の本文は `POST /gov/law-text`、X の投稿は `POST /realtime/post`。
 2. **入力を見る**: `GET /tools/<name>` が、本文の JSON スキーマ（`request.schema`）、path・query の引数（`parameters`）、別名や GET の形（`alternatives`）を返す。成功時の応答のスキーマも要るときだけ `?response=true`（大きいことがある）。
 3. **呼ぶ**: 一覧の `method` と `path` に、スキーマのとおりの JSON を送る。`path` の `{id}` は、その値に置き換える。
 

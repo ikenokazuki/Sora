@@ -52,7 +52,7 @@ describe('search_tools detail / activate', () => {
     const text = (await search(server, { query: '荷物追跡', detail, activate: false })).content[0].text as string;
     expect(text).toContain('GET /tools/<name> で入力のスキーマ。手順はスキル sora-skill://sora-client）。');
     // REST の操作の名前が MCP のツール名と違うことも、同じ案内の中で伝える（v5 でまとめたツールの名前は GET /tools/<name> で 404 になる）
-    expect(text.trimEnd().endsWith('REST の操作の名前は v4 までのツール名のままです（例: lookup_address ではなく normalize_address）。GET /tools?q=<語> で探してください。')).toBe(true);
+    expect(text.trimEnd().endsWith('REST の操作の名前は v4 までのツール名のままです（例: lookup_address ではなく normalize_address）。GET /tools?q=<語> で探してください。同じ名前の操作も、v5 で MCP に足したモード（scrape の urls・crawl_site の listOnly など）は持たず、知らない欄は黙って捨てるので、スキーマにある欄だけを送ってください。')).toBe(true);
   });
 
   test('the default activation output also carries the pointer', async () => {
