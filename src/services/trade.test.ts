@@ -386,6 +386,14 @@ describe('HTS prediction and product compliance', () => {
       expect(res.missingInputs).toContain('targetAge');
     });
 
+    it('re-runs the classification under the htsPrefix the caller chose, as the decision point question tells it to', async () => {
+      const input = { productName: 'Quantum Widget Model X', description: 'A completely novel gadget with no established classification.' };
+      const first = await checkProductCompliance(input);
+      expect(first.clarifyingQuestions?.some((q) => q.includes('htsPrefix を付けて再実行'))).toBe(true);
+      await checkProductCompliance({ ...input, htsPrefix: '9405' });
+      expect(model.calls.at(-1)?.prefix).toBe('9405');
+    });
+
     it('classifies a mug as tableware (not as food) and carries the FDA food-contact question', async () => {
       const res = await checkProductCompliance({ productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', targetAge: 'adult', material: 'ceramic' });
       expect(res.product.htsCode).toStartWith('6912');

@@ -1543,6 +1543,8 @@ export interface CheckProductComplianceOptions {
   batteryType?: 'button_coin' | 'other';
   fabricSurface?: 'plain' | 'raised';
   fabricWeightOzPerSqYd?: number;
+  /** 前の応答の decisionPoints の選択肢の htsPrefix。HTS の推測をその区分の下から選び直す */
+  htsPrefix?: string;
 }
 
 export interface CheckProductComplianceResult {
@@ -1773,6 +1775,7 @@ export async function checkProductCompliance(
       targetAge,
       foodContact: options.foodContact,
       hasBattery: options.hasBattery,
+      htsPrefix: options.htsPrefix,
     });
   } catch (e) {
     // Sora の側の混み合い（モデル・関税率表の取得の、外への接続・本文の予算）は、htsCode があっても投げる（推測と食い違いの警告の無い結果にしない）

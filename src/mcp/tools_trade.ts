@@ -174,6 +174,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       batteryType: z.enum(['button_coin', 'other']).optional().describe('電池の種類（button_coin: ボタン電池・コイン電池, other: リチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など）。button_coin は hasBattery を省いても電池あり（false とは矛盾でエラー）。other は true のときだけ。不明な場合は省略しユーザーに確認すること。推測値を入れないこと'),
       fabricSurface: ProductComplianceRequestSchema.shape.fabricSurface,
       fabricWeightOzPerSqYd: ProductComplianceRequestSchema.shape.fabricWeightOzPerSqYd,
+      htsPrefix: ProductComplianceRequestSchema.shape.htsPrefix,
     },
     async (opts) => {
       const invalid = notUrl(opts, ['url']);
