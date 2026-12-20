@@ -1,0 +1,19 @@
+diff --git a/dist/wreq-js.cjs b/dist/wreq-js.cjs
+index 80d0216d2c9b4cf2d9f7f9a2eb13d14a04534041..9589a8f71001522c259f1f990808678e6753f6e0 100644
+--- a/dist/wreq-js.cjs
++++ b/dist/wreq-js.cjs
+@@ -103,6 +103,14 @@ function loadNativeBinding() {
+ 	];
+ 	let notFoundError;
+ 	let loadError;
++	// Sora のパッチ: linux-x64-gnu の native を、固定の名前で読む。bun build --compile は、変数の名前の require を追えず、
++	// native を実行ファイルに入れないので、見つからずに失敗する（Sora は Bun の fetch に落ちる）。固定の名前なら、実行ファイルに入る
++	if (target === "linux-x64-gnu") try {
++		return require("@wreq-js/binding-linux-x64-gnu");
++	} catch (error) {
++		if (error?.code === "MODULE_NOT_FOUND") notFoundError ??= error;
++		else loadError ??= error;
++	}
+ 	for (const candidate of candidates) try {
+ 		return nativeRequire(candidate);
+ 	} catch (error) {

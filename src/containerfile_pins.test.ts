@@ -112,6 +112,17 @@ describe('依存に当てるパッチ（patchedDependencies）', () => {
       expect(readFileSync(root(`node_modules/turndown/lib/${file}`), 'utf8')).toContain("return output.join('').replace(/^[\\t\\r\\n]+/, '').trimEnd();");
     }
   });
+
+  test('wreq-js は、native を固定の名前で読む（compile の実行ファイルに native が入る。無いと、実行ファイルは Bun の fetch に落ちる）', () => {
+    expect(patched['wreq-js@3.2.0']).toBe('patches/wreq-js@3.2.0.patch');
+    // Bun が読むのは exports の "bun"（.cjs）
+    expect(readFileSync(root('node_modules/wreq-js/dist/wreq-js.cjs'), 'utf8')).toContain('return require("@wreq-js/binding-linux-x64-gnu");');
+  });
+
+  test('住所のライブラリは、読み直さずに新しいインスタンスを作れる（compile の実行ファイルでは、モジュールを読み直せない）', () => {
+    expect(patched['@geolonia/normalize-japanese-addresses@3.1.3']).toBe('patches/@geolonia%2Fnormalize-japanese-addresses@3.1.3.patch');
+    expect(readFileSync(root('node_modules/@geolonia/normalize-japanese-addresses/dist/main-node-esm.mjs'), 'utf8')).toContain('export { config, normalize, requestHandlers, version, __soraCreateInstance };');
+  });
 });
 
 describe('信頼できない入力を読む子プロセスの入口（server.js とは別に、1 つのファイルにまとめて同梱する）', () => {
