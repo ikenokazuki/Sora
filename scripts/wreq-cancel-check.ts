@@ -68,6 +68,9 @@ async function run(how: 'hold' | 'drop' | 'cancel' | 'timeout'): Promise<{ open:
     const closed = await closesWithin(port, how === 'timeout' ? 3000 : 1500);
     return { open, closed };
   } finally {
+    // 計測のあいだ keep を生かしておく。ここで使わないと、Bun 1.5 は await をまたぐ keep を保たず、応答が回収されて、
+    // wreq-js の FinalizationRegistry が本文を取り消す（対照の接続が閉じる）。1.4 までは、使わなくても保たれていた
+    keep.length = 0;
     await session.close().catch(() => {});
     server.stop(true);
   }

@@ -80,6 +80,20 @@ describe('vendor/wreq-js の固定（上流の wreq-util の新しい Chrome プ
   });
 });
 
+describe('Bun の版（イメージと CI をそろえる）', () => {
+  test('Containerfile の oven/bun は、版を固定し、CI の全ジョブの bun-version と同じ（CI で確かめていない版でイメージを作らない）', () => {
+    const images = [...containerfile.matchAll(/^FROM docker\.io\/oven\/bun:(\S+) /gm)].map((m) => m[1]);
+    expect(images.length).toBeGreaterThan(0);
+    for (const tag of images) expect(tag).toMatch(/^\d+\.\d+\.\d+$/);
+    const workflows = ['test.yml', 'live-tools.yml', 'docker-publish.yml', 'wreq-native-update.yml'].flatMap((name) =>
+      [...readFileSync(root(`.github/workflows/${name}`), 'utf8').matchAll(/^\s+bun-version: (\S+)$/gm)].map((m) => `${name}: ${m[1]}`),
+    );
+    expect(workflows.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(images).size).toBe(1);
+    expect(workflows.filter((line) => !line.endsWith(`: ${images[0]}`))).toEqual([]);
+  });
+});
+
 describe('依存に当てるパッチ（patchedDependencies）', () => {
   const patched = (JSON.parse(readFileSync(root('package.json'), 'utf8')).patchedDependencies ?? {}) as Record<string, string>;
 

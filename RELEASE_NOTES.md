@@ -289,6 +289,7 @@ v4.2.0 から更新する運用者は、次の順に進めてください。詳�
 - **タイマーに渡す ms の設定（`SORA_BROWSER_IDLE_TTL_MS`・`SORA_SEARCH_SCRAPE_DEADLINE_MS`・`SORA_YAHOO_MIN_INTERVAL_MS`）は、2147483647 を超える値を起動のときに断ります。** Bun はそれを超える待ち時間を 1ms にするので、意味が逆になっていました。uid の設定（`SORA_BROWSER_UID`・`SORA_PDF_UID`・`SORA_RS_TRAFILATURA_UID`）も、uid の最大（4294967294）を超える値を起動のときに断ります。
 - <a name="v5-tracking-secret"></a>**`SORA_TRACKING_PAGE_SECRET`（荷物ごとの表示ページの署名の秘密）は、32 文字以上にしてください。** 短いと、`SORA_ISOLATION=strict` では起動せず、`standard` では起動のときに警告します。署名に期限が無いので、短い秘密は、発行した URL 1 つから手元で総当たりで見つけられ、見つかれば任意の番号の表示ページを作れました。作り直すときは `openssl rand -hex 32` などを使います（値を変えると、発行済みの URL は無効になります）。
 - **起動のときの警告を足しました。** `SORA_PUBLIC_URL` と `SORA_TRACKING_PAGE_SECRET` の片方だけ（荷物ごとの表示ページは無効のまま）と、出口のゲートウェイを使わないときの `SORA_EGRESS_PORTS`（効きません）です。`SORA_MODULES` で `disaster`（住所を引くツールのモジュール）を外したときは、`SORA_ADDRESS_PRELOAD` の事前取得をしません。
+- **公開イメージの Bun を 1.5.0 に上げ、版を固定しました。** これまでは `oven/bun:1`（ビルドした時点の最新の 1.x）で、CI（1.4.4）と違う版のイメージができることがありました。これからは `Containerfile` の版と CI の版が同じです。Bun の実行ファイルが大きくなったので、イメージは約 50MB 大きくなります（bun が 103MB → 152MB）。自分でイメージを作っているなら、v5.0.0 の `Containerfile` に合わせてください。
 - <a name="v5-deps"></a>**【重要・更新してください】依存のライブラリを、知られた脆弱性を直した版に上げました。** MCP の SDK（`@modelcontextprotocol/sdk` 1.30.0 → 1.32.2）・Hono（4.13.3 → 4.13.23）・zod（4.4.3 → 4.6.7）・fast-xml-parser（5.11.0 → 5.12.1）・fast-uri（3.1.8 → 3.1.9）です。どれも、外から届く要求の受け付けと検証、または取得したサイトマップ・RSS・字幕の解析で使います。MCP の SDK と zod は、1 つの大きな要求で、検証の途中にメモリを使い果たしうる不具合を直した版です。自分でイメージを作る場合は、`bun install --frozen-lockfile` で入れ直してください。
 
 ## HTS の推測を関税分類モデルに入れ替え（#128）
