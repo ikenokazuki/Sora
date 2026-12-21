@@ -4,9 +4,9 @@ import { AddressUnavailableError } from './address_errors.js';
 import type { BuildJob } from './address_store.js';
 
 describe('resolveBuildEntry', () => {
-  test('同梱の address-build.js を優先し、無ければ TypeScript の入口を使う', () => {
-    expect(resolveBuildEntry('/app', (path) => path === '/app/address-build.js')).toBe('/app/address-build.js');
-    expect(resolveBuildEntry('/app', () => true)).toBe('/app/address-build.js');
+  test('イメージの Sora の実行ファイルを優先し、無ければ TypeScript の入口を使う', () => {
+    expect(resolveBuildEntry('/app', (path) => path === '/app/sora')).toBe('/app/sora');
+    expect(resolveBuildEntry('/app', () => true)).toBe('/app/sora');
     expect(resolveBuildEntry('/src', (path) => path === '/src/address_build_main.ts')).toBe('/src/address_build_main.ts');
   });
 

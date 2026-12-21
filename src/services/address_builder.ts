@@ -7,9 +7,9 @@ import { AddressUnavailableError } from './address_errors.js';
 import { jobArtifactId, type BuildJob } from './address_store.js';
 import { childCommandHead, resolveChildEntry } from '../child_role.js';
 
-/** 同梱の address-build.js（本番）を優先し、無ければ TypeScript の入口（開発・テスト）を使う。 */
+/** イメージの Sora の実行ファイル（本番）を優先し、無ければ TypeScript の入口（開発・テスト）を使う。 */
 export function resolveBuildEntry(moduleDir: string, exists?: (path: string) => boolean): string {
-  const entry = resolveChildEntry(moduleDir, ['address-build.js', 'address_build_main.ts'], exists);
+  const entry = resolveChildEntry(moduleDir, ['sora', 'address_build_main.ts'], exists);
   if (entry !== undefined) return entry;
   throw new Error(`住所データの構築用の入口が見つかりません（${moduleDir}）`);
 }

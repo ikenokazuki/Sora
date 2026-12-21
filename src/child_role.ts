@@ -9,7 +9,7 @@ export const isCompiled = (): boolean => Bun.isStandaloneExecutable;
 
 /**
  * 子の入口を探す。compile した実行ファイルなら、入口は中にあるので自分。そうでなければ、moduleDir の names を順に探す
- * （同梱のバンドル〔本番〕を先に、TypeScript の入口〔開発・試験〕をあとに並べる）。どれも無ければ undefined
+ * （イメージの Sora の実行ファイル〔sora〕を先に、ソースの TypeScript の入口をあとに並べる）。どれも無ければ undefined
  */
 export function resolveChildEntry(moduleDir: string, names: readonly string[], exists: (path: string) => boolean = existsSync, compiled = isCompiled()): string | undefined {
   if (compiled) return process.execPath;
@@ -21,9 +21,9 @@ export function resolveChildEntry(moduleDir: string, names: readonly string[], e
 }
 
 /**
- * 子の起動コマンドの頭。compile した実行ファイルなら [自分, --sora-child=役割]、そうでなければ [bun, …bunArgs, 入口]。
- * entry は、resolveChildEntry が見つけた入口（compile した実行ファイルでは使わない）
+ * 子の起動コマンドの頭。entry は、resolveChildEntry が見つけた入口。スクリプト（.js・.ts）なら [bun, …bunArgs, 入口]、
+ * それ以外（compile した Sora の実行ファイル）なら [入口, --sora-child=役割]
  */
-export function childCommandHead(role: ChildRole, entry: string, bunArgs: readonly string[], compiled = isCompiled()): string[] {
-  return compiled ? [process.execPath, `--sora-child=${role}`] : [process.execPath, ...bunArgs, entry];
+export function childCommandHead(role: ChildRole, entry: string, bunArgs: readonly string[]): string[] {
+  return /\.[cm]?[jt]s$/.test(entry) ? [process.execPath, ...bunArgs, entry] : [entry, `--sora-child=${role}`];
 }

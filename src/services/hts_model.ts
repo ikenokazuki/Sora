@@ -10,6 +10,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, ren
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { isCompiled } from '../child_role.js';
 import { type ChildKilled, type ChildLimits, type ChildLineVerdict, runLimitedChild } from '../child_runner.js';
 import { envError, envUrl } from '../config.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
@@ -108,12 +109,17 @@ const ERROR_TEXT_MAX = 300;
 
 /** zeiban の実行ファイルの、node_modules の中の場所（npm の zeiban-bin-linux-x64） */
 const ZEIBAN_BIN = join('node_modules', 'zeiban-bin-linux-x64', 'zeiban');
-/** 実行ファイルを探す場所の起点。バンドル（イメージの /app/server.js）は隣の node_modules、ソース（src/services/）はリポジトリの node_modules */
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 let zeibanBinOverride: string | null | undefined;
 
+/**
+ * 実行ファイルを探す場所の起点。compile した Sora の実行ファイル（イメージの /app/sora）は、その隣の node_modules。
+ * ソース（src/services/）は、リポジトリの node_modules（2 つ上）
+ */
+export const zeibanSearchDir = (compiled = isCompiled()): string => (compiled ? dirname(process.execPath) : MODULE_DIR);
+
 /** zeiban の実行ファイルを探す。無ければ（linux-x64 でない・入れていない）undefined で、WebAssembly で動かす */
-export function findZeibanBin(moduleDir: string = MODULE_DIR, exists: (path: string) => boolean = existsSync): string | undefined {
+export function findZeibanBin(moduleDir: string = zeibanSearchDir(), exists: (path: string) => boolean = existsSync): string | undefined {
   if (zeibanBinOverride !== undefined) return zeibanBinOverride ?? undefined;
   return [join(moduleDir, ZEIBAN_BIN), join(moduleDir, '..', '..', ZEIBAN_BIN)].find((path) => exists(path));
 }

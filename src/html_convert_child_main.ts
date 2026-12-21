@@ -1,7 +1,7 @@
 /**
  * 取得したページの HTML の変換専用の入口。親プロセス（Sora 本体。html_convert.ts）が起動し、標準入力に、頼み方の JSON の 1 行と HTML を渡す。
  * 標準出力には、1 行の JSON を返す（done か error。html_convert_protocol.ts）。終了コードは、結果にかかわらず 0（頼み方の誤りも error の行）。
- * アプリ本体（MCP・ブラウザ・DB など）は読み込まない。本番は `bun build` で 1 つにまとめた html-convert.js として同梱する（Containerfile）。
+ * アプリ本体（MCP・ブラウザ・DB など）は読み込まない。本番は、compile した Sora の実行ファイルを `--sora-child=html-convert` で起動する（src/compiled_main.ts）。
  * 親が上限（時間・メモリ・出力量）を超えたら SIGKILL で止めるので、ここに時間やメモリの制御は要らない。
  */
 import { lowerOomPriority } from './child_oom.js';

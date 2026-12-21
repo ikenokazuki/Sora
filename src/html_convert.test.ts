@@ -119,8 +119,8 @@ describe('convertPage: どこで変換するか', () => {
       await convertPage({ html: BIG, url: URL_A, maxChars: 10_000 }, { child: { level: 'standard', entryDir: empty, onSpawn } });
       expect(first.parsed.markdown).toBe(inline(BIG).markdown);
       expect(spawned).toHaveLength(0);
-      expect(warn.mock.calls.filter(([text]) => String(text).includes('html-convert.js'))).toHaveLength(1);
-      await expect(convertPage({ html: ARTICLE, url: URL_A, maxChars: 10_000 }, { child: { level: 'strict', entryDir: empty } })).rejects.toThrow('html-convert.js');
+      expect(warn.mock.calls.filter(([text]) => String(text).includes('html_convert_child_main.ts'))).toHaveLength(1);
+      await expect(convertPage({ html: ARTICLE, url: URL_A, maxChars: 10_000 }, { child: { level: 'strict', entryDir: empty } })).rejects.toThrow('html_convert_child_main.ts');
     } finally {
       warn.mockRestore();
       rmSync(empty, { recursive: true, force: true });

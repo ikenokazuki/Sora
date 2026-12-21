@@ -364,13 +364,13 @@ describe('別プロセスでの解析（重い・悪意のある PDF が、本�
     expect(b.content).not.toContain('alpha');
   });
 
-  test('入口（pdf-parse.js・pdf_child_main.ts）が見つからないとき: standard はこのプロセスの中で解析する。strict は失敗する（黙って弱くしない）', async () => {
+  test('入口（Sora の実行ファイル・pdf_child_main.ts）が見つからないとき: standard はこのプロセスの中で解析する。strict は失敗する（黙って弱くしない）', async () => {
     const result = await parsePdfToMarkdown(makePdf([['fallback works']]), URL_OF, 30_000, { child: { entryDir: '/nonexistent-entry-dir' } });
     expect(result.content).toContain('fallback works');
     process.env.SORA_ISOLATION = 'strict';
     const error = await parsePdfToMarkdown(makePdf([['x']]), URL_OF, 30_000, { child: { entryDir: '/nonexistent-entry-dir' } }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toContain('pdf-parse.js');
+    expect((error as Error).message).toContain('pdf_child_main.ts');
     expect(pdfSlots.activeCount).toBe(0);
   });
 });
@@ -415,7 +415,7 @@ describe('別プロセスの結果の扱い（協調の時間の上限・入口�
     } finally {
       console.warn = original;
     }
-    expect(warnings.filter((w) => w.includes('[Sora/PDF]') && w.includes('pdf-parse.js'))).toHaveLength(1);
+    expect(warnings.filter((w) => w.includes('[Sora/PDF]') && w.includes('pdf_child_main.ts'))).toHaveLength(1);
   });
 
   test('/Count が負の PDF は、このプロセスの中でも別プロセスでも、同じ結果になる（ページ数は 0。失敗しない）', async () => {
