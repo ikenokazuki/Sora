@@ -52,7 +52,7 @@ cleanup() {
 trap cleanup EXIT
 docker build -q -f Containerfile --target prod-deps -t "$deps" . >/dev/null
 printf 'FROM %s AS deps\nFROM %s\nCOPY --from=deps /usr/local/bin/bun /usr/local/bin/bun\nCOPY --from=deps /app/node_modules /app/node_modules\n' "$deps" "$image" >"$verify_ctx/Containerfile"
-docker build -q -t "$verify" "$verify_ctx" >/dev/null
+docker build -q -f "$verify_ctx/Containerfile" -t "$verify" "$verify_ctx" >/dev/null
 
 # 1. 公開のイメージそのもの（確認用の node_modules を重ねない）で、実行ファイルが、イメージに置いた native を読む
 native_report="$(docker run --rm "$image" --check-native 2>&1)" || { echo "公開のイメージの実行ファイルが、wreq-js の native を読めない: $native_report" >&2; exit 1; }

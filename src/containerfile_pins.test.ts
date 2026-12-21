@@ -155,6 +155,12 @@ describe('Sora の実行ファイル（bun build --compile --aot。本体と、�
   test('埋め込んだ native を、共有の /tmp に書き出させない（BUN_TMPDIR=/dev/null。/tmp は別の uid の子と共有。書き出しが要る native は、読み込みに失敗する）', () => {
     expect(finalStage).toMatch(/^ENV BUN_TMPDIR=\/dev\/null$/m);
   });
+
+  test('イメージの確認（scripts/verify-image.sh）の docker build は、どれも -f でファイルを指定する（docker は Containerfile を探さない。podman の docker 互換は探すので、手元では気づかない）', () => {
+    const builds = readFileSync(root('scripts/verify-image.sh'), 'utf8').split('\n').filter((line) => /^\s*docker build /.test(line));
+    expect(builds.length).toBeGreaterThan(0);
+    expect(builds.filter((line) => !/ -f \S/.test(line))).toEqual([]);
+  });
 });
 
 describe('イメージに入るライセンスの表示', () => {
