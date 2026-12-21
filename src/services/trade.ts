@@ -48,7 +48,7 @@ export interface CpscCertificateCheckOptions {
   batteryType?: 'button_coin' | 'other';
   fabricSurface?: 'plain' | 'raised';
   fabricWeightOzPerSqYd?: number;
-  /** 内部用。生地の引数を持たない HTS の推測（lookup_hs の htsCode なし）は false（衣料の 1610 の質問を出さない） */
+  /** 内部用。生地の引数を持たない HTS の推測（lookup_hs の hsCode なし）は false（衣料の 1610 の質問を出さない） */
   askFabricSpec?: boolean;
 }
 /** 81 FR 12587 の題・掲載・効力の日（Federal Register の本文から写した） */

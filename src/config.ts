@@ -400,7 +400,7 @@ export const SETTINGS = {
   SORA_HTS_MODEL_URL: {
     area: 'hts', kind: 'url', schemes: ['https', 'file'], keepTrailingSlash: true,
     defaultDoc: '*(zeiban のリリース)*',
-    doc: 'HTS の推測に使う関税分類モデル zeiban のファイル（`zeiban.json`・`zeiban.bin`、合わせて約 61MB。zeiban の実行ファイルが無いときは `zeiban.wasm` も）を置いた場所の URL（`https://` か `file://`）。`/trade/hs-predict`・`/trade/compliance` が初めて呼ばれたときに取得し、`SORA_HTS_DIR` の `zeiban/` に保存します（初回のみ・SHA-256 を確かめる）。鏡や、外に出られない環境で手元のフォルダを指すための設定で、SHA-256 は Sora の版ごとに固定です（別の版のファイルは読みません）',
+    doc: 'HS コードの推測と EU の照合に使う関税分類モデル zeiban のファイル（コアの `zeiban.json`・`zeiban.bin`、約 75MB。米国の小包の `tariff-us.json`・`tariff-us.bin`、約 6MB。EU を使うときだけ EU の小包の `tariff-eu.json`・`tariff-eu.bin`、約 6MB。zeiban の実行ファイルが無いときは `zeiban.wasm` も）を置いた場所の URL（`https://` か `file://`）。`/trade/hs-predict`・`/trade/compliance`（EU の小包は `tariff: "eu"`・`"both"` と、`/trade/hs-verify` の `tariff: "eu"`）が初めて呼ばれたときに取得し、`SORA_HTS_DIR` の `zeiban/` に保存します（初回のみ・SHA-256 を確かめる）。鏡や、外に出られない環境で手元のフォルダを指すための設定で、SHA-256 は Sora の版ごとに固定です（別の版のファイルは読みません）',
   },
 
   // --- 追跡 ---

@@ -102,7 +102,7 @@ Sora では、**回答拒絶の完全防止（Zero-Refusal Policy）と、Google
 > 【Sora ツール利用規約】
 > 1. 専用ツールがないことを理由に回答を拒否してはならない（ライブ日程・営業時間・発売日・最新動向等は必ず search_deep または search_web でWebから能動調査すること）。
 > 2. 以下の専門・公的データに関しては、自身の知識で推測せず必ず Sora MCP ツールを実行すること：
->    - 米国貿易・通関・HTSコード・FDA・CPSC規制判定・GCC証明書生成: check_product_compliance, lookup_hts, check_regulations, generate_gcc_certificate
+>    - 米国貿易・通関・HS コード（米国の HTS・EU の CN/TARIC）・FDA・CPSC規制判定・GCC証明書生成: check_product_compliance, lookup_hs, check_regulations, generate_gcc_certificate
 >    - 日本の法令・国会審議録: search_laws, search_diet_minutes
 >    - 気象・防災・地震・道路交通・標高・施設・航空運航・住所・郵便番号: get_weather, get_disaster_info, search_road_traffic, get_place_info, search_poi, get_flight_status, lookup_address
 >    - 国内交通乗換・運賃: search_route
@@ -199,7 +199,7 @@ cloud（雲）も空にあり空は世界中繋がってます。
 | `POST /browser/action` (初回実行) | **約 1.1 秒** | — | Stealth Chromium 起動＋描画＋クリック＋待機＋スクショ＋Markdown 抽出 |
 | `POST /browser/action` (セッション継続) | **約 0.3 〜 0.6 秒** | — | 既存タブ（`sessionId`）上での追加アクション実行 |
 | `POST /trade/compliance` (商品判定) | **約 0.6 〜 1.2 秒** | **0.5 ms** | HTS実在検証＋FDA規制判定＋CPSC証明書・eFiling一括診断 |
-| `POST /trade/hts-predict` (HTSコード推測) | **約 70 ms**（初回のみ約 20 秒） | **約 50 ms** | 関税分類モデルの推論と、手元の判例の索引の照会（最大 5 回。根拠に添える）。初回は HTS 全件（約 12MB）・モデル（約 61MB）・判例の索引（約 8MB）を取得して保存する |
+| `POST /trade/hs-predict` (HS コード推測) | **約 70 ms**（初回のみ約 20 秒） | **約 50 ms** | 関税分類モデルの推論と、手元の判例の索引の照会（最大 5 回。根拠に添える）。初回は HTS 全件（約 12MB）・モデル（コア約 75MB と米国の小包約 6MB。EU の小包約 6MB は `tariff: "eu"`・`"both"` で初めて使うとき）・判例の索引（約 8MB）を取得して保存する |
 | `POST /tracking` (荷物追跡) | **約 200 〜 400 ms** | **0.5 ms** | 番号の形で順位を付け、上位最大 4 社を 2 社ずつ照会（`1Z` の UPS は 1 社だけ）＋自動判別 |
 
 #### ⚡ 内部エンリッチメント・AI最適化処理の実測速度 (In-Memory Latency)
@@ -339,7 +339,7 @@ Anthropic の Tool Search / progressive disclosure 設計原則を参考にし�
   - `search_poi`: OpenPOI直結 全国施設POI検索（座標付き。`withAddress: true`でローカル住所情報を付与）
   - `lookup_address`: デジタル庁 ABR / 日本郵便の住所。`address` で住所正規化（街区・住居番号・地番 level 8）& 代表点座標・郵便番号・名寄せ照合、`lat`・`lon` だけで緯度経度からの最寄り住所逆引き（住居表示・地番）、`zipcode` だけで郵便番号から住所候補
   - `search_diet_minutes`: 国会会議録 衆参本会議・委員会答弁検索
-  - `lookup_hts`: 米国 HTS/HS コード。`htsCode` があれば USITC 公式 HTS での実在検証、省けば推測（関税分類モデル zeiban が10桁を決め、USITC 公式 HTS の説明文・税率と CBP 分類判例を根拠に添える。英語でも日本語でもよい）・分岐点の確認質問
+  - `lookup_hs`: HS コード（米国の HTS、`tariff: "eu"` で EU の CN・TARIC）。`hsCode` があれば実在検証（米国は USITC 公式 HTS、EU は関税分類モデルの EU の表）、省けば推測（関税分類モデル zeiban がコードを決め、米国は USITC 公式 HTS の説明文・税率と CBP 分類判例を根拠に添える。英語でも日本語でもよい）・分岐点の確認質問
   - `check_regulations`: 米国の規制判定。`agencies` で CPSC 証明書 (GCC/CCC) / eFiling 義務と FDA 規制を選ぶ（既定は両方）
   - `generate_gcc_certificate`: 米国 CPSC の一般適合証明書（GCC）と通関の保留に出す書類（呼び出し側の記録から作る。HTS は推測しない）
   - `browser_action`: ヘッドレス Chromium ブラウザ自動操作（クリック/入力/待機/スクショ）
@@ -376,7 +376,7 @@ Anthropic の Tool Search / progressive disclosure 設計原則を参考にし�
 
 ### v5.0.0 への移行（旧ツール名 → 新ツール名）
 
-v5.0.0 で、MCP のツールを用途ごとに 53 個から 33 個にまとめました（初期公開は 14 個から 13 個）。旧いツール名 29 個がなくなり、新しいツール名 9 個（`search_media`・`search_keywords`・`lookup_address`・`get_place_info`・`get_disaster_info`・`watch`・`lookup_hts`・`check_regulations`・`get_youtube`）ができました。
+v5.0.0 で、MCP のツールを用途ごとに 53 個から 33 個にまとめました（初期公開は 14 個から 13 個）。旧いツール名 29 個がなくなり、新しいツール名 9 個（`search_media`・`search_keywords`・`lookup_address`・`get_place_info`・`get_disaster_info`・`watch`・`lookup_hs`・`check_regulations`・`get_youtube`）ができました。
 
 - **旧名の別名は残していません。** 旧名で呼ぶと、`isError` の `MCP error -32602: Tool <旧名> not found`（例: `MCP error -32602: Tool scrape_batch not found`）です。下の表の新しいツールと引数で呼んでください。
 - **`search_tools` で旧名を検索すると、新しいツールが見つかります**（新しいツールの検索語に旧名を入れています）。
@@ -408,8 +408,8 @@ v5.0.0 で、MCP のツールを用途ごとに 53 個から 33 個にまとめ�
 | `watch_check` | `watch` | `action: "check"`（`id`。省くと全件） | |
 | `watch_list` | `watch` | `action: "list"` | |
 | `watch_delete` | `watch` | `action: "delete"`（`id` は必須） | |
-| `predict_hts_code` | `lookup_hts` | `htsCode` を省く（`productName` は必須） | 応答に `mode: "predict"` |
-| `verify_hts_code` | `lookup_hts` | `htsCode` と `description` | 旧の `productDescription` は `description`。応答に `mode: "verify"` |
+| `predict_hts_code` | `lookup_hs` | `hsCode` を省く（`productName` は必須）。旧の `htsPrefix` は `hsPrefix` | 応答に `mode: "predict"`。分岐点の選択肢は `htsPrefix` でなく `next`（引数に重ねる値） |
+| `verify_hts_code` | `lookup_hs` | `hsCode`（旧の `htsCode`）と `description` | 旧の `productDescription` は `description`。応答に `mode: "verify"`。応答の欄の名前が変わった（`htsCode` → `hsCode`〔入力の写し〕、旧 `hsCode` → `sixDigit`、`officialDescription` → `description`、`officialPath` → `path`、`nearbyCandidates[].htsCode` → `code`） |
 | `check_cpsc_certificate` | `check_regulations` | `htsCode`・`targetAge`（cpsc を含むとき必須）。CPSC だけなら `agencies: ["cpsc"]` | `agencies` の既定は `["cpsc", "fda"]`。応答は `{ agencies, cpsc?, fda? }`（頼んだ機関の節だけ） |
 | `check_fda_regulated` | `check_regulations` | `htsCode` と `agencies: ["fda"]`（`foodContact`） | 既定（両方）では `targetAge` も要る |
 | `get_country_context_evidence` | `get_country_context` | `part: "evidence"`（`evidenceIds`、または `cursor`・`limit`） | `part` を省くと保存したレポート（旧 `get_country_context` と同じ） |
@@ -494,7 +494,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 
 - **応答サイズ**: 平均 81KB（24〜240KB）。内訳は本文 Markdown 49%、X 投稿 31%、ハイライト 11%。
 - **待ち時間**: 1.1〜14.4 秒、中央値 3.3 秒。遅いときは、最も遅い 1 ページ（ブラウザ描画に昇格したページなど）が全体を律速します。
-- **`tools/list`**: 全 33 ツールで約 57,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 23,000 字です（`bun scripts/measure-context.ts`、2026-12-20）。
+- **`tools/list`**: 全 33 ツールで約 59,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 24,000 字です（`bun scripts/measure-context.ts`、2026-12-21）。
 
 | 目的 | 指定するもの | 内容と注意 |
 |---|---|---|
@@ -593,9 +593,9 @@ iTunes 公式 Search API と連携した楽曲・アルバム・アーティス�
 
 | ツール名 | 説明 | 識別プロパティ | 主要引数 |
 |---|---|---|---|
-| `lookup_hts` | 米国の HTS/HS コードを、入力で照合と推測に分けて引きます（応答の `mode` が `verify` か `predict`）。**照合**（`htsCode` を指定）: LLM・利用者が推論したHTSコード候補を米国USITC公式データ（HTS 全件のローカルコピー）と照合し実在確認・正式品目名・公式の階層での位置・一般関税率（その行に率が無ければ祖先から継承）を取得します。2026 HTS Revision 18（大統領布告 PP 11059/11055）や通商法301条に基づくChapter 99特別追加関税の適用リスク・通関士確認手順もガイダンスします。 **推測**（`htsCode` を省く）: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデル [zeiban](https://github.com/ikenokazuki/zeiban) が米国通関申告に必須となる10桁HTSコードの候補を出し、USITC 公式 HTS 全件の説明文・一般関税率（その行に率が無ければ祖先から継承）、関連PGA規制（CPSC/FDA）、根拠の CBP 分類判例（CROSS）を添えます。候補が公式の階層で分かれる所を、公式の説明文を選択肢にした質問（`decisionPoints`）で返し、選んだ選択肢の `htsPrefix` を付けて再実行すると、その下から選び直します。1位の10桁は、そのまま申告に使える精度ではありません（3.21）。 | `mode`、照合は `source: "usitc-hts"`、推測は `bestMatch`, `detectedSubheading`, `decisionPoints`, `evidence` | - `htsCode` (string, 任意): 照合したいHTSコード (例: "9503.00.0073")。ユーザーが示したコードだけを入れる（推測したいときは省く）。指定すると照合、省くと推測<br>- `description` (string, 照合では必須): 照合では商品の説明（素材・用途・機能・加工度合い等）で、判定には使わず、根拠の記録として応答の `productDescription` に返す。推測では詳細説明・用途（英語でも日本語でもよい）<br>- `productName` (string, 推測では必須): 商品の一般名（英語でも日本語でもよい。宣伝文句やブランド名は除く。例: "Stainless Steel Water Bottle"）<br>- `material` (string, 任意): 主素材 (例: cotton, wood, ceramic)<br>- `productCategory` (string, 任意): カテゴリ (例: toy, tableware, cosmetics, food)。推測のモデルには渡すが、CPSC の判定は読まない<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵/同梱の有無。HTS の推測には使わない<br>- `htsPrefix` (string, 任意): もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の `decisionPoints` の選択肢の `htsPrefix` を渡すと、その区分の下から選び直す<br>`productName` から `htsPrefix` までは推測（`htsCode` を省いたとき）だけの引数で、`htsCode` と一緒に指定すると入力の誤り |
+| `lookup_hs` | HS コードを、入力で照合と推測に分けて引きます（応答の `mode` が `verify` か `predict`）。国は `tariff` で選びます（`us`: 米国の HTS〔既定〕、`eu`: EU の CN 8 桁・TARIC 10 桁、`both`: 推測だけ。米国の答えに EU を足す）。**照合**（`hsCode` を指定）: LLM・利用者が推論したコード候補が表に実在するかを確かめます。米国は USITC 公式データ（HTS 全件のローカルコピー）と照合し、正式品目名・公式の階層での位置・一般関税率（その行に率が無ければ祖先から継承）を取得します。2026 HTS Revision 18（大統領布告 PP 11059/11055）や通商法301条に基づくChapter 99特別追加関税の適用リスク・通関士確認手順もガイダンスします。EU は関税分類モデルの EU の表（英国歳入関税庁の北アイルランド版の写し）で確かめます（税率は無い）。 **推測**（`hsCode` を省く）: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデル [zeiban](https://github.com/ikenokazuki/zeiban) が米国通関申告の10桁HTSコード（EU は CN・TARIC）の候補を出します。米国は USITC 公式 HTS 全件の説明文・一般関税率（その行に率が無ければ祖先から継承）、関連PGA規制（CPSC/FDA）、根拠の CBP 分類判例（CROSS）を添えます。候補が分かれる所を、素材などの属性・6 桁・8 桁（EU）・10 桁の選択肢つきの質問（`decisionPoints`）で返し、選んだ選択肢の `next` を引数に重ねて再実行すると、その答えで選び直します（どの選択肢も合わなければ `noneOfThese` の `next`）。1位の10桁は、そのまま申告に使える精度ではありません（3.21）。 | `mode`、照合は `tariff`・`verified`・`matchLevel`・`source`（`usitc-hts` / `zeiban-eu-pack`）、推測は `tariff`, `bestMatch`, `detectedSubheading`, `decisionPoints`, `evidence`, `eu` | - `hsCode` (string, 任意): 照合したいコード (例: "9503.00.0073"、EU は "6912.00.29.90")。ユーザーが示したコードだけを入れる（推測したいときは省く）。指定すると照合、省くと推測<br>- `tariff` (string, 任意): `"us"`（既定） \| `"eu"` \| `"both"`。照合は `"us"` か `"eu"`（`"both"` は入力の誤り）。`"eu"` は税率・CPSC/FDA・判例を返さない<br>- `description` (string, 照合では必須): 照合では商品の説明（素材・用途・機能・加工度合い等）で、応答の `productDescription` に返す（米国の照合では判定に使わない。EU の照合ではモデルに渡し、候補の並びに効く）。推測では詳細説明・用途（英語でも日本語でもよい）<br>- `productName` (string, 推測では必須): 商品の一般名（英語でも日本語でもよい。宣伝文句やブランド名は除く。例: "Stainless Steel Water Bottle"）<br>- `material` (string, 任意): 主素材 (例: cotton, wood, ceramic)<br>- `productCategory` (string, 任意): カテゴリ (例: toy, tableware, cosmetics, food)。推測のモデルには渡すが、CPSC の判定は読まない<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵/同梱の有無。HTS の推測には使わない<br>- `hsPrefix` (string, 任意): もう分かっている頭の桁（2・4・6・8・10 桁の数字。`tariff: "both"` は 6 桁まで）。ふつうは `decisionPoints` の選択肢の `next` が運ぶ<br>- `attrs` (object, 任意): 属性の質問の答え（`{ "material": "metal_steel_iron" }` の形。`null` は「分からない（飛ばす）」）。`next` が運ぶ<br>- `skip` (string[], 任意): 候補から外す頭の桁（「どれでもない」の `next` が運ぶ）<br>`productName` から `skip` までは推測（`hsCode` を省いたとき）だけの引数で、`hsCode` と一緒に指定すると入力の誤り |
 | `check_regulations` | HTSコードと製品情報から、米国の規制を判定します。`agencies`（既定は両方）で選んだ機関ごとに、節（`cpsc`・`fda`）を返します。**cpsc**: HTSコードと製品情報から、米国CPSC（消費者製品安全委員会）管轄品目の適合証明書（GCC/CCC）発行要否・CBP ACEへの電子申告（eFiling: 2026年7月8日より完全義務化、De Minimis免責除外なし）義務有無を判定します。非規制対象品に対しては通関保留エラー防止のためのACE免責申告コード（`disclaimerCodeHint`: A（規則の対象外と確かめた品）、B（16 CFR 1610.1(d) の免除の大人の衣料。Intended Use Code 130.006））を案内します。 **fda**: HTSコードおよび商品情報から、米国CBP/FDA実務で機械的に用いられるPGAフラグ（FD1: 用途により該当/食品接触物質, FD2: 食品以外必須/化粧品MoCRA・医薬品・医療機器, FD3: 用途により食品, FD4: 食品必須/事前通知Prior Notice PNC確認番号必須）を判定し、必要な通関アクションとACE免責（Disclaimer）を案内します。 | `agencies`、`cpsc` は `source: "cpsc-hts-list"`、`fda` は `fdFlag`, `priorNoticeRequired` | - `htsCode` (string, 必須): HTSコード (例: "9503.00.0073", "0902.10.10.15")<br>- `agencies` (string[], 任意, 既定 `["cpsc","fda"]`): 判定する機関（`cpsc`・`fda`）。応答は、選んだ機関ごとの節（`cpsc`・`fda`）<br>- `targetAge` (string, `cpsc` では必須): `"adult"` \| `"child"` \| `"unknown"`。12歳以下は GCC でなく CPC<br>- `material` (string, 任意): 主な素材。衣料では繊維の組成（`"100% polyester"` の形）で 16 CFR 1610.1(d)(2) の免除を決める。ほかでは確認の質問を出すか消すかだけ<br>- `hasBattery` (boolean, 任意): 電池を使う製品か。true で `batteryType` が `button_coin` なら 16 CFR 1263 を当てる<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`。`button_coin` は `hasBattery` を省いても電池ありとして扱う（`false` とは矛盾で 400）。other はリチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `foodContact` (boolean, 任意, `fda` だけ): 食品・飲料接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>`targetAge` から `fabricWeightOzPerSqYd` までは `cpsc` だけの引数。選ばなかった機関だけの引数を指定すると入力の誤り |
-| `check_product_compliance` | 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジンと連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。HTSコードの確度が低いときは、既定のコードで進めず `needs_more_info` と確認質問を返します。 | `overallStatus`, `actionPlan`, `htsPrediction` | - `url` (string, 任意): 商品ページURL (指定時は自動スクレイプ)<br>- `productName` (string, 任意): 商品の一般名（英語でも日本語でもよい）<br>- `description` (string, 任意): 商品説明・素材・用途（英語でも日本語でもよい）<br>- `htsCode` (string, 任意): ユーザー指定の既知HTSコード（【LLM推測値の入力厳禁】省略時にSoraが自動推測）<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `material` (string, 任意): 主素材。衣料は `"100% polyester"` の形（16 CFR 1610.1(d)(2)）<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `productCategory` (string, 任意): 製品カテゴリ。推測の検索語には入るが、CPSC の判定は読まない<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵の有無。HTS の推測には使わない（電池で動く品は、品名か説明に書く）。`batteryType` が `"button_coin"` なら、CPSC の判定に 16 CFR 1263 を当て、注意書きを 1 行足す。`false` では何もしない（`batteryType` が `"button_coin"` だと矛盾で 400）<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`<br>- `htsPrefix` (string, 任意): 前の応答の `decisionPoints` の選択肢の `htsPrefix`（2・4・6・8・10 桁の数字）。HTS の推測を、その区分の下から選び直す |
+| `check_product_compliance` | 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジンと連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。HTSコードの確度が低いときは、既定のコードで進めず `needs_more_info` と確認質問を返します。 | `overallStatus`, `actionPlan`, `htsPrediction` | - `url` (string, 任意): 商品ページURL (指定時は自動スクレイプ)<br>- `productName` (string, 任意): 商品の一般名（英語でも日本語でもよい）<br>- `description` (string, 任意): 商品説明・素材・用途（英語でも日本語でもよい）<br>- `htsCode` (string, 任意): ユーザー指定の既知HTSコード（【LLM推測値の入力厳禁】省略時にSoraが自動推測）<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `material` (string, 任意): 主素材。衣料は `"100% polyester"` の形（16 CFR 1610.1(d)(2)）<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `productCategory` (string, 任意): 製品カテゴリ。推測の検索語には入るが、CPSC の判定は読まない<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵の有無。HTS の推測には使わない（電池で動く品は、品名か説明に書く）。`batteryType` が `"button_coin"` なら、CPSC の判定に 16 CFR 1263 を当て、注意書きを 1 行足す。`false` では何もしない（`batteryType` が `"button_coin"` だと矛盾で 400）<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`<br>- `hsPrefix`・`attrs`・`skip` (任意): 前の応答の `decisionPoints` の選択肢の `next` の値（`lookup_hs` と同じ）。HTS の推測を、その答えで選び直す |
 | `generate_gcc_certificate` | 米国CPSCの一般適合証明書（GCC。`16 CFR 1110.11` の要素）と、通関の保留に出す一式（表紙・品ごとの GCC・免除の説明）を、呼び出し側の記録から作ります（JSON の要約と印刷用 HTML）。HTS は推測せず、判例も HTS の全件も読みません。外に出るのは、`url` を付けた品の商品ページを、番号の候補（`suggestions`）のために静的な取得で読むときだけです（候補は証明書に載せません）。足りない記録は既定でエラー（`MISSING_REQUIRED_GCC_FIELDS`。下書きは `allowDraft: true`）、見本・仮置きの値は `UNVERIFIED_PLACEHOLDER_INPUT`、12 歳以下は `cpc_required_instead`。 | `packageId`, `overallStatus`, `counts`, `items`, `packageHtml` | - `items` (array, 必須, 1〜50 件): 1 件 1 製品。`htsCode`（10 桁）・`productName`（英語）は必須。ほかは `identifier`・`identifierType`、`brand`・`description`、`targetAge`、`material`・`fabricSurface`・`fabricWeightOzPerSqYd`（衣料）、`hasBattery`・`batteryType`、`foodContact`、`citations`（試験報告書の規則。`[]` は「当てはまる規則が無いと確かめた」）、`manufacture`・`testing`、`url`（番号の候補を読む。5 件まで。証明書には載せない）<br>- `certifier` / `recordCustodian` (任意): `{ name, street, city, state, country, email, phone }`。省くと、GCC を作る品は証明書にせず `missingFields` に挙げる（サーバーの既定は無い）<br>- `orderNumber` / `awbNumber` / `carrier` / `invoiceNumber` (任意): 表紙に載せる注文・運送状の番号<br>- `allowDraft` (boolean, 任意, デフォルト: false): 足りない項目があっても下書きを返す |
 
 ---
@@ -1799,26 +1799,30 @@ HTSコードおよび商品情報から、米国CBP/FDA実務で機械的に用�
   }
   ```
 
-### 3.20 HTS/HSコード実在確認・検証 (`POST /trade/hts-verify`)
-LLM・利用者が推論したHTSコード候補を、米国USITC公式データ（HTS 全件のローカルコピー。取得と保存は 3.21 を参照）と照合し、実在確認・正式品目名・公式の階層での位置（`officialPath`）・一般関税率を取得します。**10桁の行の約6割は自分の行に率を持たず**、最も近い祖先の行の率が適用されます。返す率はこの継承を反映した値です。8桁の行にこれより細かい10桁の統計細分がある場合や、6桁までしか一致しない場合は `clarifyingQuestions` で10桁統計細分の特定に必要な追加仕様をヒアリング誘導します。HTS Revision 18（大統領布告 PP 11059/11055）や通商法301条に基づくChapter 99特別追加関税の適用リスク・通関士確認手順もガイダンスします。
+### 3.20 HS コードの実在確認・検証 (`POST /trade/hs-verify`)
+LLM・利用者が推論したコード候補が、表に実在するかを確かめます。`tariff` で国を選びます（`"us"` が既定、`"eu"`。`"both"` は 400）。
+
+- **米国（`tariff: "us"`）**: USITC 公式データ（HTS 全件のローカルコピー。取得と保存は 3.21 を参照）と照合し、実在確認・正式品目名（`description`）・公式の階層での位置（`path`）・一般関税率を取得します。**10桁の行の約6割は自分の行に率を持たず**、最も近い祖先の行の率が適用されます。返す率はこの継承を反映した値です。8桁の行にこれより細かい10桁の統計細分がある場合や、6桁までしか一致しない場合は `clarifyingQuestions` で10桁統計細分の特定に必要な追加仕様をヒアリング誘導します（`missingInputs: ["codeSubdivision"]`）。HTS Revision 18（大統領布告 PP 11059/11055）や通商法301条に基づくChapter 99特別追加関税の適用リスク・通関士確認手順もガイダンスします。
+- **EU（`tariff: "eu"`）**: CN（8 桁）・TARIC（10 桁）を、関税分類モデル zeiban の EU の表（英国歳入関税庁〔HMRC〕の Trade Tariff の北アイルランド版の写し。版は `tableVersion`）で確かめます。6・8・10 桁の数字で渡します（ほかの桁数は 400）。CN の 8 桁の下に TARIC の 10 桁が 2 行以上あれば、`nearbyCandidates` に並べて、10 桁を尋ねます。表に無ければ 6 桁で引き直し、6 桁も無ければ `unmatched` です。EU の公式の表（TARIC）とは照合しておらず、税率と公式の階層（`path`）は返しません。候補はモデルの上位 5 件までです。`productDescription` はモデルに渡し、候補の並びに効きます。初めて使うときに EU の小包（約 6MB）を取得します。
 
 - **リクエスト**:
   ```json
   {
-    "htsCode": "9503.00.00.73",
+    "hsCode": "9503.00.00.73",
     "productDescription": "Wooden building blocks for children aged 3 to 12"
   }
   ```
-- **レスポンス例（完全一致）**:
+- **レスポンス例（米国・完全一致。2026-12-21 に実行した結果から抜粋）**:
   ```json
   {
-    "htsCode": "9503.00.00.73",
+    "tariff": "us",
+    "hsCode": "9503.00.00.73",
     "productDescription": "Wooden building blocks for children aged 3 to 12",
     "verified": true,
     "matchLevel": "exact",
-    "hsCode": "950300",
-    "officialDescription": "3 to 12 years of age",
-    "officialPath": [
+    "sixDigit": "9503.00",
+    "description": "3 to 12 years of age",
+    "path": [
       "Tricycles, scooters, pedal cars and similar wheeled toys; do…",
       "“Childrenʼs productsˮ as defined in 15 U.S.C. § 2052",
       "Other",
@@ -1827,42 +1831,76 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
     "generalRate": "Free",
     "otherRate": "70%",
     "nearbyCandidates": [],
-    "inputCompleteness": "complete",
-    "impactExplanation": "米国USITC公式関税率表にて10桁統計細分コードの実在および一般関税率が確認されました。",
+    "disclaimer": "本ツールは米国USITC公式データによる実在確認・関税率取得であり、法的な分類判断ではありません。最…..",
     "source": "usitc-hts",
-    "disclaimer": "本ツールは米国USITC公式データによる実在確認・関税率取得であり、法的な分類判断ではありません。..."
+    "inputCompleteness": "complete",
+    "impactExplanation": "米国USITC公式関税率表にて10桁統計細分コードの実在および一般関税率が確認されました。"
+  }
+  ```
+- **レスポンス例（EU・CN の 8 桁。`{"hsCode": "6912.00.23", "productDescription": "Stoneware coffee mug", "tariff": "eu"}`）**:
+  ```json
+  {
+    "tariff": "eu",
+    "hsCode": "6912.00.23",
+    "productDescription": "Stoneware coffee mug",
+    "verified": true,
+    "matchLevel": "exact",
+    "sixDigit": "6912.00",
+    "description": "CERAMIC PRODUCTS > Ceramic tableware, kitchenware, other household art…",
+    "tableVersion": "XI-20261216",
+    "nearbyCandidates": [
+      {
+        "code": "6912002390",
+        "description": "…ing, scraping and peeling, cordierite …)"
+      },
+      {
+        "code": "6912002310",
+        "description": "…of a kind used for baking pizza or bread"
+      }
+    ],
+    "inputCompleteness": "partial",
+    "missingInputs": [
+      "codeSubdivision"
+    ],
+    "clarifyingQuestions": [
+      "指定された CN の 8 桁には、より細かい TARIC の 10 桁があります。候補（nearbyCandidates）から商品に合う行を選ぶか、素材・用途などを教えていただけますか？"
+    ],
+    "impactExplanation": "CN の 8 桁は表にありますが、TARIC の 10 桁が未確定です。10 桁によって、EU の措置（追加の関税・規制）が変わることがあります。",
+    "source": "zeiban-eu-pack",
+    "disclaimer": "EU の CN・TARIC の候補は、関税分類モデルの表から出した参考で、EU の公式の表（TARI….."
   }
   ```
 
-### 3.21 商品情報からのHTS/HSコード推測 (`POST /trade/hts-predict`)
-商品の**一般名・説明**（英語でも日本語でもよい）から、米国通関申告に必須となる10桁HTSコード・一般関税率・関連PGA規制（CPSC/FDA）を推測します。品目ごとの規則表や辞書は持ちません。使うのは次の 3 つです。
+### 3.21 商品情報からの HS コード推測 (`POST /trade/hs-predict`)
+商品の**一般名・説明**（英語でも日本語でもよい）から、米国通関申告に必須となる10桁HTSコード・一般関税率・関連PGA規制（CPSC/FDA）を推測します。`tariff` で国を選びます: `"us"`（既定）、`"eu"`（EU の CN 8 桁・TARIC 10 桁。EU の規則に当たるかを調べる手がかり）、`"both"`（米国の答えに `eu` を足す）。品目ごとの規則表や辞書は持ちません。使うのは次の 3 つです。
 
-1. **関税分類モデル zeiban**（10桁を決める）: [zeiban](https://github.com/ikenokazuki/zeiban)（税番。Apache-2.0。[Hugging Face](https://huggingface.co/ikeno-ada/zeiban) にも同じものがあります）は、商品の文から米国 HTS の10桁を出す小さなモデルです。文を読む 3 層のエンコーダ、関税率表の約 3.8 万の節のベクトル、語の一致の索引を 1 つにまとめたもので、CPU だけで動き、実行時に LLM も外部の API も使いません。日本語の文は、日本語用の層で読みます。Sora は、これを WebAssembly として同じプロセスの中で動かします（子プロセスなし。外からの取り込みの無いモジュールなので、ファイルにもネットワークにも触れません）。このツールが初めて呼ばれたときに、zeiban のリリースから 3 つのファイル（約 62MB）を取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。
-2. **USITC 公式 HTS 全件**（説明文・階層・税率を引く）: 初回の呼び出しで HTS 全件（約 12MB）を取得し、SQLite に保存します（`SORA_HTS_DIR`。約 21MB）。「Other:」「Available in specified sets:」のような説明だけの中間行も含む完全な木として持ち、各行に祖先の説明（`path`）と、継承した関税率（`rateFrom`）を付けます。モデルは関税率表の 1 つの版で作ってあるので、モデルが出したコードを、この最新の表の行に直して返します。
-3. **CBP の分類判例（CROSS）**（根拠として添える）: CBP の判例検索の API は 2026 年 11 月からプログラムの要求を断るため（ボット対策。Sora は避けません）、公開データから作った手元の判例の索引（約 10.4 万行、gzip で約 8MB）を、このツールが初めて呼ばれたときに Sora の GitHub のリリースから取得して引きます。最有力の6桁を挙げた判例を `evidence.rulings` に、別の6桁を挙げた判例を `evidence.otherRulings` に出します。判例で答えは変えません。
+1. **関税分類モデル zeiban**（コードを決める）: [zeiban](https://github.com/ikenokazuki/zeiban)（税番。Apache-2.0。[Hugging Face](https://huggingface.co/ikeno-ada/zeiban) にも同じものがあります）は、商品の文から関税率表の番号を出す小さなモデルです。6 桁（HS の号。国際共通）までを 1 つのコアで出し、8・10 桁を国ごとの小包（米国の HTS、EU の CN・TARIC）で出します。英語と日本語の文を同じ 24 層の読み手で読み、CPU だけで動き、実行時に LLM も外部の API も使いません。Sora は、zeiban の実行ファイル（npm の `zeiban-bin-linux-x64`。公開イメージに入っています）を 1 件ごとの子プロセスで動かします（実行ファイルが無い環境では、WebAssembly を同じプロセスの中で動かします）。このツールが初めて呼ばれたときに、zeiban のリリース（v0.9.0）からコア（`zeiban.json`・`zeiban.bin`、約 75MB）と米国の小包（`tariff-us.json`・`tariff-us.bin`、約 6MB）を、EU の小包（`tariff-eu.json`・`tariff-eu.bin`、約 6MB）は `tariff: "eu"`・`"both"` で初めて使うときに取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。
+2. **USITC 公式 HTS 全件**（米国の説明文・階層・税率を引く）: 初回の呼び出しで HTS 全件（約 12MB）を取得し、SQLite に保存します（`SORA_HTS_DIR`。約 21MB）。「Other:」「Available in specified sets:」のような説明だけの中間行も含む完全な木として持ち、各行に祖先の説明（`path`）と、継承した関税率（`rateFrom`）を付けます。モデルは関税率表の 1 つの版で作ってあるので、モデルが出したコードを、この最新の表の行に直して返します。EU の説明文は、モデルの EU の小包の表（英国歳入関税庁〔HMRC〕の Trade Tariff の北アイルランド版の写し。版は `eu.tableVersion`）から返し、税率はありません。
+3. **CBP の分類判例（CROSS）**（米国の根拠として添える）: CBP の判例検索の API は 2026 年 11 月からプログラムの要求を断るため（ボット対策。Sora は避けません）、公開データから作った手元の判例の索引（約 10.4 万行、gzip で約 8MB）を、このツールが初めて呼ばれたときに Sora の GitHub のリリースから取得して引きます。最有力の6桁を挙げた判例を `evidence.rulings` に、別の6桁を挙げた判例を `evidence.otherRulings` に出します。判例で答えは変えません。
 
-`confidence` は、モデルの「6桁までが正しい確率」から決めます（0.9 以上が `high`、0.5 以上が `medium`、それ未満が `low`）。モデルが出したコードが最新の表に無いとき（関税率表の改訂で行が変わったとき）は、次の候補に落として `low` にします。しくみ・測り方・出典は [docs/engines/hts-prediction.md](docs/engines/hts-prediction.md) にあります。
+`confidence` は、モデルの「6桁までが正しい確率」から決めます（0.9 以上が `high`、0.5 以上が `medium`、それ未満が `low`。EU の `eu.confidence` も同じ線）。モデルが出したコードが最新の表に無いとき（関税率表の改訂で行が変わったとき）は、次の候補に落として `low` にします。しくみ・測り方・出典は [docs/engines/hts-prediction.md](docs/engines/hts-prediction.md) にあります。
 
-> **精度（実測）**: 代表的な輸出品の評価セット（`eval/hts_predict_cases.json`）で、1位の6桁（HS6）の一致は dev 52 件で **92.3%**、test 51 件で **86.3%** でした（2026-11-17。前の方法 = 全文検索と判例の票の統合は、同じ品で 78.8%・70.6%）。候補（上位 5 件）の中に正解の6桁がある割合は 96% です。`confidence` の実績（dev と test の 103 件）は、`high` 36/38、`medium` 55/60、`low` 1/5 です。
+> **精度（実測）**: 代表的な輸出品の評価セット（`eval/hts_predict_cases.json`）で、1位の6桁（HS6）の一致は dev 52 件で **94.2%**（49/52。2026-12-21。前の版のモデル v0.2.1 は 48/52）でした。
 >
-> 品の種類で大きく変わります。モデルの側のテスト用の品（学習にも調整にも使わず、1 回だけ採点）では、**短い通販の商品名（422 品）は 6桁 38.4%・10桁 24.9%**、判例を要約した文（145 品）は 6桁 58.6%・10桁 46.2%、日本語の文（日本の税関の事前教示回答 1,788 品。品名＋概要）は 6桁 76.9% でした。**1位の10桁は、そのまま申告に使える精度ではありません。**
+> 品の種類で大きく変わります。zeiban のテスト用の品（学習にも調整にも使わず、1 回だけ採点）では、質問なしの1位が、**短い通販の商品名（422 品）は 6桁 48.3%・10桁 32.0%**、判例に近い文（145 品）は 6桁 61.4%・10桁 49.7%、日用品（98 品）は 6桁 92.9%、日本語の文（日本の税関の事前教示回答 1,788 品。品名＋概要）は 6桁 85.5% でした。**1位の10桁は、そのまま申告に使える精度ではありません。** EU は、英国の関税分類の裁定（取り分けた 283 件）で、質問なしの1位が 6桁 70.0%・CN 8桁 48.8%・TARIC 10桁 47.1% です（英国の税関の判断で、EU の税関が同じ品を同じ番号に入れるとは限りません）。数は zeiban の README（v0.9.0）から引きました。
 
 > **入力**: `productName` と `description` は、商品の一般名と事実（宣伝文句・ブランド名は除く）を、英語か日本語で渡します。`material`・`productCategory` は、説明の中に書くより、それぞれの引数で渡すほうがよく効きます。`targetAge`・`foodContact` は、推測には使わず、CPSC・FDA の判定にだけ使います。`hasBattery` は、推測にも CPSC・FDA の判定にも使いません（電池の種類で決まる 16 CFR 1263 は、`check_regulations` か `check_product_compliance` の `batteryType` で確かめます）。年齢・性別・電池で動くことが分類に効く品は、品名か説明に書きます。"not ceramic" のような否定の語は、モデルに渡す前に外します。
 
-> **分岐点の質問**: モデルの候補が公式の階層のどこで最初に分かれるかを、**公式の説明文を選択肢にした質問**（`decisionPoints`）で返します。選択肢には `htsPrefix` が付いていて、ユーザーが選んだ選択肢の `htsPrefix` を付けて再実行すると、その区分の下の行だけから選び直します。モデルが「聞いたほうがよい」と判断したときと、`confidence` が `low` のときは、`missingInputs` に `classificationDetail` が入り、`clarifyingQuestions` にも同じ質問が入ります。短い通販の商品名では、質問に 1 回正しく答えると、10桁の一致が 24.9% から 36.3% に上がりました（正しく答えられたときの上限）。
+> **分岐点の質問**: 候補が分かれる所を、**選択肢つきの質問**（`decisionPoints`）で返します。質問の段（`kind`）は、素材などの属性（`attribute`）→ 6 桁（`heading6`）→ 10 桁（`leaf10`）で、EU は 6 桁のあと 8 桁（`heading8`）→ 10 桁です。選択肢の文は、日本語があれば日本語と公式の英語を並べます（6 桁まで。8・10 桁は英語だけ）。各選択肢の `next` は、その答えを選んだときに次の呼び出しの引数に重ねる値（`tariff`・`hsPrefix`・`attrs`・`skip`。それまでの答えを合わせたもの）で、ユーザーが選んだ選択肢の `next` を重ねて再実行すると、その答えで選び直します。属性の質問の最後の選択肢「分からない（飛ばす）」は `attrs` に `null` を入れます。6 桁の選択肢がどれも合わないときは、`noneOfThese`（「どれでもない」）の `next`（出した区分を `skip` に足したもの）で、次の候補に進めます。`tariff: "both"` で 6 桁が決まっていないときは、米国と EU を合わせた 6 桁の質問を 1 つ返します（`tariff` の欄なし）。モデルが「聞いたほうがよい」と判断したときと、`confidence` が `low` のときは、`missingInputs` に `classificationDetail` が入り、`clarifyingQuestions` にも同じ質問が入ります。zeiban のテスト用の品では、質問（最大 3 問）に正しく答えると、10桁の一致が、短い通販の商品名で 32.0% から 76.8%、判例に近い文で 49.7% から 75.2% に上がりました（正しく答えられたときの上限）。
 
 > **多層防御・先回り推測の防止**: LLMが素材や対象年齢を一般論ででっち上げてツールを呼び出さないよう、スキーマとプロンプトで「不明な任意項目は省略すること」を徹底しています。CPSC/FDA の判定が実際に必要とした情報だけを `missingInputs`（未指定項目）、`clarifyingQuestions`（LLMがユーザーへ確認すべき質問文）、`impactExplanation`（情報不足による関税率や規制の分岐説明）として返します。
 
 > **REST で使うとき**: 次のように使い分けてください。
 >
-> - `confidence` が `high` のときだけ自動で採用します（モデルの側のテスト用の品では、6桁の的中 95%。短い通販の商品名では `high` になる品は少なく、的中 87%）。
-> - `medium`（同 64%）は、`bestMatch` を暫定値として扱い、`candidates` と `decisionPoints` を人に見せて選ばせます。
-> - `low`（同 29%）は採用せず、`candidates` と `decisionPoints` を見せて選ばせるか、素材・用途を足して再実行します。
-> - 通関に使う前は、`evidence.rulings`・`evidence.otherRulings` の判例と、CBP の CROSS（rulings.cbp.gov）で確かめてください。このツールは分類の確定ではありません。
+> - `confidence` が `high` のときだけ自動で採用します（zeiban のテスト用の品では、6桁の的中 95.2%〔146/720 品〕。短い通販の商品名では `high` になる品は少なく〔47/422 品〕、的中 91.5%）。
+> - `medium`（同 61%）は、`bestMatch` を暫定値として扱い、`candidates` と `decisionPoints` を人に見せて選ばせます。
+> - `low`（同 34%）は採用せず、`candidates` と `decisionPoints` を見せて選ばせるか、素材・用途を足して再実行します。
+> - プラスチック・ゴム（第 39〜40 類）・卑金属（第 72〜83 類）・機械・電気（第 84〜85 類）の品は、`high` でも外れやすいので、候補と質問で確かめます。
+> - 通関に使う前は、`evidence.rulings`・`evidence.otherRulings` の判例と、CBP の CROSS（rulings.cbp.gov）で確かめてください。EU は、加盟国の税関の拘束的関税情報（BTI）で確かめてください。このツールは分類の確定ではありません。
 >
-> 判例の索引に、その品そのものの判例があるときは、判例の側が当たっていることが多いです（判例を要約した文での比べ。前の方法は、索引に同じ品があると 10桁 71.0%、いまの方法は 46.2%）。`evidence.otherRulings` に、品名のよく合う判例が別のコードで出ていたら、そちらを確かめてください。
+> `medium`・`low` の的中は、zeiban の README の確度の帯ごとの表（テスト用 720 品の 6 桁）から数えた値です。判例の索引に、その品そのものの判例があるときは、判例の側が当たっていることが多いです。`evidence.otherRulings` に、品名のよく合う判例が別のコードで出ていたら、そちらを確かめてください。
 
-> **運用**: HTS 全件と判例の索引、モデルは、この機能（`/trade/hts-predict`・`/trade/compliance`。HTS 全件は `/trade/hts-verify` も）が初めて呼ばれたときだけ取得します。起動時の取得や常駐処理はありません。モデルを読み込むと、プロセスのメモリが約 80MB 増えます。1 件の計算は約 25 ミリ秒（同期）です。モデルの取得に失敗したときは、推測が理由つきのエラーになり、1 時間は取り直しません。外に出られない環境では、3 つのファイルを置いた場所を `SORA_HTS_MODEL_URL`（`file://` も可）で指定します。HTS 全件は、7 日を過ぎると次の利用時に裏で更新し、失敗したときは古いコピーのまま答えます。最初の取得を待たせたくないときは、先に一度呼んでおいてください。
+> **運用**: HTS 全件と判例の索引、モデルは、この機能（`/trade/hs-predict`・`/trade/compliance`。HTS 全件は `/trade/hs-verify` も、EU の小包は `/trade/hs-verify` の `tariff: "eu"` も）が初めて呼ばれたときだけ取得します。起動時の取得や常駐処理はありません。推測は 1 件ごとに zeiban の実行ファイルの子プロセスで動き、Sora 本体のメモリは増えません（子の常駐メモリは最大約 120MB。1 件は AVX2 のある CPU で中央値約 0.12 秒・p95 約 0.45 秒〔zeiban の README の値〕）。実行ファイルが無く WebAssembly で動かすときは、本体のメモリが増え、1 件に数倍の時間がかかります。モデルの取得に失敗したときは、推測が理由つきのエラーになり、1 時間は取り直しません。外に出られない環境では、ファイルを置いた場所を `SORA_HTS_MODEL_URL`（`file://` も可）で指定します。HTS 全件は、7 日を過ぎると次の利用時に裏で更新し、失敗したときは古いコピーのまま答えます。最初の取得を待たせたくないときは、先に一度呼んでおいてください。
 
 - **リクエスト**:
   ```json
@@ -1871,9 +1909,10 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
     "description": "Vacuum insulated bottle for drinks, 500 ml"
   }
   ```
-- **レスポンス例 (候補が公式の階層で分かれる場合。2026-11-17 に実行した結果から抜粋)**:
+- **レスポンス例 (候補が素材で分かれる場合。2026-12-21 に実行した結果から抜粋)**:
   ```json
   {
+    "tariff": "us",
     "detectedSubheading": "9617.00",
     "category": "Vacuum flasks and other vacuum vessels, complete; parts thereof other than glass inners",
     "bestMatch": {
@@ -1881,9 +1920,9 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
       "description": "Having a capacity not exceeding 1 liter",
       "parentDescription": "Vacuum flasks and other vacuum vessels, complete; parts thereof other than glass inners › Vessels",
       "generalRate": "7.2%",
-      "score": 47.8,
+      "score": 50.9,
       "confidence": "medium",
-      "reason": "関税分類モデル（zeiban 0.2.1）が商品名・説明から9617.00を最有力としました（6桁の確度 0.57）。CBP分類判例9件のうち2件が同じ6桁です。",
+      "reason": "関税分類モデル（zeiban 0.9.0）が商品名・説明から9617.00を最有力としました（6桁の確度 0.57）。CBP分類判例9件のうち2件が同じ6桁です。",
       "cpsc": { ... },
       "fda": { ... }
     },
@@ -1892,7 +1931,7 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
         "htsCode": "9617.00.10.00",
         "description": "Having a capacity not exceeding 1 liter",
         "generalRate": "7.2%",
-        "score": 59.7,
+        "score": 70.1,
         "sources": [
           "model",
           "cbp-ruling"
@@ -1902,7 +1941,7 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
         "htsCode": "7323.93.00.80",
         "description": "Of stainless steel › Other",
         "generalRate": "2%",
-        "score": 13.8,
+        "score": 15.3,
         "sources": [
           "model",
           "cbp-ruling"
@@ -1912,42 +1951,59 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
     ],
     "decisionPoints": [
       {
-        "question": "分類の確認: 候補が2桁の段で分かれています。商品が当たる区分はどれですか？ 選んだ選択肢の htsPrefix を付けて再実行すると、その下から選び直します。",
+        "kind": "attribute",
+        "tariff": "us",
+        "question": "主な素材は何ですか？ 選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直します。",
         "options": [
           {
-            "text": "MISCELLANEOUS MANUFACTURED ARTICLES",
-            "htsCode": "9617.00.10.00",
-            "generalRate": "7.2%",
-            "htsPrefix": "96"
+            "text": "ガラス・陶磁器・石材 / Glass, ceramic, or stone",
+            "next": {
+              "tariff": "us",
+              "attrs": {
+                "material": "glass_ceramic_stone"
+              }
+            }
           },
           {
-            "text": "ARTICLES OF IRON OR STEEL",
-            "htsCode": "7323.93.00.80",
-            "generalRate": "2%",
-            "htsPrefix": "73"
+            "text": "鉄・鋼（ステンレス鋼を含む） / Iron or steel",
+            "next": {
+              "tariff": "us",
+              "attrs": {
+                "material": "metal_steel_iron"
+              }
+            }
+          },
+          {
+            "text": "分からない（飛ばす）",
+            "next": {
+              "tariff": "us",
+              "attrs": {
+                "material": null
+              }
+            }
           }
         ]
       }
     ],
     "evidence": {
-      "dataFetchedAt": "2026-11-17T03:46:56.854Z",
+      "dataFetchedAt": "2026-12-21T11:45:39.871Z",
       "model": {
         "name": "zeiban",
-        "version": "0.2.1",
-        "htsRelease": "2026HTSRev22",
+        "version": "0.9.0",
+        "htsRelease": "2026HTSRev24",
         "url": "https://github.com/ikenokazuki/zeiban"
       },
       "crossStatus": "ok",
       "crossQuery": "stainless steel water bottle",
       "rulings": [
         {
-          "rulingNumber": "NY N357245",
-          "date": "2026-07-14",
-          "subject": "stainless-steel water bottle",
+          "rulingNumber": "NY N353266",
+          "date": "2026-01-28",
+          "subject": "vacuum-insulated stainless-steel water bottle, item #",
           "tariffs": [
             "9617001000"
           ],
-          "url": "https://rulings.cbp.gov/ruling/N357245"
+          "url": "https://rulings.cbp.gov/ruling/N353266"
         },
         { ... }
       ],
@@ -1966,17 +2022,104 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
     },
     "inputCompleteness": "partial",
     "missingInputs": [
-      "material"
+      "classificationDetail",
+      "targetAge"
     ],
     "clarifyingQuestions": [
-      "素材は何ですか？ material に指定して再実行すると、素材を踏まえて推測し直します（…）"
+      "主な素材は何ですか？ 選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直します。 選択肢: (1) ガラス・陶磁器・石材…",
+      "この製品の対象年齢層は12歳以下の子供向けですか？それとも大人・一般向けですか？（子供向けなら CPSIA により CPC（CCC）と eF…"
     ],
-    "impactExplanation": "一部の情報（material）が未指定のため、暫定的なHTSコード候補を提示しています。…",
-    "disclaimer": "本ツールは米国USITC公式データによる実在確認・関税率取得であり、法的な分類判断ではありません。..."
+    "impactExplanation": "一部の情報（classificationDetail、targetAge）が未指定のため、暫定的なH…",
+    "disclaimer": "本ツールは米国USITC公式データによる実在確認・関税率取得であり、法的な分類判断ではありません。最….."
   }
   ```
 
-  `"htsPrefix": "96"` を足して再実行すると、第 96 類の下から選び直します。
+  素材の選択肢の `next`（例: `"attrs": { "material": "metal_steel_iron" }`）を引数に重ねて再実行すると、その素材で選び直します。
+
+- **レスポンス例（EU。`{"productName": "Stoneware coffee mug", "tariff": "eu"}`。同じ日の結果から抜粋）**: 米国の `bestMatch`・`candidates`・`evidence` と税率は無く、`eu` に CN・TARIC・確度・候補・表の版・表の出どころが入ります。`tariff: "both"` では、米国の答えに同じ形の `eu` が付きます（米国と EU で 6 桁が違うときは `eu.note` で知らせます）。
+  ```json
+  {
+    "tariff": "eu",
+    "detectedSubheading": "6912.00",
+    "decisionPoints": [
+      {
+        "kind": "heading6",
+        "tariff": "eu",
+        "question": "最も近い製品区分（6桁）はどれですか？ 選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直します。",
+        "options": [
+          {
+            "text": "陶磁製の食卓用品、台所用品その他の家庭用品及び化粧用品（磁器製のものを除く。） / Ceramic tableware, kitchenwa…",
+            "code": "6912002390",
+            "next": {
+              "tariff": "eu",
+              "hsPrefix": "691200"
+            }
+          },
+          {
+            "text": "磁器製の食卓用品、台所用品その他の家庭用品及び化粧用品 > 食卓用品及び台所用品 / Tableware, kitchenware, oth…",
+            "code": "6911100090",
+            "next": {
+              "tariff": "eu",
+              "hsPrefix": "691110"
+            }
+          },
+          { ... }
+        ],
+        "noneOfThese": {
+          "text": "どれでもない（None of these）",
+          "next": {
+            "tariff": "eu",
+            "skip": [
+              "691200",
+              "691110",
+              "691190",
+              "691390",
+              "691090"
+            ]
+          }
+        }
+      }
+    ],
+    "eu": {
+      "cnCode": "69120023",
+      "taricCode": "6912002390",
+      "description": "CERAMIC PRODUCTS > Ceramic tableware, kitchenware, other household art…",
+      "descriptionJa": "陶磁製品 > 陶磁製の食卓用品、台所用品その他の家庭用品及び化粧用品（磁器製のものを除く。）",
+      "sixDigit": "6912.00",
+      "score": 40.4,
+      "confidence": "high",
+      "candidates": [
+        {
+          "taricCode": "6912002390",
+          "description": "…ing and peeling, cordierite …)",
+          "score": 30.1
+        },
+        {
+          "taricCode": "6912002990",
+          "description": "…ing and peeling, cordierite …)",
+          "score": 25.7
+        },
+        { ... }
+      ],
+      "tableVersion": "XI-20261216",
+      "source": "英国歳入関税庁（HMRC）の Trade Tariff の北アイルランド版（https://www.…",
+      "model": {
+        "name": "zeiban",
+        "version": "0.9.0",
+        "url": "https://github.com/ikenokazuki/zeiban"
+      }
+    },
+    "disclaimer": "EU の CN・TARIC の候補は、関税分類モデルの表から出した参考で、EU の公式の表（TARI…..",
+    "inputCompleteness": "partial",
+    "missingInputs": [
+      "classificationDetail"
+    ],
+    "clarifyingQuestions": [
+      "最も近い製品区分（6桁）はどれですか？ 選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直します。 選択肢: (1) 陶…"
+    ],
+    "impactExplanation": "一部の情報（classificationDetail）が未指定のため、暫定的な CN・TARIC の…"
+  }
+  ```
 
 ---
 
@@ -1984,7 +2127,7 @@ LLM・利用者が推論したHTSコード候補を、米国USITC公式データ
 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジン（3.21）と連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。
 
 - `htsCode` を省略すると、3.21 の推測で決めたコードを使います。`htsCode` を渡した場合はそれを検証し、商品情報から推測した章（Chapter）と食い違えば `【HTSコード乖離注意】` を付けます。
-- 推測の確度が低い（`low`）ときは、既定のコードで進めず `overallStatus: "needs_more_info"` と確認質問（候補付きの `htsPrediction`）を返します。確認質問が分岐点の選択肢を示したときは、選んだ選択肢の `htsPrefix` を付けて再実行すると、その区分の下から推測し直します（3.21 と同じ）。`htsCode` を省いていて、関税分類モデルか関税率表を用意できないときは、500（`TRADE_ERROR`）で理由を返します（利用者に聞いても直らないので、`needs_more_info` にしません）。
+- 推測の確度が低い（`low`）ときは、既定のコードで進めず `overallStatus: "needs_more_info"` と確認質問（候補付きの `htsPrediction`）を返します。確認質問が分岐点の選択肢を示したときは、選んだ選択肢の `next` の `hsPrefix`・`attrs`・`skip` を付けて再実行すると、その答えで推測し直します（3.21 と同じ。総合判定は米国だけなので `tariff` は渡しません）。`htsCode` を省いていて、関税分類モデルか関税率表を用意できないときは、500（`TRADE_ERROR`）で理由を返します（利用者に聞いても直らないので、`needs_more_info` にしません）。
 - 対象年齢（`targetAge`）と素材（`material`）は、文章から推定せず、呼び出し側が渡した値だけを使います（文章に書かれた事実なら、LLM が渡して構いません）。不足すれば CPSC の判定が `clarifyingQuestions` で尋ねます。
 - 衣料は `material` を繊維の組成（`"100% polyester"` の形）で渡し、`fabricSurface`・`fabricWeightOzPerSqYd`（oz/sq yd）で 16 CFR 1610.1(d) の免除を決めます（足りなければ `clarifyingQuestions` で尋ねます）。
 - 電池は `hasBattery` と `batteryType` を渡したときだけ反映します（`button_coin` は CPSC の Reese's Law（16 CFR 1263）、`other` は DOT/PHMSA の危険物表示の確認）。`button_coin` は `hasBattery` を省いても電池ありとして扱い、`hasBattery: false` と一緒だと矛盾で 400（`INVALID_INPUT`）です。
@@ -2754,7 +2897,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 | `SORA_HTS_CROSS_INDEX_SHA256` | *(リリースの索引の値)* | `SORA_HTS_CROSS_INDEX_URL` の索引のファイルの SHA-256（16 進 64 字）。URL と両方を指定します |
 | `SORA_HTS_CROSS_INDEX_URL` | *(リリースの索引)* | 自分で作った判例の索引（`scripts/cross-index/build_index.py`）を使うときの URL（`https://` か `file://`）。`SORA_HTS_CROSS_INDEX_SHA256` と両方を指定します |
 | `SORA_HTS_DIR` | `<SORA_DB_PATH のあるディレクトリ>/hts` | 米国 HTS（関税率表）全件のローカルコピー（`hts.sqlite`、約 21MB）の保存先。`/trade/hs-predict`・`/trade/hs-verify`・`/trade/compliance` が初めて呼ばれたときに USITC から取得し（約 12MB・初回のみ約 20 秒）、7 日を過ぎると次の利用時に裏で更新します（失敗時は古いコピーのまま答えます）。起動時の取得・常駐処理はありません。`SORA_DB_PATH` が `:memory:` のときはメモリ上にだけ置きます。`hts-archive` モジュールを有効にすると、保存した HTS の版も `releases/` に置きます（Module 15） |
-| `SORA_HTS_MODEL_URL` | *(zeiban のリリース)* | HTS の推測に使う関税分類モデル zeiban のファイル（`zeiban.json`・`zeiban.bin`、合わせて約 61MB。zeiban の実行ファイルが無いときは `zeiban.wasm` も）を置いた場所の URL（`https://` か `file://`）。`/trade/hs-predict`・`/trade/compliance` が初めて呼ばれたときに取得し、`SORA_HTS_DIR` の `zeiban/` に保存します（初回のみ・SHA-256 を確かめる）。鏡や、外に出られない環境で手元のフォルダを指すための設定で、SHA-256 は Sora の版ごとに固定です（別の版のファイルは読みません） |
+| `SORA_HTS_MODEL_URL` | *(zeiban のリリース)* | HS コードの推測と EU の照合に使う関税分類モデル zeiban のファイル（コアの `zeiban.json`・`zeiban.bin`、約 75MB。米国の小包の `tariff-us.json`・`tariff-us.bin`、約 6MB。EU を使うときだけ EU の小包の `tariff-eu.json`・`tariff-eu.bin`、約 6MB。zeiban の実行ファイルが無いときは `zeiban.wasm` も）を置いた場所の URL（`https://` か `file://`）。`/trade/hs-predict`・`/trade/compliance`（EU の小包は `tariff: "eu"`・`"both"` と、`/trade/hs-verify` の `tariff: "eu"`）が初めて呼ばれたときに取得し、`SORA_HTS_DIR` の `zeiban/` に保存します（初回のみ・SHA-256 を確かめる）。鏡や、外に出られない環境で手元のフォルダを指すための設定で、SHA-256 は Sora の版ごとに固定です（別の版のファイルは読みません） |
 
 **追跡**
 
@@ -3048,7 +3191,9 @@ robots.txt の本文は 512KiB まで、crawl でたどるリンクの URL は 8
 - **USITC（米国国際貿易委員会）HTS**: [hts.usitc.gov](https://hts.usitc.gov/)
   - 米国の関税率表（HTS）の全件の公開に感謝いたします。HTS コードの照合と、推測した行の説明文・関税率に利用しています。
 - **zeiban（関税分類モデル）**: [ikenokazuki/zeiban](https://github.com/ikenokazuki/zeiban)（Apache-2.0。[Hugging Face](https://huggingface.co/ikeno-ada/zeiban)）
-  - 商品の文から米国 HTS の10桁を出す小さなモデルです（CPU だけで動き、実行時に LLM を使いません。英語と日本語の文を読みます）。HTS の推測（3.21）の10桁は、このモデルが決めます。初めて使われたときにリリースから取得し、WebAssembly として同じプロセスの中で動かします。モデルの土台・学習データの出典は、同リポジトリの `NOTICE` にあります。
+  - 商品の文から関税率表の番号（米国の HTS の10桁、EU の CN・TARIC）を出す小さなモデルです（CPU だけで動き、実行時に LLM を使いません。英語と日本語の文を読みます）。HS コードの推測（3.21）と EU の照合（3.20）のコードは、このモデルが決めます。初めて使われたときにリリースから取得し、zeiban の実行ファイルの子プロセス（無ければ同じプロセスの WebAssembly）で動かします。モデルの土台・学習データの出典は、同リポジトリの `NOTICE` にあります。
+- **英国歳入関税庁（HMRC）の Trade Tariff（北アイルランド版）**: [trade-tariff.service.gov.uk](https://www.trade-tariff.service.gov.uk/)
+  - zeiban の EU の小包の表（EU の CN・TARIC を北アイルランドで使う形）の出どころです。Contains public sector information licensed under the Open Government Licence v3.0.
 - **CBP（米国税関・国境警備局）の分類判例（CROSS）**: [rulings.cbp.gov](https://rulings.cbp.gov/)
   - HTS の推測の根拠として、公開データから作った判例の索引を利用しています。索引の作り方と出典は [docs/engines/hts-prediction.md](docs/engines/hts-prediction.md) と `NOTICE` にあります。
 - **iTunes Search API** (Apple Inc.):
