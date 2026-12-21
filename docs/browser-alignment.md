@@ -23,15 +23,15 @@ bun scripts/tls-fingerprint/run.ts --json   # 取った ClientHello も JSON で
 
 `scripts/tls-fingerprint/alignment.test.ts` が、同じことを CI で確かめる。全項目が同じことを求める。ただし、プロファイルが 150 未満で Chromium が 150 以上のときだけ、既知の差（ML-DSA）を許す。
 
-**公開イメージの中で**（自前の native と、イメージの Chromium で測る）。`.github/workflows/containerfile-check.yml` が、Containerfile などを変える PR で、同じことをする:
+**公開イメージの中で**（自前の native と、イメージの Chromium で測る）。`.github/workflows/containerfile-check.yml` が、Containerfile などを変える PR で、同じことをする（`scripts/verify-image.sh` の 2）。公開イメージには bun と node_modules が無いので、`scripts/verify-image.sh` が作る確認用のイメージ（公開イメージに、`Containerfile` の prod-deps 段の bun と node_modules を足したもの）で動かす:
 
 ```bash
 podman run --rm -e NODE_ENV=test -e SORA_DB_PATH=:memory: \
   -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" \
-  --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/tls-fingerprint/run.ts
+  --entrypoint /usr/local/bin/bun <確認用のイメージ> /app/scripts/tls-fingerprint/run.ts
 ```
 
-`src` と `scripts` を `/app` に置くのは、bare の import を `/app/node_modules`（イメージの本番依存と、自前の native）から解決させるため。
+`src` と `scripts` を `/app` に置くのは、bare の import を `/app/node_modules`（本番依存と、自前の native）から解決させるため。公開イメージの Sora の実行ファイルの中の native（同じファイル）は、`scripts/verify-image.sh` の 1（`/app/sora --check-native`）が確かめる。
 
 ### 測った結果
 

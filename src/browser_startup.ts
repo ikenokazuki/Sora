@@ -2,10 +2,10 @@
  * strict の起動の確認（設計 2。段階 8）。待ち受ける前に、次の 4 つを行う。呼ぶのは起動の処理だけ（index.ts の import.meta.main）。
  * - 前回の実行が異常終了（OOM・docker kill）して残った Chromium のプロファイル（/tmp/sora-chromium-*。別の uid 所有の 0700）を消す。
  *   残っていると、次の起動で同じ uid をもらった別の tenant に、前の tenant の Cookie・セッションを読まれうる。
- * - PDF の解析を、別プロセス（同梱の pdf-parse.js）で 1 回動かす（ごく小さな PDF を読む）。strict は、重い PDF が本体のメモリと時間を使い切るのを、
- *   別プロセスで止めるので、その入口と bun が動くことを、最初の PDF ではなく、起動のときに知る。
- * - ページの変換を、別プロセス（同梱の html-convert.js）で 1 回動かす（ごく小さな HTML を変換する）。strict は、重いページが全員の要求を止めないよう、
- *   すべてのページの変換を別プロセスで動かすので、その入口と bun が動き、別の uid に落とせることを、起動のときに知る。
+ * - PDF の解析を、別プロセス（Sora の実行ファイルの --sora-child=pdf-parse）で 1 回動かす（ごく小さな PDF を読む）。strict は、重い PDF が本体のメモリと時間を使い切るのを、
+ *   別プロセスで止めるので、その入口が動くことを、最初の PDF ではなく、起動のときに知る。
+ * - ページの変換を、別プロセス（Sora の実行ファイルの --sora-child=html-convert）で 1 回動かす（ごく小さな HTML を変換する）。strict は、重いページが全員の要求を止めないよう、
+ *   すべてのページの変換を別プロセスで動かすので、その入口が動き、別の uid に落とせることを、起動のときに知る。
  * - Chromium を、サンドボックス有効・別の uid で、1 回起動して閉じる。設定の値を見るだけの検査（startup_check.ts）では分からない、
  *   実際に起動できるか（seccomp・ユーザー名前空間・capability）を、最初の要求ではなく、起動のときに知る。
  * strict でなければ、何もしない（何も起動せず、何も消さない）。
@@ -158,7 +158,7 @@ export async function verifyStrictBrowser(deps: StrictBrowserDeps = realBrowserD
 export type StrictPdfCheck = { status: 'ok' } | { status: 'failed'; problem: string };
 
 /**
- * ごく小さな PDF を、いつもの経路（別プロセス）で 1 回読んで、本文が合うことを確かめる。入口（pdf-parse.js）が無い・bun が動かない・
+ * ごく小さな PDF を、いつもの経路（別プロセス）で 1 回読んで、本文が合うことを確かめる。入口が無い・子が起動しない・
  * 子が約束どおりに返さない、のどれも、ここで分かる（strict は、入口が無いときに、このプロセスの中で解析することはしない）。
  */
 export async function verifyStrictPdf(parse: typeof parsePdfToMarkdown = parsePdfToMarkdown, readRss: (pid: number) => number | undefined = readChildRssMb): Promise<StrictPdfCheck> {
@@ -172,7 +172,7 @@ export async function verifyStrictPdf(parse: typeof parsePdfToMarkdown = parsePd
   try {
     const result = await parse(startupProbePdf(), 'sora-startup-probe.pdf', 1000, { tenantId: STARTUP_PROBE_TENANT });
     if (!result.content.includes(PDF_PROBE_TEXT)) {
-      return { status: 'failed', problem: `PDF の解析を別プロセスで試しましたが、結果の本文が合いません（${JSON.stringify(result.content.slice(0, 80))}）。同梱の pdf-parse.js と bun を確かめてください` };
+      return { status: 'failed', problem: `PDF の解析を別プロセスで試しましたが、結果の本文が合いません（${JSON.stringify(result.content.slice(0, 80))}）。子の入口（イメージでは Sora の実行ファイルの --sora-child=pdf-parse、ソースでは bun と src/pdf_child_main.ts）を確かめてください` };
     }
     return { status: 'ok' };
   } catch (error) {
@@ -182,7 +182,7 @@ export async function verifyStrictPdf(parse: typeof parsePdfToMarkdown = parsePd
     }
     return {
       status: 'failed',
-      problem: `PDF の解析を別プロセスで動かせませんでした: ${errorMessage(error) ?? String(error)}（strict は、重い PDF が本体を巻き込まないよう、PDF の解析を別プロセスで動かすことが必須です。同梱の pdf-parse.js と bun を確かめてください）`,
+      problem: `PDF の解析を別プロセスで動かせませんでした: ${errorMessage(error) ?? String(error)}（strict は、重い PDF が本体を巻き込まないよう、PDF の解析を別プロセスで動かすことが必須です。子の入口（イメージでは Sora の実行ファイルの --sora-child=pdf-parse、ソースでは bun と src/pdf_child_main.ts）を確かめてください）`,
     };
   }
 }
@@ -193,7 +193,7 @@ export type StrictConvertCheck = { status: 'ok' } | { status: 'failed'; problem:
 const CONVERT_PROBE_TEXT = 'これは Sora の起動の確認のための本文です';
 
 /**
- * ごく小さな HTML を、別プロセスの経路（水準 strict）で 1 回変換して、本文が合うことを確かめる。入口（html-convert.js）が無い・bun が動かない・
+ * ごく小さな HTML を、別プロセスの経路（水準 strict）で 1 回変換して、本文が合うことを確かめる。入口が無い・子が起動しない・
  * 別の uid に落とせない・子が約束どおりに返さない、のどれも、ここで分かる（strict は、入口が無いときに、このプロセスの中で変換することはしない）。
  */
 export async function verifyStrictConvert(convert: typeof convertPage = convertPage): Promise<StrictConvertCheck> {
@@ -201,7 +201,7 @@ export async function verifyStrictConvert(convert: typeof convertPage = convertP
   try {
     const { parsed } = await convert({ html, url: 'https://startup-probe.invalid/', maxChars: 1000 }, { tenantId: STARTUP_PROBE_TENANT, child: { level: 'strict' } });
     if (!parsed.markdown.includes(CONVERT_PROBE_TEXT)) {
-      return { status: 'failed', problem: `ページの変換を別プロセスで試しましたが、結果の本文が合いません（${JSON.stringify(parsed.markdown.slice(0, 80))}）。同梱の html-convert.js と bun を確かめてください` };
+      return { status: 'failed', problem: `ページの変換を別プロセスで試しましたが、結果の本文が合いません（${JSON.stringify(parsed.markdown.slice(0, 80))}）。子の入口（イメージでは Sora の実行ファイルの --sora-child=html-convert、ソースでは bun と src/html_convert_child_main.ts）を確かめてください` };
     }
     return { status: 'ok' };
   } catch (error) {
@@ -210,7 +210,7 @@ export async function verifyStrictConvert(convert: typeof convertPage = convertP
     }
     return {
       status: 'failed',
-      problem: `ページの変換を別プロセスで動かせませんでした: ${errorMessage(error) ?? String(error)}（strict は、重いページが全員の要求を止めないよう、ページの変換を別プロセスで動かすことが必須です。同梱の html-convert.js と bun を確かめてください）`,
+      problem: `ページの変換を別プロセスで動かせませんでした: ${errorMessage(error) ?? String(error)}（strict は、重いページが全員の要求を止めないよう、ページの変換を別プロセスで動かすことが必須です。子の入口（イメージでは Sora の実行ファイルの --sora-child=html-convert、ソースでは bun と src/html_convert_child_main.ts）を確かめてください）`,
     };
   }
 }

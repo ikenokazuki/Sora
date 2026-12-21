@@ -22,7 +22,8 @@ export interface ApiKeyEntry {
   admin: boolean;
 }
 
-const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+/** 鍵の名前（tenant の ID は `name:<name>`）。src/watch_owner_migration.ts も、付け替え先の形の確かめに使う */
+export const KEY_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const PLAIN_KEY = /^[\x21-\x7e]{16,256}$/;
 const KEY_HASH = /^sha256:([0-9a-fA-F]{64})$/;
 const ENTRY_FIELDS: readonly string[] = ['name', 'key', 'keyHash', 'admin'];
@@ -72,7 +73,7 @@ export function parseApiKeyFile(text: string): { entries: ApiKeyEntry[]; errors:
     let name: string | undefined;
     if (row.name === undefined) errors.push(`${at}.name がありません`);
     else if (typeof row.name !== 'string') errors.push(`${at}.name は文字列にしてください`);
-    else if (!NAME.test(row.name)) errors.push(`${at}.name は、英小文字・数字・-・_ の 1〜64 字にしてください（先頭は英小文字か数字）`);
+    else if (!KEY_NAME.test(row.name)) errors.push(`${at}.name は、英小文字・数字・-・_ の 1〜64 字にしてください（先頭は英小文字か数字）`);
     else name = row.name;
 
     let digest: string | undefined;

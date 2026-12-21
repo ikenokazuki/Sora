@@ -118,6 +118,7 @@ describe('(3) 設定ファイル・文書・CI の名前が登録簿にある', 
       'GH_TOKEN', // runtime-update-check.yml: gh の認証
       'WREQ_UTIL', 'FORCE', 'RUN_URL', 'CONTAINER_RUNTIME', // wreq-native-update.yml: 試しビルド（scripts/wreq-native/trial.sh）への入力
       'LIBSTDCXX_PATH', 'LD_LIBRARY_PATH', // run_test.sh: nix の libstdc++ の場所
+      'BUN_TMPDIR', // Containerfile: Bun の一時フォルダ（/dev/null にして、実行ファイルが一時フォルダに書き出せないようにする）
     ]);
     /** 読み取った名前（読み取り元ごと。`場所: 名前`） */
     const found = { env: [] as string[], arg: [] as string[], workflow: [] as string[], runTest: [] as string[] };

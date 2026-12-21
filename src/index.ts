@@ -215,7 +215,8 @@ installShutdownHandlers();
 // ==========================================
 // 5. サーバー起動 (Bun.serve)
 // ==========================================
-if (import.meta.main) {
+/** 待ち受けを始める（bun src/index.ts と、compile した実行ファイルの入口 src/compiled_main.ts から） */
+export async function startServer(): Promise<void> {
   // 環境変数の検査。誤りがあれば、待ち受ける前に exit(1)（テストが index.js を import しても走らない）
   checkStartupEnv();
   // SORA_ISOLATION=strict のときだけ、待ち受ける前に、前回の異常終了が残した Chromium のプロファイルを消し、Chromium を 1 回起動して確かめる
@@ -248,3 +249,5 @@ if (import.meta.main) {
       .catch((error) => console.warn(`[Sora/HtsArchive] failed to start: ${error instanceof Error ? error.message : String(error)}`));
   }
 }
+
+if (import.meta.main) await startServer();

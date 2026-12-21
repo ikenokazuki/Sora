@@ -1,7 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { AddressData } from './address_data.js';
 import { lookupMlit } from './address_mlit.js';
 import { AddressBusyError, AddressDisabledError, AddressInputError, AddressPendingError, AddressUnavailableError } from './address_errors.js';
@@ -252,23 +250,20 @@ const DEFAULT_MAX_AGE_MS = 24 * 3_600_000;
 /** 呼び出しごとの締め切り。仮想ファイルの中でデータの取得を待てる残り時間になる。 */
 const callState = new AsyncLocalStorage<{ deadline: number }>();
 
-const requireCache = createRequire(import.meta.url).cache;
-let libraryChain: Promise<unknown> = Promise.resolve();
+/** Sora のパッチ（patches/@geolonia%2Fnormalize-japanese-addresses@3.1.3.patch）がライブラリに足した、インスタンスを作る関数 */
+interface LibraryModule {
+  __soraCreateInstance(): Library;
+}
 
 /**
- * ライブラリの新しいインスタンスを読む。ライブラリは町の一覧などをモジュールの中に残し続けて消せないため、
- * 配るデータが変わったときはモジュールごと読み直す。Bun は require.cache から消すと次の import で ESM も評価し直し、
- * 古いインスタンスは参照が無くなれば回収される（`?query` を付けた import は同じインスタンスのままなので使えない）。
- * 消して読むまでを 1 件ずつ行い、並行する読み込み同士でインスタンスを共有しないようにする。
+ * ライブラリの新しいインスタンスを作る。ライブラリは町の一覧などをモジュールの中に残し続けて消せないため、
+ * 配るデータが変わったときはインスタンスごと作り直す（古いインスタンスは、参照が無くなれば回収される）。
+ * モジュールを読み直す形（require.cache から消して import し直す）は、bun build --compile の実行ファイルの中のモジュールには効かないので、
+ * パッチでモジュールの中身を関数に包み、呼ぶたびに新しい状態を作る。ライブラリは、住所を初めて引くときに読み込む
  */
-function importFreshLibrary(): Promise<Library> {
-  const url = import.meta.resolve('@geolonia/normalize-japanese-addresses');
-  const run = libraryChain.then(async () => {
-    delete requireCache[fileURLToPath(url)];
-    return (await import(url)) as Library;
-  });
-  libraryChain = run.catch(() => undefined);
-  return run;
+async function createFreshLibrary(): Promise<Library> {
+  const module = (await import('@geolonia/normalize-japanese-addresses')) as unknown as LibraryModule;
+  return module.__soraCreateInstance();
 }
 
 const textResponse = (text: string): FileResponse => ({ ok: true, text: async () => text, json: async () => JSON.parse(text) });
@@ -495,7 +490,7 @@ export class AddressNormalizer {
   }
 
   private async load(): Promise<Generation> {
-    const lib = await importFreshLibrary();
+    const lib = await createFreshLibrary();
     const generation: Generation = { lib, served: new Map(), missing: new Map(), startedAt: this.now() };
     lib.config.japaneseAddressesApi = `file://${VIRTUAL_ROOT}/ja`;
     lib.requestHandlers.file = (url, options) => this.serve(generation, url, options);

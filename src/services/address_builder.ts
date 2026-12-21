@@ -1,18 +1,16 @@
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AddressBuilder } from './address_data.js';
 import { egressChildProxyEnv } from '../net/egress.js';
 import { childEnv } from '../security/child_env.js';
 import { AddressUnavailableError } from './address_errors.js';
 import { jobArtifactId, type BuildJob } from './address_store.js';
+import { childCommandHead, resolveChildEntry } from '../child_role.js';
 
-/** 同梱の address-build.js（本番）を優先し、無ければ TypeScript の入口（開発・テスト）を使う。 */
-export function resolveBuildEntry(moduleDir: string, exists: (path: string) => boolean = existsSync): string {
-  for (const name of ['address-build.js', 'address_build_main.ts']) {
-    const path = join(moduleDir, name);
-    if (exists(path)) return path;
-  }
+/** イメージの Sora の実行ファイル（本番）を優先し、無ければ TypeScript の入口（開発・テスト）を使う。 */
+export function resolveBuildEntry(moduleDir: string, exists?: (path: string) => boolean): string {
+  const entry = resolveChildEntry(moduleDir, ['sora', 'address_build_main.ts'], exists);
+  if (entry !== undefined) return entry;
   throw new Error(`住所データの構築用の入口が見つかりません（${moduleDir}）`);
 }
 
@@ -33,7 +31,7 @@ export class ChildProcessBuilder implements AddressBuilder {
   command(job: BuildJob): string[] {
     if (this.options.command) return this.options.command(job);
     const entry = resolveBuildEntry(dirname(fileURLToPath(import.meta.url)));
-    return [process.execPath, entry, '--dir', this.options.dir, '--job', JSON.stringify(job)];
+    return [...childCommandHead('address-build', entry, []), '--dir', this.options.dir, '--job', JSON.stringify(job)];
   }
 
   async run(job: BuildJob): Promise<void> {

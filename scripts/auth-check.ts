@@ -17,7 +17,7 @@
  *  (4) 鍵ファイル（SORA_AUTH_KEYS_FILE）: 鍵ごとに別の tenant（name:<name>）。同じ name の 2 つの鍵は同じ tenant（MCP のセッションも、サイトごとの Cookie も引き継ぐ）で、
  *      別の name には見せない。匿名は SORA_ALLOW_ANONYMOUS=true でも 401。鍵ファイルを最初から読めないときは 503（匿名にしない。起動のあとに壊れたときは、前の鍵のまま）
  * 使い方: docker run --rm -e NODE_ENV=test -e SORA_DB_PATH=:memory: -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" -v "$PWD/packages:/app/packages:ro" \
- *           --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/auth-check.ts
+ *           --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/auth-check.ts
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（設計 4。E20・E22〜E24）
  */
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';

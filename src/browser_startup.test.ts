@@ -394,7 +394,7 @@ describe('verifyStrictPdf（PDF の解析を別プロセスで動かせるかの
     }
   });
 
-  test('別の uid に落とせないときは、落とせないと分かる文で断る（pdf-parse.js と bun の確認を促さない）', async () => {
+  test('別の uid に落とせないときは、落とせないと分かる文で断る（子の入口の確認を促さない）', async () => {
     const check = await verifyStrictPdf(async () => {
       throw new PdfDropError('SORA_ISOLATION=strict では、Sora を root で起動する必要があります（いまは uid 1000）。');
     });
@@ -402,7 +402,7 @@ describe('verifyStrictPdf（PDF の解析を別プロセスで動かせるかの
     if (check.status === 'failed') {
       expect(check.problem).toContain('別の uid');
       expect(check.problem).toContain('root で起動する必要があります');
-      expect(check.problem).not.toContain('pdf-parse.js と bun を確かめて');
+      expect(check.problem).not.toContain('--sora-child=pdf-parse');
     }
   });
 
@@ -428,7 +428,7 @@ describe('verifyStrictPdf（PDF の解析を別プロセスで動かせるかの
     try {
       const check = await verifyStrictPdf((bytes, url, max, options) => parsePdfToMarkdown(bytes, url, max, { ...options, child: { entryDir: '/nonexistent-entry-dir' } }));
       expect(check.status).toBe('failed');
-      if (check.status === 'failed') expect(check.problem).toContain('pdf-parse.js');
+      if (check.status === 'failed') expect(check.problem).toContain('pdf_child_main.ts');
     } finally {
       delete process.env.SORA_ISOLATION;
     }
@@ -521,10 +521,10 @@ describe('verifyStrictConvert（ページの変換を、別プロセスで動か
     expect(seen?.child?.level).toBe('strict');
   });
 
-  test('本文が合わなければ failed（同梱の html-convert.js と bun を確かめる案内）', async () => {
+  test('本文が合わなければ failed（子の入口を確かめる案内）', async () => {
     const check = await verifyStrictConvert(async () => result('別の本文'));
     expect(check.status).toBe('failed');
-    expect(check.status === 'failed' && check.problem).toContain('html-convert.js');
+    expect(check.status === 'failed' && check.problem).toContain('--sora-child=html-convert');
   });
 
   test('別の uid に落とせないときは、その理由を書いて failed', async () => {

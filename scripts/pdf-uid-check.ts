@@ -4,7 +4,7 @@
  * root で動かす（Sora 本体と同じ）。uid を落とすのに要る capability が足りない運用（--cap-drop=ALL）では、落とさずに従来どおり動き、
  * strict の起動の確認が、落とせないことで断ること（14c）を確かめる。どちらの運用かは、このコンテナの capability から自動で決める。
  * 使い方: docker run --rm -e NODE_ENV=test -e SORA_DB_PATH=:memory: -e SORA_API_KEY=sk-verify-image-fake-secret \
- *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/pdf-uid-check.ts
+ *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/pdf-uid-check.ts
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（穴 26。実装の状態「PDF の解析の別プロセスの uid」。E48）
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -26,7 +26,7 @@ const make = () => makePdf([['Hello from a dropped child']], { title: 'Uid Check
 
 check(process.getuid?.() === 0, `この確認は root（Sora 本体と同じ）で動かす（uid=${process.getuid?.()}）`);
 check(existsSync(DEFAULT_LAUNCHER), `起動用バイナリ ${DEFAULT_LAUNCHER} が無い（Containerfile の chromium-launcher と COPY を確かめる）`);
-check(existsSync('/app/pdf-parse.js'), 'イメージに /app/pdf-parse.js が無い');
+check(existsSync('/app/sora'), 'イメージに Sora の実行ファイル /app/sora が無い');
 
 const missing = missingDropCapabilities(readFileSync('/proc/self/status', 'utf8'));
 const canDrop = missing.length === 0;
@@ -210,12 +210,12 @@ if (canDrop) {
   check(stray.uids[0] === DEFAULT_PDF_UID, `返したあとの最小の uid を使っていない（${stray.uids[0]}）`);
   check(processesOf(UIDS).length === 0, `解析が置いていったプロセスが、終わっても残っている: ${processesOf(UIDS).join(',')}`);
 
-  // 3. 同梱の入口（本物の pdf-parse.js）でも読めて、ファイルを残さない
+  // 3. イメージの入口（本物の Sora の実行ファイル）でも読めて、ファイルを残さない
   const bundled = await parsePdfToMarkdown(make(), URL_OF, 30_000, { child: { entryDir: '/app' } });
   check(bundled.content.includes('Hello from a dropped child'), `同梱の入口で、本文を読めない: ${JSON.stringify(bundled.content)}`);
   check(filesOwnedBy(UIDS).length === 0, `解析の uid の所有のファイルが残っている: ${filesOwnedBy(UIDS).join(' ')}`);
 
-  // 4. strict の起動の確認と同じ試し読みが、落とす運用で通る（同梱の入口で）
+  // 4. strict の起動の確認と同じ試し読みが、落とす運用で通る（イメージの入口で）
   process.env.SORA_ISOLATION = 'strict';
   const strictProbe = await verifyStrictPdf((bytes, url, max, options) => parsePdfToMarkdown(bytes, url, max, { ...options, child: { entryDir: '/app' } }));
   check(strictProbe.status === 'ok', `strict の試し読みが通らない: ${JSON.stringify(strictProbe)}`);

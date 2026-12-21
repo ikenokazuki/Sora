@@ -3,7 +3,7 @@
 # ブラウザも、この版までしか名乗らない（UA・TLS・ヘッダを、静的取得と同じにするため）。実行時に下げれば、その版の UA・TLS・ヘッダに戻せる。
 ARG WREQ_MAX_CHROME_PROFILE=154
 
-# Stage 1: Build Application Bundle (Bun)
+# Stage 1: 依存を入れる（Bun）。実行ファイルを作るのは、Stage 1d（wreq-js の native を置き換えたあと）
 # Bun の版は固定し、CI の bun-version とそろえる（src/containerfile_pins.test.ts が、食い違いを落とす）。浮動の oven/bun:1 だと、新しい版が出た時点で、
 # CI で確かめていない版のイメージになる（2026-12-18 の 1.5.0 で、イメージの確認が落ちて、公開が止まった）。上げるときは、CI の bun-version と一緒に
 FROM docker.io/oven/bun:1.5.0 AS builder
@@ -13,13 +13,6 @@ COPY package.json bun.lock* ./
 COPY patches ./patches
 RUN bun install --frozen-lockfile
 COPY . .
-RUN bun build ./src/index.ts --target=bun --outfile=server.js
-# 住所データの構築専用の入口。アプリ本体を読み込まないので、子プロセスとして軽く起動できる
-RUN bun build ./src/services/address_build_main.ts --target=bun --outfile=address-build.js
-# PDF の解析を別プロセスで動かす入口（src/pdf_child_main.ts）。重い PDF が本体のメモリと時間を使い切るのを、親が止められるように、server.js とは別にまとめる
-RUN bun build ./src/pdf_child_main.ts --target=bun --outfile=pdf-parse.js
-# ページの変換（取得した HTML を Markdown にする・本文の抽出の前後）を別プロセスで動かす入口（src/html_convert_child_main.ts）。重いページが、全員の要求と本体のメモリを使い切るのを、親が止められるように、server.js とは別にまとめる
-RUN bun build ./src/html_convert_child_main.ts --target=bun --outfile=html-convert.js
 
 # Stage 1b: wreq-js の native（静的取得の TLS・HTTP の実装）を、ソースからビルドする。
 # npm の wreq-js が持つ native（ビルド済み）は、wreq-js が新しい版を公開しないかぎり古いまま残る（3.2.0 は 2026-08-23 で、それ以降の公開はない）。
@@ -42,11 +35,10 @@ RUN cd /src && git apply /vendor/Cargo.toml.patch && git apply /vendor/body-canc
 RUN cd /src/rust && cargo build --release --locked \
     && cp target/release/libwreq_js.so /wreq-js.linux-x64-gnu.node
 
-# Stage 1c: 実行に要る node_modules だけ。builder の node_modules には開発用の Biome（127MB）・TypeScript（23MB）・型定義が入っていて、
-# 実行には使わない。wreq-js の musl 用バイナリ（glibc の distroless では選ばれない）も要らない（約 165MB 減）。
-# wreq-js の native は、npm のビルド済みのもの（@wreq-js/binding-linux-x64-gnu の中のファイル）を、Stage 1b で作ったものに置き換える。
-# server.js は wreq-js の JS を取り込んで（bun build）、native を bare の @wreq-js/binding-<target> から探す（../rust/wreq-js.<target>.node は
-# server.js からの相対になり、見つからない）。だから、このパッケージの中のファイルを置き換える。ファイルが無ければ、ここで落とす
+# Stage 1c: 実行に要る node_modules だけ。公開のイメージには入れない（実行ファイルに入っている）。イメージの確認（scripts/verify-image.sh）が、
+# 公開のイメージに、この node_modules と bun を足した確認用のイメージを作り、ソース（src・scripts）をそこで動かす。
+# wreq-js の native は、npm のビルド済みのもの（@wreq-js/binding-linux-x64-gnu の中のファイル）を、Stage 1b で作ったものに置き換える
+# （wreq-js のパッチで、固定の名前 @wreq-js/binding-linux-x64-gnu から読む）。ファイルが無ければ、ここで落とす
 # （wreq-js のパッケージの構成が変わったとき、黙って npm のものを使い続けないため）。
 FROM docker.io/oven/bun:1.5.0 AS prod-deps
 WORKDIR /app
@@ -57,10 +49,21 @@ RUN bun install --frozen-lockfile --production \
     && test -f node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node \
     && test -x node_modules/zeiban-bin-linux-x64/zeiban
 COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
+
+# Stage 1d: Sora を 1 つの実行ファイルにする（bun build --compile --aot。JS と TypeScript を、ビルドの時点で機械語にする。Bun の実験的な機能）。
+# 本体と子（PDF の解析・ページの変換・住所データの構築）は、同じ実行ファイルを、先頭の引数で起動し分ける（src/compiled_main.ts）。
+# wreq-js の native（Stage 1b で作ったもの）は、中に入れず（--external）、最終段で実行ファイルの隣の node_modules に置く（patches/wreq-js@3.2.0.patch が
+# 絶対パスで読む）。中に入れると、起動のたびに一時フォルダ（共有の /tmp）へ書き出してから読む（AOT は memfd を使わない）。
+# AOT は JIT を持たないので、WebAssembly は遅い（HTS の推測は zeiban の実行ファイルで動かす）。
+# .env と bunfig.toml は、AOT では読まない（既定）
+FROM builder AS compile
+COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
 # 読み込めて、上限に決めたプロファイルがあることを、ビルドの時点で確かめる（distroless の最終段は、シェルが無く、ビルド中に実行して確かめられない。
-# server.js に取り込んだ状態での確認は、イメージを作ったあとの scripts/image-smoke.ts）
+# 実行ファイルの中の native の確認は、イメージを作ったあとの scripts/verify-image.sh）
 ARG WREQ_MAX_CHROME_PROFILE
 RUN WREQ_MAX="$WREQ_MAX_CHROME_PROFILE" bun -e "const w = await import('wreq-js'); const p = w.getProfiles(); const max = 'chrome_' + process.env.WREQ_MAX; if (p.length < 100 || !p.includes(max)) { console.error('wreq-js native: no ' + max + ' (' + p.length + ' profiles)'); process.exit(1); } console.log('wreq-js native ok:', p.length, 'profiles, up to', max)"
+RUN bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile /app/sora \
+    && test -x node_modules/zeiban-bin-linux-x64/zeiban
 
 # Stage 2: 本文の取り出しに使う rs-trafilatura（https://github.com/Murrough-Foley/rs-trafilatura、MIT OR Apache-2.0）。
 # 版はコミットで固定する。上流は Cargo.lock を持たない（.gitignore）ので、依存の版は vendor/rs-trafilatura/Cargo.lock で固定する
@@ -148,16 +151,14 @@ RUN rustc -O -C panic=abort -C strip=symbols -o /sora-chromium-launch /src/main.
 FROM gcr.io/distroless/cc-debian12:latest
 WORKDIR /app
 
-# Copy Bun runtime, bundled server, and native dependencies
-COPY --from=builder /usr/local/bin/bun /usr/local/bin/bun
-COPY --from=builder /app/server.js /app/server.js
-COPY --from=builder /app/address-build.js /app/address-build.js
-COPY --from=builder /app/pdf-parse.js /app/pdf-parse.js
-COPY --from=builder /app/html-convert.js /app/html-convert.js
-# MCP リソースとして配るスキル（src/mcp/resources.ts が /app/plugins/ から読む）
+# Sora の実行ファイル（Stage 1d。Bun の実行系と、本体・子の入口・依存が入っている）。イメージに bun と node_modules の全体は無い
+COPY --from=compile /app/sora /app/sora
+# 静的取得の wreq-js の native（Stage 1b）。実行ファイルが、隣の node_modules のこの場所から読む（root の持ち物で、子の uid は書き換えられない）
+COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
+# HTS の推測に使う zeiban の実行ファイル（npm の zeiban-bin-linux-x64）。src/services/hts_model.ts が、実行ファイルの隣の node_modules から探し、1 件ごとに起動する
+COPY --from=compile /app/node_modules/zeiban-bin-linux-x64/zeiban /app/node_modules/zeiban-bin-linux-x64/zeiban
+# MCP リソースとして配るスキル（src/mcp/resources.ts が、実行ファイルの隣の plugins/ から読む）
 COPY --from=builder /app/plugins/sora-deep-research/skills /app/plugins/sora-deep-research/skills
-COPY --from=builder /app/package.json /app/package.json
-COPY --from=prod-deps /app/node_modules /app/node_modules
 COPY --from=builder /app/bin/yahoo-search-mcp /app/yahoo-search-mcp
 
 # Copy Chromium and the shared libraries & assets it actually uses
@@ -172,12 +173,12 @@ COPY --from=ca-bundle /tmp/ca-bundle.pem /etc/ssl/certs/ca-certificates.crt
 COPY --from=rs-trafilatura /src/target/release/extract_stdin /usr/local/bin/rs-trafilatura
 COPY --from=rs-trafilatura /src/LICENSE-MIT /src/LICENSE-APACHE /usr/share/licenses/rs-trafilatura/
 # HTS の推測に使う zeiban の実行ファイル（npm の zeiban-bin-linux-x64。node_modules の中にあり、src/services/hts_model.ts が 1 件ごとに起動する）のライセンス
-COPY --from=prod-deps /app/node_modules/zeiban-bin-linux-x64/LICENSE /usr/share/licenses/zeiban/LICENSE
+COPY --from=compile /app/node_modules/zeiban-bin-linux-x64/LICENSE /usr/share/licenses/zeiban/LICENSE
 # Sora のライセンスと NOTICE。NOTICE が挙げる Apache-2.0 の部品（wreq-js の native に静的に入る wreq・wreq-util・btls・BoringSSL）のため、
 # Apache License 2.0 の本文も置く（Stage 1b の Debian の base-files が持つもの）
 COPY LICENSE NOTICE /usr/share/licenses/sora/
 COPY --from=wreq-native /usr/share/common-licenses/Apache-2.0 /usr/share/licenses/sora/Apache-2.0
-# PID 1 で孤児プロセスを回収する init。bun が PID 1 だと、共有 Chromium を閉じるたびに
+# PID 1 で孤児プロセスを回収する init。Sora が PID 1 だと、共有 Chromium を閉じるたびに
 # 補助プロセス（zygote・crashpad）がゾンビとして残る
 COPY --from=browser-harvester /usr/bin/tini-static /usr/bin/tini
 # Chromium を別 uid に落として起動する（Stage 3d）。Sora 本体は root のまま
@@ -192,12 +193,17 @@ ENV PORT=8000 \
     SORA_RS_TRAFILATURA_PATH=/usr/local/bin/rs-trafilatura \
     SORA_FETCH_TRUST_STORE=defaultPaths
 
+# 実行ファイルに埋め込んだ native を、共有の /tmp に書き出させない。Bun の既定は /tmp に .bun-<uid>-<hash>.node と書き出して読むが、/tmp は
+# 別の uid の子（Chromium・PDF の解析など）と共有なので、先に置かれたファイルを読まされうる。書き出せない場所（ディレクトリでない /dev/null）を
+# 指すと、AOT の実行ファイルは、埋め込んだ native の読み込みに失敗する（wreq-js の native は埋め込まないので、いまは該当なし）。os.tmpdir() には効かない
+ENV BUN_TMPDIR=/dev/null
+
 # 静的取得とブラウザが名乗る Chrome の版の上限（src/http_fetcher.ts）。Stage 1b の native が持つ最新のプロファイル。
 # 下げれば、その版の UA・TLS・ヘッダに戻せる（例: docker run -e SORA_FETCH_MAX_CHROME_PROFILE=149 …。npm の wreq-js が持っていた最新）
 ARG WREQ_MAX_CHROME_PROFILE
 ENV SORA_FETCH_MAX_CHROME_PROFILE=$WREQ_MAX_CHROME_PROFILE
 
 EXPOSE 8000
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/bun", "/app/server.js"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/sora"]
 
 VOLUME ["/data"]

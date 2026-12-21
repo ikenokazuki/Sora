@@ -2,7 +2,7 @@
  * イメージの中で動かす確認（scripts/verify-image.sh から）: Sora の起動のままで、Chromium が root でなく別 uid で動き、
  * 運用者の秘密（root だけが読めるファイル）を読めず、プロファイルが後始末され、サンドボックスの状態が分かること。
  * 使い方: docker run --rm -e NODE_ENV=test -e SORA_DB_PATH=:memory: -e SORA_API_KEY=<偽の秘密> -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" \
- *           --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/browser-isolation-check.ts
+ *           --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/browser-isolation-check.ts
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（設計 2）
  */
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';

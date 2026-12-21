@@ -1,7 +1,7 @@
 /**
  * 取得したページの HTML の変換専用の入口。親プロセス（Sora 本体。html_convert.ts）が起動し、標準入力に、頼み方の JSON の 1 行と HTML を渡す。
  * 標準出力には、1 行の JSON を返す（done か error。html_convert_protocol.ts）。終了コードは、結果にかかわらず 0（頼み方の誤りも error の行）。
- * アプリ本体（MCP・ブラウザ・DB など）は読み込まない。本番は `bun build` で 1 つにまとめた html-convert.js として同梱する（Containerfile）。
+ * アプリ本体（MCP・ブラウザ・DB など）は読み込まない。本番は、compile した Sora の実行ファイルを `--sora-child=html-convert` で起動する（src/compiled_main.ts）。
  * 親が上限（時間・メモリ・出力量）を超えたら SIGKILL で止めるので、ここに時間やメモリの制御は要らない。
  */
 import { lowerOomPriority } from './child_oom.js';
@@ -83,7 +83,8 @@ export async function runConvertChild(bytes: Uint8Array, write: (line: string) =
   }
 }
 
-if (import.meta.main) {
+/** 子の本体。頼みは標準入力で受ける */
+export async function main(): Promise<void> {
   lowerOomPriority();
   // 標準出力は結果の行だけにするので、console は標準エラー（親が末尾だけ記録する）へ流す
   const toStderr = (...args: unknown[]): void => void process.stderr.write(`${args.map(String).join(' ')}\n`);
@@ -97,3 +98,5 @@ if (import.meta.main) {
   process.exitCode = 0;
   setTimeout(() => process.exit(0), 1000).unref();
 }
+
+if (import.meta.main) await main();

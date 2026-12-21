@@ -17,6 +17,8 @@ const ALLOWED_NAMES: ReadonlySet<string> = new Set([
   'LANGUAGE',
   'LC_ALL',
   'LD_LIBRARY_PATH',
+  // Bun の実行系の一時ファイルの場所。子が Sora の実行ファイルのとき、中の native を、共有の /tmp に書き出さずに memfd から読ませる（Containerfile）
+  'BUN_TMPDIR',
   // フォントと、Chromium が使う XDG の置き場所
   'FONTCONFIG_FILE',
   'FONTCONFIG_PATH',
@@ -62,7 +64,7 @@ export function childEnv(extra: Record<string, string | undefined> = {}, source:
 }
 
 /** 信頼できない入力を読む子（PDF の解析・本文の抽出）に渡す環境変数の名前。子は何も取得しないので、プロキシ（URL に認証情報を含みうる）・証明書・ロケールは要らない */
-const MINIMAL_CHILD_ENV_NAMES = ['PATH', 'HOME', 'TMPDIR', 'LD_LIBRARY_PATH', 'TZ'];
+const MINIMAL_CHILD_ENV_NAMES = ['PATH', 'HOME', 'TMPDIR', 'BUN_TMPDIR', 'LD_LIBRARY_PATH', 'TZ'];
 
 /** 上の名前だけを `source` から取る（許可リスト childEnv を通す）。extra は足す（起動用バイナリへの伝言など） */
 export function minimalChildEnv(source: Record<string, string | undefined> = process.env, extra: Record<string, string> = {}): Record<string, string> {

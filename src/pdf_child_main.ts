@@ -1,7 +1,7 @@
 /**
  * PDF の解析専用の入口。親プロセス（Sora 本体。pdf_child.ts）が `--params <JSON>` で起動し、標準入力に PDF のバイト列を渡す。
  * 標準出力には、1 行ずつ JSON を返す（open → page … → done。壊れた PDF などは error を 1 行）。終了コードは、結果にかかわらず 0（頼み方の誤りも error の行）。
- * アプリ本体（MCP・ブラウザ・DB など）は読み込まない。本番は `bun build` で 1 つにまとめた pdf-parse.js として同梱する（Containerfile）。
+ * アプリ本体（MCP・ブラウザ・DB など）は読み込まない。本番は、compile した Sora の実行ファイルを `--sora-child=pdf-parse` で起動する（src/compiled_main.ts）。
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（穴 26）。親が上限を超えたら SIGKILL で止めるので、ここに時間やメモリの制御は要らない。
  */
 import { lowerOomPriority } from './child_oom.js';
@@ -51,7 +51,8 @@ export async function runChild(bytes: Uint8Array, params: PdfExtractParams, writ
   }
 }
 
-if (import.meta.main) {
+/** 子の本体。argv は起動の引数（--params …） */
+export async function main(argv: readonly string[]): Promise<void> {
   lowerOomPriority();
   // pdf.js は警告を console.log で出す。標準出力は結果の行だけにするので、console は標準エラー（親が末尾だけ記録する）へ流す
   const toStderr = (...args: unknown[]): void => void process.stderr.write(`${args.map(String).join(' ')}\n`);
@@ -62,7 +63,7 @@ if (import.meta.main) {
   const write = async (line: string): Promise<void> => void (await Bun.write(Bun.stdout, line));
   let params: PdfExtractParams | undefined;
   try {
-    params = parseChildParams(process.argv.slice(2));
+    params = parseChildParams(argv);
   } catch (error) {
     await write(`${JSON.stringify({ t: 'error', name: 'Error', message: error instanceof Error ? error.message : String(error) })}\n`);
   }
@@ -72,3 +73,5 @@ if (import.meta.main) {
   process.exitCode = 0;
   setTimeout(() => process.exit(0), 1000).unref();
 }
+
+if (import.meta.main) await main(process.argv.slice(2));

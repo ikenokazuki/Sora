@@ -1,11 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { ResourceBusyError } from '../errors.js';
 import { bodyBudget } from '../net/body_budget.js';
 import { resetHtsDataForTest } from './hts_data.js';
-import { HTS_MODEL_FILES, classifyHts, ensureHtsModel, findZeibanBin, nativeHtsClassifier, setHtsModelForTest, setZeibanBinForTest } from './hts_model.js';
+import { HTS_MODEL_FILES, classifyHts, ensureHtsModel, findZeibanBin, nativeHtsClassifier, setHtsModelForTest, setZeibanBinForTest, zeibanSearchDir } from './hts_model.js';
 
 // 関税分類モデルの取得と読み込み。本物のファイル（約 62MB）は、SORA_TEST_HTS_MODEL_DIR にそのフォルダを渡したときだけ読む（ふだんと CI では飛ばす）。
 const realModelDir = process.env.SORA_TEST_HTS_MODEL_DIR;
@@ -223,6 +223,11 @@ describe('HTS classification model: the native zeiban executable, one child per 
     expect(findZeibanBin('/app', at('/app/node_modules/zeiban-bin-linux-x64/zeiban'))).toBe('/app/node_modules/zeiban-bin-linux-x64/zeiban');
     expect(findZeibanBin('/repo/src/services', at('/repo/node_modules/zeiban-bin-linux-x64/zeiban'))).toBe('/repo/node_modules/zeiban-bin-linux-x64/zeiban');
     expect(findZeibanBin('/elsewhere', () => false)).toBeUndefined();
+  });
+
+  it('searches from the folder of the compiled Sora executable (/app/sora → /app), or from this module when running the source', () => {
+    expect(zeibanSearchDir(true)).toBe(dirname(process.execPath));
+    expect(zeibanSearchDir(false)).toBe(import.meta.dir);
   });
 
   it('starts the executable with the folder of the model and the number of candidates, sends the request as one line, and returns the answer line', async () => {

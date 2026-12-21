@@ -4,7 +4,7 @@
  *  (2) 名前は、ゲートウェイが解決する（ブラウザ自身は、OS で解決できない名前の宛先に、届く）
  *  (3) ブラウザの ClientHello は、ゲートウェイ経由でも、直接のときと変わらない（SNI だけが、宛先の名前の違いで変わる）
  * 使い方: docker run --rm -e NODE_ENV=test -e SORA_DB_PATH=:memory: -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" \
- *           --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/browser-egress-check.ts
+ *           --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/browser-egress-check.ts
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（設計 1）
  */
 import { once } from 'node:events';
