@@ -1194,8 +1194,8 @@ export async function verifyEuCode(options: { hsCode: string; productDescription
     classifyHts({ name: productDescription, tariff: 'eu', prefix }).then(
       (answer) => answer.tariffs.eu!,
       (e: unknown) => {
-        if (e instanceof HtsModelInputError) return undefined;
-        throw e;
+        if (!(e instanceof HtsModelInputError)) throw e;
+        return undefined;
       },
     );
   const candidatesOf = (eu: HtsModelTariffAnswer) => {
@@ -1666,8 +1666,9 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       attrs: options.attrs,
       tariff: countries,
     }).catch((e: unknown) => {
+      if (!(e instanceof HtsModelInputError)) throw e;
       // 頼みの誤り（知らない属性・値、hsPrefix と skip で行が残らない）は、利用者の入力の誤り
-      throw e instanceof HtsModelInputError ? new TradeInputError(e.message) : e;
+      throw new TradeInputError(e.message);
     });
   // next の土台: 今の要求の引数（空の欄は出さない）と、国
   const baseFor = (country: HtsNextArgs['tariff']): HtsNextArgs => ({

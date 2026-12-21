@@ -2159,12 +2159,14 @@ LLM・利用者が推論したコード候補が、表に実在するかを確�
     "inputCompleteness": "complete",
     "impactExplanation": "提供された製品仕様（素材・年齢層・用途等）に基づき、高精度な総合コンプライアンス診断を実施しました。",
     "htsVerification": {
-      "htsCode": "9503.00.00.73",
+      "tariff": "us",
+      "hsCode": "9503.00.00.73",
       "verified": true,
       "matchLevel": "exact",
       "generalRate": "Free"
     },
     "htsPrediction": {
+      "tariff": "us",
       "detectedSubheading": "9503.00",
       "bestMatch": {
         "htsCode": "9503.00.00.73",

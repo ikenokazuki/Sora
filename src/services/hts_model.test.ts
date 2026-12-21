@@ -169,9 +169,9 @@ describe('HTS classification model (zeiban): fetch and load', () => {
       expect(String((results[0] as PromiseRejectedResult).reason)).toContain('SHA-256 が違います');
       expect(fetches.urls).toHaveLength(5);
       for (const n of names) expect(existsSync(join(dir, 'hts', 'zeiban', n))).toBe(false);
-      // 失敗のあと 1 時間は取り直さず、理由を付けて断る
+      // 失敗のあと 1 時間は取り直さず、理由を付けて断る（コアと米国の小包は並べて取るので、先に覚えた失敗の側の名前で断る）
       const again = await classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'us' }).catch((e) => e);
-      expect(again.message).toContain('関税分類モデルを用意できませんでした');
+      expect(again.message).toMatch(/^関税分類モデル(（米国の小包）)?を用意できませんでした/);
       expect(again.message).toContain('SHA-256 が違います');
       expect(fetches.urls).toHaveLength(5);
     } finally {

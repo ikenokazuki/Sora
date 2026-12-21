@@ -992,7 +992,7 @@ export const TOOL_CASES: HealthCase[] = [
   }),
   toolCase('trade.verify', ['lookup_hs'], ['usitc'], true, 90000, async (ctx) => {
     await ensureEnabled(ctx, 'trade', 30000);
-    const { text: rawJsonText } = await mcpJson(ctx, 'lookup_hs', { htsCode: '9503.00.0073', description: 'toy' }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'lookup_hs', { hsCode: '9503.00.0073', description: 'toy' }, 60000);
     const raw = toolPayload(rawJsonText, 'lookup_hs (verify)');
     expectMode(raw, 'verify', 'lookup_hs');
     return mustContain(raw, ['9503'], 'usitc-verify');
