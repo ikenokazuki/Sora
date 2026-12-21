@@ -83,7 +83,8 @@ export async function runConvertChild(bytes: Uint8Array, write: (line: string) =
   }
 }
 
-if (import.meta.main) {
+/** 子の本体。頼みは標準入力で受ける */
+export async function main(): Promise<void> {
   lowerOomPriority();
   // 標準出力は結果の行だけにするので、console は標準エラー（親が末尾だけ記録する）へ流す
   const toStderr = (...args: unknown[]): void => void process.stderr.write(`${args.map(String).join(' ')}\n`);
@@ -97,3 +98,5 @@ if (import.meta.main) {
   process.exitCode = 0;
   setTimeout(() => process.exit(0), 1000).unref();
 }
+
+if (import.meta.main) await main();

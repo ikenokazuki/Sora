@@ -1,5 +1,4 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { childCommandHead, resolveChildEntry } from './child_role.js';
 import { type PdfChildEvent, type PdfExtractParams, pickInfo } from './pdf_extract.js';
 import { type ChildKilled, type ChildKillReason, type ChildLimits, type ChildLineVerdict, LineBuffer, readChildRssMb, type RunChildOptions, runLimitedChild } from './child_runner.js';
 import { minimalChildEnv } from './security/child_env.js';
@@ -43,17 +42,12 @@ const NUM_PAGES_MAX = 2 ** 31 - 1;
 export const pdfChildEnv = minimalChildEnv;
 
 /** 同梱の pdf-parse.js（本番）を優先し、無ければ TypeScript の入口（開発・テスト）を使う。どちらも無ければ undefined */
-export function resolvePdfChildEntry(moduleDir: string, exists: (path: string) => boolean = existsSync): string | undefined {
-  for (const name of ['pdf-parse.js', 'pdf_child_main.ts']) {
-    const path = join(moduleDir, name);
-    if (exists(path)) return path;
-  }
-  return undefined;
-}
+export const resolvePdfChildEntry = (moduleDir: string, exists?: (path: string) => boolean): string | undefined =>
+  resolveChildEntry(moduleDir, ['pdf-parse.js', 'pdf_child_main.ts'], exists);
 
 /** 子の起動コマンド。.env を読ませない（--no-env-file）。頼み方は --params の JSON で渡す（子は環境変数から水準を読まない） */
 export function pdfChildCommand(entry: string, params: PdfExtractParams): string[] {
-  return [process.execPath, '--no-env-file', entry, '--params', JSON.stringify(params)];
+  return [...childCommandHead('pdf-parse', entry, ['--no-env-file']), '--params', JSON.stringify(params)];
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);

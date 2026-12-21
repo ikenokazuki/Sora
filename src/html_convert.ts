@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
+import { childCommandHead, resolveChildEntry } from './child_role.js';
 import { fileURLToPath } from 'node:url';
 import { type ChildKilled, type ChildKillReason, type ChildLimits, type ChildLineVerdict, readChildRssMb, runLimitedChild } from './child_runner.js';
 import { envPath } from './config.js';
@@ -166,16 +166,11 @@ export function convertChildLimits(overrides?: Partial<ChildLimits>): ChildLimit
 }
 
 /** 同梱の html-convert.js（本番）を優先し、無ければ TypeScript の入口（開発・試験）を使う。どちらも無ければ undefined */
-export function resolveConvertChildEntry(moduleDir: string, exists: (path: string) => boolean = existsSync): string | undefined {
-  for (const name of ['html-convert.js', 'html_convert_child_main.ts']) {
-    const path = join(moduleDir, name);
-    if (exists(path)) return path;
-  }
-  return undefined;
-}
+export const resolveConvertChildEntry = (moduleDir: string, exists?: (path: string) => boolean): string | undefined =>
+  resolveChildEntry(moduleDir, ['html-convert.js', 'html_convert_child_main.ts'], exists);
 
 /** 子の起動コマンド。.env を読ませない（--no-env-file）。頼み方は標準入力で渡す */
-export const convertChildCommand = (entry: string): string[] => [process.execPath, '--no-env-file', entry];
+export const convertChildCommand = (entry: string): string[] => childCommandHead('html-convert', entry, ['--no-env-file']);
 
 let warnedInline = false;
 let rssWatchable: boolean | undefined;

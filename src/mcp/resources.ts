@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { isCompiled } from '../child_role.js';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 
 /** MCP リソースとして配るスキル。実体は plugins/sora-deep-research/skills/<name>/SKILL.md。 */
@@ -7,10 +10,15 @@ const SKILLS = [
   { name: 'sora-client', description: 'コードを実行できる環境から、REST（GET /tools → GET /tools/<name> → 呼び出し）で Sora を使う手順' },
 ] as const;
 
-/** スキルの本文。ソース実行（src/mcp/）とイメージ内のバンドル（/app/server.js）で plugins/ の相対位置が違うので両方を試す。 */
+/**
+ * スキルの本文。ソース実行（src/mcp/）・バンドル（server.js）・compile した実行ファイル（/app/sora。import.meta.url は実行ファイルの中を指すので、
+ * 実行ファイルの隣の plugins/ を読む）で plugins/ の位置が違うので、順に試す。
+ */
 export function readSkill(name: string): string | null {
   const path = `plugins/sora-deep-research/skills/${name}/SKILL.md`;
-  for (const url of [new URL(`../../${path}`, import.meta.url), new URL(`./${path}`, import.meta.url)]) {
+  const urls = [new URL(`../../${path}`, import.meta.url), new URL(`./${path}`, import.meta.url)];
+  if (isCompiled()) urls.push(pathToFileURL(join(dirname(process.execPath), path)));
+  for (const url of urls) {
     try {
       const text = readFileSync(url, 'utf8');
       if (text.trim()) return text;

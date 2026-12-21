@@ -51,7 +51,8 @@ export async function runChild(bytes: Uint8Array, params: PdfExtractParams, writ
   }
 }
 
-if (import.meta.main) {
+/** 子の本体。argv は起動の引数（--params …） */
+export async function main(argv: readonly string[]): Promise<void> {
   lowerOomPriority();
   // pdf.js は警告を console.log で出す。標準出力は結果の行だけにするので、console は標準エラー（親が末尾だけ記録する）へ流す
   const toStderr = (...args: unknown[]): void => void process.stderr.write(`${args.map(String).join(' ')}\n`);
@@ -62,7 +63,7 @@ if (import.meta.main) {
   const write = async (line: string): Promise<void> => void (await Bun.write(Bun.stdout, line));
   let params: PdfExtractParams | undefined;
   try {
-    params = parseChildParams(process.argv.slice(2));
+    params = parseChildParams(argv);
   } catch (error) {
     await write(`${JSON.stringify({ t: 'error', name: 'Error', message: error instanceof Error ? error.message : String(error) })}\n`);
   }
@@ -72,3 +73,5 @@ if (import.meta.main) {
   process.exitCode = 0;
   setTimeout(() => process.exit(0), 1000).unref();
 }
+
+if (import.meta.main) await main(process.argv.slice(2));
