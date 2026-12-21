@@ -11,6 +11,7 @@ import { within } from '../test_fixtures/wait.js';
 import {
   HTS_MODEL_FILES,
   HtsModelInputError,
+  HtsModelNoRowsError,
   type HtsModelTariffAnswer,
   classifyHts,
   ensureHtsModel,
@@ -345,6 +346,8 @@ describe('HTS classification model: test double', () => {
         setHtsModelForTest(() => answer);
         const err = await classifyHts({ name: 'mug', prefix: '6109100012', tariff }).catch((e) => e);
         expect(err).toBeInstanceOf(HtsModelInputError);
+        // 空の答えは、ほかの頼みの誤りと見分けられる（EU の照合が「表に無い」とするのは、これだけ）
+        expect(err).toBeInstanceOf(HtsModelNoRowsError);
         expect(err.message).toBe('指定の hsPrefix・skip に当たる行がありません');
       }
     } finally {
@@ -410,6 +413,15 @@ describe('HTS classification model: the native zeiban executable, one child per 
     expect(findZeibanBin('/elsewhere', () => false)).toBeUndefined();
   });
 
+  it('looks for the package of the platform: linux-arm64 has its own executable, and other systems (macOS, Windows) use WebAssembly', () => {
+    const at = (...paths: string[]) => (path: string) => paths.includes(path);
+    const arm = '/app/node_modules/zeiban-bin-linux-arm64/zeiban';
+    expect(findZeibanBin('/app', at(arm), 'linux', 'arm64')).toBe(arm);
+    expect(findZeibanBin('/app', at(arm), 'linux', 'x64')).toBeUndefined();
+    // 子の監視（/proc の RSS）と uid の切り替えは Linux のものなので、macOS の実行ファイルがあっても使わない
+    expect(findZeibanBin('/app', at('/app/node_modules/zeiban-bin-darwin-arm64/zeiban'), 'darwin', 'arm64')).toBeUndefined();
+  });
+
   it('searches from the folder of the compiled Sora executable (/app/sora → /app), or from this module when running the source', () => {
     expect(zeibanSearchDir(true)).toBe(dirname(process.execPath));
     expect(zeibanSearchDir(false)).toBe(import.meta.dir);
@@ -435,6 +447,14 @@ describe('HTS classification model: the native zeiban executable, one child per 
     const err = await errorOf(nativeHtsClassifier(bin, work, limits)({ name: 'cup', attrs: { material: 'gold' }, tariff: 'us' }));
     expect(err).toBeInstanceOf(HtsModelInputError);
     expect(err.message).toBe('不明な属性値: material=gold');
+  });
+
+  it('treats an error line that is not about the request (the EU pack is missing from the folder) as a failure of the model, not as an input error', async () => {
+    const bin = fakeZeiban('nopack', `echo '{"error":"国 eu の小包（tariff-eu.json・.bin）が無い"}'`);
+    const err = await errorOf(nativeHtsClassifier(bin, work, limits)({ name: 'cup', tariff: 'eu' }));
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(HtsModelInputError);
+    expect(err.message).toContain('国 eu の小包（tariff-eu.json・.bin）が無い');
   });
 
   it('accepts the empty answer line and the two-country answer line of v0.9.0 (the countries inside carry no tariff)', async () => {

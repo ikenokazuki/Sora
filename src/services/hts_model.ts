@@ -147,11 +147,19 @@ export interface HtsModelAnswer {
   tariffs: Partial<Record<HtsTariff, HtsModelTariffAnswer>>;
 }
 
-/** 頼みの誤り（zeiban のエラーの行: 知らない属性・値、prefix の桁など）と、頼みの国のどれかで候補が空の答え。呼ぶ側は利用者の入力の誤りとして返す。 */
+/** 頼みの誤り（zeiban のエラーの行のうち、利用者が渡した属性の誤り）と、頼みの国のどれかで候補が空の答え。呼ぶ側は利用者の入力の誤りとして返す。 */
 export class HtsModelInputError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'HtsModelInputError';
+  }
+}
+
+/** 頼みの国のどれかで候補が空の答え（hsPrefix・skip の下に行が無い）。EU の照合は、これだけを「表に無い」とする。 */
+export class HtsModelNoRowsError extends HtsModelInputError {
+  constructor() {
+    super('指定の hsPrefix・skip に当たる行がありません');
+    this.name = 'HtsModelNoRowsError';
   }
 }
 
@@ -212,9 +220,14 @@ const ResponseSchema = z.union([
 /** 分類できない頼み（name が無いなど）のときの、実行ファイルの行 */
 const ErrorLineSchema = z.object({ error: z.string() });
 const ERROR_TEXT_MAX = 300;
+/** zeiban のエラーの行のうち、利用者が渡した属性（attrs）の誤り。ほかの行（国の小包が無い・目録と一式が合わないなど）は、モデルの側の故障 */
+const ATTRS_ERROR = /^(不明な属性|attrs の値が不正|attrs は JSON オブジェクト)/;
+const modelError = (message: string): Error =>
+  ATTRS_ERROR.test(message) ? new HtsModelInputError(message) : new Error(`関税分類モデルが失敗しました（${message}）`);
 
-/** zeiban の実行ファイルの、node_modules の中の場所（npm の zeiban-bin-linux-x64） */
-const ZEIBAN_BIN = join('node_modules', 'zeiban-bin-linux-x64', 'zeiban');
+/** zeiban の実行ファイルの、node_modules の中の場所（npm の zeiban-bin-linux-x64・zeiban-bin-linux-arm64）。子の監視（/proc の RSS）と uid の切り替えが Linux のものなので、ほかの OS は WebAssembly で動かす */
+const zeibanBinPath = (platform: string, arch: string): string | undefined =>
+  platform === 'linux' && (arch === 'x64' || arch === 'arm64') ? join('node_modules', `zeiban-bin-linux-${arch}`, 'zeiban') : undefined;
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 let zeibanBinOverride: string | null | undefined;
 
@@ -224,10 +237,17 @@ let zeibanBinOverride: string | null | undefined;
  */
 export const zeibanSearchDir = (compiled = isCompiled()): string => (compiled ? dirname(process.execPath) : MODULE_DIR);
 
-/** zeiban の実行ファイルを探す。無ければ（linux-x64 でない・入れていない）undefined で、WebAssembly で動かす */
-export function findZeibanBin(moduleDir: string = zeibanSearchDir(), exists: (path: string) => boolean = existsSync): string | undefined {
+/** zeiban の実行ファイルを探す。無ければ（Linux の x64・arm64 でない・入れていない）undefined で、WebAssembly で動かす */
+export function findZeibanBin(
+  moduleDir: string = zeibanSearchDir(),
+  exists: (path: string) => boolean = existsSync,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string | undefined {
   if (zeibanBinOverride !== undefined) return zeibanBinOverride ?? undefined;
-  return [join(moduleDir, ZEIBAN_BIN), join(moduleDir, '..', '..', ZEIBAN_BIN)].find((path) => exists(path));
+  const bin = zeibanBinPath(platform, arch);
+  if (!bin) return undefined;
+  return [join(moduleDir, bin), join(moduleDir, '..', '..', bin)].find((path) => exists(path));
 }
 
 /** テスト用: 実行ファイルの場所を決める（null = 無いことにして WebAssembly で動かす。undefined = 探す、に戻す） */
@@ -272,7 +292,7 @@ export function nativeHtsClassifier(bin: string, dir: string, limits: ChildLimit
       logKilled(outcome);
       throw new Error(`関税分類モデルが答えませんでした（${outcome.reason === 'time' ? `時間の上限 ${Math.round(limits.hardMs / 1000)} 秒を過ぎました` : 'プロセスが途中で止まりました'}）`);
     }
-    if (outcome.value.kind === 'error') throw new HtsModelInputError(outcome.value.message);
+    if (outcome.value.kind === 'error') throw modelError(outcome.value.message);
     return outcome.value.response;
   };
 }
@@ -417,7 +437,7 @@ export async function instantiateHtsModel(wasm: Uint8Array, manifest: Uint8Array
       const code = ex.zb_classify(p, bytes.length, TOP_K);
       ex.zb_free(p, bytes.length);
       const text = out();
-      if (code !== 0) throw new HtsModelInputError(text);
+      if (code !== 0) throw modelError(text);
       return JSON.parse(text) as HtsModelResponse;
     },
     addTariff: (man, bin) => give(ex.zb_load_tariff, '国の小包', man, bin),
@@ -531,7 +551,7 @@ export async function ensureHtsModel(tariffs: HtsTariff[]): Promise<HtsClassifie
 
 const isEmpty = (answer: Omit<HtsModelTariffAnswer, 'tariff'> | HtsModelEmptyAnswer | undefined): answer is HtsModelEmptyAnswer | undefined => !answer?.codes.length;
 
-/** 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。頼みの国のどれかで候補が空なら HtsModelInputError。 */
+/** 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。頼みの国のどれかで候補が空なら HtsModelNoRowsError。 */
 export async function classifyHts(req: HtsModelRequest): Promise<HtsModelAnswer> {
   const asked = Array.isArray(req.tariff) ? req.tariff : [req.tariff];
   const raw = await (await ensureHtsModel(asked))(req);
@@ -539,7 +559,7 @@ export async function classifyHts(req: HtsModelRequest): Promise<HtsModelAnswer>
   const tariffs: HtsModelAnswer['tariffs'] = {};
   for (const tariff of asked) {
     const answer = multi ? raw.tariffs[tariff] : raw;
-    if (isEmpty(answer)) throw new HtsModelInputError('指定の hsPrefix・skip に当たる行がありません');
+    if (isEmpty(answer)) throw new HtsModelNoRowsError();
     tariffs[tariff] = { ...answer, tariff };
   }
   return { questions: multi ? raw.questions : [], tariffs };

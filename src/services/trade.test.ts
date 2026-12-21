@@ -5,7 +5,7 @@ import { type FakeHtsModel, byTariff, fakeHtsModel, modelAnswer } from '../test_
 import { within } from '../test_fixtures/browser_slots.js';
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { HTS_EXPORT_URL, resetHtsDataForTest } from './hts_data.js';
-import { PredictHtsCodeRequestSchema } from '../types.js';
+import { PredictHtsCodeRequestSchema, ProductComplianceRequestSchema } from '../types.js';
 import { HTS_MODEL_VERSION, HtsModelInputError, type HtsModelQuestion, type HtsModelRequest, type HtsModelResponse, setHtsModelForTest } from './hts_model.js';
 import {
   TradeInputError,
@@ -349,6 +349,21 @@ describe('HTS prediction and product compliance', () => {
         const nexts = (res.decisionPoints ?? []).flatMap((dp) => [...dp.options.map((o) => o.next), ...(dp.noneOfThese ? [dp.noneOfThese.next] : [])]);
         expect(nexts.length).toBeGreaterThan(2);
         for (const next of nexts) expect(PredictHtsCodeRequestSchema.safeParse({ ...args, ...next }).success, JSON.stringify(next)).toBe(true);
+      }
+    });
+
+    it('bounds attrs (every next carries it again, once per option): 16 attributes, names and values of 64 characters, lists of 32', () => {
+      const ok = { material: 'plastics', role: ['part', 'accessory'], gender_age: null };
+      const many = Object.fromEntries(Array.from({ length: 17 }, (_, i) => [`a${i}`, 'x']));
+      for (const schema of [PredictHtsCodeRequestSchema, ProductComplianceRequestSchema]) {
+        const base = { productName: 'Ceramic Coffee Mug' };
+        expect(schema.safeParse({ ...base, attrs: ok }).success).toBe(true);
+        expect(schema.safeParse({ ...base, attrs: Object.fromEntries(Object.entries(many).slice(0, 16)) }).success).toBe(true);
+        expect(schema.safeParse({ ...base, attrs: many }).success).toBe(false);
+        expect(schema.safeParse({ ...base, attrs: { ['k'.repeat(65)]: 'x' } }).success).toBe(false);
+        expect(schema.safeParse({ ...base, attrs: { material: 'x'.repeat(65) } }).success).toBe(false);
+        expect(schema.safeParse({ ...base, attrs: { material: Array.from({ length: 33 }, () => 'plastics') } }).success).toBe(false);
+        expect(schema.safeParse({ ...base, attrs: { material: ['x'.repeat(65)] } }).success).toBe(false);
       }
     });
 
@@ -773,6 +788,15 @@ describe('HTS prediction and product compliance', () => {
       expect(err).toBeInstanceOf(Error);
       expect(err).not.toBeInstanceOf(TradeInputError);
       expect(err.message).toContain('EU の小包');
+    });
+
+    it('an EU verification reports a code as unknown only on an empty answer: another error of the model fails instead', async () => {
+      setHtsModelForTest(() => {
+        throw new HtsModelInputError('不明な属性値: material=gold');
+      });
+      const err = await verifyHsCode({ hsCode: '6912002990', productDescription: 'mug', tariff: 'eu' }).catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err.message).toContain('不明な属性値: material=gold');
     });
 
     it('verification with tariff both, or an EU code of 7 digits, is an input error', async () => {

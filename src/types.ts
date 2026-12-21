@@ -716,10 +716,13 @@ export const VerifyHsCodeRequestSchema = z.object({
 });
 
 /** 関税分類の質問の答え（decisionPoints の選択肢の next が運ぶ） */
+// 上限: 応答の next は、選択肢ごとに attrs の写しを運ぶので、大きな attrs は応答で何倍にも膨らむ（zeiban v0.9.0 の属性は 7 つ・名前 12 字・値 21 字・1 つの属性の値 16 個まで）
+const HTS_ATTR_TEXT = z.string().max(64);
 const HtsAttrsSchema = z
-  .record(z.string(), z.union([z.string(), z.array(z.string()), z.null()]))
+  .record(HTS_ATTR_TEXT, z.union([HTS_ATTR_TEXT, z.array(HTS_ATTR_TEXT).max(32), z.null()]))
+  .refine((attrs) => Object.keys(attrs).length <= 16, 'attrs の属性は 16 個までです')
   .optional()
-  .describe('属性の質問の答え（{ "<attr>": 値 }。値は文字列か文字列の並び、null は「分からない（飛ばす）」）。前の応答の decisionPoints の選択肢の next の値をそのまま渡す');
+  .describe('属性の質問の答え（{ "<attr>": 値 }。値は文字列か文字列の並び、null は「分からない（飛ばす）」。属性は 16 個まで、名前と値は 64 字まで、並びは 32 個まで）。前の応答の decisionPoints の選択肢の next の値をそのまま渡す');
 const HtsSkipSchema = z
   .array(z.string().regex(/^(\d{2}){1,5}$/, 'skip は 2・4・6・8・10 桁の数字の並びです'))
   .max(50)

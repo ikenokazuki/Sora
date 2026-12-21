@@ -10,6 +10,7 @@ import {
   HTS_MODEL_VERSION,
   type HtsAttrValue,
   HtsModelInputError,
+  HtsModelNoRowsError,
   type HtsModelOption,
   type HtsModelAnswer,
   type HtsModelQuestion,
@@ -1189,12 +1190,12 @@ export async function verifyEuCode(options: { hsCode: string; productDescription
   if (![6, 8, 10].includes(code.length)) {
     throw new TradeInputError(`EU の照合の hsCode "${hsCode.slice(0, 40)}" は、6・8・10 桁の数字にしてください（CN は 8 桁、TARIC は 10 桁）`);
   }
-  // 空の答え（表に無い）は HtsModelInputError。そのほかの失敗（EU の小包を用意できない）は、そのまま投げる
+  // 空の答え（表に無い）だけを undefined にする。そのほかの失敗（EU の小包を用意できない・モデルの故障）は、そのまま投げる
   const look = (prefix: string) =>
     classifyHts({ name: productDescription, tariff: 'eu', prefix }).then(
       (answer) => answer.tariffs.eu!,
       (e: unknown) => {
-        if (!(e instanceof HtsModelInputError)) throw e;
+        if (!(e instanceof HtsModelNoRowsError)) throw e;
         return undefined;
       },
     );
