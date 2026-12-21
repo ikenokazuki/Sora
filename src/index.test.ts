@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, spyOn, test } from 'bun:test';
 import { installExternalApiFixtures } from './test_fixtures/external_apis.js';
-import { type FakeHtsModel, fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
+import { type FakeHtsModel, byTariff, fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
 import { setHtsModelForTest } from './services/hts_model.js';
 // 外部サイトへのライブ依存テストは既定でスキップし、
 // SORA_LIVE_TESTS=1 のときのみ実行する（CI・オフラインでの誤失敗を防ぐ）。
@@ -19,7 +19,7 @@ beforeAll(() => {
     // HTS の推測のモデル（約 62MB）は読まず、品名ごとの決まった応答に差し替える
     const helmet = [{ prefix: '6506103045', label: 'Athletic, recreational and sporting headgear', code: '6506103045' }, { prefix: '6506103030', label: 'Motorcycle helmets', code: '6506103030' }];
     htsModel = fakeHtsModel([
-      [/マグカップ|mug/i, modelAnswer(['6912004400'])],
+      [/マグカップ|mug/i, byTariff(modelAnswer(['6912004400']), modelAnswer(['6912002990', '6912002390'], { tariff: 'eu' }))],
       [/helmet/i, modelAnswer(['6506103045', '6506103030'], { six: 0.7, ask: { digits: 10, options: helmet } })],
       [/doll|toy|block/i, modelAnswer(['9503000073', '9503000071'], { six: 0.97 })],
     ]);
@@ -93,7 +93,7 @@ import { app } from './index.js';
 import { mcpSessionManager } from './routes/mcp_route.js';
 import { createAuthMiddleware, isSecureEqual } from './auth.js';
 import { createMcpServer, isModuleActive, McpSessionManager, searchCatalog, SORA_MCP_INSTRUCTIONS, sanitizeMcpResponse, clearSharedActivatedTools } from './mcp.js';
-import { SORA_VERSION, generateOpenApiDocument } from './types.js';
+import { PredictHtsCodeResultSchema, SORA_VERSION, generateOpenApiDocument } from './types.js';
 import { sanitizeJsonSchemaForGemini } from './schema_sanitizer.js';
 import { getProxyConfig } from './browser_engine.js';
 import { extractTwitterHandleFromHtml } from './html_parser.js';
@@ -4566,6 +4566,15 @@ describe('Sora REST & MCP Endpoints', () => {
     const err = (await badPrefix.json()) as any;
     expect(err.code).toBe('INVALID_INPUT');
     expect(err.error).toContain('hsPrefix');
+    // tariff: eu は EU の CN・TARIC だけを返し、応答の形は宣言に合う
+    const eu = await post({ productName: 'Ceramic Coffee Mug', tariff: 'eu' });
+    expect(eu.status).toBe(200);
+    const euBody = (await eu.json()) as any;
+    expect(euBody.tariff).toBe('eu');
+    expect(euBody.eu.taricCode).toBe('6912002990');
+    expect(euBody.bestMatch).toBeUndefined();
+    expect(PredictHtsCodeResultSchema.safeParse(euBody).success).toBe(true);
+    expect((await post({ productName: 'Ceramic Coffee Mug', tariff: 'cn' })).status).toBe(400);
     // 属性の答えは文字列・文字列の並び・null だけ
     const badAttrs = await post({ productName: 'Ceramic Coffee Mug', attrs: { material: 5 } });
     expect(badAttrs.status).toBe(400);

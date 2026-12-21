@@ -11,7 +11,9 @@ import {
   type HtsAttrValue,
   HtsModelInputError,
   type HtsModelOption,
+  type HtsModelAnswer,
   type HtsModelQuestion,
+  type HtsModelTariffAnswer,
   type HtsTariff,
 } from './hts_model.js';
 import {
@@ -1178,6 +1180,34 @@ export interface PredictHtsOptions {
   attrs?: Record<string, HtsAttrValue>;
   /** 外す頭の桁（「どれでもない」の next の値）。 */
   skip?: string[];
+  /** 国: us（既定。米国の HTS）、eu（EU の CN・TARIC だけ）、both（米国の答えに eu を足す）。 */
+  tariff?: 'us' | 'eu' | 'both';
+}
+
+/** EU の CN・TARIC の答え（モデルの EU の小包の表から。EU の公式の表とは照合していない。税率は無い）。 */
+export interface PredictHtsEu {
+  /** CN の 8 桁（数字だけ）。 */
+  cnCode: string;
+  /** TARIC の 10 桁（数字だけ）。 */
+  taricCode: string;
+  /** 小包の表の英語の道筋。 */
+  description: string;
+  /** 6 桁までの公式の日本語。 */
+  descriptionJa?: string;
+  /** 6 桁（"6912.00" の形）。 */
+  sixDigit: string;
+  /** モデルの「この 10 桁が正しい確率」（0〜100）。 */
+  score: number;
+  /** 6 桁の確度から（米国と同じ線）。 */
+  confidence: 'high' | 'medium' | 'low';
+  /** 上位の候補（最大 5 件。score は候補の中での割合）。 */
+  candidates: { taricCode: string; description: string; score: number }[];
+  /** 表の版（例: XI-20261216）。 */
+  tableVersion: string;
+  source: string;
+  model: { name: string; version: string; url: string };
+  /** 米国と EU で 6 桁が違うときの注意（tariff: both）。 */
+  note?: string;
 }
 
 /** 候補の出どころ。model は関税分類モデル、cbp-ruling は、照会した判例にも同じ6桁を挙げたものがあること。 */
@@ -1244,7 +1274,9 @@ export interface PredictHtsEvidence {
   otherRulings?: PredictHtsRuling[];
 }
 
-export interface PredictHtsResult {
+/** 米国の推測の答え（tariff: us・both）。both は eu を足す。 */
+export interface PredictHtsUsResult {
+  tariff: 'us' | 'both';
   detectedSubheading: string;
   category: string;
   bestMatch: {
@@ -1264,12 +1296,29 @@ export interface PredictHtsResult {
   candidates: PredictHtsCandidate[];
   decisionPoints?: HtsDecisionPoint[];
   evidence: PredictHtsEvidence;
+  eu?: PredictHtsEu;
   disclaimer: string;
   inputCompleteness?: 'complete' | 'partial';
   missingInputs?: string[];
   clarifyingQuestions?: string[];
   impactExplanation?: string;
 }
+
+/** EU だけの答え（tariff: eu）。米国にしか無い部分（関税率表・判例・CPSC・FDA）は無い。 */
+export interface PredictHtsEuOnlyResult {
+  tariff: 'eu';
+  /** EU の 6 桁。 */
+  detectedSubheading: string;
+  decisionPoints?: HtsDecisionPoint[];
+  eu: PredictHtsEu;
+  disclaimer: string;
+  inputCompleteness?: 'complete' | 'partial';
+  missingInputs?: string[];
+  clarifyingQuestions?: string[];
+  impactExplanation?: string;
+}
+
+export type PredictHtsResult = PredictHtsUsResult | PredictHtsEuOnlyResult;
 
 // 信頼度の境目: モデルの「6桁までが正しい確率」（調整用の行で合わせ込んだ値）が 0.9 以上なら high、0.5 以上なら medium、それ未満は low。
 const HIGH_SIX_CONFIDENCE = 0.9;
@@ -1278,6 +1327,15 @@ const MATERIAL_QUESTION =
   '素材は何ですか？ material に指定して再実行すると、素材を踏まえて推測し直します（例: plastic, textile, leather, wood, ceramic, glass, metal, paper など）。PU・ビニールなどの合成皮革は、織物の基布が主体なら textile、そうでなければ plastic で、leather は本革だけです。';
 const MAX_DECISION_OPTIONS = 6;
 const DECISION_TEXT_LIMIT = 160;
+const confidenceOf = (six: number): 'high' | 'medium' | 'low' => (six >= HIGH_SIX_CONFIDENCE ? 'high' : six >= MEDIUM_SIX_CONFIDENCE ? 'medium' : 'low');
+
+/** EU の表の出どころ（zeiban の README の出典の表示に合わせる）。 */
+const EU_SOURCE =
+  '英国歳入関税庁（HMRC）の Trade Tariff の北アイルランド版（https://www.trade-tariff.service.gov.uk/。EU の CN・TARIC を北アイルランドで使う形）の表を、関税分類モデルの EU の小包に収めたもの。' +
+  'Contains public sector information licensed under the Open Government Licence v3.0. EU の公式の表（TARIC）とは照合しておらず、税率は返さない。';
+const DISCLAIMER_EU =
+  'EU の CN・TARIC の候補は、関税分類モデルの表から出した参考で、EU の公式の表（TARIC）とは照合していません。税率は返しません。' +
+  '正式な分類は、加盟国の税関の拘束的関税情報（BTI）で確かめてください。';
 
 /**
  * 否定された語（"not ceramic", "without battery"）は商品の特徴ではないので、検索から外す。
@@ -1352,10 +1410,11 @@ function optionText(o: HtsModelOption): string {
 }
 
 /**
- * モデルの質問を、分岐点の質問にする。next は、今の要求の引数（base）に選択肢の答えを重ねたもの。
- * 属性の質問は、最後に「分からない（飛ばす）」を足す。6・8・10 桁の選択肢は手元の関税率表の行に直し、表に無い行は外す。選択肢が 2 つ未満なら出さない。
+ * モデルの質問を、分岐点の質問にする。next は、今の要求の引数（base。国も）に選択肢の答えを重ねたもの。tariff は国ごとの質問の国（2 か国をまとめた質問は無し）。
+ * 属性の質問は、最後に「分からない（飛ばす）」を足す。米国の 6・8・10 桁の選択肢は手元の関税率表の行に直し、表に無い行は外す（EU とまとめた質問は、モデルのコードのまま）。
+ * 選択肢が 2 つ未満なら出さない。
  */
-async function decisionPointFor(question: HtsModelQuestion, tariff: HtsTariff, base: HtsNextArgs): Promise<HtsDecisionPoint | undefined> {
+async function decisionPointFor(question: HtsModelQuestion, tariff: HtsTariff | undefined, base: HtsNextArgs): Promise<HtsDecisionPoint | undefined> {
   let options: HtsDecisionOption[];
   if (question.kind === 'attribute') {
     const attr = question.attr;
@@ -1364,9 +1423,7 @@ async function decisionPointFor(question: HtsModelQuestion, tariff: HtsTariff, b
       .filter((o): o is HtsModelOption & { value: string | string[] } => o.value !== undefined)
       .slice(0, MAX_DECISION_OPTIONS)
       .map((o) => ({ text: optionText(o), next: { ...base, attrs: { ...base.attrs, [attr]: o.value } } }));
-    if (options.length < 2) return undefined;
-    options.push({ text: SKIP_ATTRIBUTE_TEXT, next: { ...base, attrs: { ...base.attrs, [attr]: null } } });
-  } else {
+  } else if (tariff === 'us') {
     const coded = question.options.filter((o): o is HtsModelOption & { code: string; prefix: string } => !!o.code && !!o.prefix);
     const lines = await Promise.all(coded.map((o) => modelLine(o.code)));
     options = coded
@@ -1375,22 +1432,83 @@ async function decisionPointFor(question: HtsModelQuestion, tariff: HtsTariff, b
         return line ? [{ text: optionText(o), code: line.code, generalRate: line.general || undefined, next: { ...base, hsPrefix: o.prefix } }] : [];
       })
       .slice(0, MAX_DECISION_OPTIONS);
-    if (options.length < 2) return undefined;
+  } else {
+    options = question.options
+      .filter((o): o is HtsModelOption & { prefix: string } => !!o.prefix)
+      .slice(0, MAX_DECISION_OPTIONS)
+      .map((o) => ({ text: optionText(o), ...(o.code ? { code: o.code } : {}), next: { ...base, hsPrefix: o.prefix } }));
   }
+  if (options.length < 2) return undefined;
+  if (question.kind === 'attribute') options.push({ text: SKIP_ATTRIBUTE_TEXT, next: { ...base, attrs: { ...base.attrs, [question.attr as string]: null } } });
   const none = question.noneOfThese;
   return {
     kind: question.kind,
-    tariff,
+    ...(tariff ? { tariff } : {}),
     question: `${question.promptJa} 選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直します。`,
     options,
     ...(none ? { noneOfThese: { text: NONE_OF_THESE_TEXT, next: { ...base, skip: [...new Set([...(base.skip ?? []), ...none.skip])] } } } : {}),
   };
 }
 
+/** EU の答えを、応答の eu にする（候補の score は、米国と同じく候補の中での割合）。 */
+function euPart(eu: HtsModelTariffAnswer): PredictHtsEu {
+  const mass = new Map(eu.alternates.map((x) => [x.code, x.probabilityMass]));
+  mass.set(eu.codes[0], Math.max(0, 1 - eu.alternates.reduce((sum, x) => sum + x.probabilityMass, 0)));
+  const described = new Map(eu.alternates.map((x) => [x.code, x.description]));
+  described.set(eu.codes[0], eu.hsCode.description);
+  return {
+    cnCode: eu.codes[0].slice(0, 8),
+    taricCode: eu.codes[0],
+    description: eu.hsCode.description,
+    descriptionJa: eu.hsCode.descriptionJa,
+    sixDigit: formatSubheading(eu.sixDigit),
+    score: Math.round(eu.confidenceScore * 1000) / 10,
+    confidence: confidenceOf(eu.sixDigitConfidence),
+    candidates: eu.codes.slice(0, 5).map((code) => ({ taricCode: code, description: described.get(code) ?? '', score: Math.round((mass.get(code) ?? 0) * 1000) / 10 })),
+    tableVersion: eu.htsRelease,
+    source: EU_SOURCE,
+    model: { name: HTS_MODEL_NAME, version: HTS_MODEL_VERSION, url: HTS_MODEL_HOMEPAGE },
+  };
+}
+
+/** EU だけの答え（判例・CPSC・FDA・手元の関税率表は使わない。確かめるのは、分岐点の質問と素材だけ）。 */
+async function predictEuOnly(options: PredictHtsOptions, answer: HtsModelAnswer, base: HtsNextArgs): Promise<PredictHtsEuOnlyResult> {
+  const model = answer.tariffs.eu!;
+  const eu = euPart(model);
+  const question = model.questions[0];
+  const decision = question ? await decisionPointFor(question, 'eu', base) : undefined;
+  const missingInputs: string[] = [];
+  const clarifyingQuestions: string[] = [];
+  if (decision && (question?.ask || eu.confidence === 'low')) {
+    missingInputs.push('classificationDetail');
+    clarifyingQuestions.push(decisionPointText(decision));
+  }
+  if (eu.confidence !== 'high' && !options.material?.trim()) {
+    missingInputs.push('material');
+    clarifyingQuestions.push(MATERIAL_QUESTION);
+  }
+  return {
+    tariff: 'eu',
+    detectedSubheading: eu.sixDigit,
+    decisionPoints: decision ? [decision] : undefined,
+    eu,
+    disclaimer: DISCLAIMER_EU,
+    inputCompleteness: missingInputs.length > 0 ? 'partial' : 'complete',
+    missingInputs: missingInputs.length > 0 ? missingInputs : undefined,
+    clarifyingQuestions: clarifyingQuestions.length > 0 ? clarifyingQuestions : undefined,
+    impactExplanation:
+      missingInputs.length > 0
+        ? `一部の情報（${missingInputs.join('、')}）が未指定のため、暫定的な CN・TARIC の候補を示しています。区分と素材で、CN の 8 桁と TARIC の 10 桁が変わります。`
+        : '商品の情報から、CN・TARIC の候補を特定しました。',
+  };
+}
+
 /**
- * 商品情報（商品名・説明・素材など。英語でも日本語でもよい）から、米国の10桁HTSコード候補・関税率・規制要件を推測する。
+ * 商品情報（商品名・説明・素材など。英語でも日本語でもよい）から、米国の10桁HTSコード候補・関税率・規制要件を推測する（tariff で EU の CN・TARIC も）。
  * 10桁は関税分類モデル（hts_model.ts）が決める。説明文・税率は USITC 公式の関税率表（最新の版）から引き、CBP の分類判例は根拠として添える。
  */
+export async function predictHtsCode(options: PredictHtsOptions & { tariff?: 'us' }): Promise<PredictHtsUsResult>;
+export async function predictHtsCode(options: PredictHtsOptions): Promise<PredictHtsResult>;
 export async function predictHtsCode(options: PredictHtsOptions): Promise<PredictHtsResult> {
   const productName = options.productName?.trim();
   if (!productName) {
@@ -1399,6 +1517,10 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
   const prefix = options.hsPrefix?.replace(/[.\s]/g, '') ?? '';
   if (!/^(\d{2}){0,5}$/.test(prefix)) {
     throw new TradeInputError('hsPrefix は 2・4・6・8・10 桁の数字で指定してください（decisionPoints の選択肢の next の値）。');
+  }
+  const tariff = options.tariff ?? 'us';
+  if (tariff === 'both' && prefix.length >= 8) {
+    throw new TradeInputError('hsPrefix の 8 桁から先は国ごとに違うので、tariff に国を 1 つ選んでください（us か eu）。');
   }
   // 否定された語（"not ceramic"）は商品の特徴ではないので、モデルに渡す文から外す。外したあとに残る句読点の並び（" , , ."）は 1 つにまとめる
   const clean = (v?: string) =>
@@ -1411,8 +1533,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
           .trim() || undefined
       : undefined;
 
-  // 1. モデルの答えと、根拠に添える判例を並行して取る（判例の索引は英語なので、英語の語が無い品名では引かない）
-  const [answer, cross] = await Promise.all([
+  const classify = (countries: HtsTariff | HtsTariff[]) =>
     classifyHts({
       name: clean(productName) ?? productName,
       material: clean(options.material),
@@ -1421,11 +1542,23 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       prefix: prefix || undefined,
       skip: options.skip,
       attrs: options.attrs,
-      tariff: 'us',
+      tariff: countries,
     }).catch((e: unknown) => {
       // 頼みの誤り（知らない属性・値、hsPrefix と skip で行が残らない）は、利用者の入力の誤り
       throw e instanceof HtsModelInputError ? new TradeInputError(e.message) : e;
-    }),
+    });
+  // next の土台: 今の要求の引数（空の欄は出さない）と、国
+  const baseFor = (country: HtsNextArgs['tariff']): HtsNextArgs => ({
+    tariff: country,
+    ...(prefix ? { hsPrefix: prefix } : {}),
+    ...(options.attrs && Object.keys(options.attrs).length ? { attrs: options.attrs } : {}),
+    ...(options.skip?.length ? { skip: options.skip } : {}),
+  });
+  if (tariff === 'eu') return predictEuOnly(options, await classify('eu'), baseFor('eu'));
+
+  // 1. モデルの答えと、根拠に添える判例を並行して取る（判例の索引は英語なので、英語の語が無い品名では引かない）
+  const [answer, cross] = await Promise.all([
+    classify(tariff === 'both' ? ['us', 'eu'] : 'us'),
     hasEnglishWords(productName)
       ? lookupCrossRulings(crossQueriesFor(productName, options.material))
       : Promise.resolve<CrossLookup>({ status: 'no_rulings', rulings: [] }),
@@ -1450,7 +1583,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
 
   // 3. 信頼度: モデルの「6桁までが正しい確率」から。0.9 以上は high、0.5 以上は medium
   const sixConfidence = fellBack ? 0 : model.sixDigitConfidence;
-  const confidence: 'high' | 'medium' | 'low' = sixConfidence >= HIGH_SIX_CONFIDENCE ? 'high' : sixConfidence >= MEDIUM_SIX_CONFIDENCE ? 'medium' : 'low';
+  const confidence = confidenceOf(sixConfidence);
 
   // 4. 判例: 推測には使わない。最有力の6桁を挙げているものを根拠に、別の6桁を挙げているものを「別の判例」として見せる
   //    判例が挙げた古いコード（改訂で番号が変わったもの）は、現行の6桁に直してから比べる。判例番号の無い判例（URL が空）は出さない
@@ -1475,16 +1608,18 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
     sources: cross.rulings.some((r) => agrees(r, code.slice(0, 6))) ? ['model', 'cbp-ruling'] : ['model'],
   }));
 
-  // 6. 分岐点: モデルの候補が最初に分かれる段の質問（属性・6 桁・10 桁）。モデルの1位を前提にした質問なので、1位を飛ばしたときは出さない。
+  // 6. 分岐点: モデルの候補が最初に分かれる段の質問（属性・6 桁・8 桁・10 桁）。2 か国の答えに、まとめた 6 桁の質問があればそれだけ。
+  //    無ければ、米国、EU の順に国ごとの最初の質問（米国の質問はモデルの1位を前提にしているので、1位を飛ばしたときは出さない）。
   //    利用者に確かめるよう促す（missingInputs・clarifyingQuestions に入れる）のは、モデルが「聞いたほうがよい」と印を付けたときと、確度が low のときだけ
-  const base: HtsNextArgs = {
-    tariff: 'us',
-    ...(prefix ? { hsPrefix: prefix } : {}),
-    ...(options.attrs && Object.keys(options.attrs).length ? { attrs: options.attrs } : {}),
-    ...(options.skip?.length ? { skip: options.skip } : {}),
-  };
-  const question = fellBack ? undefined : model.questions[0];
-  const decision = question ? await decisionPointFor(question, 'us', base) : undefined;
+  const asked: { question: HtsModelQuestion; tariff?: HtsTariff }[] = answer.questions.length
+    ? [{ question: answer.questions[0] }]
+    : [
+        ...(fellBack || !model.questions[0] ? [] : [{ question: model.questions[0], tariff: 'us' as const }]),
+        ...(answer.tariffs.eu?.questions[0] ? [{ question: answer.tariffs.eu.questions[0], tariff: 'eu' as const }] : []),
+      ];
+  const decisions = (await Promise.all(asked.map(async (a) => ({ ...a, point: await decisionPointFor(a.question, a.tariff, baseFor(a.tariff ?? 'both')) })))).filter(
+    (d): d is typeof d & { point: HtsDecisionPoint } => !!d.point,
+  );
 
   // 9. CPSC・FDA の判定（最有力のコードで）
   const category = tidyHts(bestLine.path[0] ?? bestLine.description);
@@ -1510,9 +1645,10 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
     for (const m of inputs ?? []) if (m !== 'exactHtsClassification' && !missingInputs.includes(m)) missingInputs.push(m);
     for (const q of questions ?? []) if (!clarifyingQuestions.includes(q)) clarifyingQuestions.push(q);
   };
-  if (decision && (question?.ask || confidence === 'low')) {
-    missingInputs.push('classificationDetail');
-    clarifyingQuestions.push(decisionPointText(decision));
+  for (const d of decisions) {
+    if (!d.question.ask && confidence !== 'low') continue;
+    if (!missingInputs.includes('classificationDetail')) missingInputs.push('classificationDetail');
+    clarifyingQuestions.push(decisionPointText(d.point));
   }
   addMissing(cpscRes.missingInputs, cpscRes.clarifyingQuestions);
   addMissing(fdaRes.missingInputs, fdaRes.clarifyingQuestions);
@@ -1560,7 +1696,15 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
   ].filter((p): p is string => !!p);
   const toRuling = (r: CrossRuling): PredictHtsRuling => ({ rulingNumber: r.rulingNumber, date: r.date, subject: r.subject, tariffs: r.tariffs, url: r.url });
 
+  // EU（tariff: both）。米国と 6 桁が違えば、注意を添える
+  let eu: PredictHtsEu | undefined;
+  if (answer.tariffs.eu) {
+    eu = euPart(answer.tariffs.eu);
+    if (eu.sixDigit !== formatSubheading(best6)) eu.note = `米国と EU で 6 桁が違います（米国 ${formatSubheading(best6)}、EU ${eu.sixDigit}）。商品に合う方を確かめてください。`;
+  }
+
   return {
+    tariff: tariff === 'both' ? 'both' : 'us',
     detectedSubheading: formatSubheading(best6),
     category,
     bestMatch: {
@@ -1577,7 +1721,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       fda: fdaRes,
     },
     candidates,
-    decisionPoints: decision ? [decision] : undefined,
+    decisionPoints: decisions.length > 0 ? decisions.map((d) => d.point) : undefined,
     evidence: {
       dataFetchedAt: (await htsDataInfo()).fetchedAt,
       model: { name: HTS_MODEL_NAME, version: HTS_MODEL_VERSION, htsRelease: model.htsRelease, url: HTS_MODEL_HOMEPAGE },
@@ -1588,7 +1732,8 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       rulings: supportingRulings.map(toRuling),
       otherRulings: otherRulings.length > 0 ? otherRulings.map(toRuling) : undefined,
     },
-    disclaimer: DISCLAIMER_USITC,
+    eu,
+    disclaimer: eu ? `${DISCLAIMER_USITC}${DISCLAIMER_EU}` : DISCLAIMER_USITC,
     inputCompleteness: missingInputs.length > 0 ? 'partial' : 'complete',
     missingInputs: missingInputs.length > 0 ? missingInputs : undefined,
     clarifyingQuestions: clarifyingQuestions.length > 0 ? clarifyingQuestions : undefined,
@@ -1641,7 +1786,7 @@ export interface CheckProductComplianceResult {
   clarifyingQuestions?: string[];
   impactExplanation?: string;
   htsVerification?: VerifyHtsCodeResult;
-  htsPrediction?: PredictHtsResult;
+  htsPrediction?: PredictHtsUsResult;
   fda?: CheckFdaRegulatedResult;
   cpsc?: CpscCertificateCheckResult;
   actionPlan: string[];
@@ -1812,7 +1957,7 @@ export async function checkProductCompliance(
   const needsMoreInfo = (
     questions: string[],
     missing: string[],
-    htsPrediction?: PredictHtsResult,
+    htsPrediction?: PredictHtsUsResult,
   ): CheckProductComplianceResult => ({
     product: {
       name: productName,
@@ -1840,7 +1985,7 @@ export async function checkProductCompliance(
   }
 
   // 2. HTSコードの確定: 指定が無ければ推測する。指定があっても、章の食い違いの検知のために推測を試みる
-  let htsPrediction: PredictHtsResult | undefined;
+  let htsPrediction: PredictHtsUsResult | undefined;
   let predictionNote: string | undefined;
   try {
     htsPrediction = await predictHtsCode({

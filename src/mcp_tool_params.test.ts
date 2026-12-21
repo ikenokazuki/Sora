@@ -40,7 +40,7 @@ const expected: Record<string, string[]> = {
   search_laws: ['keyword', 'lawId', 'limit'],
   search_music: ['query', 'country', 'entity', 'attribute', 'limit'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
-  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip'],
+  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip', 'tariff'],
   check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
   get_country_context: ['contextId', 'part', 'evidenceIds', 'cursor', 'limit'],
   get_youtube: ['url', 'lang', 'fromSec', 'maxChars', 'limit', 'noCache'],
@@ -1404,6 +1404,20 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
     expect(verify).not.toHaveBeenCalled();
     await call({ productName: 'Green Tea' });
     expect(predict.mock.calls[1][0]).toEqual({ productName: 'Green Tea' });
+  });
+
+  test('tariff: hsCode と "us" は照合する。hsCode と "both" は入力の誤り（照合するコードは 1 つの国の表のもの）。推測には tariff をそのまま渡す', async () => {
+    const { verify, predict } = mockAll();
+    const ok = await call({ hsCode: '9503.00.0073', description: 'plastic toy car', tariff: 'us' });
+    expect(ok.isError, textOf(ok)).toBeFalsy();
+    expect(body(ok).mode).toBe('verify');
+    const both = await call({ hsCode: '9503.00.0073', description: 'plastic toy car', tariff: 'both' });
+    expect(both.isError).toBe(true);
+    expect(textOf(both)).toContain('入力の誤り');
+    expect(textOf(both)).toContain('tariff');
+    expect(verify).toHaveBeenCalledTimes(1);
+    await call({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
+    expect(predict.mock.calls[0][0]).toEqual({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
   });
 
   test('空の hsCode は、指定しなかったのと同じ（推測）', async () => {

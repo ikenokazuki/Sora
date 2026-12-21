@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { clearCache } from '../cache.js';
 import { crossFixture, installExternalApiFixtures } from '../test_fixtures/external_apis.js';
-import { type FakeHtsModel, fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
+import { type FakeHtsModel, byTariff, fakeHtsModel, modelAnswer } from '../test_fixtures/hts_model.js';
 import { within } from '../test_fixtures/browser_slots.js';
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { HTS_EXPORT_URL, resetHtsDataForTest } from './hts_data.js';
@@ -84,6 +84,53 @@ const MUG_HEADING6: HtsModelQuestion = {
     { prefix: '691390', code: '6913905000', label: 'Other (other than: Of porcelain or china):', labelJa: 'その他のもの', probabilityMass: 0.005 },
   ],
   noneOfThese: { label: 'None of these', labelJa: 'どれでもない', skip: ['691200', '691110', '691390'] },
+};
+/** EU の答え（v0.9.0 の EU の Ceramic Coffee Mug の形）。説明は小包の表の英語の道筋と、6 桁までの日本語 */
+function euAnswer(codes: string[], opts: { six?: number; ten?: number; questions?: HtsModelQuestion[] } = {}) {
+  const answer = modelAnswer(codes, { ...opts, tariff: 'eu' });
+  answer.hsCode = { code: codes[0], description: `CERAMIC PRODUCTS > ${codes[0]}`, descriptionJa: '陶磁製品 > 陶磁製の食卓用品' };
+  return answer;
+}
+/** 2 か国をまとめた 6 桁の質問（選択肢は prefix だけで、コードが無い） */
+const JOINT_HEADING6: HtsModelQuestion = {
+  kind: 'heading6',
+  digits: 6,
+  ask: true,
+  confidence: 0.6,
+  prompt: 'Which heading best describes the product?',
+  promptJa: '商品に最も近い区分はどれですか？',
+  options: [
+    { prefix: '691200', label: '', labelJa: '陶磁製の食卓用品（磁器製のものを除く。）', diffLabel: 'CERAMIC PRODUCTS > Ceramic tableware, other than of porcelain or china:', probabilityMass: 0.7 },
+    { prefix: '691110', label: 'Tableware and kitchenware:', labelJa: '食卓用品及び台所用品', probabilityMass: 0.3 },
+  ],
+  noneOfThese: { label: 'None of these', labelJa: 'どれでもない', skip: ['691200', '691110'] },
+};
+/** EU の 8 桁の質問（CN の区分） */
+const EU_HEADING8: HtsModelQuestion = {
+  kind: 'heading8',
+  digits: 8,
+  ask: true,
+  confidence: 0.6,
+  prompt: 'Which subheading?',
+  promptJa: 'どの区分ですか？',
+  options: [
+    { prefix: '69120029', code: '6912002990', label: 'Other', probabilityMass: 0.6 },
+    { prefix: '69120023', code: '6912002390', label: 'Stoneware', probabilityMass: 0.4 },
+  ],
+  noneOfThese: { label: 'None of these', labelJa: 'どれでもない', skip: ['69120029', '69120023'] },
+};
+/** 米国の 10 桁の質問（手元の関税率表にある 2 行） */
+const US_LEAF10: HtsModelQuestion = {
+  kind: 'leaf10',
+  digits: 10,
+  ask: true,
+  confidence: 0.6,
+  prompt: 'Which line?',
+  promptJa: 'どの行ですか？',
+  options: [
+    { prefix: '6912004400', code: '6912004400', label: '', diffLabel: 'Mugs and other steins', probabilityMass: 0.6 },
+    { prefix: '6912004500', code: '6912004500', label: '', diffLabel: 'Cups valued over $5.25 per dozen', probabilityMass: 0.4 },
+  ],
 };
 // ここでは実際の関税率表と判例の応答の抜粋（test_fixtures）で、推測の組み立てを確かめる。精度は eval/hts_predict_cases.json と scripts/eval-hts-predict.ts で測る。
 describe('HTS prediction and product compliance', () => {
@@ -275,6 +322,136 @@ describe('HTS prediction and product compliance', () => {
         const nexts = (res.decisionPoints ?? []).flatMap((dp) => [...dp.options.map((o) => o.next), ...(dp.noneOfThese ? [dp.noneOfThese.next] : [])]);
         expect(nexts.length).toBeGreaterThan(2);
         for (const next of nexts) expect(PredictHtsCodeRequestSchema.safeParse({ ...args, ...next }).success, JSON.stringify(next)).toBe(true);
+      }
+    });
+
+    it('tariff eu returns the CN and TARIC codes with the confidence, candidates, table version and source, and no US parts', async () => {
+      const euModel = fakeHtsModel([[/./, byTariff(modelAnswer(['6912004400']), euAnswer(['6912002990', '6912002390'], { six: 0.97, ten: 0.7 }))]]);
+      setHtsModelForTest(euModel);
+      crossFixture.asked = [];
+      const r = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'eu' });
+      if (r.tariff !== 'eu') throw new Error(`tariff ${r.tariff}`);
+      expect(r.detectedSubheading).toBe('6912.00');
+      expect(r.eu.cnCode).toBe('69120029');
+      expect(r.eu.taricCode).toBe('6912002990');
+      expect(r.eu.description).toBe('CERAMIC PRODUCTS > 6912002990');
+      expect(r.eu.descriptionJa).toBe('陶磁製品 > 陶磁製の食卓用品');
+      expect(r.eu.sixDigit).toBe('6912.00');
+      expect(r.eu.score).toBe(70);
+      expect(r.eu.confidence).toBe('high');
+      expect(r.eu.candidates).toEqual([
+        { taricCode: '6912002990', description: 'CERAMIC PRODUCTS > 6912002990', score: 60 },
+        { taricCode: '6912002390', description: '', score: 40 },
+      ]);
+      expect(r.eu.tableVersion).toBe('XI-20261216');
+      expect(r.eu.source).toContain('Open Government Licence v3.0');
+      expect(r.eu.model).toEqual({ name: 'zeiban', version: HTS_MODEL_VERSION, url: 'https://github.com/ikenokazuki/zeiban' });
+      expect(r.disclaimer).toContain('BTI');
+      // 米国にしか無い部分（関税率表・判例・CPSC・FDA）は出さず、呼ばない
+      for (const key of ['bestMatch', 'candidates', 'category', 'evidence']) expect(key in r, key).toBe(false);
+      expect(crossFixture.asked).toEqual([]);
+      expect(euModel.calls.map((c) => c.tariff)).toEqual(['eu']);
+    });
+
+    it('tariff eu asks for the material and the EU question, without US duty wording', async () => {
+      setHtsModelForTest(fakeHtsModel([[/./, byTariff(modelAnswer(['6912004400']), euAnswer(['6912002990', '6912002390'], { six: 0.4, questions: [EU_HEADING8] }))]]));
+      const r = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'eu' });
+      if (r.tariff !== 'eu') throw new Error(`tariff ${r.tariff}`);
+      expect(r.eu.confidence).toBe('low');
+      expect(r.missingInputs).toEqual(['classificationDetail', 'material']);
+      expect(r.decisionPoints?.[0]).toMatchObject({ kind: 'heading8', tariff: 'eu' });
+      expect(r.decisionPoints?.[0].options.map((o) => o.code)).toEqual(['6912002990', '6912002390']);
+      expect(r.decisionPoints?.[0].options.every((o) => o.generalRate === undefined)).toBe(true);
+      expect(r.impactExplanation).not.toContain('関税率');
+    });
+
+    it('tariff both keeps the US answer as it is, adds eu, and notes when the six digits differ', async () => {
+      const us = modelAnswer(['6912004400', '6912004500']);
+      setHtsModelForTest(fakeHtsModel([[/./, byTariff(us, euAnswer(['6913100090']))]]));
+      const r = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
+      if (r.tariff !== 'both') throw new Error(`tariff ${r.tariff}`);
+      expect(r.bestMatch.htsCode).toBe('6912.00.44.00');
+      expect(r.detectedSubheading).toBe('6912.00');
+      expect(r.eu?.taricCode).toBe('6913100090');
+      expect(r.eu?.note).toBe('米国と EU で 6 桁が違います（米国 6912.00、EU 6913.10）。商品に合う方を確かめてください。');
+      expect(r.disclaimer).toContain('USITC');
+      expect(r.disclaimer).toContain('BTI');
+      // 同じ 6 桁なら、注意は無い
+      setHtsModelForTest(fakeHtsModel([[/./, byTariff(us, euAnswer(['6912002990']))]]));
+      const same = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
+      if (same.tariff !== 'both') throw new Error(`tariff ${same.tariff}`);
+      expect(same.eu?.note).toBeUndefined();
+      // tariff を省けば、米国だけ（eu は無い）
+      const plain = await predictHtsCode({ productName: 'Ceramic Coffee Mug' });
+      expect(plain.tariff).toBe('us');
+      expect(plain.eu).toBeUndefined();
+    });
+
+    it('tariff both below six digits returns the joint six-digit question with noneOfThese and next.tariff both', async () => {
+      const both = fakeHtsModel([[/./, byTariff(modelAnswer(['6912004400', '6912004500']), euAnswer(['6912002990']), { questions: [JOINT_HEADING6] })]]);
+      setHtsModelForTest(both);
+      const r = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'both', hsPrefix: '69' });
+      expect(both.calls[0].tariff).toEqual(['us', 'eu']);
+      expect(r.decisionPoints).toHaveLength(1);
+      const dp = r.decisionPoints?.[0];
+      expect(dp?.kind).toBe('heading6');
+      expect(dp?.tariff).toBeUndefined();
+      expect(dp?.options.map((o) => o.code)).toEqual([undefined, undefined]);
+      expect(dp?.options.map((o) => o.next)).toEqual([
+        { tariff: 'both', hsPrefix: '691200' },
+        { tariff: 'both', hsPrefix: '691110' },
+      ]);
+      expect(dp?.noneOfThese?.next).toEqual({ tariff: 'both', hsPrefix: '69', skip: ['691200', '691110'] });
+      expect(r.missingInputs).toContain('classificationDetail');
+    });
+
+    it('tariff both at six digits returns one question per country, each with its tariff and next.tariff of that country', async () => {
+      setHtsModelForTest(fakeHtsModel([[/./, byTariff(modelAnswer(['6912004400', '6912004500'], { questions: [US_LEAF10] }), euAnswer(['6912002990', '6912002390'], { questions: [EU_HEADING8] }))]]));
+      const r = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'both', hsPrefix: '691200' });
+      expect(r.decisionPoints?.map((dp) => [dp.kind, dp.tariff])).toEqual([
+        ['leaf10', 'us'],
+        ['heading8', 'eu'],
+      ]);
+      expect(r.decisionPoints?.[0].options[0]).toMatchObject({ code: '6912.00.44.00', next: { tariff: 'us', hsPrefix: '6912004400' } });
+      expect(r.decisionPoints?.[1].options[0]).toEqual({ text: 'Other', code: '6912002990', next: { tariff: 'eu', hsPrefix: '69120029' } });
+      expect(r.decisionPoints?.[1].noneOfThese?.next).toEqual({ tariff: 'eu', hsPrefix: '691200', skip: ['69120029', '69120023'] });
+    });
+
+    it('tariff both with an eight-digit hsPrefix is an input error', async () => {
+      const err = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'both', hsPrefix: '69120044' }).catch((e) => e);
+      expect(err).toBeInstanceOf(TradeInputError);
+      expect(err.message).toContain('tariff に国を 1 つ選んでください');
+    });
+
+    it('a failed EU pack fails the eu request with its name, and a following us request still answers', async () => {
+      setHtsModelForTest((req) => {
+        if (req.tariff !== 'us') throw new Error('関税分類モデル（EU の小包）を用意できませんでした（関税分類モデルの取得に失敗しました (HTTP 503): …/tariff-eu.bin）');
+        return modelAnswer(['6912004400']);
+      });
+      for (const tariff of ['eu', 'both'] as const) {
+        const err = await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff }).catch((e) => e);
+        expect(err).not.toBeInstanceOf(TradeInputError);
+        expect(err.message).toContain('tariff-eu.bin');
+      }
+      expect((await predictHtsCode({ productName: 'Ceramic Coffee Mug', tariff: 'us' })).bestMatch.htsCode).toBe('6912.00.44.00');
+    });
+
+    it('every next in an eu answer and in a both answer, merged onto the original arguments, is accepted by the request schema and re-runs', async () => {
+      const runs: [Parameters<typeof fakeHtsModel>[0], Parameters<typeof predictHtsCode>[0]][] = [
+        [[[/./, byTariff(modelAnswer(['6912004400']), euAnswer(['6912002990', '6912002390'], { questions: [EU_HEADING8] }))]], { productName: 'Ceramic Coffee Mug', tariff: 'eu', hsPrefix: '691200' }],
+        [[[/./, byTariff(modelAnswer(['6912004400', '6912004500']), euAnswer(['6912002990']), { questions: [JOINT_HEADING6] })]], { productName: 'Ceramic Coffee Mug', tariff: 'both', hsPrefix: '69' }],
+        [[[/./, byTariff(modelAnswer(['6912004400', '6912004500'], { questions: [US_LEAF10] }), euAnswer(['6912002990', '6912002390'], { questions: [EU_HEADING8] }))]], { productName: 'Ceramic Coffee Mug', tariff: 'both', hsPrefix: '691200' }],
+      ];
+      for (const [rules, args] of runs) {
+        setHtsModelForTest(fakeHtsModel(rules));
+        const res = await predictHtsCode(args);
+        const nexts = (res.decisionPoints ?? []).flatMap((dp) => [...dp.options.map((o) => o.next), ...(dp.noneOfThese ? [dp.noneOfThese.next] : [])]);
+        expect(nexts.length).toBeGreaterThan(2);
+        for (const next of nexts) {
+          const merged = { ...args, ...next };
+          expect(PredictHtsCodeRequestSchema.safeParse(merged).success, JSON.stringify(next)).toBe(true);
+          expect((await predictHtsCode(merged)).tariff, JSON.stringify(next)).toBe(next.tariff);
+        }
       }
     });
 

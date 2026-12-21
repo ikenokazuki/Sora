@@ -66,16 +66,24 @@ export function bothAnswer(us: HtsModelTariffAnswer, eu: HtsModelTariffAnswer, o
   };
 }
 
+/** 頼みの国で答えを選ぶ（米国・EU・2 か国）。fakeHtsModel の規則の答えに使う。 */
+export function byTariff(us: HtsModelTariffAnswer, eu: HtsModelTariffAnswer, opts: { questions?: HtsModelQuestion[] } = {}): (req: HtsModelRequest) => HtsModelResponse {
+  return (req) => (Array.isArray(req.tariff) ? bothAnswer(us, eu, opts) : req.tariff === 'eu' ? eu : us);
+}
+
 export type FakeHtsModel = HtsClassifier & { calls: HtsModelRequest[] };
 
-/** 品名＋説明に当たった最初の規則の応答を返すモデル。受け取った入力は calls に残る。どの規則にも当たらなければ失敗する（規則の書き漏れに気づくため）。 */
-export function fakeHtsModel(rules: [RegExp, HtsModelResponse][]): FakeHtsModel {
+/**
+ * 品名＋説明に当たった最初の規則の応答を返すモデル（答えが関数なら、頼みを渡して呼ぶ）。受け取った入力は calls に残る。
+ * どの規則にも当たらなければ失敗する（規則の書き漏れに気づくため）。
+ */
+export function fakeHtsModel(rules: [RegExp, HtsModelResponse | ((req: HtsModelRequest) => HtsModelResponse)][]): FakeHtsModel {
   const calls: HtsModelRequest[] = [];
   const classify = ((req: HtsModelRequest) => {
     calls.push(req);
     const hit = rules.find(([re]) => re.test(`${req.name} ${req.description ?? ''}`));
     if (!hit) throw new Error(`fakeHtsModel: 規則に無い入力です: ${req.name}`);
-    return hit[1];
+    return typeof hit[1] === 'function' ? hit[1](req) : hit[1];
   }) as FakeHtsModel;
   classify.calls = calls;
   return classify;

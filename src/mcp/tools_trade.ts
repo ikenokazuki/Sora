@@ -103,7 +103,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
   );
 
   // Tool: lookup_hs (HTS/HSコードの照合と推測。hsCode の有無で選ぶ) - DEFERRED
-  const HTS_USAGE = '使い方: hsCode（ユーザーが示したコード）があれば照合し、description（商品の説明）が必須。hsCode を省くと推測し、productName（商品の一般名。英語でも日本語でもよい）が必須で、description・material・productCategory・targetAge・foodContact・hasBattery・hsPrefix・attrs・skip を添えられる。';
+  const HTS_USAGE = '使い方: hsCode（ユーザーが示したコード）があれば照合し、description（商品の説明）が必須。hsCode を省くと推測し、productName（商品の一般名。英語でも日本語でもよい）が必須で、description・material・productCategory・targetAge・foodContact・hasBattery・hsPrefix・attrs・skip を添えられる。tariff で国（us・eu・both）を選ぶ。';
   // onlyForMode に渡す語句。エラーの文にそのまま出る。入力の形で言う
   const WITH_HTS = 'hsCode を指定したとき';
   const WITHOUT_HTS = 'hsCode を省いたとき';
@@ -113,7 +113,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'lookup_hs',
     'trade',
-    '【必須・公式照合・推測厳禁】米国のHTS/HSコードを引く（CPSC・FDAの規制の対象かの判定は check_regulations）。hsCodeがあれば照合: ユーザーから明示提示されたコードを米国USITC公式データ(hts.usitc.gov)と照合し実在検証・正式品目名・一般関税率を取得（HTS Revision 18等の大統領布告・通商法301条Chapter 99特別追加関税リスクも提示。6桁一致時は詳細仕様の確認質問）。hsCodeを省けば推測: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデルが米国通関用10桁HTSコード候補を出し、USITC公式データの一般関税率、CPSC/FDA規制要件、根拠のCBP分類判例を添えます。1位の10桁はそのまま申告に使える精度ではないので、confidence と candidates を見ること。【推測値のでっち上げ厳禁】素材・年齢・食品接触・電池等が不明な場合は勝手に埋めず省略すること。候補が分かれるときは分岐点の質問（素材などの属性・6桁・10桁。decisionPoints）を返すので、ユーザーが選んだ選択肢の next（「どれでもない」は noneOfThese の next）を引数に重ねて再実行してください。返却: mode（verify / predict）と、verify は { verified, matchLevel, officialDescription, generalRate, clarifyingQuestions }、predict は { detectedSubheading, bestMatch, candidates, decisionPoints, evidence, clarifyingQuestions, impactExplanation }',
+    '【必須・公式照合・推測厳禁】米国のHTS/HSコードと、EU の CN・TARIC コードを引く（tariff: us・eu・both。CPSC・FDAの規制の対象かの判定は check_regulations）。hsCodeがあれば照合: ユーザーから明示提示されたコードを米国USITC公式データ(hts.usitc.gov)と照合し実在検証・正式品目名・一般関税率を取得（HTS Revision 18等の大統領布告・通商法301条Chapter 99特別追加関税リスクも提示。6桁一致時は詳細仕様の確認質問）。hsCodeを省けば推測: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデルが米国通関用10桁HTSコード候補を出し、USITC公式データの一般関税率、CPSC/FDA規制要件、根拠のCBP分類判例を添えます。1位の10桁はそのまま申告に使える精度ではないので、confidence と candidates を見ること。【推測値のでっち上げ厳禁】素材・年齢・食品接触・電池等が不明な場合は勝手に埋めず省略すること。候補が分かれるときは分岐点の質問（素材などの属性・6桁・10桁。decisionPoints）を返すので、ユーザーが選んだ選択肢の next（「どれでもない」は noneOfThese の next）を引数に重ねて再実行してください。返却: mode（verify / predict）と、verify は { verified, matchLevel, officialDescription, generalRate, clarifyingQuestions }、predict は { tariff, detectedSubheading, bestMatch, candidates, decisionPoints, evidence, eu, clarifyingQuestions, impactExplanation }（tariff: eu は bestMatch・candidates・evidence が無く、eu に CN・TARIC・確度・候補・表の版）',
     {
       hsCode: z.string().optional().describe('照合するHTSコード（例: "9503.00.0073"）。【推測入力禁止】ユーザーから明示提示されたコードだけを指定すること。コードを推測・特定したいときは省く（商品の説明から推測する）'),
       description: z.string().optional().describe('商品の説明（英語）。hsCode があれば必須で、判定には使わず、根拠の記録として応答の productDescription に返す。省いたときは推測の詳細説明・機能・用途（英語でも日本語でもよい）で、事実だけを書く（"not ceramic" のような否定の語は、読む前に外される）'),
@@ -126,12 +126,17 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       hsPrefix: z.string().optional().describe(`${PredictHtsCodeRequestSchema.shape.hsPrefix.description}。hsCode を省いたときだけ`),
       attrs: PredictHtsCodeRequestSchema.shape.attrs.describe(`${PredictHtsCodeRequestSchema.shape.attrs.description}。hsCode を省いたときだけ`),
       skip: PredictHtsCodeRequestSchema.shape.skip.describe(`${PredictHtsCodeRequestSchema.shape.skip.description}。hsCode を省いたときだけ`),
+      tariff: z
+        .enum(['us', 'eu', 'both'])
+        .optional()
+        .describe('国: "us"（既定。米国の HTS）、"eu"（EU の CN・TARIC。税率は無い）、"both"（推測だけ。米国の答えに eu を足す。hsPrefix は 6 桁まで）。hsCode を指定したとき（照合）は "us"'),
     },
     async (args) => {
       const { hsCode, description, productName } = args;
       // 空の hsCode は、指定しなかったのと同じ（推測）
       const mode = hsCode?.trim() ? WITH_HTS : WITHOUT_HTS;
       const invalid = onlyForMode(mode, [WITHOUT_HTS], args, ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip'], HTS_USAGE)
+        ?? (mode === WITH_HTS && args.tariff && args.tariff !== 'us' ? `${mode}は tariff に "us" を指定してください（照合するコードは 1 つの国の表のもの）。${HTS_USAGE}` : undefined)
         ?? (mode === WITH_HTS && !description?.trim() ? `${mode}は description が必要です（商品の説明。根拠の記録として応答に返す）。${HTS_USAGE}` : undefined)
         ?? (mode === WITHOUT_HTS && !productName?.trim() ? `${mode}は productName が必要です（商品の一般名）。${HTS_USAGE}` : undefined);
       if (invalid) return usageError(invalid);
@@ -151,7 +156,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
         return { isError: true, content: [{ type: 'text', text: `HTS code prediction error: ${errorMessage(err) || err}` }] };
       }
     },
-    { defaultEnabled: deferredDefault, keywords: ['HTS', 'HSコード', '関税分類', 'USITC', '実在確認', '検証', '関税率', 'HTS推測', 'HS推測', '関税分類推測', 'コード検索', 'CBP分類判例', '輸出', '輸入', '貿易', 'コンプライアンス', 'predict_hts_code', 'verify_hts_code'] },
+    { defaultEnabled: deferredDefault, keywords: ['HTS', 'HSコード', '関税分類', 'USITC', 'CN', 'TARIC', 'EU関税分類', '実在確認', '検証', '関税率', 'HTS推測', 'HS推測', '関税分類推測', 'コード検索', 'CBP分類判例', '輸出', '輸入', '貿易', 'コンプライアンス', 'predict_hts_code', 'verify_hts_code'] },
   );
 
   // Tool: check_product_compliance (商品統合コンプライアンス一括判定) - CORE (defaultEnabled: true)
