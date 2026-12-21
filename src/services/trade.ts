@@ -1337,7 +1337,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       : undefined;
 
   // 1. モデルの答えと、根拠に添える判例を並行して取る（判例の索引は英語なので、英語の語が無い品名では引かない）
-  const [model, cross] = await Promise.all([
+  const [answer, cross] = await Promise.all([
     classifyHts({
       name: clean(productName) ?? productName,
       material: clean(options.material),
@@ -1350,6 +1350,8 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       ? lookupCrossRulings(crossQueriesFor(productName, options.material))
       : Promise.resolve<CrossLookup>({ status: 'no_rulings', rulings: [] }),
   ]);
+  // classifyHts は、頼んだ国の答えを必ず入れる（無ければ失敗する）
+  const model = answer.tariffs.us!;
 
   // 2. モデルの候補（10桁）を、手元の関税率表（最新の版）の行に直す。表に無いコード（改訂で行が変わった）は飛ばす
   const mass = new Map(model.alternates.map((x) => [x.code, x.probabilityMass]));

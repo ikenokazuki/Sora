@@ -4,8 +4,8 @@
 // 無ければ、WebAssembly（外からの取り込みが無く、ファイルにも通信にも触れない）として、同じプロセスの中で動かす（1 件の計算は同期で、
 // 数十ミリ秒のあいだ、ほかの処理を止める）。答えは同じ（計算の細部が違うので、確率は 1e-5 未満だけ違うことがある）。
 // 判例の索引と同じく、使われたときだけ取得する（起動時の処理やタイマーは持たない）。取得するのは、コア（目録の zeiban.json・重みと 6 桁までの表の zeiban.bin）と、
-// 国の小包（8・10 桁の表。tariff-us.json・tariff-us.bin）と、実行ファイルが無いときだけ実行部の zeiban.wasm で、SHA-256 はここに固定してある。
-// 初めての呼び出しは、取得と読み込みが済むまで待つ。
+// 頼みに出た国の小包（8・10 桁の表。米国は tariff-us.json・tariff-us.bin、EU は tariff-eu.*）と、実行ファイルが無いときだけ実行部の zeiban.wasm で、SHA-256 はここに固定してある。
+// 初めての呼び出しは、取得と読み込みが済むまで待つ（国の小包は国ごとに用意するので、EU の取得の失敗・待ちは、米国の頼みを止めない）。
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -45,13 +45,21 @@ const RETRY_MS = 60 * 60 * 1000;
 /** 国の表（小包）。us は米国の HTS、eu は EU の CN・TARIC。 */
 export type HtsTariff = 'us' | 'eu';
 
-/** モデルに渡す 1 件。素材と分類は、説明の中に書くより、欄で渡すほうがよく効く。prefix は、もう分かっている頭の桁（2・4・6・8・10 桁）。tariff は国（小包）。 */
+/** 属性の答え（zeiban の attrs の値）。値の並びは「その他」の選択肢、null は「分からない」。 */
+export type HtsAttrValue = string | string[] | null;
+
+/**
+ * モデルに渡す 1 件。素材と分類は、説明の中に書くより、欄で渡すほうがよく効く。prefix は、もう分かっている頭の桁（2・4・6・8・10 桁）。
+ * skip は外す頭の桁（「どれでもない」の答え）、attrs は属性の質問の答え（どちらも zeiban にそのまま渡す）。tariff は国（小包。並びは 2 か国の答え）。
+ */
 export interface HtsModelRequest {
   name: string;
   material?: string;
   categories?: string;
   description?: string;
   prefix?: string;
+  skip?: string[];
+  attrs?: Record<string, HtsAttrValue>;
   tariff: HtsTariff | HtsTariff[];
 }
 
@@ -112,9 +120,40 @@ export interface HtsModelTariffAnswer {
   questions: HtsModelQuestion[];
 }
 
-export type HtsModelResponse = HtsModelTariffAnswer;
+/** 1 か国の答えで、候補が空のとき（prefix・skip に当たる行が無い）。2 か国の答えの中では tariff が無い。 */
+export interface HtsModelEmptyAnswer {
+  tariff?: HtsTariff;
+  codes: [];
+  scores: [];
+  htsRelease: string;
+}
+
+/** 2 か国の答え（zeiban の生の形）。questions は 2 か国をまとめた質問。国ごとの答えには tariff の欄が無い。6 桁と確度は、2 か国でそろうときだけある。 */
+export interface HtsModelMultiAnswer {
+  sixDigit?: string;
+  sixDigitConfidence?: number;
+  questions: HtsModelQuestion[];
+  tariffs: Partial<Record<HtsTariff, Omit<HtsModelTariffAnswer, 'tariff'> | HtsModelEmptyAnswer>>;
+}
+
+/** 子・WebAssembly・テストの偽物が返す、zeiban の生の答え。 */
+export type HtsModelResponse = HtsModelTariffAnswer | HtsModelEmptyAnswer | HtsModelMultiAnswer;
 
 export type HtsClassifier = (req: HtsModelRequest) => HtsModelResponse | Promise<HtsModelResponse>;
+
+/** classifyHts の答え。1 か国の頼みでも同じ形（questions は 2 か国をまとめた質問で、1 か国では空。国ごとの質問は tariffs の中）。 */
+export interface HtsModelAnswer {
+  questions: HtsModelQuestion[];
+  tariffs: Partial<Record<HtsTariff, HtsModelTariffAnswer>>;
+}
+
+/** 頼みの誤り（zeiban のエラーの行: 知らない属性・値、prefix の桁など）と、頼みの国のどれかで候補が空の答え。呼ぶ側は利用者の入力の誤りとして返す。 */
+export class HtsModelInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'HtsModelInputError';
+  }
+}
 
 const DutySchema = z.object({ general: z.string(), special: z.string(), other: z.string() });
 const QuestionSchema = z.object({
@@ -141,10 +180,10 @@ const QuestionSchema = z.object({
   ),
   noneOfThese: z.object({ label: z.string(), labelJa: z.string(), skip: z.array(z.string()) }).optional(),
 });
-/** 実行ファイルの答えの形（HtsModelTariffAnswer）。子は乗っ取られうるので、形の合わない行は約束違反として捨てる。知らない欄（units など）は捨てる */
-const ResponseSchema = z.object({
-  tariff: z.enum(['us', 'eu']),
-  codes: z.array(z.string()),
+const TariffSchema = z.enum(['us', 'eu']);
+const EmptySchema = z.object({ tariff: TariffSchema.optional(), codes: z.tuple([]), scores: z.tuple([]), htsRelease: z.string() });
+const TariffAnswerSchema = z.object({
+  codes: z.array(z.string()).min(1),
   scores: z.array(z.number()),
   htsRelease: z.string(),
   hsCode: z.object({ code: z.string(), description: z.string(), descriptionJa: z.string().optional() }),
@@ -155,6 +194,21 @@ const ResponseSchema = z.object({
   alternates: z.array(z.object({ code: z.string(), description: z.string(), descriptionJa: z.string().optional(), probabilityMass: z.number(), dutyRate: DutySchema })),
   questions: z.array(QuestionSchema),
 });
+const CountrySchema = z.union([TariffAnswerSchema, EmptySchema]);
+/**
+ * 実行ファイルの答えの形（1 か国の答え・空の答え・2 か国の答えのどれか）。子は乗っ取られうるので、形の合わない行は約束違反として捨てる。
+ * 知らない欄（units など）は捨てる
+ */
+const ResponseSchema = z.union([
+  TariffAnswerSchema.extend({ tariff: TariffSchema }),
+  EmptySchema,
+  z.object({
+    sixDigit: z.string().optional(),
+    sixDigitConfidence: z.number().optional(),
+    questions: z.array(QuestionSchema),
+    tariffs: z.object({ us: CountrySchema.optional(), eu: CountrySchema.optional() }),
+  }),
+]);
 /** 分類できない頼み（name が無いなど）のときの、実行ファイルの行 */
 const ErrorLineSchema = z.object({ error: z.string() });
 const ERROR_TEXT_MAX = 300;
@@ -218,7 +272,7 @@ export function nativeHtsClassifier(bin: string, dir: string, limits: ChildLimit
       logKilled(outcome);
       throw new Error(`関税分類モデルが答えませんでした（${outcome.reason === 'time' ? `時間の上限 ${Math.round(limits.hardMs / 1000)} 秒を過ぎました` : 'プロセスが途中で止まりました'}）`);
     }
-    if (outcome.value.kind === 'error') throw new Error(`関税分類モデルが失敗しました（${outcome.value.message}）`);
+    if (outcome.value.kind === 'error') throw new HtsModelInputError(outcome.value.message);
     return outcome.value.response;
   };
 }
@@ -233,7 +287,7 @@ function baseUrl(): string {
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 const CHUNK = 1 << 20;
 
-/** ファイルを少しずつ読んで、each に渡す（一式は 61MB あるので、丸ごとの写しを JS の側に作らない）。 */
+/** ファイルを少しずつ読んで、each に渡す（一式は 75MB あるので、丸ごとの写しを JS の側に作らない）。 */
 function readChunks(path: string, each: (chunk: Uint8Array, offset: number) => void): void {
   const fd = openSync(path, 'r');
   try {
@@ -263,8 +317,16 @@ async function requestFile(name: ModelFile): Promise<Response> {
   return res;
 }
 
+let shaOverride: Partial<Record<ModelFile, string>> = {};
+/** テスト用: 確かめる SHA-256 を、ファイルごとに替える（undefined で、固定の値に戻す）。中身が偽物のファイルで、取得と用意の流れを試すため */
+export function setHtsModelShaForTest(sha?: Partial<Record<ModelFile, string>>): void {
+  shaOverride = sha ?? {};
+}
+
+const expectedSha = (name: ModelFile): string => shaOverride[name] ?? HTS_MODEL_FILES[name];
+
 function assertSha256(name: ModelFile, got: string): void {
-  const want = HTS_MODEL_FILES[name];
+  const want = expectedSha(name);
   if (got !== want) throw new Error(`関税分類モデルの ${name} の SHA-256 が違います（期待 ${want.slice(0, 12)}…、実際 ${got.slice(0, 12)}…）`);
 }
 
@@ -277,12 +339,12 @@ async function fetchFile(name: ModelFile): Promise<Uint8Array> {
 
 /**
  * 保存先に、SHA-256 の合うファイルを用意する（無いか、中身が違えば取得して、tmp に書いてから置き換える）。
- * 取得は、メモリに全体を持たずに tmp へ書き、書いたファイルで SHA-256 を確かめる（一式は 61MB）
+ * 取得は、メモリに全体を持たずに tmp へ書き、書いたファイルで SHA-256 を確かめる（一式は 75MB）
  */
 let tmpSeq = 0;
 async function ensureSaved(name: ModelFile, dir: string): Promise<string> {
   const path = join(dir, name);
-  if (existsSync(path) && sha256File(path) === HTS_MODEL_FILES[name]) return path;
+  if (existsSync(path) && sha256File(path) === expectedSha(name)) return path;
   const res = await requestFile(name);
   mkdirSync(dir, { recursive: true });
   // 呼ぶたびに別の名前（失敗のあとの取り直しが、前の取得の残りの書き込みと、同じ一時ファイルを取り合わない）
@@ -355,83 +417,136 @@ export async function instantiateHtsModel(wasm: Uint8Array, manifest: Uint8Array
       const code = ex.zb_classify(p, bytes.length, TOP_K);
       ex.zb_free(p, bytes.length);
       const text = out();
-      if (code !== 0) throw new Error(`関税分類モデルが失敗しました（${text}）`);
+      if (code !== 0) throw new HtsModelInputError(text);
       return JSON.parse(text) as HtsModelResponse;
     },
     addTariff: (man, bin) => give(ex.zb_load_tariff, '国の小包', man, bin),
   };
 }
 
-/** WebAssembly の経路で取るファイル（実行部・コア・米国の小包） */
-const WASM_FILES = ['zeiban.wasm', 'zeiban.json', 'zeiban.bin', 'tariff-us.json', 'tariff-us.bin'] as const;
+/** コアのファイル（WebAssembly の経路は、実行部の zeiban.wasm も） */
+const CORE_FILES = ['zeiban.json', 'zeiban.bin'] as const;
+const WASM_CORE_FILES = ['zeiban.wasm', ...CORE_FILES] as const;
+const packFiles = (tariff: HtsTariff) => [`tariff-${tariff}.json`, `tariff-${tariff}.bin`] as const;
 
-let current: HtsClassifier | undefined;
-let loading: Promise<HtsClassifier> | undefined;
-/** loading を始めた利用者 */
-let loadingFor = '';
-let lastError: string | undefined;
-let retryAt = 0;
+/** 用意したコア。WebAssembly は、国の小包を addTariff で足す（実行ファイルの子は、保存先のフォルダの小包を、頼みの tariff で選んで読む）。 */
+interface Core {
+  classify: HtsClassifier;
+  addTariff?(manifest: Uint8Array, bin: Uint8Array | string): void;
+}
+
+/** 用意の単位（コアと、国の小包）ごとの状態 */
+interface Slot {
+  value?: unknown;
+  loading?: Promise<unknown>;
+  /** loading を始めた利用者 */
+  owner: string;
+  lastError?: string;
+  retryAt: number;
+}
+type SlotKey = 'core' | HtsTariff;
+const SLOT_LABEL: Record<SlotKey, string> = { core: '', us: '（米国の小包）', eu: '（EU の小包）' };
+let slots = new Map<SlotKey, Slot>();
+let override: HtsClassifier | undefined;
 
 /**
- * モデルを用意する（取得・確かめ・読み込み）。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さず、同じ失敗を返す（Sora の側の混み合いは、その利用者の一時の断りなので覚えない）。
+ * 用意の単位を 1 つ用意する。同時の要求は 1 回にまとめる。失敗したら 1 時間は取り直さず、同じ失敗を返す（Sora の側の混み合いは、その利用者の一時の断りなので覚えない）。
  * まとめた取得が、始めた利用者の混み合い（外への接続・本文の予算）で断られたら、ほかの利用者にはその断りを渡さず、自分の分で取り直す
  */
-export function ensureHtsModel(): Promise<HtsClassifier> {
-  if (current) return Promise.resolve(current);
-  if (lastError && Date.now() < retryAt) return Promise.reject(new Error(`関税分類モデルを用意できませんでした（${lastError}）。しばらくしてから再実行してください`));
-  if (!loading) {
-    loadingFor = currentCaller();
-    loading = (async () => {
-      const root = htsDirectory();
-      const bin = root ? findZeibanBin() : undefined;
-      if (root && bin) {
-        // 実行ファイルがあれば、コアと米国の小包だけを保存して、1 件ごとに別プロセスで読む（zeiban.wasm は取らない）
-        const dir = join(root, HTS_MODEL_NAME);
-        await Promise.all((['zeiban.json', 'zeiban.bin', 'tariff-us.json', 'tariff-us.bin'] as const).map((name) => ensureSaved(name, dir)));
-        current = nativeHtsClassifier(bin, dir);
-      } else if (root) {
-        // 保存してから読む。一式は、保存したファイルから wasm のメモリへ直に読み込む
-        const dir = join(root, HTS_MODEL_NAME);
-        const [wasm, manifest, bundle, usManifest, usBin] = await Promise.all(WASM_FILES.map((name) => ensureSaved(name, dir)));
-        const model = await instantiateHtsModel(readFileSync(wasm), readFileSync(manifest), bundle);
-        model.addTariff(readFileSync(usManifest), usBin);
-        current = model.classify;
-      } else {
-        // 保存先が無い（DB がメモリ上）ときは、取得した中身をそのまま渡す
-        const [wasm, manifest, bundle, usManifest, usBin] = await Promise.all(WASM_FILES.map((name) => fetchFile(name)));
-        const model = await instantiateHtsModel(wasm, manifest, bundle);
-        model.addTariff(usManifest, usBin);
-        current = model.classify;
-      }
-      lastError = undefined;
-      return current;
-    })()
+function prepare<T>(key: SlotKey, load: () => Promise<T>): Promise<T> {
+  let slot = slots.get(key);
+  if (!slot) {
+    slot = { owner: '', retryAt: 0 };
+    slots.set(key, slot);
+  }
+  if (slot.value !== undefined) return Promise.resolve(slot.value as T);
+  if (slot.lastError && Date.now() < slot.retryAt) {
+    return Promise.reject(new Error(`関税分類モデル${SLOT_LABEL[key]}を用意できませんでした（${slot.lastError}）。しばらくしてから再実行してください`));
+  }
+  if (!slot.loading) {
+    // 状態は、この slot に書く（テストの差し替えで slots が替わったあとに終わった取得は、新しい状態に触れない）
+    const s = slot;
+    s.owner = currentCaller();
+    s.loading = load()
+      .then((value) => {
+        s.value = value;
+        s.lastError = undefined;
+        return value;
+      })
       .catch((err) => {
-        if (err instanceof ResourceBusyError) throw err;
-        lastError = errorMessage(err);
-        retryAt = Date.now() + RETRY_MS;
+        if (!(err instanceof ResourceBusyError)) {
+          s.lastError = errorMessage(err);
+          s.retryAt = Date.now() + RETRY_MS;
+        }
         throw err;
       })
       .finally(() => {
-        loading = undefined;
+        s.loading = undefined;
       });
   }
-  const owner = loadingFor;
-  return loading.catch((err) => {
-    if (err instanceof ResourceBusyError && owner !== currentCaller()) return ensureHtsModel();
+  const owner = slot.owner;
+  return (slot.loading as Promise<T>).catch((err) => {
+    if (err instanceof ResourceBusyError && owner !== currentCaller()) return prepare(key, load);
     throw err;
   });
 }
 
-/** 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。 */
-export async function classifyHts(req: HtsModelRequest): Promise<HtsModelResponse> {
-  return await (await ensureHtsModel())(req);
+async function loadCore(): Promise<Core> {
+  const root = htsDirectory();
+  const bin = root ? findZeibanBin() : undefined;
+  if (root && bin) {
+    // 実行ファイルがあれば、コアを保存して、1 件ごとに別プロセスで読む（zeiban.wasm は取らない）
+    const dir = join(root, HTS_MODEL_NAME);
+    await Promise.all(CORE_FILES.map((name) => ensureSaved(name, dir)));
+    return { classify: nativeHtsClassifier(bin, dir) };
+  }
+  if (root) {
+    // 保存してから読む。一式は、保存したファイルから wasm のメモリへ直に読み込む
+    const [wasm, manifest, bundle] = await Promise.all(WASM_CORE_FILES.map((name) => ensureSaved(name, join(root, HTS_MODEL_NAME))));
+    return instantiateHtsModel(readFileSync(wasm), readFileSync(manifest), bundle);
+  }
+  // 保存先が無い（DB がメモリ上）ときは、取得した中身をそのまま渡す
+  const [wasm, manifest, bundle] = await Promise.all(WASM_CORE_FILES.map((name) => fetchFile(name)));
+  return instantiateHtsModel(wasm, manifest, bundle);
+}
+
+/** 国の小包を用意する（コアの取得と並べて取得し、WebAssembly なら、コアの用意を待って足す）。 */
+async function loadPack(tariff: HtsTariff): Promise<true> {
+  const root = htsDirectory();
+  const [manifest, bin] = root
+    ? await Promise.all(packFiles(tariff).map((name) => ensureSaved(name, join(root, HTS_MODEL_NAME))))
+    : await Promise.all(packFiles(tariff).map((name) => fetchFile(name)));
+  const core = await prepare('core', loadCore);
+  core.addTariff?.(typeof manifest === 'string' ? readFileSync(manifest) : manifest, bin);
+  return true;
+}
+
+/** モデルのコアと、渡した国の小包を用意する（取得・確かめ・読み込み。用意は国ごとなので、ほかの国の失敗・取得中を待たない）。 */
+export async function ensureHtsModel(tariffs: HtsTariff[]): Promise<HtsClassifier> {
+  if (override) return override;
+  const core = prepare('core', loadCore);
+  await Promise.all([core, ...tariffs.map((tariff) => prepare(tariff, () => loadPack(tariff)))]);
+  return (await core).classify;
+}
+
+const isEmpty = (answer: Omit<HtsModelTariffAnswer, 'tariff'> | HtsModelEmptyAnswer | undefined): answer is HtsModelEmptyAnswer | undefined => !answer?.codes.length;
+
+/** 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。頼みの国のどれかで候補が空なら HtsModelInputError。 */
+export async function classifyHts(req: HtsModelRequest): Promise<HtsModelAnswer> {
+  const asked = Array.isArray(req.tariff) ? req.tariff : [req.tariff];
+  const raw = await (await ensureHtsModel(asked))(req);
+  const multi = 'tariffs' in raw;
+  const tariffs: HtsModelAnswer['tariffs'] = {};
+  for (const tariff of asked) {
+    const answer = multi ? raw.tariffs[tariff] : raw;
+    if (isEmpty(answer)) throw new HtsModelInputError('指定の hsPrefix・skip に当たる行がありません');
+    tariffs[tariff] = { ...answer, tariff };
+  }
+  return { questions: multi ? raw.questions : [], tariffs };
 }
 
 /** テスト用: モデルを差し替える（undefined で、読み込み前の状態に戻す）。 */
 export function setHtsModelForTest(classifier?: HtsClassifier): void {
-  current = classifier;
-  loading = undefined;
-  lastError = undefined;
-  retryAt = 0;
+  override = classifier;
+  slots = new Map();
 }

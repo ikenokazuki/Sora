@@ -1,5 +1,5 @@
-// テスト用の関税分類モデル。本物（約 62MB を取得して読み込む）の代わりに、品名に当たった規則の応答を返す。
-import type { HtsClassifier, HtsModelQuestion, HtsModelRequest, HtsModelResponse, HtsModelTariffAnswer, HtsTariff } from '../services/hts_model.js';
+// テスト用の関税分類モデル。本物（コアと国の小包で約 87MB を取得して読み込む）の代わりに、品名に当たった規則の応答を返す。
+import type { HtsClassifier, HtsModelMultiAnswer, HtsModelQuestion, HtsModelRequest, HtsModelResponse, HtsModelTariffAnswer, HtsTariff } from '../services/hts_model.js';
 
 const DUTY = { general: '', special: '', other: '' };
 
@@ -51,6 +51,18 @@ export function modelAnswer(codes: string[], opts: ModelAnswerOptions = {}): Hts
             },
           ]
         : []),
+  };
+}
+
+/** 2 か国の答え（zeiban の生の形。国ごとの答えには tariff の欄が無い）。6 桁と確度は、2 か国の 6 桁がそろうときだけ付く。 */
+export function bothAnswer(us: HtsModelTariffAnswer, eu: HtsModelTariffAnswer, opts: { questions?: HtsModelQuestion[] } = {}): HtsModelMultiAnswer {
+  const { tariff: _us, ...usRest } = us;
+  const { tariff: _eu, ...euRest } = eu;
+  const same = us.sixDigit === eu.sixDigit;
+  return {
+    ...(same ? { sixDigit: us.sixDigit, sixDigitConfidence: Math.min(us.sixDigitConfidence, eu.sixDigitConfidence) } : {}),
+    questions: opts.questions ?? [],
+    tariffs: { us: usRest, eu: euRest },
   };
 }
 

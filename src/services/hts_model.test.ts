@@ -1,13 +1,28 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ResourceBusyError } from '../errors.js';
 import { bodyBudget } from '../net/body_budget.js';
 import { resetHtsDataForTest } from './hts_data.js';
-import { HTS_MODEL_FILES, classifyHts, ensureHtsModel, findZeibanBin, nativeHtsClassifier, setHtsModelForTest, setZeibanBinForTest, zeibanSearchDir } from './hts_model.js';
+import { bothAnswer, modelAnswer } from '../test_fixtures/hts_model.js';
+import { within } from '../test_fixtures/wait.js';
+import {
+  HTS_MODEL_FILES,
+  HtsModelInputError,
+  type HtsModelTariffAnswer,
+  classifyHts,
+  ensureHtsModel,
+  findZeibanBin,
+  nativeHtsClassifier,
+  setHtsModelForTest,
+  setHtsModelShaForTest,
+  setZeibanBinForTest,
+  zeibanSearchDir,
+} from './hts_model.js';
 
-// 関税分類モデルの取得と読み込み。本物のファイル（約 62MB）は、SORA_TEST_HTS_MODEL_DIR にそのフォルダを渡したときだけ読む（ふだんと CI では飛ばす）。
+// 関税分類モデルの取得と読み込み。本物のファイル（v0.9.0 は、コアと 2 つの国の小包で約 87MB）は、SORA_TEST_HTS_MODEL_DIR にそのフォルダを渡したときだけ読む（ふだんと CI では飛ばす）。
 const realModelDir = process.env.SORA_TEST_HTS_MODEL_DIR;
 const tReal = test.skipIf(!realModelDir);
 
@@ -20,17 +35,19 @@ const setEnv = (k: string, v: string | undefined) => {
 };
 const names = Object.keys(HTS_MODEL_FILES);
 
-/** モデルのファイルへの取得を数える。 */
-function countFetches(): { urls: string[]; restore: () => void } {
+/** モデルのファイルへの取得を数える。respond が応答を返したファイルは、本当には取得しない（失敗・取得中のまま、を作る）。 */
+function countFetches(respond?: (name: string) => Promise<Response> | Response | undefined): { urls: string[]; restore: () => void } {
   const original = globalThis.fetch;
   const urls: string[] = [];
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (names.some((n) => raw.endsWith(n))) urls.push(raw);
-    return original(input as never, init);
+    const faked = respond?.(raw.split('/').pop() ?? '');
+    return faked ?? original(input as never, init);
   }) as typeof fetch;
   return { urls, restore: () => { globalThis.fetch = original; } };
 }
+const fileNames = (urls: string[]) => urls.map((u) => u.split('/').pop()).sort();
 
 describe('HTS classification model (zeiban): fetch and load', () => {
   beforeAll(() => {
@@ -46,10 +63,12 @@ describe('HTS classification model (zeiban): fetch and load', () => {
     setHtsModelForTest(undefined);
     // ここの試験は、WebAssembly の経路（3 つのファイル）。実行ファイルの経路は、試験の中で場所を決める
     setZeibanBinForTest(null);
+    setHtsModelShaForTest(undefined);
     setEnv('SORA_HTS_DIR', join(dir, 'hts'));
     rmSync(join(dir, 'hts'), { recursive: true, force: true });
   });
   afterEach(() => {
+    setHtsModelShaForTest(undefined);
     for (const [k, v] of Object.entries(env)) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
@@ -65,12 +84,87 @@ describe('HTS classification model (zeiban): fetch and load', () => {
     return `file://${src}/`;
   }
 
+  const US = modelAnswer(['6912004400']);
+  const EU = modelAnswer(['6912002990'], { tariff: 'eu' });
+  /**
+   * 実行ファイルの経路の偽物: 中身が偽物の 6 つのファイル（SHA-256 は、試験の間だけ、その中身に合わせる）と、
+   * 頼みの国に応じて答える偽の実行ファイル（国の小包がフォルダに無ければ、答えずに止まる）
+   */
+  function fakeModel(): void {
+    const src = join(dir, 'fake');
+    mkdirSync(src, { recursive: true });
+    const sha: Record<string, string> = {};
+    for (const n of names.filter((n) => n !== 'zeiban.wasm')) {
+      writeFileSync(join(src, n), `fake ${n}`);
+      sha[n] = createHash('sha256').update(`fake ${n}`).digest('hex');
+    }
+    setHtsModelShaForTest(sha);
+    setEnv('SORA_HTS_MODEL_URL', `file://${src}/`);
+    const bin = join(dir, 'fake-zeiban');
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nread -r line\ncase "$line" in\n*'"tariff":"eu"'*) [ -f "$1/tariff-eu.bin" ] || exit 5; echo '${JSON.stringify(EU)}';;\n*) [ -f "$1/tariff-us.bin" ] || exit 5; echo '${JSON.stringify(US)}';;\nesac\n`,
+    );
+    chmodSync(bin, 0o755);
+    setZeibanBinForTest(bin);
+  }
+
+  it('fetches only the core and the US pack for a US request, and the EU pack only when a request names EU', async () => {
+    fakeModel();
+    const fetches = countFetches();
+    try {
+      expect((await classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'us' })).tariffs.us?.codes[0]).toBe('6912004400');
+      expect(fileNames(fetches.urls)).toEqual(['tariff-us.bin', 'tariff-us.json', 'zeiban.bin', 'zeiban.json']);
+      expect((await classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'eu' })).tariffs.eu?.codes[0]).toBe('6912002990');
+      expect(fileNames(fetches.urls)).toEqual(['tariff-eu.bin', 'tariff-eu.json', 'tariff-us.bin', 'tariff-us.json', 'zeiban.bin', 'zeiban.json']);
+    } finally {
+      fetches.restore();
+    }
+  });
+
+  it('keeps answering US requests while the EU pack fails, and remembers the EU failure for an hour', async () => {
+    fakeModel();
+    const fetches = countFetches((name) => (name === 'tariff-eu.bin' ? new Response('busy', { status: 503 }) : undefined));
+    try {
+      const eu = await within(5_000, classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'eu' }).catch((e) => e));
+      expect(String(eu.message)).toContain('tariff-eu.bin');
+      expect((await classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'us' })).tariffs.us?.codes[0]).toBe('6912004400');
+      const count = fetches.urls.length;
+      const again = await within(5_000, classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'eu' }).catch((e) => e));
+      expect(String(again.message)).toContain('EU の小包');
+      expect(String(again.message)).toContain('tariff-eu.bin');
+      expect(fetches.urls).toHaveLength(count);
+    } finally {
+      fetches.restore();
+    }
+  });
+
+  it('answers a US request without waiting for an EU pack that is still downloading', async () => {
+    fakeModel();
+    let release = () => {};
+    const held = new Promise<Response>((resolve) => {
+      release = () => resolve(new Response('late', { status: 503 }));
+    });
+    const fetches = countFetches((name) => (name === 'tariff-eu.bin' ? held : undefined));
+    try {
+      const eu = classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'eu' }).catch((e) => e);
+      const us = await within(3_000, classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'us' }));
+      expect(us.tariffs.us?.codes[0]).toBe('6912004400');
+      expect(fetches.urls.some((u) => u.endsWith('tariff-eu.bin'))).toBe(true);
+      release();
+      expect(String((await within(3_000, eu)).message)).toContain('tariff-eu.bin');
+    } finally {
+      release();
+      fetches.restore();
+    }
+  });
+
   it('refuses files whose SHA-256 differs from the pinned one, does not save them, and keeps the failure instead of fetching again', async () => {
     setEnv('SORA_HTS_MODEL_URL', wrongFiles());
     const fetches = countFetches();
     try {
       // 同時の呼び出しは 1 回の取得にまとめる（WebAssembly の経路のファイルは 5 つ: 実行部・コア・米国の小包）
-      const results = await Promise.allSettled([ensureHtsModel(), ensureHtsModel(), classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'us' })]);
+      const results = await Promise.allSettled([ensureHtsModel(['us']), ensureHtsModel(['us']), classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'us' })]);
       expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected']);
       expect(String((results[0] as PromiseRejectedResult).reason)).toContain('SHA-256 が違います');
       expect(fetches.urls).toHaveLength(5);
@@ -109,14 +203,14 @@ describe('HTS classification model (zeiban): fetch and load', () => {
 
   it('says which file could not be fetched', async () => {
     setEnv('SORA_HTS_MODEL_URL', `file://${join(dir, 'missing')}/`);
-    const err = await ensureHtsModel().catch((e) => e);
+    const err = await ensureHtsModel(['us']).catch((e) => e);
     expect(err).toBeInstanceOf(Error);
     expect(String(err.message)).toMatch(/zeiban\.(wasm|json|bin)|missing/);
   });
 
   it('rejects a location the setting does not allow (only https:// and file://)', async () => {
     setEnv('SORA_HTS_MODEL_URL', 'ftp://example.com/zeiban/');
-    const err = await ensureHtsModel().catch((e) => e);
+    const err = await ensureHtsModel(['us']).catch((e) => e);
     expect(String(err.message)).toContain('SORA_HTS_MODEL_URL');
   });
 
@@ -124,26 +218,46 @@ describe('HTS classification model (zeiban): fetch and load', () => {
     setEnv('SORA_HTS_MODEL_URL', `file://${realModelDir}/`);
     const fetches = countFetches();
     try {
-      const en = await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: 'us' });
-      expect(en.codes[0]).toBe('6109100012');
-      expect(en.codes).toHaveLength(5);
-      expect(en.sixDigit).toBe('610910');
-      expect(en.htsRelease).toBe('2026HTSRev24');
-      const ja = await classifyHts({ name: 'メンズ 半袖 Tシャツ', material: '綿100% ニット', tariff: 'us' });
-      expect(ja.codes[0]).toBe('6109100012');
-      const narrowed = await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '610990', tariff: 'us' });
-      expect(narrowed.codes[0]).toBe('6109901007');
-      expect(narrowed.codes.every((c) => c.startsWith('610990'))).toBe(true);
-      expect(narrowed.sixDigitConfidence).toBe(1);
+      const en = (await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: 'us' })).tariffs.us;
+      expect(en?.codes[0]).toBe('6109100012');
+      expect(en?.codes).toHaveLength(5);
+      expect(en?.sixDigit).toBe('610910');
+      expect(en?.htsRelease).toBe('2026HTSRev24');
+      const ja = (await classifyHts({ name: 'メンズ 半袖 Tシャツ', material: '綿100% ニット', tariff: 'us' })).tariffs.us;
+      expect(ja?.codes[0]).toBe('6109100012');
+      const narrowed = (await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '610990', tariff: 'us' })).tariffs.us;
+      expect(narrowed?.codes[0]).toBe('6109901007');
+      expect(narrowed?.codes.every((c) => c.startsWith('610990'))).toBe(true);
+      expect(narrowed?.sixDigitConfidence).toBe(1);
       expect(String(await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '61099', tariff: 'us' }).then(() => 'answered', (e) => e))).toContain('prefix');
       // WebAssembly の経路: コアの 2 つ・実行部・米国の小包の 2 つ
-      expect(fetches.urls.map((u) => u.split('/').pop()).sort()).toEqual(['tariff-us.bin', 'tariff-us.json', 'zeiban.bin', 'zeiban.json', 'zeiban.wasm']);
+      expect(fileNames(fetches.urls)).toEqual(['tariff-us.bin', 'tariff-us.json', 'zeiban.bin', 'zeiban.json', 'zeiban.wasm']);
       for (const n of ['tariff-us.bin', 'tariff-us.json', 'zeiban.bin', 'zeiban.json', 'zeiban.wasm']) expect(existsSync(join(dir, 'hts', 'zeiban', n))).toBe(true);
       // 保存済みのファイル（SHA-256 が合うもの）があれば、取得しない
       setHtsModelForTest(undefined);
       setEnv('SORA_HTS_MODEL_URL', `file://${join(dir, 'missing')}/`);
-      expect((await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: 'us' })).codes[0]).toBe('6109100012');
+      expect((await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: 'us' })).tariffs.us?.codes[0]).toBe('6109100012');
       expect(fetches.urls).toHaveLength(5);
+    } finally {
+      fetches.restore();
+    }
+  }, 60_000);
+
+  tReal('answers EU and both from the real files: mug → 6912002990 (EU), t-shirt both → us 6109100012 / eu 6109100090', async () => {
+    setEnv('SORA_HTS_MODEL_URL', `file://${realModelDir}/`);
+    const fetches = countFetches();
+    try {
+      const mug = (await classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'eu' })).tariffs.eu;
+      expect(mug?.codes[0]).toBe('6912002990');
+      expect(mug?.htsRelease).toBe('XI-20261216');
+      expect(fileNames(fetches.urls)).toEqual(['tariff-eu.bin', 'tariff-eu.json', 'zeiban.bin', 'zeiban.json', 'zeiban.wasm']);
+      const both = await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: ['us', 'eu'] });
+      expect(both.tariffs.us?.codes[0]).toBe('6109100012');
+      expect(both.tariffs.eu?.codes[0]).toBe('6109100090');
+      expect(both.tariffs.eu?.tariff).toBe('eu');
+      const bad = await classifyHts({ name: 'Ceramic Coffee Mug', attrs: { material: 'gold' }, tariff: 'eu' }).catch((e) => e);
+      expect(bad).toBeInstanceOf(HtsModelInputError);
+      expect(bad.message).toBe('不明な属性値: material=gold');
     } finally {
       fetches.restore();
     }
@@ -156,14 +270,14 @@ describe('HTS classification model (zeiban): fetch and load', () => {
     setZeibanBinForTest(nativeBin);
     const fetches = countFetches();
     try {
-      const en = await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: 'us' });
-      expect(en.codes[0]).toBe('6109100012');
-      expect(en.codes).toHaveLength(5);
-      expect(en.htsRelease).toBe('2026HTSRev24');
-      const ja = await classifyHts({ name: 'メンズ 半袖 Tシャツ', material: '綿100% ニット', tariff: 'us' });
-      expect(ja.codes[0]).toBe('6109100012');
-      const narrowed = await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '610990', tariff: 'us' });
-      expect(narrowed.codes[0]).toBe('6109901007');
+      const en = (await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: 'us' })).tariffs.us;
+      expect(en?.codes[0]).toBe('6109100012');
+      expect(en?.codes).toHaveLength(5);
+      expect(en?.htsRelease).toBe('2026HTSRev24');
+      const ja = (await classifyHts({ name: 'メンズ 半袖 Tシャツ', material: '綿100% ニット', tariff: 'us' })).tariffs.us;
+      expect(ja?.codes[0]).toBe('6109100012');
+      const narrowed = (await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '610990', tariff: 'us' })).tariffs.us;
+      expect(narrowed?.codes[0]).toBe('6109901007');
       let refused: unknown;
       try {
         await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '61099', tariff: 'us' });
@@ -172,8 +286,13 @@ describe('HTS classification model (zeiban): fetch and load', () => {
       }
       expect(String(refused)).toContain('prefix');
       // 実行ファイルの経路: コアの 2 つと米国の小包の 2 つ（実行部の zeiban.wasm は取らない）
-      expect(fetches.urls.map((u) => u.split('/').pop()).sort()).toEqual(['tariff-us.bin', 'tariff-us.json', 'zeiban.bin', 'zeiban.json']);
+      expect(fileNames(fetches.urls)).toEqual(['tariff-us.bin', 'tariff-us.json', 'zeiban.bin', 'zeiban.json']);
       expect(existsSync(join(dir, 'hts', 'zeiban', 'zeiban.wasm'))).toBe(false);
+      // EU と 2 か国（EU の小包を足しても、米国の答えは変わらない）
+      expect((await classifyHts({ name: 'Ceramic Coffee Mug', tariff: 'eu' })).tariffs.eu?.codes[0]).toBe('6912002990');
+      const both = await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted', tariff: ['us', 'eu'] });
+      expect(both.tariffs.us?.codes[0]).toBe('6109100012');
+      expect(both.tariffs.eu?.codes[0]).toBe('6109100090');
     } finally {
       fetches.restore();
     }
@@ -185,7 +304,49 @@ describe('HTS classification model: test double', () => {
   it('uses the classifier a test installs, without fetching anything', async () => {
     setHtsModelForTest(() => ({ tariff: 'us', codes: ['6912004400'], scores: [0], htsRelease: 'r', hsCode: { code: '6912004400', description: '' }, sixDigit: '691200', confidenceScore: 1, sixDigitConfidence: 1, dutyRate: { general: '', special: '', other: '' }, alternates: [], questions: [] }));
     try {
-      expect((await classifyHts({ name: 'x', tariff: 'us' })).codes).toEqual(['6912004400']);
+      expect((await classifyHts({ name: 'x', tariff: 'us' })).tariffs.us?.codes).toEqual(['6912004400']);
+    } finally {
+      setHtsModelForTest(undefined);
+    }
+  });
+
+  it('puts a one-country answer and a two-country answer into the same shape', async () => {
+    const us = modelAnswer(['6912004400']);
+    const eu = modelAnswer(['6912002990'], { tariff: 'eu' });
+    const question = {
+      kind: 'heading6' as const,
+      digits: 6,
+      ask: true,
+      confidence: 0.5,
+      prompt: 'Which is the closest?',
+      promptJa: 'どれが最も近いですか？',
+      options: [{ prefix: '691200', label: 'Other ceramic', probabilityMass: 0.6 }, { prefix: '691110', label: 'Porcelain', probabilityMass: 0.4 }],
+    };
+    setHtsModelForTest((req) => (Array.isArray(req.tariff) ? bothAnswer(us, eu, { questions: [question] }) : us));
+    try {
+      expect(await classifyHts({ name: 'mug', tariff: 'us' })).toEqual({ questions: [], tariffs: { us } });
+      const both = await classifyHts({ name: 'mug', tariff: ['us', 'eu'] });
+      expect(both.questions).toEqual([question]);
+      expect(both.tariffs).toEqual({ us, eu });
+    } finally {
+      setHtsModelForTest(undefined);
+    }
+  });
+
+  it('turns an empty answer of zeiban (no row under the given hsPrefix and skip), even in one of two countries, into HtsModelInputError', async () => {
+    const { tariff: _, ...us } = modelAnswer(['6109100012']);
+    const empty = { codes: [] as [], htsRelease: 'XI-20261216', scores: [] as [] };
+    const cases = [
+      { tariff: 'eu' as const, answer: { ...empty, tariff: 'eu' as const } },
+      { tariff: ['us' as const, 'eu' as const], answer: { questions: [], sixDigit: '610910', tariffs: { us, eu: empty } } },
+    ];
+    try {
+      for (const { tariff, answer } of cases) {
+        setHtsModelForTest(() => answer);
+        const err = await classifyHts({ name: 'mug', prefix: '6109100012', tariff }).catch((e) => e);
+        expect(err).toBeInstanceOf(HtsModelInputError);
+        expect(err.message).toBe('指定の hsPrefix・skip に当たる行がありません');
+      }
     } finally {
       setHtsModelForTest(undefined);
     }
@@ -262,16 +423,26 @@ describe('HTS classification model: the native zeiban executable, one child per 
 
   it('accepts the answer line of v0.9.0, whose first question is an attribute question without prefix or code', async () => {
     const bin = fakeZeiban('v090', `echo '${JSON.stringify(v090Line)}'`);
-    const got = await nativeHtsClassifier(bin, work, limits)({ name: 'Coaster', tariff: 'eu' });
+    const got = (await nativeHtsClassifier(bin, work, limits)({ name: 'Coaster', tariff: 'eu' })) as HtsModelTariffAnswer;
     expect(got.tariff).toBe('eu');
     expect(got.questions[0].kind).toBe('attribute');
     expect(got.questions[0].attr).toBe('material');
     expect(got.questions[0].options[1].value).toEqual(['metal_copper_brass', 'metal_base_other']);
   });
 
-  it('turns the error line of zeiban (a request it cannot classify) into an error with its text', async () => {
-    const bin = fakeZeiban('error', `echo '{"error":"text か name が要る"}'`);
-    expect((await errorOf(nativeHtsClassifier(bin, work, limits)({ name: '', tariff: 'us' }))).message).toContain('text か name が要る');
+  it('turns the error line of zeiban (an unknown attribute) into HtsModelInputError with its text as is', async () => {
+    const bin = fakeZeiban('error', `echo '{"error":"不明な属性値: material=gold"}'`);
+    const err = await errorOf(nativeHtsClassifier(bin, work, limits)({ name: 'cup', attrs: { material: 'gold' }, tariff: 'us' }));
+    expect(err).toBeInstanceOf(HtsModelInputError);
+    expect(err.message).toBe('不明な属性値: material=gold');
+  });
+
+  it('accepts the empty answer line and the two-country answer line of v0.9.0 (the countries inside carry no tariff)', async () => {
+    const empty = { codes: [], htsRelease: 'XI-20261216', scores: [], tariff: 'eu' };
+    expect(await nativeHtsClassifier(fakeZeiban('empty', `echo '${JSON.stringify(empty)}'`), work, limits)({ name: 'cup', prefix: '6109100012', tariff: 'eu' })).toEqual(empty as never);
+    const both = bothAnswer(answer, { ...answer, tariff: 'eu', htsRelease: 'XI-20261216' });
+    const multi = { ...both, tariffs: { ...both.tariffs, eu: { codes: [], htsRelease: 'XI-20261216', scores: [] } } };
+    expect(await nativeHtsClassifier(fakeZeiban('both', `echo '${JSON.stringify(multi)}'`), work, limits)({ name: 'cup', tariff: ['us', 'eu'] })).toEqual(multi as never);
   });
 
   it('stops the child and fails when it answers in a shape that is not the answer of zeiban (the child may be taken over)', async () => {

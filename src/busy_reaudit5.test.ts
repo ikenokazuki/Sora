@@ -140,8 +140,8 @@ describe('関税分類モデル・関税率表の用意の混み合い', () => {
 
   test('関税分類モデル: 先に始めた利用者の取得の混み合いを、加わった別の利用者に渡さない（別の利用者は、自分で取り直す）', async () => {
     busyFor = 'tenant-a';
-    const a = runAsCaller('tenant-a', () => ensureHtsModel());
-    const b = runAsCaller('tenant-b', () => ensureHtsModel());
+    const a = runAsCaller('tenant-a', () => ensureHtsModel(['us']));
+    const b = runAsCaller('tenant-b', () => ensureHtsModel(['us']));
     expect(await within(a.then(() => undefined, (e: unknown) => e))).toBeInstanceOf(ResourceBusyError);
     // 作り物の上流は一式を返さない（404）ので、取り直しは取得の失敗になる（混み合いではない）
     const error = await within(b.then(() => undefined, (e: unknown) => e));
