@@ -1202,8 +1202,8 @@ export interface PredictHtsRuling {
 
 export interface PredictHtsEvidence {
   dataFetchedAt: string;
-  /** 推測に使った関税分類モデル。htsRelease はモデルが持つ関税率表の版、reader は、日本語用の層で読んだとき 'ja'。 */
-  model: { name: string; version: string; htsRelease: string; reader?: 'ja'; url: string };
+  /** 推測に使った関税分類モデル。htsRelease はモデルが持つ関税率表の版。 */
+  model: { name: string; version: string; htsRelease: string; url: string };
   crossStatus: CrossStatus;
   crossQuery?: string;
   crossNote?: string;
@@ -1344,6 +1344,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       categories: clean(options.productCategory),
       description: clean(options.description),
       prefix: prefix || undefined,
+      tariff: 'us',
     }),
     hasEnglishWords(productName)
       ? lookupCrossRulings(crossQueriesFor(productName, options.material))
@@ -1394,17 +1395,19 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
 
   // 6. 分岐点: モデルの候補が最初に分かれる段の質問（選択肢は公式の文）。モデルの1位を前提にした質問なので、1位を飛ばしたときは出さない。
   //    利用者に確かめるよう促す（missingInputs・clarifyingQuestions に入れる）のは、モデルが「聞いたほうがよい」と印を付けたときと、確度が low のときだけ
-  const question = fellBack ? undefined : model.questions[0];
+  // shortcut: 属性の質問（素材など。選択肢にコードが無い）はまだ返さない。Task 4（next 付きの質問）で作り直す
+  const question = fellBack ? undefined : model.questions.find((q) => q.kind !== 'attribute');
   let decision: HtsDecisionPoint | undefined;
   if (question) {
-    const optionLines = await Promise.all(question.options.map((o) => modelLine(o.code)));
-    const decisionOptions = question.options
+    const coded = question.options.filter((o): o is typeof o & { code: string; prefix: string } => !!o.code && !!o.prefix);
+    const optionLines = await Promise.all(coded.map((o) => modelLine(o.code)));
+    const decisionOptions = coded
       .flatMap((o, i) => (optionLines[i] ? [{ o, line: optionLines[i] as HtsLine }] : []))
       .slice(0, MAX_DECISION_OPTIONS)
-      .map(({ o, line }) => ({ text: truncate(o.label, DECISION_TEXT_LIMIT), htsCode: line.code, generalRate: line.general || undefined, htsPrefix: o.prefix }));
+      .map(({ o, line }) => ({ text: truncate(o.diffLabel || o.label, DECISION_TEXT_LIMIT), htsCode: line.code, generalRate: line.general || undefined, htsPrefix: o.prefix }));
     if (decisionOptions.length >= 2) {
       decision = {
-        question: `分類の確認: 候補が${question.digits}桁の段で分かれています。商品が当たる区分はどれですか？ 選んだ選択肢の htsPrefix を付けて再実行すると、その下から選び直します。`,
+        question: `分類の確認: 候補が${question.digits ?? coded[0].prefix.length}桁の段で分かれています。商品が当たる区分はどれですか？ 選んだ選択肢の htsPrefix を付けて再実行すると、その下から選び直します。`,
         options: decisionOptions,
       };
     }
@@ -1471,9 +1474,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
   }
 
   const reasonParts = [
-    `関税分類モデル（${HTS_MODEL_NAME} ${HTS_MODEL_VERSION}）が商品名・説明から${formatSubheading(best6)}を最有力としました（6桁の確度 ${sixConfidence.toFixed(2)}${
-      model.reader === 'ja' ? '、日本語の文として読みました' : ''
-    }）`,
+    `関税分類モデル（${HTS_MODEL_NAME} ${HTS_MODEL_VERSION}）が商品名・説明から${formatSubheading(best6)}を最有力としました（6桁の確度 ${sixConfidence.toFixed(2)}）`,
     prefix ? `指定された頭の桁（${prefix}）の下から選びました` : undefined,
     fellBack
       ? `モデルの1位（${model.codes[0]}）は手元の関税率表に無いため（モデルの版 ${model.htsRelease}）、表にある次の候補を示しています。確度は当てになりません`
@@ -1506,7 +1507,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
     decisionPoints: decision ? [decision] : undefined,
     evidence: {
       dataFetchedAt: (await htsDataInfo()).fetchedAt,
-      model: { name: HTS_MODEL_NAME, version: HTS_MODEL_VERSION, htsRelease: model.htsRelease, reader: model.reader, url: HTS_MODEL_HOMEPAGE },
+      model: { name: HTS_MODEL_NAME, version: HTS_MODEL_VERSION, htsRelease: model.htsRelease, url: HTS_MODEL_HOMEPAGE },
       crossStatus: cross.status,
       crossQuery: cross.query,
       crossNote: cross.error,

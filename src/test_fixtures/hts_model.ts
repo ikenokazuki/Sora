@@ -1,5 +1,5 @@
 // テスト用の関税分類モデル。本物（約 62MB を取得して読み込む）の代わりに、品名に当たった規則の応答を返す。
-import type { HtsClassifier, HtsModelRequest, HtsModelResponse } from '../services/hts_model.js';
+import type { HtsClassifier, HtsModelQuestion, HtsModelRequest, HtsModelResponse, HtsModelTariffAnswer, HtsTariff } from '../services/hts_model.js';
 
 const DUTY = { general: '', special: '', other: '' };
 
@@ -8,30 +8,49 @@ export interface ModelAnswerOptions {
   six?: number;
   /** 1 位の 10 桁が正しい確率（既定 0.6）。 */
   ten?: number;
-  reader?: 'ja';
+  /** 国（既定 'us'）。 */
+  tariff?: HtsTariff;
+  /** 表の版（既定は米国 '2026HTSRev24'、EU 'XI-20261216'）。 */
   release?: string;
-  /** 候補が分かれる段の質問（桁数と選択肢）。flag は「聞いたほうがよい」の印（既定 true）。 */
+  /** 候補が分かれる段の質問（桁数と選択肢）。kind は桁から決める（6→heading6、8→heading8、10→leaf10）。flag は「聞いたほうがよい」の印（既定 true）。 */
   ask?: { digits: number; options: { prefix: string; label: string; code: string }[]; flag?: boolean };
+  /** 質問をそのまま渡す（ask より優先）。v0.9.0 の実際の答えの形で書く。 */
+  questions?: HtsModelQuestion[];
 }
 
-/** モデルの応答を組み立てる。codes は数字だけの 10 桁で、先頭が 1 位。 */
-export function modelAnswer(codes: string[], opts: ModelAnswerOptions = {}): HtsModelResponse {
+const KIND_BY_DIGITS: Record<number, HtsModelQuestion['kind']> = { 6: 'heading6', 8: 'heading8', 10: 'leaf10' };
+
+/** モデルの応答（1 か国）を組み立てる。codes は数字だけの 10 桁で、先頭が 1 位。 */
+export function modelAnswer(codes: string[], opts: ModelAnswerOptions = {}): HtsModelTariffAnswer {
   const rest = codes.slice(1);
   const ask = opts.ask;
+  const tariff = opts.tariff ?? 'us';
   return {
+    tariff,
     codes,
     scores: codes.map((_, i) => -i),
-    htsRelease: opts.release ?? '2026HTSRev22',
+    htsRelease: opts.release ?? (tariff === 'eu' ? 'XI-20261216' : '2026HTSRev24'),
     hsCode: { code: codes[0], description: '' },
     sixDigit: codes[0].slice(0, 6),
     confidenceScore: opts.ten ?? 0.6,
     sixDigitConfidence: opts.six ?? 0.95,
     dutyRate: DUTY,
     alternates: rest.map((code) => ({ code, description: '', probabilityMass: 0.4 / rest.length, dutyRate: DUTY })),
-    questions: ask
-      ? [{ digits: ask.digits, ask: ask.flag ?? true, confidence: 0.5, options: ask.options.map((o) => ({ ...o, probabilityMass: 1 / ask.options.length, dutyRate: DUTY })) }]
-      : [],
-    reader: opts.reader,
+    questions:
+      opts.questions ??
+      (ask
+        ? [
+            {
+              kind: KIND_BY_DIGITS[ask.digits] ?? 'heading6',
+              digits: ask.digits,
+              ask: ask.flag ?? true,
+              confidence: 0.5,
+              prompt: 'Which is the closest?',
+              promptJa: 'どれが最も近いですか？',
+              options: ask.options.map((o) => ({ ...o, probabilityMass: 1 / ask.options.length, dutyRate: DUTY })),
+            },
+          ]
+        : []),
   };
 }
 

@@ -3,8 +3,9 @@
 // （本文の抽出と同じ範囲から借りた uid に落とし、時間・メモリ・出力量の上限の中で。1 件は起動と読み込みを含めて数十ミリ秒）。
 // 無ければ、WebAssembly（外からの取り込みが無く、ファイルにも通信にも触れない）として、同じプロセスの中で動かす（1 件の計算は同期で、
 // 数十ミリ秒のあいだ、ほかの処理を止める）。答えは同じ（計算の細部が違うので、確率は 1e-5 未満だけ違うことがある）。
-// 判例の索引と同じく、使われたときだけ取得する（起動時の処理やタイマーは持たない）。取得するのは目録の zeiban.json・重みと表の zeiban.bin と、
-// 実行ファイルが無いときだけ実行部の zeiban.wasm で、SHA-256 はここに固定してある。初めての呼び出しは、取得と読み込みが済むまで待つ。
+// 判例の索引と同じく、使われたときだけ取得する（起動時の処理やタイマーは持たない）。取得するのは、コア（目録の zeiban.json・重みと 6 桁までの表の zeiban.bin）と、
+// 国の小包（8・10 桁の表。tariff-us.json・tariff-us.bin）と、実行ファイルが無いときだけ実行部の zeiban.wasm で、SHA-256 はここに固定してある。
+// 初めての呼び出しは、取得と読み込みが済むまで待つ。
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -20,30 +21,38 @@ import { currentCaller } from '../security/caller.js';
 import { htsDirectory } from './hts_data.js';
 
 export const HTS_MODEL_NAME = 'zeiban';
-export const HTS_MODEL_VERSION = '0.2.1';
+export const HTS_MODEL_VERSION = '0.9.0';
 export const HTS_MODEL_HOMEPAGE = 'https://github.com/ikenokazuki/zeiban';
-/** 3 つのファイルを置いた場所。SORA_HTS_MODEL_URL で、鏡や手元のフォルダ（file://）に替えられる。SHA-256 は替えられない（応答の組み立てが、この版に合わせてあるため）。 */
+/** ファイルを置いた場所。SORA_HTS_MODEL_URL で、鏡や手元のフォルダ（file://）に替えられる。SHA-256 は替えられない（応答の組み立てが、この版に合わせてあるため）。 */
 export const HTS_MODEL_URL = `${HTS_MODEL_HOMEPAGE}/releases/download/v${HTS_MODEL_VERSION}/`;
 export const HTS_MODEL_FILES = {
-  'zeiban.wasm': '99a73553df45a426e28a122754cfb1c1cd7e3c828b2d08093eb8796691a73bf0',
-  'zeiban.json': '9f41f627cbfacc3a37efdec0da1e85c6afadb1578cebdde0acc4d5cd1779677e',
-  'zeiban.bin': 'ba2f7883e9d37315c2c64137bd3fbe8d420eb0d552aa9e808b6e43b78a9653e0',
+  'zeiban.wasm': '418b491a7f1f1a686f3a204d15cd025795f3d5a90101c8ce3dd99b6a7df34bb5',
+  'zeiban.json': 'a27de4397c8581a29711e6068eef30a7f75399289cdf924bb6c6fc4b7dde06f3',
+  'zeiban.bin': '3b7b20e25ae6b5739031153b4f2ac227ade7339c6d1d7c23d17b5be27d7f4be0',
+  'tariff-us.json': 'f42fc44f600afc942dd370475957f091533cfb5583f3c50fb03bff22d0f851c5',
+  'tariff-us.bin': 'a2283380470beada63974b06710f8a488c165cd73ab9c5fa8d9275348868e77f',
+  'tariff-eu.json': '4bf30310a19909e1e11753c0e696dcc7c1c765a30eff8139dc68af52bf09c3bf',
+  'tariff-eu.bin': '8a0bdc9c55763548be0eca0731484337ceeaea11e439baf4d06a8517d0609c41',
 } as const;
 type ModelFile = keyof typeof HTS_MODEL_FILES;
 /** 上位の件数。モデルの確度は、この件数で合わせ込んである。 */
 const TOP_K = 5;
 const FETCH_TIMEOUT_MS = 300_000;
-/** モデルのファイル 1 つの大きさの上限（SHA-256 を確かめる前に読む量）。v0.2.1 の一式（zeiban.bin）は 61MB */
+/** モデルのファイル 1 つの大きさの上限（SHA-256 を確かめる前に読む量）。v0.9.0 のコア（zeiban.bin）は 75MB、国の小包は 6MB */
 const HTS_MODEL_MAX_BYTES = 256 * 1024 * 1024;
 const RETRY_MS = 60 * 60 * 1000;
 
-/** モデルに渡す 1 件。素材と分類は、説明の中に書くより、欄で渡すほうがよく効く。prefix は、もう分かっている頭の桁（2・4・6・8・10 桁）。 */
+/** 国の表（小包）。us は米国の HTS、eu は EU の CN・TARIC。 */
+export type HtsTariff = 'us' | 'eu';
+
+/** モデルに渡す 1 件。素材と分類は、説明の中に書くより、欄で渡すほうがよく効く。prefix は、もう分かっている頭の桁（2・4・6・8・10 桁）。tariff は国（小包）。 */
 export interface HtsModelRequest {
   name: string;
   material?: string;
   categories?: string;
   description?: string;
   prefix?: string;
+  tariff: HtsTariff | HtsTariff[];
 }
 
 export interface HtsModelDuty {
@@ -52,56 +61,99 @@ export interface HtsModelDuty {
   other: string;
 }
 
-/** モデルの応答（zeiban の README の「使い方」の形）。コードは数字だけの 10 桁。 */
-export interface HtsModelResponse {
+/** 質問の選択肢。属性の質問は value（「その他」は値の並びで isOther）、桁の質問は prefix（code・dutyRate は代表の行。2 か国をまとめた 6 桁の質問には無い）。 */
+export interface HtsModelOption {
+  prefix?: string;
+  value?: string | string[];
+  isOther?: boolean;
+  label: string;
+  labelJa?: string;
+  /** 選択肢どうしの違いの部分の説明（label が空のことがある）。 */
+  diffLabel?: string;
+  diffLabelJa?: string;
+  code?: string;
+  probabilityMass: number;
+  dutyRate?: HtsModelDuty;
+}
+
+/** 候補が分かれる段の質問。attribute（素材など）→ heading6 → heading8（EU だけ）→ leaf10 の順に出る。ask は、聞いたほうがよいという印。 */
+export interface HtsModelQuestion {
+  kind: 'attribute' | 'heading6' | 'heading8' | 'leaf10';
+  digits?: number;
+  attr?: string;
+  ask: boolean;
+  confidence: number;
+  prompt: string;
+  promptJa: string;
+  options: HtsModelOption[];
+  /** 「どれでもない」。選ぶと、skip の頭の桁を外して呼び直す。 */
+  noneOfThese?: { label: string; labelJa: string; skip: string[] };
+}
+
+/** 1 か国のモデルの答え（zeiban の README の「使い方」の形）。コードは数字だけの 10 桁。 */
+export interface HtsModelTariffAnswer {
+  tariff: HtsTariff;
   /** 上位の 10 桁（点の高い順）。 */
   codes: string[];
   scores: number[];
-  /** モデルが持つ関税率表の版（例: 2026HTSRev22）。 */
+  /** モデルが持つ関税率表の版（例: 2026HTSRev24、EU は XI-20261216）。 */
   htsRelease: string;
-  hsCode: { code: string; description: string };
+  hsCode: { code: string; description: string; descriptionJa?: string };
   sixDigit: string;
   /** 1 位の 10 桁が正しい確率。 */
   confidenceScore: number;
   /** 6 桁までが正しい確率。 */
   sixDigitConfidence: number;
+  /** EU は 3 つとも空。 */
   dutyRate: HtsModelDuty;
   /** 2 位からの候補。probabilityMass は、候補の中での割合。 */
-  alternates: { code: string; description: string; probabilityMass: number; dutyRate: HtsModelDuty }[];
-  /** 候補が分かれる最初の段の質問（0 か 1 個）。ask は、聞いたほうがよいという印。 */
-  questions: {
-    digits: number;
-    ask: boolean;
-    confidence: number;
-    options: { prefix: string; label: string; code: string; probabilityMass: number; dutyRate: HtsModelDuty }[];
-  }[];
-  /** 日本語用の層で読んだときだけ 'ja'。 */
-  reader?: 'ja';
+  alternates: { code: string; description: string; descriptionJa?: string; probabilityMass: number; dutyRate: HtsModelDuty }[];
+  /** 候補が分かれる最初の段の質問（0 か 1 個）。 */
+  questions: HtsModelQuestion[];
 }
+
+export type HtsModelResponse = HtsModelTariffAnswer;
 
 export type HtsClassifier = (req: HtsModelRequest) => HtsModelResponse | Promise<HtsModelResponse>;
 
 const DutySchema = z.object({ general: z.string(), special: z.string(), other: z.string() });
-/** 実行ファイルの答えの形（HtsModelResponse）。子は乗っ取られうるので、形の合わない行は約束違反として捨てる */
+const QuestionSchema = z.object({
+  kind: z.enum(['attribute', 'heading6', 'heading8', 'leaf10']),
+  digits: z.number().optional(),
+  attr: z.string().optional(),
+  ask: z.boolean(),
+  confidence: z.number(),
+  prompt: z.string(),
+  promptJa: z.string(),
+  options: z.array(
+    z.object({
+      prefix: z.string().optional(),
+      value: z.union([z.string(), z.array(z.string())]).optional(),
+      isOther: z.boolean().optional(),
+      label: z.string(),
+      labelJa: z.string().optional(),
+      diffLabel: z.string().optional(),
+      diffLabelJa: z.string().optional(),
+      code: z.string().optional(),
+      probabilityMass: z.number(),
+      dutyRate: DutySchema.optional(),
+    }),
+  ),
+  noneOfThese: z.object({ label: z.string(), labelJa: z.string(), skip: z.array(z.string()) }).optional(),
+});
+/** 実行ファイルの答えの形（HtsModelTariffAnswer）。子は乗っ取られうるので、形の合わない行は約束違反として捨てる。知らない欄（units など）は捨てる */
 const ResponseSchema = z.object({
+  tariff: z.enum(['us', 'eu']),
   codes: z.array(z.string()),
   scores: z.array(z.number()),
   htsRelease: z.string(),
-  hsCode: z.object({ code: z.string(), description: z.string() }),
+  hsCode: z.object({ code: z.string(), description: z.string(), descriptionJa: z.string().optional() }),
   sixDigit: z.string(),
   confidenceScore: z.number(),
   sixDigitConfidence: z.number(),
   dutyRate: DutySchema,
-  alternates: z.array(z.object({ code: z.string(), description: z.string(), probabilityMass: z.number(), dutyRate: DutySchema })),
-  questions: z.array(
-    z.object({
-      digits: z.number(),
-      ask: z.boolean(),
-      confidence: z.number(),
-      options: z.array(z.object({ prefix: z.string(), label: z.string(), code: z.string(), probabilityMass: z.number(), dutyRate: DutySchema })),
-    }),
-  ),
-  reader: z.literal('ja').optional(),
+  alternates: z.array(z.object({ code: z.string(), description: z.string(), descriptionJa: z.string().optional(), probabilityMass: z.number(), dutyRate: DutySchema })),
+  questions: z.array(QuestionSchema),
 });
 /** 分類できない頼み（name が無いなど）のときの、実行ファイルの行 */
 const ErrorLineSchema = z.object({ error: z.string() });
@@ -129,7 +181,7 @@ export function setZeibanBinForTest(bin?: string | null): void {
   zeibanBinOverride = bin;
 }
 
-/** 実行ファイルの子の上限。読み込みと 1 件で、数十ミリ秒・RSS は約 30MB（v0.2.1 の一式） */
+/** 実行ファイルの子の上限。読み込みと 1 件で、0.1 秒ほど・RSS は約 70MB（v0.9.0 のコアと米国の小包） */
 const NATIVE_LIMITS: ChildLimits = { memoryMb: 256, hardMs: 15_000, maxOutputBytes: 256 * 1024, pollMs: 50, exitGraceMs: 1_000 };
 
 type NativeFinal = { kind: 'answer'; response: HtsModelResponse } | { kind: 'error'; message: string };
@@ -250,16 +302,23 @@ interface ZeibanExports {
   zb_alloc(n: number): number;
   zb_free(p: number, n: number): void;
   zb_load(man: number, manLen: number, bin: number, binLen: number): number;
+  zb_load_tariff(man: number, manLen: number, bin: number, binLen: number): number;
   zb_classify(req: number, len: number, k: number): number;
   zb_out_ptr(): number;
   zb_out_len(): number;
 }
 
+/** WebAssembly のモデル。classify で分類し、addTariff で国の小包を足す（足したものは wasm の側が持ち続ける）。 */
+export interface HtsWasmModel {
+  classify: HtsClassifier;
+  addTariff(manifest: Uint8Array, bin: Uint8Array | string): void;
+}
+
 /**
- * wasm を立ち上げ、目録と一式を渡して読み込ませる。一式は、中身（Uint8Array）か、保存したファイルのパスで渡す。
- * パスのときは、wasm のメモリへ直に読み込む（JS の側に 61MB の写しを残さない）。一式の場所は wasm の側が持ち続ける。
+ * wasm を立ち上げ、目録と一式（コア）を渡して読み込ませる。一式・小包は、中身（Uint8Array）か、保存したファイルのパスで渡す。
+ * パスのときは、wasm のメモリへ直に読み込む（JS の側に 75MB の写しを残さない）。一式の場所は wasm の側が持ち続ける。
  */
-export async function instantiateHtsModel(wasm: Uint8Array, manifest: Uint8Array, bundle: Uint8Array | string): Promise<HtsClassifier> {
+export async function instantiateHtsModel(wasm: Uint8Array, manifest: Uint8Array, bundle: Uint8Array | string): Promise<HtsWasmModel> {
   const { instance } = await WebAssembly.instantiate(wasm, {});
   const ex = instance.exports as unknown as ZeibanExports;
   // wasm のメモリは伸びると付け替わるので、使うたびに ex.memory.buffer を取り直す
@@ -269,32 +328,42 @@ export async function instantiateHtsModel(wasm: Uint8Array, manifest: Uint8Array
     return p;
   };
   const out = () => new TextDecoder().decode(new Uint8Array(ex.memory.buffer, ex.zb_out_ptr(), ex.zb_out_len()));
-  let bundlePtr: number;
-  let bundleLen: number;
-  if (typeof bundle === 'string') {
-    bundleLen = statSync(bundle).size;
-    bundlePtr = ex.zb_alloc(bundleLen);
-    const target = new Uint8Array(ex.memory.buffer, bundlePtr, bundleLen); // 読み込みの間は、wasm のメモリを伸ばす呼び出しをしない
-    readChunks(bundle, (chunk, offset) => target.set(chunk, offset));
-  } else {
-    bundleLen = bundle.length;
-    bundlePtr = put(bundle);
-  }
-  const mp = put(manifest);
-  const rc = ex.zb_load(mp, manifest.length, bundlePtr, bundleLen);
-  ex.zb_free(mp, manifest.length);
-  if (rc !== 0) throw new Error(`関税分類モデルを読み込めませんでした（${out()}）`);
+  /** 目録と中身を渡す（zb_load・zb_load_tariff。中身の場所は wasm の側が持ち続けるので、放さない） */
+  const give = (load: ZeibanExports['zb_load'], what: string, man: Uint8Array, body: Uint8Array | string) => {
+    let bodyPtr: number;
+    let bodyLen: number;
+    if (typeof body === 'string') {
+      bodyLen = statSync(body).size;
+      bodyPtr = ex.zb_alloc(bodyLen);
+      const target = new Uint8Array(ex.memory.buffer, bodyPtr, bodyLen); // 読み込みの間は、wasm のメモリを伸ばす呼び出しをしない
+      readChunks(body, (chunk, offset) => target.set(chunk, offset));
+    } else {
+      bodyLen = body.length;
+      bodyPtr = put(body);
+    }
+    const mp = put(man);
+    const rc = load(mp, man.length, bodyPtr, bodyLen);
+    ex.zb_free(mp, man.length);
+    if (rc !== 0) throw new Error(`関税分類モデルの${what}を読み込めませんでした（${out()}）`);
+  };
+  give(ex.zb_load, '一式', manifest, bundle);
   const encoder = new TextEncoder();
-  return (req) => {
-    const bytes = encoder.encode(JSON.stringify(req));
-    const p = put(bytes);
-    const code = ex.zb_classify(p, bytes.length, TOP_K);
-    ex.zb_free(p, bytes.length);
-    const text = out();
-    if (code !== 0) throw new Error(`関税分類モデルが失敗しました（${text}）`);
-    return JSON.parse(text) as HtsModelResponse;
+  return {
+    classify: (req) => {
+      const bytes = encoder.encode(JSON.stringify(req));
+      const p = put(bytes);
+      const code = ex.zb_classify(p, bytes.length, TOP_K);
+      ex.zb_free(p, bytes.length);
+      const text = out();
+      if (code !== 0) throw new Error(`関税分類モデルが失敗しました（${text}）`);
+      return JSON.parse(text) as HtsModelResponse;
+    },
+    addTariff: (man, bin) => give(ex.zb_load_tariff, '国の小包', man, bin),
   };
 }
+
+/** WebAssembly の経路で取るファイル（実行部・コア・米国の小包） */
+const WASM_FILES = ['zeiban.wasm', 'zeiban.json', 'zeiban.bin', 'tariff-us.json', 'tariff-us.bin'] as const;
 
 let current: HtsClassifier | undefined;
 let loading: Promise<HtsClassifier> | undefined;
@@ -316,19 +385,23 @@ export function ensureHtsModel(): Promise<HtsClassifier> {
       const root = htsDirectory();
       const bin = root ? findZeibanBin() : undefined;
       if (root && bin) {
-        // 実行ファイルがあれば、目録と一式だけを保存して、1 件ごとに別プロセスで読む（zeiban.wasm は取らない）
+        // 実行ファイルがあれば、コアと米国の小包だけを保存して、1 件ごとに別プロセスで読む（zeiban.wasm は取らない）
         const dir = join(root, HTS_MODEL_NAME);
-        await Promise.all((['zeiban.json', 'zeiban.bin'] as const).map((name) => ensureSaved(name, dir)));
+        await Promise.all((['zeiban.json', 'zeiban.bin', 'tariff-us.json', 'tariff-us.bin'] as const).map((name) => ensureSaved(name, dir)));
         current = nativeHtsClassifier(bin, dir);
       } else if (root) {
         // 保存してから読む。一式は、保存したファイルから wasm のメモリへ直に読み込む
         const dir = join(root, HTS_MODEL_NAME);
-        const [wasm, manifest, bundle] = await Promise.all((Object.keys(HTS_MODEL_FILES) as ModelFile[]).map((name) => ensureSaved(name, dir)));
-        current = await instantiateHtsModel(readFileSync(wasm), readFileSync(manifest), bundle);
+        const [wasm, manifest, bundle, usManifest, usBin] = await Promise.all(WASM_FILES.map((name) => ensureSaved(name, dir)));
+        const model = await instantiateHtsModel(readFileSync(wasm), readFileSync(manifest), bundle);
+        model.addTariff(readFileSync(usManifest), usBin);
+        current = model.classify;
       } else {
         // 保存先が無い（DB がメモリ上）ときは、取得した中身をそのまま渡す
-        const [wasm, manifest, bundle] = await Promise.all((Object.keys(HTS_MODEL_FILES) as ModelFile[]).map((name) => fetchFile(name)));
-        current = await instantiateHtsModel(wasm, manifest, bundle);
+        const [wasm, manifest, bundle, usManifest, usBin] = await Promise.all(WASM_FILES.map((name) => fetchFile(name)));
+        const model = await instantiateHtsModel(wasm, manifest, bundle);
+        model.addTariff(usManifest, usBin);
+        current = model.classify;
       }
       lastError = undefined;
       return current;

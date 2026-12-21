@@ -27,7 +27,7 @@ const HELMET_OPTIONS = [
   { prefix: '6506103030', label: 'Motorcycle helmets', code: '6506103030' },
 ];
 const MODEL_RULES: Parameters<typeof fakeHtsModel>[0] = [
-  [/マグカップ/, modelAnswer(['6912004400'], { reader: 'ja' })],
+  [/マグカップ/, modelAnswer(['6912004400'])],
   [/block|toy/i, modelAnswer(['9503000073', '9503000071'], { six: 0.97 })],
   [/mug|tableware/i, modelAnswer(['6912004400', '6912004500'])],
   [/helmet/i, modelAnswer(['6506103045', '6506103030'], { six: 0.7, ask: { digits: 10, options: HELMET_OPTIONS } })],
@@ -78,7 +78,7 @@ describe('HTS prediction and product compliance', () => {
       expect(res.bestMatch.cpsc?.eFilingRequired).toBe(true);
       expect(res.candidates.map((c) => c.htsCode)).toEqual(['9503.00.00.73', '9503.00.00.71']);
       expect(res.candidates.map((c) => c.score)).toEqual([60, 40]); // 候補の中での割合
-      expect(res.evidence.model).toMatchObject({ name: 'zeiban', version: HTS_MODEL_VERSION, htsRelease: '2026HTSRev22' });
+      expect(res.evidence.model).toMatchObject({ name: 'zeiban', version: HTS_MODEL_VERSION, htsRelease: '2026HTSRev24' });
       expect(res.evidence.crossStatus).toBe('ok');
       expect(res.evidence.crossQuery).toBe('wooden building blocks'); // "for Toddlers" より前の名詞句で判例を引く
       // 判例が挙げた古い小見出し（9503.30 は 9503.00 に統合された）も、現行の6桁に直して根拠に数える
@@ -90,7 +90,7 @@ describe('HTS prediction and product compliance', () => {
       // モデルに渡すのは、品名・素材・分類・説明だけ（年齢・食品接触・電池は CPSC・FDA の判定に使う）
       expect(model.calls).toHaveLength(1);
       expect(model.calls[0]).toMatchObject({ name: 'Wooden Building Blocks for Toddlers', material: 'wood' });
-      expect(Object.keys(model.calls[0]).sort()).toEqual(['categories', 'description', 'material', 'name', 'prefix']);
+      expect(Object.keys(model.calls[0]).sort()).toEqual(['categories', 'description', 'material', 'name', 'prefix', 'tariff']);
     });
 
     it('flags FDA FD1 for tableware, and marks the candidates that a ruling also cites', async () => {
@@ -163,7 +163,7 @@ describe('HTS prediction and product compliance', () => {
     });
 
     it('skips a model code that is not in the current tariff (the model is pinned to one revision), and stops trusting the model’s confidence', async () => {
-      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['9999000000', '6912004400'], { six: 0.97, ask: { digits: 2, options: [{ prefix: '99', label: 'x', code: '9999000000' }, { prefix: '69', label: 'y', code: '6912004400' }] } })]]));
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['9999000000', '6912004400'], { six: 0.97, ask: { digits: 6, options: [{ prefix: '999900', label: 'x', code: '9999000000' }, { prefix: '691200', label: 'y', code: '6912004400' }] } })]]));
       const res = await predictHtsCode({ productName: 'Ceramic Coffee Mug', material: 'ceramic' });
       expect(res.bestMatch.htsCode).toBe('6912.00.44.00');
       expect(res.bestMatch.confidence).toBe('low');
@@ -238,12 +238,11 @@ describe('HTS prediction and product compliance', () => {
       expect(tea.bestMatch.fda?.priorNoticeRequired).toBe(true);
     });
 
-    it('reads Japanese product text (the model has a reader for it), and does not query the English ruling index for it', async () => {
+    it('reads Japanese product text, and does not query the English ruling index for it', async () => {
       crossFixture.asked = [];
       const res = await predictHtsCode({ productName: '陶器のマグカップ', description: '食器' });
       expect(res.detectedSubheading).toBe('6912.00');
-      expect(res.evidence.model.reader).toBe('ja');
-      expect(res.bestMatch.reason).toContain('日本語');
+      expect('reader' in res.evidence.model).toBe(false);
       expect(res.evidence.crossStatus).toBe('no_rulings');
       expect(crossFixture.asked).toEqual([]);
       expect(model.calls[0]).toMatchObject({ name: '陶器のマグカップ', description: '食器' });
@@ -503,7 +502,6 @@ describe('HTS prediction and product compliance', () => {
       const res = await checkProductCompliance({ productName: '陶器のマグカップ', description: '食器として使う陶器のマグカップ', foodContact: true });
       expect(res.overallStatus).not.toBe('needs_more_info');
       expect(res.product.htsCode).toBe('6912.00.44.00');
-      expect(res.htsPrediction?.evidence.model.reader).toBe('ja');
       expect(res.fda?.fdFlag).toBe('FD1');
     });
 

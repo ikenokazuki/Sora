@@ -2260,7 +2260,6 @@ export const PredictHtsEvidenceSchema = z.object({
     name: z.string().describe('関税分類モデルの名前'),
     version: z.string().describe('モデルの版'),
     htsRelease: z.string().describe('モデルが持つ関税率表の版（例: "2026HTSRev22"）。説明文と税率は、手元の最新の表から引く'),
-    reader: z.enum(['ja']).optional().describe('日本語用の層で読んだとき "ja"'),
     url: z.string().describe('モデルの配布元'),
   }).describe('推測に使った関税分類モデル'),
   crossStatus: z.enum(['ok', 'no_rulings', 'unavailable']).describe('CBP 判例(CROSS)の照会結果: "ok"(判例あり), "no_rulings"(該当なし。英語の語が無い品名では照会しない), "unavailable"(判例の索引の準備中・取得の失敗など)。判例は推測には使わず、根拠として添えるだけ'),

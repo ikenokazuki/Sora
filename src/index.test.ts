@@ -17,7 +17,7 @@ beforeAll(() => {
     // HTS の推測のモデル（約 62MB）は読まず、品名ごとの決まった応答に差し替える
     const helmet = [{ prefix: '6506103045', label: 'Athletic, recreational and sporting headgear', code: '6506103045' }, { prefix: '6506103030', label: 'Motorcycle helmets', code: '6506103030' }];
     setHtsModelForTest(fakeHtsModel([
-      [/マグカップ|mug/i, modelAnswer(['6912004400'], { reader: 'ja' })],
+      [/マグカップ|mug/i, modelAnswer(['6912004400'])],
       [/helmet/i, modelAnswer(['6506103045', '6506103030'], { six: 0.7, ask: { digits: 10, options: helmet } })],
       [/doll|toy|block/i, modelAnswer(['9503000073', '9503000071'], { six: 0.97 })],
     ]));
@@ -4548,7 +4548,7 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(japanese.status).toBe(200);
     const body = (await japanese.json()) as any;
     expect(body.detectedSubheading).toBe('6912.00');
-    expect(body.evidence.model.reader).toBe('ja');
+    expect(body.evidence.model.reader).toBeUndefined();
 
     expect((await post({ description: 'a mug' })).status).toBe(400);
     const badPrefix = await post({ productName: 'Ceramic Coffee Mug', htsPrefix: '691' });
