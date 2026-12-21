@@ -54,7 +54,8 @@ COPY package.json bun.lock* ./
 COPY patches ./patches
 RUN bun install --frozen-lockfile --production \
     && rm -rf node_modules/@wreq-js/binding-*-musl \
-    && test -f node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
+    && test -f node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node \
+    && test -x node_modules/zeiban-bin-linux-x64/zeiban
 COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
 # 読み込めて、上限に決めたプロファイルがあることを、ビルドの時点で確かめる（distroless の最終段は、シェルが無く、ビルド中に実行して確かめられない。
 # server.js に取り込んだ状態での確認は、イメージを作ったあとの scripts/image-smoke.ts）
@@ -170,6 +171,8 @@ COPY --from=ca-bundle /tmp/ca-bundle.pem /etc/ssl/certs/ca-certificates.crt
 # 本文の取り出し（src/extractor/rs_trafilatura.ts が SORA_RS_TRAFILATURA_PATH から呼ぶ）
 COPY --from=rs-trafilatura /src/target/release/extract_stdin /usr/local/bin/rs-trafilatura
 COPY --from=rs-trafilatura /src/LICENSE-MIT /src/LICENSE-APACHE /usr/share/licenses/rs-trafilatura/
+# HTS の推測に使う zeiban の実行ファイル（npm の zeiban-bin-linux-x64。node_modules の中にあり、src/services/hts_model.ts が 1 件ごとに起動する）のライセンス
+COPY --from=prod-deps /app/node_modules/zeiban-bin-linux-x64/LICENSE /usr/share/licenses/zeiban/LICENSE
 # Sora のライセンスと NOTICE。NOTICE が挙げる Apache-2.0 の部品（wreq-js の native に静的に入る wreq・wreq-util・btls・BoringSSL）のため、
 # Apache License 2.0 の本文も置く（Stage 1b の Debian の base-files が持つもの）
 COPY LICENSE NOTICE /usr/share/licenses/sora/

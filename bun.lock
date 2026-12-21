@@ -31,6 +31,9 @@
         "ajv": "^8.17.1",
         "typescript": "5.9.3",
       },
+      "optionalDependencies": {
+        "zeiban-bin-linux-x64": "0.9.0",
+      },
     },
   },
   "patchedDependencies": {
@@ -489,6 +492,8 @@
     "yargs-parser": ["yargs-parser@21.1.1", "", {}, "sha512-tVpsJW7DdjecAiFpbIB1e3qxIQsE6NoPc5/eTdrbbIC4h0LVsWhnoa3g+m2HclBIujHzsxZ4VJVA+GUuc2/LBw=="],
 
     "yauzl": ["yauzl@2.10.0", "", { "dependencies": { "buffer-crc32": "~0.2.3", "fd-slicer": "~1.1.0" } }, "sha512-p4a9I6X6nu6IhoGmBqAcbJy1mlC4j27vEPZX9F4L4/vZT3Lyq1VkFHw/V/PUcB9Buo+DG3iHkT0x3Qya58zc3g=="],
+
+    "zeiban-bin-linux-x64": ["zeiban-bin-linux-x64@0.9.0", "", { "os": "linux", "cpu": "x64" }, "sha512-e5+1P3rpG9uIa2urk/z8JFbPiKl3Sa5zVwSG32UXih9jFJJqpZFEUpXDybLEBzXlMKk+dyyDf73L08X7R4h8RQ=="],
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
