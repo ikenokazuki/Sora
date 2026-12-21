@@ -266,6 +266,32 @@ describe('HTS prediction and product compliance', () => {
       expect(res.missingInputs).toContain('classificationDetail');
     });
 
+    it('the material is asked once: a model question about the material, or an answer in attrs.material, replaces the free-text material question', async () => {
+      const FREE_TEXT = '素材は何ですか？ material に指定して再実行すると';
+      // 確度が high でなく素材が無いと、自由記述の素材の質問を足す（モデルが素材を聞いていないとき）
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { six: 0.6 })]]));
+      const plain = await predictHtsCode({ productName: 'Coffee Mug' });
+      expect(plain.clarifyingQuestions?.filter((q) => q.startsWith(FREE_TEXT))).toHaveLength(1);
+      expect(plain.missingInputs).toContain('material');
+      // モデルが素材を聞くなら、その質問だけ
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { six: 0.6, questions: [MATERIAL_Q] })]]));
+      const asked = await predictHtsCode({ productName: 'Coffee Mug' });
+      expect(asked.decisionPoints?.[0].kind).toBe('attribute');
+      expect(asked.clarifyingQuestions?.filter((q) => q.includes('素材'))).toHaveLength(1);
+      expect(asked.missingInputs).not.toContain('material');
+      // 素材を attrs で答えた（null の「飛ばす」も）あとは、もう聞かない
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { six: 0.6 })]]));
+      for (const material of ['glass_ceramic_stone', null]) {
+        const answered = await predictHtsCode({ productName: 'Coffee Mug', attrs: { material } });
+        expect(answered.clarifyingQuestions?.some((q) => q.startsWith(FREE_TEXT)) ?? false, String(material)).toBe(false);
+        expect(answered.missingInputs ?? [], String(material)).not.toContain('material');
+      }
+      // EU だけの推測も同じ
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912002390', '6912002990'], { six: 0.6, tariff: 'eu', questions: [MATERIAL_Q] })]]));
+      const eu = await predictHtsCode({ productName: 'Coffee Mug', tariff: 'eu' });
+      expect(eu.clarifyingQuestions?.some((q) => q.startsWith(FREE_TEXT)) ?? false).toBe(false);
+    });
+
     it('a heading6 question puts Japanese first, keeps the official English, maps the code to the local table, and returns noneOfThese with the skip added', async () => {
       setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { questions: [MUG_HEADING6] })]]));
       const res = await predictHtsCode({ productName: 'Ceramic Coffee Mug', skip: ['630499'] });

@@ -1441,6 +1441,10 @@ export type PredictHtsResult = PredictHtsUsResult | PredictHtsEuOnlyResult;
 // 信頼度の境目: モデルの「6桁までが正しい確率」（調整用の行で合わせ込んだ値）が 0.9 以上なら high、0.5 以上なら medium、それ未満は low。
 const HIGH_SIX_CONFIDENCE = 0.9;
 const MEDIUM_SIX_CONFIDENCE = 0.5;
+/** 素材を、モデルの属性の質問が聞いているか、attrs で答えた（null の「飛ばす」も）か。そのときは自由記述の素材の質問を重ねない。 */
+const materialCovered = (attrs: PredictHtsOptions['attrs'], questions: (HtsModelQuestion | undefined)[]): boolean =>
+  (attrs !== undefined && Object.hasOwn(attrs, 'material')) || questions.some((q) => q?.kind === 'attribute' && q.attr === 'material');
+
 const MATERIAL_QUESTION =
   '素材は何ですか？ material に指定して再実行すると、素材を踏まえて推測し直します（例: plastic, textile, leather, wood, ceramic, glass, metal, paper など）。PU・ビニールなどの合成皮革は、織物の基布が主体なら textile、そうでなければ plastic で、leather は本革だけです。';
 const MAX_DECISION_OPTIONS = 6;
@@ -1601,7 +1605,7 @@ async function predictEuOnly(options: PredictHtsOptions, answer: HtsModelAnswer,
     missingInputs.push('classificationDetail');
     clarifyingQuestions.push(decisionPointText(decision));
   }
-  if (eu.confidence !== 'high' && !options.material?.trim()) {
+  if (eu.confidence !== 'high' && !options.material?.trim() && !materialCovered(options.attrs, [question])) {
     missingInputs.push('material');
     clarifyingQuestions.push(MATERIAL_QUESTION);
   }
@@ -1772,7 +1776,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
   addMissing(fdaRes.missingInputs, fdaRes.clarifyingQuestions);
   // 確度が高くなく、素材が未指定のとき: 素材を指定すると、素材を踏まえて推測し直せる（同じ品名でも素材で章が分かれる。例: plastic coaster は 3924.10、textile coaster は 6304.93）
   //   CPSC が同じ素材を尋ねているときは、質問を1つにまとめる（CPSC の理由は impactExplanation に残る）
-  if (confidence !== 'high' && !options.material?.trim()) {
+  if (confidence !== 'high' && !options.material?.trim() && !materialCovered(options.attrs, decisions.map((d) => d.question))) {
     if (!missingInputs.includes('material')) missingInputs.push('material');
     for (let i = clarifyingQuestions.length - 1; i >= 0; i--) if (clarifyingQuestions[i].startsWith('製品の主要素材は何ですか')) clarifyingQuestions.splice(i, 1);
     clarifyingQuestions.push(MATERIAL_QUESTION);
