@@ -147,6 +147,16 @@ describe('イメージに入るライセンスの表示', () => {
     expect(finalStage).toMatch(/^COPY --from=wreq-native \/usr\/share\/common-licenses\/Apache-2\.0 \/usr\/share\/licenses\/sora\/Apache-2\.0$/m);
     expect(readFileSync(root('NOTICE'), 'utf8')).toContain('/usr/share/licenses/sora/');
   });
+
+  test('HTS の推測に使う zeiban の実行ファイル（node_modules の中）のライセンスを入れる。npm の版は、範囲でなく 1 つに固定する', () => {
+    expect(finalStage).toContain('COPY --from=prod-deps /app/node_modules/zeiban-bin-linux-x64/LICENSE /usr/share/licenses/zeiban/LICENSE\n');
+    expect(finalStage).toContain('COPY --from=prod-deps /app/node_modules /app/node_modules\n');
+    // 実行ファイルが無ければ、ビルドを落とす（npm のパッケージの構成が変わったとき、黙って WebAssembly に戻らないため）
+    expect(containerfile).toContain('test -x node_modules/zeiban-bin-linux-x64/zeiban');
+    const optional = JSON.parse(readFileSync(root('package.json'), 'utf8')).optionalDependencies as Record<string, string>;
+    expect(optional['zeiban-bin-linux-x64']).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(readFileSync(root('NOTICE'), 'utf8')).toContain('/usr/share/licenses/zeiban/');
+  });
 });
 
 describe('ビルドの文脈（Containerfile が読むリポジトリのファイル）', () => {

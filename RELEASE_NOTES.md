@@ -306,9 +306,10 @@ v4.2.0 から更新する運用者は、次の順に進めてください。詳�
   - 新しい欄 `evidence.model`（モデルの名前・版・モデルの関税率表の版）。
   - `targetAge`・`foodContact` は、推測には使わず、CPSC・FDA の判定にだけ使います。`hasBattery` は、推測にも CPSC・FDA の判定にも使いません（電池の種類で決まる 16 CFR 1263 は、`check_regulations` か `check_product_compliance` の `batteryType` で確かめます）。
 - **精度**: 評価セット（`eval/hts_predict_cases.json`）の1位の6桁は、dev 52 件で 41 → 48 件、test 51 件で 36 → 44 件です。短い通販の商品名（モデルの側のテスト用 422 品）では、6桁 14.0% → 38.4%、10桁 7.1% → 24.9% です。**1位の10桁は、そのまま申告に使える精度ではありません。** 数と限界は `docs/engines/hts-prediction.md` にあります。
-- <a name="v5-hts-model"></a>**運用者へ**: モデルは Sora に同梱していません。HTS の推測が初めて呼ばれたときに、zeiban のリリース（v0.2.1）から 3 つのファイル（`zeiban.wasm`・`zeiban.json`・`zeiban.bin`、約 62MB）を取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。推測を使わなければ、取得もメモリの増えもありません。`check_product_compliance` は、`htsCode` を渡しても、商品情報から推測した章との食い違いを調べるために推測を使うので、取得が起きます（`lookup_hts` の照合・`check_regulations`・`generate_gcc_certificate` は推測を使いません）。
-  - モデルは WebAssembly として、同じプロセスの中で動きます（子プロセスなし。外からの取り込みの無いモジュール）。読み込むとメモリが約 80MB 増え、1 件の計算は約 25 ミリ秒（同期）です。
-  - 外に出られない環境では、3 つのファイルを置いた場所を、新しい設定 `SORA_HTS_MODEL_URL`（`https://` か `file://`）で指定します。SHA-256 は固定なので、別の版のファイルは読めません。
+- <a name="v5-hts-model"></a>**運用者へ**: モデルは Sora に同梱していません。HTS の推測が初めて呼ばれたときに、zeiban のリリース（v0.2.1）からファイル（`zeiban.json`・`zeiban.bin`、約 61MB。実行ファイルが無いときは `zeiban.wasm` も）を取得し、Sora のコードに固定した SHA-256 を確かめて、`SORA_HTS_DIR` の `zeiban/` に保存します。推測を使わなければ、取得もメモリの増えもありません。`check_product_compliance` は、`htsCode` を渡しても、商品情報から推測した章との食い違いを調べるために推測を使うので、取得が起きます（`lookup_hts` の照合・`check_regulations`・`generate_gcc_certificate` は推測を使いません）。
+  - zeiban の実行ファイル（npm の `zeiban-bin-linux-x64` 0.9.0、約 1MB。linux-x64 だけ）は、依存として入り、公開イメージにも入っています。あれば、推測は 1 件ごとに別プロセスで動き、本文の抽出と同じ範囲から借りた uid に落として、時間・メモリ・出力量の上限の中で動かします。1 件は約 30〜40 ミリ秒（子の RSS は約 30MB）で、Sora 本体のプロセスを止めず、本体のメモリも増えません。`SORA_HTS_DIR` の `zeiban/` は、落とした uid の子が読むので、そこまでのディレクトリは、ほかの uid も入れる権限にします（名前つきのボリュームの既定の 0755 なら、そのままで読めます）。
+  - 実行ファイルが無い（linux-x64 でない）ときは、WebAssembly として、同じプロセスの中で動きます（子プロセスなし。外からの取り込みの無いモジュール）。読み込むとメモリが約 80MB 増え、1 件の計算は約 25 ミリ秒（同期）です。答えは、どちらも同じです。
+  - 外に出られない環境では、ファイルを置いた場所を、新しい設定 `SORA_HTS_MODEL_URL`（`https://` か `file://`）で指定します。SHA-256 は固定なので、別の版のファイルは読めません。
   - 取得か読み込みに失敗すると、推測は理由つきのエラーになり、1 時間は取り直しません。`check_product_compliance` も、`htsCode` を省いたときはエラー（REST は 500 `TRADE_ERROR`、MCP は `isError`）で、利用者に商品の情報（`productDetails`）を聞く `needs_more_info` にはしません（サーバー側の失敗で、聞いても直らないためです）。`htsCode` を渡したときは、推測なしで判定を続けます。
 
 ## ツールの統合

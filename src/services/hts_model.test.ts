@@ -1,11 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ResourceBusyError } from '../errors.js';
 import { bodyBudget } from '../net/body_budget.js';
 import { resetHtsDataForTest } from './hts_data.js';
-import { HTS_MODEL_FILES, classifyHts, ensureHtsModel, setHtsModelForTest } from './hts_model.js';
+import { HTS_MODEL_FILES, classifyHts, ensureHtsModel, findZeibanBin, nativeHtsClassifier, setHtsModelForTest, setZeibanBinForTest } from './hts_model.js';
 
 // 関税分類モデルの取得と読み込み。本物のファイル（約 62MB）は、SORA_TEST_HTS_MODEL_DIR にそのフォルダを渡したときだけ読む（ふだんと CI では飛ばす）。
 const realModelDir = process.env.SORA_TEST_HTS_MODEL_DIR;
@@ -39,10 +39,13 @@ describe('HTS classification model (zeiban): fetch and load', () => {
   afterAll(() => {
     rmSync(dir, { recursive: true, force: true });
     setHtsModelForTest(undefined);
+    setZeibanBinForTest(undefined);
     resetHtsDataForTest();
   });
   beforeEach(() => {
     setHtsModelForTest(undefined);
+    // ここの試験は、WebAssembly の経路（3 つのファイル）。実行ファイルの経路は、試験の中で場所を決める
+    setZeibanBinForTest(null);
     setEnv('SORA_HTS_DIR', join(dir, 'hts'));
     rmSync(join(dir, 'hts'), { recursive: true, force: true });
   });
@@ -145,6 +148,36 @@ describe('HTS classification model (zeiban): fetch and load', () => {
       fetches.restore();
     }
   }, 60_000);
+
+  // 実行ファイル（npm の zeiban-bin-linux-x64。linux-x64 のときだけ入る）
+  const nativeBin = join(import.meta.dir, '../../node_modules/zeiban-bin-linux-x64/zeiban');
+  test.skipIf(!realModelDir || !existsSync(nativeBin))('with the executable, gives the same answers from a child per request, and does not fetch zeiban.wasm', async () => {
+    setEnv('SORA_HTS_MODEL_URL', `file://${realModelDir}/`);
+    setZeibanBinForTest(nativeBin);
+    const fetches = countFetches();
+    try {
+      const en = await classifyHts({ name: 'Mens crew neck t-shirt', material: '100% cotton, knitted' });
+      expect(en.codes[0]).toBe('6109100011');
+      expect(en.codes).toHaveLength(5);
+      expect(en.htsRelease).toBe('2026HTSRev22');
+      const ja = await classifyHts({ name: 'メンズ 半袖 Tシャツ', material: '綿100% ニット' });
+      expect(ja.codes[0]).toBe('6109100027');
+      expect(ja.reader).toBe('ja');
+      const narrowed = await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '610990' });
+      expect(narrowed.codes.every((c) => c.startsWith('610990'))).toBe(true);
+      let refused: unknown;
+      try {
+        await classifyHts({ name: 'Mens crew neck t-shirt', prefix: '61099' });
+      } catch (error) {
+        refused = error;
+      }
+      expect(String(refused)).toContain('prefix');
+      expect(fetches.urls.map((u) => u.split('/').pop()).sort()).toEqual(['zeiban.bin', 'zeiban.json']);
+      expect(existsSync(join(dir, 'hts', 'zeiban', 'zeiban.wasm'))).toBe(false);
+    } finally {
+      fetches.restore();
+    }
+  }, 60_000);
 });
 
 // 同じファイルの別の describe に置くと、上の afterAll より先に走ることがあるので、ここでは何も共有しない
@@ -156,5 +189,63 @@ describe('HTS classification model: test double', () => {
     } finally {
       setHtsModelForTest(undefined);
     }
+  });
+});
+
+describe('HTS classification model: the native zeiban executable, one child per request', () => {
+  let work: string;
+  const answer = { codes: ['6912004400'], scores: [0], htsRelease: 'r', hsCode: { code: '6912004400', description: '' }, sixDigit: '691200', confidenceScore: 1, sixDigitConfidence: 1, dutyRate: { general: '', special: '', other: '' }, alternates: [], questions: [] };
+  const limits = { memoryMb: 256, hardMs: 2_000, maxOutputBytes: 64 * 1024, pollMs: 50, exitGraceMs: 500 };
+  beforeAll(() => {
+    work = mkdtempSync(join(tmpdir(), 'sora-hts-native-'));
+  });
+  afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+  /** 本物の代わりの実行ファイル（シェル）。body は、標準入力の 1 行を $line に読んだあとに動く */
+  function fakeZeiban(name: string, body: string): string {
+    const path = join(work, name);
+    writeFileSync(path, `#!/bin/sh\nread -r line\n${body}\n`);
+    chmodSync(path, 0o755);
+    return path;
+  }
+  /** 失敗を返す（expect().rejects は、終わらない Promise で時間切れが効かないので使わない） */
+  async function errorOf(promise: unknown): Promise<Error> {
+    try {
+      await promise;
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error('失敗しなかった');
+  }
+
+  it('finds the executable of the npm package next to the bundle (the image) or in the repository (source), and none elsewhere', () => {
+    const at = (...paths: string[]) => (path: string) => paths.includes(path);
+    expect(findZeibanBin('/app', at('/app/node_modules/zeiban-bin-linux-x64/zeiban'))).toBe('/app/node_modules/zeiban-bin-linux-x64/zeiban');
+    expect(findZeibanBin('/repo/src/services', at('/repo/node_modules/zeiban-bin-linux-x64/zeiban'))).toBe('/repo/node_modules/zeiban-bin-linux-x64/zeiban');
+    expect(findZeibanBin('/elsewhere', () => false)).toBeUndefined();
+  });
+
+  it('starts the executable with the folder of the model and the number of candidates, sends the request as one line, and returns the answer line', async () => {
+    const bin = fakeZeiban('ok', `[ "$1" = "${work}/model" ] && [ "$2" = "5" ] || exit 3\ncase "$line" in *'"name":"cup"'*) ;; *) exit 4;; esac\necho '${JSON.stringify(answer)}'`);
+    const classify = nativeHtsClassifier(bin, join(work, 'model'), limits);
+    expect(await classify({ name: 'cup' })).toEqual(answer);
+  });
+
+  it('turns the error line of zeiban (a request it cannot classify) into an error with its text', async () => {
+    const bin = fakeZeiban('error', `echo '{"error":"text か name が要る"}'`);
+    expect((await errorOf(nativeHtsClassifier(bin, work, limits)({ name: '' }))).message).toContain('text か name が要る');
+  });
+
+  it('stops the child and fails when it answers in a shape that is not the answer of zeiban (the child may be taken over)', async () => {
+    const bin = fakeZeiban('bad', `echo '{"codes":"6912004400"}'`);
+    expect((await errorOf(nativeHtsClassifier(bin, work, limits)({ name: 'cup' }))).message).toContain('関税分類モデル');
+  });
+
+  it('fails when the child ends without answering, or does not answer within the time limit', async () => {
+    expect((await errorOf(nativeHtsClassifier(fakeZeiban('crash', 'exit 1'), work, limits)({ name: 'cup' }))).message).toContain('関税分類モデル');
+    const started = Date.now();
+    const slow = await errorOf(nativeHtsClassifier(fakeZeiban('slow', 'sleep 30'), work, { ...limits, hardMs: 300 })({ name: 'cup' }));
+    expect(slow.message).toContain('関税分類モデル');
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 });

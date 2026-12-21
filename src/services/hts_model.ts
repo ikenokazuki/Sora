@@ -1,13 +1,19 @@
 // 関税分類モデル zeiban（https://github.com/ikenokazuki/zeiban、Apache-2.0）。商品の文から米国 HTS の 10 桁の候補を出す。
-// WebAssembly（外からの取り込みが無く、ファイルにも通信にも触れない）として、同じプロセスの中で動かす。子プロセスは使わない。
-// 判例の索引と同じく、使われたときだけ取得する（起動時の処理やタイマーは持たない）。取得するのは 3 つ（実行部の zeiban.wasm・目録の zeiban.json・
-// 重みと表の zeiban.bin）で、SHA-256 はここに固定してある。初めての呼び出しは、取得と読み込みが済むまで待つ。
-// 1 件の計算は同期で、数十ミリ秒のあいだ、ほかの処理を止める。
+// zeiban の実行ファイル（npm の zeiban-bin-linux-x64。optionalDependencies なので、linux-x64 で入れたときだけある）があれば、1 件ごとに別プロセスで動かす
+// （本文の抽出と同じ範囲から借りた uid に落とし、時間・メモリ・出力量の上限の中で。1 件は起動と読み込みを含めて数十ミリ秒）。
+// 無ければ、WebAssembly（外からの取り込みが無く、ファイルにも通信にも触れない）として、同じプロセスの中で動かす（1 件の計算は同期で、
+// 数十ミリ秒のあいだ、ほかの処理を止める）。答えは同じ（計算の細部が違うので、確率は 1e-5 未満だけ違うことがある）。
+// 判例の索引と同じく、使われたときだけ取得する（起動時の処理やタイマーは持たない）。取得するのは目録の zeiban.json・重みと表の zeiban.bin と、
+// 実行ファイルが無いときだけ実行部の zeiban.wasm で、SHA-256 はここに固定してある。初めての呼び出しは、取得と読み込みが済むまで待つ。
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { type ChildKilled, type ChildLimits, type ChildLineVerdict, runLimitedChild } from '../child_runner.js';
 import { envError, envUrl } from '../config.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
+import { withExtractionUid } from '../extractor/rs_uid.js';
 import { readBodyWithLimit, writeBodyToFileWithLimit } from '../net/safe_transport.js';
 import { currentCaller } from '../security/caller.js';
 import { htsDirectory } from './hts_data.js';
@@ -72,7 +78,92 @@ export interface HtsModelResponse {
   reader?: 'ja';
 }
 
-export type HtsClassifier = (req: HtsModelRequest) => HtsModelResponse;
+export type HtsClassifier = (req: HtsModelRequest) => HtsModelResponse | Promise<HtsModelResponse>;
+
+const DutySchema = z.object({ general: z.string(), special: z.string(), other: z.string() });
+/** 実行ファイルの答えの形（HtsModelResponse）。子は乗っ取られうるので、形の合わない行は約束違反として捨てる */
+const ResponseSchema = z.object({
+  codes: z.array(z.string()),
+  scores: z.array(z.number()),
+  htsRelease: z.string(),
+  hsCode: z.object({ code: z.string(), description: z.string() }),
+  sixDigit: z.string(),
+  confidenceScore: z.number(),
+  sixDigitConfidence: z.number(),
+  dutyRate: DutySchema,
+  alternates: z.array(z.object({ code: z.string(), description: z.string(), probabilityMass: z.number(), dutyRate: DutySchema })),
+  questions: z.array(
+    z.object({
+      digits: z.number(),
+      ask: z.boolean(),
+      confidence: z.number(),
+      options: z.array(z.object({ prefix: z.string(), label: z.string(), code: z.string(), probabilityMass: z.number(), dutyRate: DutySchema })),
+    }),
+  ),
+  reader: z.literal('ja').optional(),
+});
+/** 分類できない頼み（name が無いなど）のときの、実行ファイルの行 */
+const ErrorLineSchema = z.object({ error: z.string() });
+const ERROR_TEXT_MAX = 300;
+
+/** zeiban の実行ファイルの、node_modules の中の場所（npm の zeiban-bin-linux-x64） */
+const ZEIBAN_BIN = join('node_modules', 'zeiban-bin-linux-x64', 'zeiban');
+/** 実行ファイルを探す場所の起点。バンドル（イメージの /app/server.js）は隣の node_modules、ソース（src/services/）はリポジトリの node_modules */
+const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
+let zeibanBinOverride: string | null | undefined;
+
+/** zeiban の実行ファイルを探す。無ければ（linux-x64 でない・入れていない）undefined で、WebAssembly で動かす */
+export function findZeibanBin(moduleDir: string = MODULE_DIR, exists: (path: string) => boolean = existsSync): string | undefined {
+  if (zeibanBinOverride !== undefined) return zeibanBinOverride ?? undefined;
+  return [join(moduleDir, ZEIBAN_BIN), join(moduleDir, '..', '..', ZEIBAN_BIN)].find((path) => exists(path));
+}
+
+/** テスト用: 実行ファイルの場所を決める（null = 無いことにして WebAssembly で動かす。undefined = 探す、に戻す） */
+export function setZeibanBinForTest(bin?: string | null): void {
+  zeibanBinOverride = bin;
+}
+
+/** 実行ファイルの子の上限。読み込みと 1 件で、数十ミリ秒・RSS は約 30MB（v0.2.1 の一式） */
+const NATIVE_LIMITS: ChildLimits = { memoryMb: 256, hardMs: 15_000, maxOutputBytes: 256 * 1024, pollMs: 50, exitGraceMs: 1_000 };
+
+type NativeFinal = { kind: 'answer'; response: HtsModelResponse } | { kind: 'error'; message: string };
+
+function readNativeLine(raw: string): ChildLineVerdict<NativeFinal> {
+  let message: unknown;
+  try {
+    message = JSON.parse(raw);
+  } catch {
+    return { violation: 'JSON として読めない行がありました' };
+  }
+  const answer = ResponseSchema.safeParse(message);
+  if (answer.success) return { final: { kind: 'answer', response: answer.data } };
+  const failed = ErrorLineSchema.safeParse(message);
+  if (failed.success) return { final: { kind: 'error', message: failed.data.error.slice(0, ERROR_TEXT_MAX) } };
+  return { violation: '答えの形が正しくありません' };
+}
+
+/** 止めた・止まった子を、運用者のために記録する（利用者の応答には、理由だけを出す）。stderr の末尾は子が書いたものなので、JSON の文字列にして出す */
+function logKilled(outcome: ChildKilled): void {
+  const tail = outcome.stderrTail.trim().slice(-300);
+  console.warn(`[Sora/HTS] 関税分類モデルのプロセスを止めました（${outcome.reason}: ${outcome.detail}）${tail ? ` stderr: ${JSON.stringify(tail)}` : ''}`);
+}
+
+/**
+ * zeiban の実行ファイルで分類する。1 件ごとに、本文の抽出と同じ範囲から借りた uid に落として起動し（extractor/rs_uid.ts）、
+ * 頼みを 1 行で渡して、答えの 1 行を受け取る。dir は、目録（zeiban.json）と一式（zeiban.bin）を置いたフォルダ
+ */
+export function nativeHtsClassifier(bin: string, dir: string, limits: ChildLimits = NATIVE_LIMITS): HtsClassifier {
+  return async (req) => {
+    const stdin = new TextEncoder().encode(`${JSON.stringify(req)}\n`);
+    const outcome = await withExtractionUid([bin, dir, String(TOP_K)], (launch) => runLimitedChild<NativeFinal>(stdin, limits, readNativeLine, launch));
+    if (outcome.kind === 'killed') {
+      logKilled(outcome);
+      throw new Error(`関税分類モデルが答えませんでした（${outcome.reason === 'time' ? `時間の上限 ${Math.round(limits.hardMs / 1000)} 秒を過ぎました` : 'プロセスが途中で止まりました'}）`);
+    }
+    if (outcome.value.kind === 'error') throw new Error(`関税分類モデルが失敗しました（${outcome.value.message}）`);
+    return outcome.value.response;
+  };
+}
 
 function baseUrl(): string {
   const invalid = envError('SORA_HTS_MODEL_URL');
@@ -130,12 +221,14 @@ async function fetchFile(name: ModelFile): Promise<Uint8Array> {
  * 保存先に、SHA-256 の合うファイルを用意する（無いか、中身が違えば取得して、tmp に書いてから置き換える）。
  * 取得は、メモリに全体を持たずに tmp へ書き、書いたファイルで SHA-256 を確かめる（一式は 61MB）
  */
+let tmpSeq = 0;
 async function ensureSaved(name: ModelFile, dir: string): Promise<string> {
   const path = join(dir, name);
   if (existsSync(path) && sha256File(path) === HTS_MODEL_FILES[name]) return path;
   const res = await requestFile(name);
   mkdirSync(dir, { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
+  // 呼ぶたびに別の名前（失敗のあとの取り直しが、前の取得の残りの書き込みと、同じ一時ファイルを取り合わない）
+  const tmp = `${path}.${process.pid}.${++tmpSeq}.tmp`;
   try {
     await writeBodyToFileWithLimit(res, tmp, HTS_MODEL_MAX_BYTES, { timeoutMs: FETCH_TIMEOUT_MS });
     assertSha256(name, sha256File(tmp));
@@ -215,7 +308,13 @@ export function ensureHtsModel(): Promise<HtsClassifier> {
     loadingFor = currentCaller();
     loading = (async () => {
       const root = htsDirectory();
-      if (root) {
+      const bin = root ? findZeibanBin() : undefined;
+      if (root && bin) {
+        // 実行ファイルがあれば、目録と一式だけを保存して、1 件ごとに別プロセスで読む（zeiban.wasm は取らない）
+        const dir = join(root, HTS_MODEL_NAME);
+        await Promise.all((['zeiban.json', 'zeiban.bin'] as const).map((name) => ensureSaved(name, dir)));
+        current = nativeHtsClassifier(bin, dir);
+      } else if (root) {
         // 保存してから読む。一式は、保存したファイルから wasm のメモリへ直に読み込む
         const dir = join(root, HTS_MODEL_NAME);
         const [wasm, manifest, bundle] = await Promise.all((Object.keys(HTS_MODEL_FILES) as ModelFile[]).map((name) => ensureSaved(name, dir)));
@@ -247,7 +346,7 @@ export function ensureHtsModel(): Promise<HtsClassifier> {
 
 /** 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。 */
 export async function classifyHts(req: HtsModelRequest): Promise<HtsModelResponse> {
-  return (await ensureHtsModel())(req);
+  return await (await ensureHtsModel())(req);
 }
 
 /** テスト用: モデルを差し替える（undefined で、読み込み前の状態に戻す）。 */

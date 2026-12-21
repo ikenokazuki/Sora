@@ -26,6 +26,7 @@
 #      子の中の本文の抽出も動き、メモリの暴走を、その変換のプロセスだけで止める。コンテナのメモリを 1GB に絞る。既定の運用と、推奨の strict の運用（18b）の両方（scripts/convert-isolation-check.ts）
 #  19. 静的取得の wreq-js（イメージの自前の native。vendor/wreq-js/body-cancel.patch を当てたもの）で、読み込みをやめた本文（取り消し・読みかけの取り消し・要求の時間切れ）の
 #      接続がすぐ閉じ、ふつうの読み込みは変わらない（scripts/wreq-cancel-check.ts）
+#  20. HTS の推測に使う zeiban の実行ファイル（/app/node_modules/zeiban-bin-linux-x64/zeiban）が、子の uid（64000）で、distroless の土台で動く
 # 使い方: scripts/verify-image.sh <イメージ>（どれかが失敗すれば、終了コードは 0 でない）
 # src と scripts を /app に置くのは、bare の import を、イメージの /app/node_modules（本番依存と自前の native）から解決させるため。
 set -euo pipefail
@@ -248,3 +249,8 @@ docker run --rm --memory=1g --memory-swap=1g \
 docker run --rm \
   -v "$PWD/scripts:/app/scripts:ro" \
   --entrypoint /usr/local/bin/bun "$image" /app/scripts/wreq-cancel-check.ts
+
+# 20. HTS の推測に使う zeiban の実行ファイル（/app/node_modules/zeiban-bin-linux-x64/zeiban）が、distroless の土台で動く（共有ライブラリが足りる）。
+#     子は本文の抽出と同じ範囲の uid に落ちて起動するので、その uid（64000）で動かす。一式のフォルダを渡さないと、使い方を出して終わる
+zeiban_out="$(docker run --rm --user 64000:64000 --entrypoint /app/node_modules/zeiban-bin-linux-x64/zeiban "$image" 2>&1 || true)"
+grep -q '使い方: zeiban' <<<"$zeiban_out" || { echo "zeiban の実行ファイルが、イメージの中で動かない: $zeiban_out" >&2; exit 1; }
