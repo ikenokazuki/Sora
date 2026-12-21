@@ -706,7 +706,7 @@ export const FdaRegulatedCheckRequestSchema = z.object({
 });
 
 export const VerifyHtsCodeRequestSchema = z.object({
-  htsCode: z.string().min(1, 'htsCode は必須です').describe('検証したいHTSコード（例: "9503.00.0073"）。推測ではなく既知・候補のコードを指定すること'),
+  hsCode: z.string().min(1, 'hsCode は必須です').describe('検証したいHTSコード（例: "9503.00.0073"）。推測ではなく既知・候補のコードを指定すること'),
   productDescription: z.string().min(1, 'productDescription は必須です').describe('製品の説明（素材・用途・機能・加工度合い等）。必須。判定には使わず、根拠の記録として応答に返す'),
 });
 
@@ -722,7 +722,7 @@ export const ProductComplianceRequestSchema = z.object({
   hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か（true: ボタン電池・コイン電池またはリチウムイオン電池等を内蔵/同梱, false: 電池不使用）。HTSの推測には使わない（電池で動く品は品名か説明に書く）。batteryTypeがbutton_coinなら、CPSCの判定に16 CFR 1263を当て、注意書きを1行足す。falseでは何もしない（batteryType が button_coin だと 400）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   batteryType: z.enum(['button_coin', 'other']).optional().describe('電池の種類（button_coin: ボタン電池・コイン電池, other: リチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など）。button_coin は hasBattery を省いても電池あり（false とは矛盾で 400）。other は true のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   ...TradeFabricFieldsShape,
-  htsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の htsPrefix を渡すと、HTS の推測をその区分の下の行だけから選び直す'),
+  hsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の hsPrefix を渡すと、HTS の推測をその区分の下の行だけから選び直す'),
 });
 
 const GccPartyShape = {
@@ -770,7 +770,7 @@ export const PredictHtsCodeRequestSchema = z.object({
   targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下の子供向け, adult: 一般/大人向け, unknown: 未指定/不明）。【推測値のでっち上げ厳禁】CPSC証明書およびeFiling要件が分岐するため、不明な場合は省略すること'),
   foodContact: z.boolean().optional().describe('食品・飲料に接触する用途か（true: 飲食・調理用, false: 非食品用途）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること'),
   hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か。HTSの推測にもCPSC・FDAの判定にも使わない（電池で動く品は、品名か説明に書く）。【推測値のでっち上げ厳禁】不明な場合は省略すること'),
-  htsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の htsPrefix を渡すと、その区分の下の行だけから選び直す'),
+  hsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の hsPrefix を渡すと、その区分の下の行だけから選び直す'),
 });
 export const ElevationRequestSchema = z.object({
   address: z.string().optional().describe('住所・地名文字列 (例: "東京都千代田区永田町1-7-1", "原宿")。番地まである住所は国土地理院、施設名・地名はNominatimで座標化し、Nominatimの未キャッシュ問い合わせは共有キューで1.1秒間隔を維持'),
@@ -2242,8 +2242,8 @@ export const HtsDecisionPointSchema = z.object({
     text: z.string().describe('公式の区分の説明文'),
     htsCode: z.string().optional().describe('その区分の代表コード'),
     generalRate: z.string().optional().describe('その区分の代表コードの一般関税率'),
-    htsPrefix: z.string().optional().describe('この選択肢を選んだときに、再実行で htsPrefix に渡す値'),
-  })).describe('選択肢。選んだ選択肢の htsPrefix を付けて再実行すると、その区分の下から選び直す'),
+    hsPrefix: z.string().optional().describe('この選択肢を選んだときに、再実行で hsPrefix に渡す値'),
+  })).describe('選択肢。選んだ選択肢の hsPrefix を付けて再実行すると、その区分の下から選び直す'),
 });
 
 const PredictHtsRulingSchema = z.object({
@@ -3565,7 +3565,7 @@ export function generateOpenApiDocument() {
           },
         },
       },
-      '/trade/hts-verify': {
+      '/trade/hs-verify': {
         post: {
           summary: 'HTS/HSコード実在確認・検証（USITC公式データ照合・10桁特定ヒアリング誘導対応）',
           requestBody: {
@@ -3609,7 +3609,7 @@ export function generateOpenApiDocument() {
           },
         },
       },
-      '/trade/hts-predict': {
+      '/trade/hs-predict': {
         post: {
           summary: '商品情報からのHTS/HSコード推測（関税分類モデルが10桁の候補を出し、USITC公式データの説明・関税率と、根拠のCBP分類判例、分岐点の確認質問を添える）。入力は英語でも日本語でもよい',
           requestBody: {
@@ -3629,7 +3629,7 @@ export function generateOpenApiDocument() {
               },
             },
             '400': {
-              description: '入力の誤り: productName が空、または htsPrefix が 2・4・6・8・10 桁の数字でない（INVALID_INPUT）',
+              description: '入力の誤り: productName が空、または hsPrefix が 2・4・6・8・10 桁の数字でない（INVALID_INPUT）',
             },
           },
         },

@@ -36,7 +36,7 @@ export interface CpscCertificateCheckOptions {
   batteryType?: 'button_coin' | 'other';
   fabricSurface?: 'plain' | 'raised';
   fabricWeightOzPerSqYd?: number;
-  /** 内部用。生地の引数を持たない HTS の推測（lookup_hts の htsCode なし）は false（衣料の 1610 の質問を出さない） */
+  /** 内部用。生地の引数を持たない HTS の推測（lookup_hs の htsCode なし）は false（衣料の 1610 の質問を出さない） */
   askFabricSpec?: boolean;
 }
 /** 81 FR 12587 の題・掲載・効力の日（Federal Register の本文から写した） */
@@ -1049,12 +1049,12 @@ function describeCandidate(line: HtsLine): string {
  * 率は、その行に無ければ最も近い祖先の率を継承する（10桁の行の多くは率を持たない）。
  */
 export async function verifyHtsCode(options: {
-  htsCode: string;
+  hsCode: string;
   productDescription: string;
 }): Promise<VerifyHtsCodeResult> {
-  const htsCode = options.htsCode?.trim();
+  const htsCode = options.hsCode?.trim();
   if (!htsCode) {
-    throw new Error('htsCode is required for HTS code verification');
+    throw new Error('hsCode is required for HS code verification');
   }
   const productDescription = options.productDescription?.trim();
   if (!productDescription) {
@@ -1130,7 +1130,7 @@ export async function verifyHtsCode(options: {
     inputCompleteness: 'partial',
     missingInputs: ['validHtsCode'],
     clarifyingQuestions: [
-      '指定されたHTSコードはUSITC公式データに見つかりませんでした。商品の素材・用途・品名から推測（lookup_hts の htsCode を省く）を実行するか、最新のHTSコード番号をご確認いただけますか？',
+      '指定されたHTSコードはUSITC公式データに見つかりませんでした。商品の素材・用途・品名から推測（lookup_hs の htsCode を省く）を実行するか、最新のHTSコード番号をご確認いただけますか？',
     ],
     impactExplanation:
       '無効または未存在のHTSコードでは通関時にCBPシステム（ACE）でエラーとなり貨物が保留されるリスクがあります。',
@@ -1162,8 +1162,8 @@ export interface PredictHtsOptions {
   targetAge?: 'adult' | 'child' | 'unknown';
   foodContact?: boolean;
   hasBattery?: boolean;
-  /** もう分かっている頭の桁（2・4・6・8・10 桁。decisionPoints の選択肢の htsPrefix）。その下の行だけから選び直す。 */
-  htsPrefix?: string;
+  /** もう分かっている頭の桁（2・4・6・8・10 桁。decisionPoints の選択肢の hsPrefix）。その下の行だけから選び直す。 */
+  hsPrefix?: string;
 }
 
 /** 候補の出どころ。model は関税分類モデル、cbp-ruling は、照会した判例にも同じ6桁を挙げたものがあること。 */
@@ -1182,11 +1182,11 @@ export interface HtsDecisionOption {
   text: string;
   htsCode?: string;
   generalRate?: string;
-  /** この選択肢を選んだときに、再実行で htsPrefix に渡す値。 */
-  htsPrefix?: string;
+  /** この選択肢を選んだときに、再実行で hsPrefix に渡す値。 */
+  hsPrefix?: string;
 }
 
-/** 候補が公式の階層のどこで分かれるか。選択肢は公式の説明文。選んだ選択肢の htsPrefix を付けて再実行すると、その下から選び直す。 */
+/** 候補が公式の階層のどこで分かれるか。選択肢は公式の説明文。選んだ選択肢の hsPrefix を付けて再実行すると、その下から選び直す。 */
 export interface HtsDecisionPoint {
   question: string;
   options: HtsDecisionOption[];
@@ -1321,9 +1321,9 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
   if (!productName) {
     throw new TradeInputError('productName is required for HTS code prediction');
   }
-  const prefix = options.htsPrefix?.replace(/[.\s]/g, '') ?? '';
+  const prefix = options.hsPrefix?.replace(/[.\s]/g, '') ?? '';
   if (!/^(\d{2}){0,5}$/.test(prefix)) {
-    throw new TradeInputError('htsPrefix は 2・4・6・8・10 桁の数字で指定してください（decisionPoints の選択肢の htsPrefix の値）。');
+    throw new TradeInputError('hsPrefix は 2・4・6・8・10 桁の数字で指定してください（decisionPoints の選択肢の hsPrefix の値）。');
   }
   // 否定された語（"not ceramic"）は商品の特徴ではないので、モデルに渡す文から外す。外したあとに残る句読点の並び（" , , ."）は 1 つにまとめる
   const clean = (v?: string) =>
@@ -1404,10 +1404,10 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
     const decisionOptions = coded
       .flatMap((o, i) => (optionLines[i] ? [{ o, line: optionLines[i] as HtsLine }] : []))
       .slice(0, MAX_DECISION_OPTIONS)
-      .map(({ o, line }) => ({ text: truncate(o.diffLabel || o.label, DECISION_TEXT_LIMIT), htsCode: line.code, generalRate: line.general || undefined, htsPrefix: o.prefix }));
+      .map(({ o, line }) => ({ text: truncate(o.diffLabel || o.label, DECISION_TEXT_LIMIT), htsCode: line.code, generalRate: line.general || undefined, hsPrefix: o.prefix }));
     if (decisionOptions.length >= 2) {
       decision = {
-        question: `分類の確認: 候補が${question.digits ?? coded[0].prefix.length}桁の段で分かれています。商品が当たる区分はどれですか？ 選んだ選択肢の htsPrefix を付けて再実行すると、その下から選び直します。`,
+        question: `分類の確認: 候補が${question.digits ?? coded[0].prefix.length}桁の段で分かれています。商品が当たる区分はどれですか？ 選んだ選択肢の hsPrefix を付けて再実行すると、その下から選び直します。`,
         options: decisionOptions,
       };
     }
@@ -1544,8 +1544,8 @@ export interface CheckProductComplianceOptions {
   batteryType?: 'button_coin' | 'other';
   fabricSurface?: 'plain' | 'raised';
   fabricWeightOzPerSqYd?: number;
-  /** 前の応答の decisionPoints の選択肢の htsPrefix。HTS の推測をその区分の下から選び直す */
-  htsPrefix?: string;
+  /** 前の応答の decisionPoints の選択肢の hsPrefix。HTS の推測をその区分の下から選び直す */
+  hsPrefix?: string;
 }
 
 export interface CheckProductComplianceResult {
@@ -1776,7 +1776,7 @@ export async function checkProductCompliance(
       targetAge,
       foodContact: options.foodContact,
       hasBattery: options.hasBattery,
-      htsPrefix: options.htsPrefix,
+      hsPrefix: options.hsPrefix,
     });
   } catch (e) {
     // Sora の側の混み合い（モデル・関税率表の取得の、外への接続・本文の予算）は、htsCode があっても投げる（推測と食い違いの警告の無い結果にしない）
@@ -1802,7 +1802,7 @@ export async function checkProductCompliance(
 
   // 3. パイプライン並行実行 (HTS検証, FDA判定, CPSC判定)
   const [htsVerification, fdaResult, cpscResult] = await Promise.all([
-    verifyHtsCode({ htsCode, productDescription: effectiveDescription }),
+    verifyHtsCode({ hsCode: htsCode, productDescription: effectiveDescription }),
     Promise.resolve(
       checkFdaRegulated({
         htsCode,

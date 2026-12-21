@@ -1459,7 +1459,7 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(data.endpoints.transitRoute).toBeDefined();
     expect(data.endpoints.weather).toBeDefined();
     expect(data.endpoints.browserAction).toBeDefined();
-    expect(data.endpoints.tradeHtsPredict).toBeDefined();
+    expect(data.endpoints.tradeHsPredict).toBeDefined();
   });
 
   it('executeBrowserActions should handle full browser interaction lifecycle when Chromium is available', async () => {
@@ -3469,25 +3469,25 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(checkJson.possiblePrograms).toContain('DRU');
   });
 
-  it('POST /trade/hts-verify should handle REST requests', async () => {
-    const resEmpty = await app.request('/trade/hts-verify', {
+  it('POST /trade/hs-verify should handle REST requests', async () => {
+    const resEmpty = await app.request('/trade/hs-verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     });
     expect(resEmpty.status).toBe(400);
 
-    const resMissingDescription = await app.request('/trade/hts-verify', {
+    const resMissingDescription = await app.request('/trade/hs-verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ htsCode: '9503.00.0073' }),
+      body: JSON.stringify({ hsCode: '9503.00.0073' }),
     });
     expect(resMissingDescription.status).toBe(400);
 
-    const resVerify = await app.request('/trade/hts-verify', {
+    const resVerify = await app.request('/trade/hs-verify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ htsCode: '9503.00.0073', productDescription: 'plastic toy car for children' }),
+      body: JSON.stringify({ hsCode: '9503.00.0073', productDescription: 'plastic toy car for children' }),
     });
     expect(resVerify.status).toBe(200);
     const verifyJson = (await resVerify.json()) as any;
@@ -3555,7 +3555,7 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(tradeServer).toBeDefined();
     const tradeTools = Object.keys((tradeServer as any)._registeredTools);
     expect(tradeTools).toContain('check_regulations');
-    expect(tradeTools).toContain('lookup_hts');
+    expect(tradeTools).toContain('lookup_hs');
   });
 
   it('detectSpaOrBotPage should flag a JavaScript-disabled notice page', () => {
@@ -4247,7 +4247,7 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(enabledToolsAll).toContain('get_place_info');
     expect(enabledToolsAll).toContain('get_flight_status');
     expect(enabledToolsAll).toContain('check_regulations');
-    expect(enabledToolsAll).toContain('lookup_hts');
+    expect(enabledToolsAll).toContain('lookup_hs');
     expect(enabledToolsAll).toContain('check_product_compliance');
     expect(enabledToolsAll).toContain('inspect_image');
     expect(enabledToolsAll).toContain('watch');
@@ -4329,7 +4329,7 @@ describe('Sora REST & MCP Endpoints', () => {
 
   it('verifyHtsCode should confirm an exact-match real HTS code via USITC', async () => {
     const result = await verifyHtsCode({
-      htsCode: '9503.00.0073',
+      hsCode: '9503.00.0073',
       productDescription: 'plastic toy car for children aged 3 to 12',
     });
     expect(result.verified).toBe(true);
@@ -4342,7 +4342,7 @@ describe('Sora REST & MCP Endpoints', () => {
 
   it('verifyHtsCode should fall back to 6-digit category candidates for an unmapped statistical suffix', async () => {
     const result = await verifyHtsCode({
-      htsCode: '9503.00.9999',
+      hsCode: '9503.00.9999',
       productDescription: 'unknown toy variant',
     });
     expect(result.verified).toBe(false);
@@ -4352,7 +4352,7 @@ describe('Sora REST & MCP Endpoints', () => {
 
   it('verifyHtsCode should report unmatched for a fully invalid HTS code', async () => {
     const result = await verifyHtsCode({
-      htsCode: '9999.99.9999',
+      hsCode: '9999.99.9999',
       productDescription: 'nonexistent product',
     });
     expect(result.verified).toBe(false);
@@ -4361,7 +4361,7 @@ describe('Sora REST & MCP Endpoints', () => {
   });
 
   it('verifyHtsCode should reject an empty productDescription', async () => {
-    await expect(verifyHtsCode({ htsCode: '9503.00.0073', productDescription: '' })).rejects.toThrow();
+    await expect(verifyHtsCode({ hsCode: '9503.00.0073', productDescription: '' })).rejects.toThrow();
   });
 
   it('convertHtmlToMarkdown should retain calendar grid schedule items when onlyMainContent is true', () => {
@@ -4466,7 +4466,7 @@ describe('Sora REST & MCP Endpoints', () => {
   it('verifyHtsCode should return clarifyingQuestions when matched at 6-digit category level', async () => {
     // 6桁サブヘディングで検索照合
     const res = await verifyHtsCode({
-      htsCode: '9503.00',
+      hsCode: '9503.00',
       productDescription: 'Children toys and puzzles',
     });
 
@@ -4513,8 +4513,8 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(resUnmapped.disclaimerCodeHint).toBe('A (only if confirmed that no CPSC rule applies; Intended Use Code required)');
   });
 
-  it('POST /trade/hts-predict should return the classification, the official position, the evidence and the PGA analysis', async () => {
-    const req = new Request('http://localhost/trade/hts-predict', {
+  it('POST /trade/hs-predict should return the classification, the official position, the evidence and the PGA analysis', async () => {
+    const req = new Request('http://localhost/trade/hs-predict', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -4535,15 +4535,22 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(json.evidence.crossStatus).toBe('ok');
     expect(json.evidence.rulings[0].url).toContain('rulings.cbp.gov');
     expect(json.evidence.model.name).toBe('zeiban');
-    // 候補が公式の階層で分かれるので、分岐点の質問が付く。選択肢の htsPrefix を付けて再実行できる
+    // 候補が公式の階層で分かれるので、分岐点の質問が付く。選択肢の hsPrefix を付けて再実行できる
     expect(json.decisionPoints[0].options.length).toBeGreaterThan(1);
-    expect(json.decisionPoints[0].options[0].htsPrefix).toBe('6506103045');
+    expect(json.decisionPoints[0].options[0].hsPrefix).toBe('6506103045');
     expect(json.missingInputs).toContain('classificationDetail');
   });
 
-  it('POST /trade/hts-predict should accept Japanese product text, and reject a missing productName or a malformed htsPrefix (400 INVALID_INPUT)', async () => {
+  it('the old REST paths /trade/hts-predict and /trade/hts-verify are gone (404, no alias)', async () => {
+    for (const path of ['/trade/hts-predict', '/trade/hts-verify']) {
+      const res = await app.fetch(new Request(`http://localhost${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productName: 'mug', hsCode: '9503.00.0073', productDescription: 'toy' }) }));
+      expect(res.status, path).toBe(404);
+    }
+  });
+
+  it('POST /trade/hs-predict should accept Japanese product text, and reject a missing productName or a malformed hsPrefix (400 INVALID_INPUT)', async () => {
     const post = (body: unknown) =>
-      app.fetch(new Request('http://localhost/trade/hts-predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
+      app.fetch(new Request('http://localhost/trade/hs-predict', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
     const japanese = await post({ productName: '陶器のマグカップ' });
     expect(japanese.status).toBe(200);
     const body = (await japanese.json()) as any;
@@ -4551,11 +4558,11 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(body.evidence.model.reader).toBeUndefined();
 
     expect((await post({ description: 'a mug' })).status).toBe(400);
-    const badPrefix = await post({ productName: 'Ceramic Coffee Mug', htsPrefix: '691' });
+    const badPrefix = await post({ productName: 'Ceramic Coffee Mug', hsPrefix: '691' });
     expect(badPrefix.status).toBe(400);
     const err = (await badPrefix.json()) as any;
     expect(err.code).toBe('INVALID_INPUT');
-    expect(err.error).toContain('htsPrefix');
+    expect(err.error).toContain('hsPrefix');
   });
 
   it('POST /trade/compliance REST endpoint should return structured compliance report', async () => {
@@ -5000,7 +5007,7 @@ describe('Sora REST & MCP Endpoints', () => {
 
       // 独自機能ツール群：推測禁止ディレクティブと返却注記を持つこと
       const uniqueToolsWithDirectives = [
-        'lookup_hts',
+        'lookup_hs',
         'check_regulations',
         'check_product_compliance',
         'generate_gcc_certificate',

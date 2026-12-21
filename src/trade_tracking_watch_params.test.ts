@@ -36,14 +36,14 @@ const post = (path: string, body: unknown) =>
 // 消した引数: ここに無い引数は MCP のスキーマに出ない
 const expectedProps: Record<string, string[]> = {
   check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
-  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'htsPrefix'],
-  lookup_hts: ['htsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'htsPrefix'],
+  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'hsPrefix'],
+  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix'],
   track_package: ['trackingNumber', 'carrier', 'preferredCarriers', 'noCache'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
 };
 
 describe('貿易・荷物・監視の MCP の引数', () => {
-  test('消した引数はスキーマに無い。check_regulations の htsCode は必須のまま（lookup_hts の description の要否は htsCode の有無で、ハンドラが確かめる）', async () => {
+  test('消した引数はスキーマに無い。check_regulations の htsCode は必須のまま（lookup_hs の description の要否は hsCode の有無で、ハンドラが確かめる）', async () => {
     await withClient(async (client) => {
       const { tools } = await client.listTools();
       for (const [name, keys] of Object.entries(expectedProps)) {
@@ -100,8 +100,8 @@ describe('貿易・荷物・監視の REST の引数', () => {
     for (const field of ['generateGcc', 'sku', 'certifier']) expect(parsed[field], field).toBeUndefined();
   });
 
-  test('ProductComplianceRequestSchema keeps htsPrefix (the decision point tells the caller to re-run with it)', () => {
-    expect(ProductComplianceRequestSchema.parse({ productName: 'x', htsPrefix: '9405' }).htsPrefix).toBe('9405');
+  test('ProductComplianceRequestSchema keeps hsPrefix (the decision point tells the caller to re-run with it)', () => {
+    expect(ProductComplianceRequestSchema.parse({ productName: 'x', hsPrefix: '9405' }).hsPrefix).toBe('9405');
   });
 
   test('POST /trade/cpsc-check と /trade/fda-check は、消した引数を送ってもエラーにならない', async () => {
@@ -237,7 +237,7 @@ describe('HTS コードの正規化: 全角の数字と、数字の無いコー�
       for (const [path, body] of [
         ['/trade/cpsc-check', { htsCode, targetAge: 'child' }],
         ['/trade/fda-check', { htsCode }],
-        ['/trade/hts-verify', { htsCode, productDescription: 'wooden toy' }],
+        ['/trade/hs-verify', { hsCode: htsCode, productDescription: 'wooden toy' }],
         ['/trade/compliance', { htsCode, productName: 'wooden toy', targetAge: 'child' }],
       ] as const) {
         const res = await post(path, body);
@@ -249,12 +249,12 @@ describe('HTS コードの正規化: 全角の数字と、数字の無いコー�
     }
   });
 
-  test('MCP の check_regulations・lookup_hts・check_product_compliance も、数字の無いコードは判定せずエラー', async () => {
+  test('MCP の check_regulations・lookup_hs・check_product_compliance も、数字の無いコードは判定せずエラー', async () => {
     await withClient(async (client) => {
       for (const [name, args] of [
         ['check_regulations', { htsCode: 'abc', targetAge: 'child' }],
         ['check_regulations', { htsCode: 'abc', agencies: ['fda'] }],
-        ['lookup_hts', { htsCode: '---', description: 'wooden toy' }],
+        ['lookup_hs', { hsCode: '---', description: 'wooden toy' }],
         ['check_product_compliance', { htsCode: 'abc', productName: 'wooden toy', targetAge: 'child' }],
       ] as const) {
         const res = await client.callTool({ name, arguments: args });

@@ -133,20 +133,20 @@ describe('HTS prediction and product compliance', () => {
       expect(res.missingInputs).toContain('classificationDetail');
       const dp = res.decisionPoints?.[0];
       expect(dp?.question).toContain('分類の確認');
-      expect(dp?.question).toContain('htsPrefix');
+      expect(dp?.question).toContain('hsPrefix');
       // 自転車用ヘルメットの枝は、"helmet" の語を含まない公式の説明（Athletic, recreational and sporting headgear）
       expect(dp?.options.map((o) => o.text)).toEqual(['Athletic, recreational and sporting headgear', 'Motorcycle helmets']);
       // 選択肢のコードと税率は、手元の関税率表から引く
       expect(dp?.options.map((o) => o.htsCode)).toEqual(['6506.10.30.45', '6506.10.30.30']);
-      expect(dp?.options.map((o) => o.htsPrefix)).toEqual(['6506103045', '6506103030']);
+      expect(dp?.options.map((o) => o.hsPrefix)).toEqual(['6506103045', '6506103030']);
       expect(res.clarifyingQuestions?.some((q) => q.includes('選択肢'))).toBe(true);
       expect(res.impactExplanation).toContain('classificationDetail');
 
-      const again = await predictHtsCode({ productName: 'Aerodynamic Bicycle Helmet', htsPrefix: '6506.10.30.30' });
+      const again = await predictHtsCode({ productName: 'Aerodynamic Bicycle Helmet', hsPrefix: '6506.10.30.30' });
       expect(model.calls.at(-1)?.prefix).toBe('6506103030'); // 点や空白は外して渡す
       expect(again.bestMatch.reason).toContain('指定された頭の桁');
       for (const bad of ['650', '65061030301', 'abcd']) {
-        await expect(predictHtsCode({ productName: 'Aerodynamic Bicycle Helmet', htsPrefix: bad })).rejects.toBeInstanceOf(TradeInputError);
+        await expect(predictHtsCode({ productName: 'Aerodynamic Bicycle Helmet', hsPrefix: bad })).rejects.toBeInstanceOf(TradeInputError);
       }
     });
 
@@ -325,7 +325,7 @@ describe('HTS prediction and product compliance', () => {
 
   describe('verifyHtsCode', () => {
     it('confirms a 10-digit line and returns the inherited duty rate with its official position', async () => {
-      const res = await verifyHtsCode({ htsCode: '6912.00.35.10', productDescription: 'Ceramic mug' });
+      const res = await verifyHtsCode({ hsCode: '6912.00.35.10', productDescription: 'Ceramic mug' });
       expect(res.verified).toBe(true);
       expect(res.matchLevel).toBe('exact');
       expect(res.generalRate).toBe('9.8%'); // 親の 6912.00.35 から継承（見出しの率ではない）
@@ -334,7 +334,7 @@ describe('HTS prediction and product compliance', () => {
     });
 
     it('asks for the 10-digit subdivision when an 8-digit line has finer lines', async () => {
-      const res = await verifyHtsCode({ htsCode: '6912.00.48', productDescription: 'Ceramic mug' });
+      const res = await verifyHtsCode({ hsCode: '6912.00.48', productDescription: 'Ceramic mug' });
       expect(res.verified).toBe(true);
       expect(res.inputCompleteness).toBe('partial');
       expect(res.missingInputs).toContain('hts10DigitSubdivision');
@@ -342,14 +342,14 @@ describe('HTS prediction and product compliance', () => {
     });
 
     it('marks a code with only a matching 6-digit prefix as category-level, with nearby declarable lines', async () => {
-      const res = await verifyHtsCode({ htsCode: '6912.00.9999', productDescription: 'Ceramic mug' });
+      const res = await verifyHtsCode({ hsCode: '6912.00.9999', productDescription: 'Ceramic mug' });
       expect(res.verified).toBe(false);
       expect(res.matchLevel).toBe('6-digit-category');
       expect(res.nearbyCandidates.every((c) => c.htsCode.startsWith('6912.00'))).toBe(true);
     });
 
     it('reports a code that is not in the tariff', async () => {
-      const res = await verifyHtsCode({ htsCode: '1234.56.7890', productDescription: 'Imaginary thing' });
+      const res = await verifyHtsCode({ hsCode: '1234.56.7890', productDescription: 'Imaginary thing' });
       expect(res.matchLevel).toBe('unmatched');
       expect(res.missingInputs).toContain('validHtsCode');
     });
@@ -385,11 +385,11 @@ describe('HTS prediction and product compliance', () => {
       expect(res.missingInputs).toContain('targetAge');
     });
 
-    it('re-runs the classification under the htsPrefix the caller chose, as the decision point question tells it to', async () => {
+    it('re-runs the classification under the hsPrefix the caller chose, as the decision point question tells it to', async () => {
       const input = { productName: 'Quantum Widget Model X', description: 'A completely novel gadget with no established classification.' };
       const first = await checkProductCompliance(input);
-      expect(first.clarifyingQuestions?.some((q) => q.includes('htsPrefix を付けて再実行'))).toBe(true);
-      await checkProductCompliance({ ...input, htsPrefix: '9405' });
+      expect(first.clarifyingQuestions?.some((q) => q.includes('hsPrefix を付けて再実行'))).toBe(true);
+      await checkProductCompliance({ ...input, hsPrefix: '9405' });
       expect(model.calls.at(-1)?.prefix).toBe('9405');
     });
 
@@ -906,7 +906,7 @@ describe('HTS prediction and product compliance', () => {
       expect(listed.applicableRegulations[0].cfr).toContain('CPSC HTS Guidance List');
     });
 
-    it('does not ask fabric questions from the HTS prediction (lookup_hts without htsCode), which has no fabric arguments', async () => {
+    it('does not ask fabric questions from the HTS prediction (lookup_hs without hsCode), which has no fabric arguments', async () => {
       const res = await predictHtsCode({ productName: "Men's Thermal Undershirt", description: 'cotton knit thermal undershirt', material: 'cotton', targetAge: 'adult' });
       for (const k of ['fabricSurface', 'fabricWeightOzPerSqYd', 'material']) expect(res.missingInputs ?? [], k).not.toContain(k);
     });
@@ -1101,11 +1101,11 @@ describe('HTS codes written with spaces or hyphens (audit B1)', () => {
     ]) {
       const cpsc = await checkCpscCertificate({ htsCode: dotted, targetAge: 'adult' });
       const fda = checkFdaRegulated({ htsCode: dotted, foodContact: true });
-      const verify = await verifyHtsCode({ htsCode: dotted, productDescription: 'x' });
+      const verify = await verifyHtsCode({ hsCode: dotted, productDescription: 'x' });
       for (const code of others) {
         expect(JSON.stringify(await checkCpscCertificate({ htsCode: code, targetAge: 'adult' })).replaceAll(code, dotted)).toBe(JSON.stringify(cpsc));
         expect(checkFdaRegulated({ htsCode: code, foodContact: true })).toEqual(fda);
-        expect(strip(await verifyHtsCode({ htsCode: code, productDescription: 'x' }))).toEqual(strip(verify));
+        expect(strip(await verifyHtsCode({ hsCode: code, productDescription: 'x' }))).toEqual(strip(verify));
       }
     }
     // CPSC の一覧のヘルメットは、空白で書いても eFiling が要る

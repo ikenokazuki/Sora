@@ -394,8 +394,8 @@ await scenario('REST のモジュール', { SORA_AUTH_KEYS_FILE: keyPath, SORA_M
   check(closed.status === 404 && closed.json?.code === 'MODULE_DISABLED', `REST のモジュール: SORA_MODULES=web で /watch/list が閉じていない: ${closed.status} ${closed.text.slice(0, 160)}`);
   const closedDelete = await restAs(MAP_BOB, 'DELETE', '/watch/wt_none');
   check(closedDelete.status === 404 && closedDelete.json?.code === 'MODULE_DISABLED', `REST のモジュール: DELETE /watch/:id が閉じていない: ${closedDelete.status}`);
-  const closedTrade = await restAs(MAP_BOB, 'POST', '/trade/hts-verify', {});
-  check(closedTrade.status === 404 && closedTrade.json?.code === 'MODULE_DISABLED', `REST のモジュール: /trade/hts-verify が閉じていない: ${closedTrade.status}`);
+  const closedTrade = await restAs(MAP_BOB, 'POST', '/trade/hs-verify', {});
+  check(closedTrade.status === 404 && closedTrade.json?.code === 'MODULE_DISABLED', `REST のモジュール: /trade/hs-verify が閉じていない: ${closedTrade.status}`);
   const open = await restAs(MAP_BOB, 'POST', '/scrape', {});
   check(open.status !== 404 || open.json?.code !== 'MODULE_DISABLED', `REST のモジュール: web の経路 /scrape まで閉じた: ${open.status} ${open.text.slice(0, 120)}`);
   const health = await restAs(undefined, 'GET', '/health');

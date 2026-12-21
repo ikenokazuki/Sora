@@ -68,8 +68,8 @@ tradeRoutes.post('/trade/fda-check', async (c) => {
   }
 });
 
-// HTS/HSコード実在確認・検証 (POST /trade/hts-verify)
-tradeRoutes.post('/trade/hts-verify', async (c) => {
+// HTS/HSコード実在確認・検証 (POST /trade/hs-verify)
+tradeRoutes.post('/trade/hs-verify', async (c) => {
   let rawBody: unknown;
   try {
     rawBody = await c.req.json();
@@ -79,7 +79,7 @@ tradeRoutes.post('/trade/hts-verify', async (c) => {
 
   const parsed = VerifyHtsCodeRequestSchema.safeParse(rawBody);
   if (!parsed.success) {
-    return formatError(c, 'htsCode and productDescription are required for HTS code verification', 'INVALID_INPUT', 400, false, parsed.error.format());
+    return formatError(c, 'hsCode and productDescription are required for HS code verification', 'INVALID_INPUT', 400, false, parsed.error.format());
   }
 
   try {
@@ -91,8 +91,8 @@ tradeRoutes.post('/trade/hts-verify', async (c) => {
   }
 });
 
-// HTS/HSコード商品情報からの推測 (POST /trade/hts-predict)
-tradeRoutes.post('/trade/hts-predict', async (c) => {
+// HTS/HSコード商品情報からの推測 (POST /trade/hs-predict)
+tradeRoutes.post('/trade/hs-predict', async (c) => {
   let rawBody: unknown;
   try {
     rawBody = await c.req.json();
