@@ -6,7 +6,7 @@ import { within } from '../test_fixtures/browser_slots.js';
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { HTS_EXPORT_URL, resetHtsDataForTest } from './hts_data.js';
 import { PredictHtsCodeRequestSchema } from '../types.js';
-import { HTS_MODEL_VERSION, HtsModelInputError, type HtsModelQuestion, setHtsModelForTest } from './hts_model.js';
+import { HTS_MODEL_VERSION, HtsModelInputError, type HtsModelQuestion, type HtsModelRequest, type HtsModelResponse, setHtsModelForTest } from './hts_model.js';
 import {
   TradeInputError,
   checkCpscCertificate,
@@ -18,6 +18,7 @@ import {
   predictHtsCode,
   section1610cExclusionFor,
   stripNegations,
+  verifyHsCode,
   verifyHtsCode,
 } from './trade.js';
 
@@ -634,7 +635,7 @@ describe('HTS prediction and product compliance', () => {
       expect(res.verified).toBe(true);
       expect(res.matchLevel).toBe('exact');
       expect(res.generalRate).toBe('9.8%'); // 親の 6912.00.35 から継承（見出しの率ではない）
-      expect(res.officialPath?.[0]).toContain('Ceramic tableware');
+      expect(res.path?.[0]).toContain('Ceramic tableware');
       expect(res.inputCompleteness).toBe('complete');
     });
 
@@ -642,7 +643,7 @@ describe('HTS prediction and product compliance', () => {
       const res = await verifyHtsCode({ hsCode: '6912.00.48', productDescription: 'Ceramic mug' });
       expect(res.verified).toBe(true);
       expect(res.inputCompleteness).toBe('partial');
-      expect(res.missingInputs).toContain('hts10DigitSubdivision');
+      expect(res.missingInputs).toContain('codeSubdivision');
       expect(res.nearbyCandidates.length).toBeGreaterThan(0);
     });
 
@@ -650,13 +651,111 @@ describe('HTS prediction and product compliance', () => {
       const res = await verifyHtsCode({ hsCode: '6912.00.9999', productDescription: 'Ceramic mug' });
       expect(res.verified).toBe(false);
       expect(res.matchLevel).toBe('6-digit-category');
-      expect(res.nearbyCandidates.every((c) => c.htsCode.startsWith('6912.00'))).toBe(true);
+      expect(res.nearbyCandidates.every((c) => c.code.startsWith('6912.00'))).toBe(true);
     });
 
     it('reports a code that is not in the tariff', async () => {
       const res = await verifyHtsCode({ hsCode: '1234.56.7890', productDescription: 'Imaginary thing' });
       expect(res.matchLevel).toBe('unmatched');
-      expect(res.missingInputs).toContain('validHtsCode');
+      expect(res.missingInputs).toContain('validCode');
+    });
+  });
+
+  describe('verifyHsCode', () => {
+    /** EU の小包の表の代わり（prefix の下の行。無ければ空の答え）。6912.00.23 は 10 桁が 2 行、6912.00.29 は 1 行 */
+    const EU_ROWS: Record<string, string> = {
+      '6912002310': 'CERAMIC PRODUCTS > Ceramic tableware > Other > Stoneware > Mugs',
+      '6912002390': 'CERAMIC PRODUCTS > Ceramic tableware > Other > Stoneware > Other',
+      '6912002990': 'CERAMIC PRODUCTS > Ceramic tableware > Other > Other',
+    };
+    const euRows = (req: HtsModelRequest): HtsModelResponse => {
+      const codes = Object.keys(EU_ROWS).filter((c) => c.startsWith(req.prefix ?? ''));
+      if (codes.length === 0) return { codes: [], scores: [], htsRelease: 'XI-20261216', tariff: 'eu' };
+      const answer = modelAnswer(codes, { tariff: 'eu' });
+      answer.hsCode = { code: codes[0], description: EU_ROWS[codes[0]] };
+      answer.alternates = answer.alternates.map((a) => ({ ...a, description: EU_ROWS[a.code] }));
+      return answer;
+    };
+    let pack: FakeHtsModel;
+    beforeEach(() => {
+      pack = fakeHtsModel([[/./, euRows]]);
+      setHtsModelForTest(pack);
+    });
+
+    it('an EU TARIC code that the pack has is exact, with the description, the table version and the source of the pack', async () => {
+      const res = await verifyHsCode({ hsCode: '6912 00 29 90', productDescription: 'Stoneware coffee mug', tariff: 'eu' });
+      expect(res).toMatchObject({
+        tariff: 'eu',
+        hsCode: '6912 00 29 90',
+        verified: true,
+        matchLevel: 'exact',
+        sixDigit: '6912.00',
+        description: EU_ROWS['6912002990'],
+        tableVersion: 'XI-20261216',
+        source: 'zeiban-eu-pack',
+        inputCompleteness: 'complete',
+        nearbyCandidates: [],
+      });
+      // 税率と公式の階層は米国だけ
+      for (const key of ['generalRate', 'otherRate', 'specialRate', 'path']) expect(key in res, key).toBe(false);
+      expect(res.disclaimer).toContain('Open Government Licence v3.0');
+      expect(pack.calls).toEqual([{ name: 'Stoneware coffee mug', tariff: 'eu', prefix: '6912002990' }]);
+    });
+
+    it('an EU CN code with finer TARIC lines is exact, lists them, and asks for the ten digits', async () => {
+      const res = await verifyHsCode({ hsCode: '6912.00.23', productDescription: 'Stoneware coffee mug', tariff: 'eu' });
+      expect(res).toMatchObject({ verified: true, matchLevel: 'exact', inputCompleteness: 'partial', missingInputs: ['codeSubdivision'] });
+      // 8 桁の説明は、下の行に共通の道筋
+      expect(res.description).toBe('CERAMIC PRODUCTS > Ceramic tableware > Other > Stoneware');
+      expect(res.nearbyCandidates).toEqual([
+        { code: '6912002310', description: EU_ROWS['6912002310'] },
+        { code: '6912002390', description: EU_ROWS['6912002390'] },
+      ]);
+      expect(res.clarifyingQuestions?.[0]).toContain('TARIC');
+      // 下の 10 桁が 1 行だけなら、確定している
+      const one = await verifyHsCode({ hsCode: '69120029', productDescription: 'Stoneware coffee mug', tariff: 'eu' });
+      expect(one).toMatchObject({ matchLevel: 'exact', inputCompleteness: 'complete', description: EU_ROWS['6912002990'] });
+    });
+
+    it('an unknown EU code falls back to its six digits, and is unmatched when those are unknown too', async () => {
+      const six = await verifyHsCode({ hsCode: '6912009999', productDescription: 'Stoneware coffee mug', tariff: 'eu' });
+      expect(six).toMatchObject({ verified: false, matchLevel: '6-digit-category', sixDigit: '6912.00', tableVersion: 'XI-20261216', missingInputs: ['codeSubdivision'] });
+      expect(six.nearbyCandidates.map((c) => c.code)).toEqual(['6912002310', '6912002390', '6912002990']);
+      expect(pack.calls.map((c) => c.prefix)).toEqual(['6912009999', '691200']);
+      const none = await verifyHsCode({ hsCode: '9999999999', productDescription: 'Imaginary thing', tariff: 'eu' });
+      expect(none).toMatchObject({ verified: false, matchLevel: 'unmatched', missingInputs: ['validCode'], nearbyCandidates: [] });
+      expect(none.clarifyingQuestions?.[0]).toContain('tariff: "eu"');
+    });
+
+    it('a US verification answers in the new field names (hsCode, sixDigit, description, path, nearbyCandidates[].code)', async () => {
+      const res = await verifyHsCode({ hsCode: '6912.00.35.10', productDescription: 'Ceramic mug' });
+      expect(res).toMatchObject({ tariff: 'us', hsCode: '6912.00.35.10', sixDigit: '6912.00', source: 'usitc-hts', generalRate: '9.8%', verified: true });
+      expect(res.description).toBeTruthy();
+      expect(res.path?.[0]).toContain('Ceramic tableware');
+      for (const old of ['htsCode', 'officialDescription', 'officialPath', 'tableVersion']) expect(old in res, old).toBe(false);
+      const sub = await verifyHsCode({ hsCode: '6912.00.48', productDescription: 'Ceramic mug', tariff: 'us' });
+      expect(sub.nearbyCandidates[0].code).toStartWith('6912.00.48');
+      expect(sub.missingInputs).toContain('codeSubdivision');
+      expect(pack.calls).toHaveLength(0); // 米国の照合は、モデルを使わない
+    });
+
+    it('an EU verification whose pack cannot be prepared fails, instead of reporting the code as unknown', async () => {
+      setHtsModelForTest(() => {
+        throw new Error('関税分類モデル（EU の小包）を用意できませんでした（HTTP 503）');
+      });
+      const err = await verifyHsCode({ hsCode: '6912002990', productDescription: 'mug', tariff: 'eu' }).catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(err).not.toBeInstanceOf(TradeInputError);
+      expect(err.message).toContain('EU の小包');
+    });
+
+    it('verification with tariff both, or an EU code of 7 digits, is an input error', async () => {
+      const both = await verifyHsCode({ hsCode: '6912002990', productDescription: 'mug', tariff: 'both' as 'eu' }).catch((e) => e);
+      expect(both).toBeInstanceOf(TradeInputError);
+      const seven = await verifyHsCode({ hsCode: '6912002', productDescription: 'mug', tariff: 'eu' }).catch((e) => e);
+      expect(seven).toBeInstanceOf(TradeInputError);
+      expect(seven.message).toContain('6・8・10 桁');
+      expect(pack.calls).toHaveLength(0);
     });
   });
 
@@ -1400,7 +1499,7 @@ describe('HTS codes written with spaces or hyphens (audit B1)', () => {
   });
 
   it('gives CPSC, FDA and the HTS check the same answer as the dotted form', async () => {
-    const strip = <T extends { htsCode?: string }>(r: T) => ({ ...r, htsCode: undefined });
+    const strip = <T extends { hsCode?: string }>(r: T) => ({ ...r, hsCode: undefined });
     for (const [dotted, ...others] of [
       ['6506.10.30.45', '6506 10 30 45', '6506-10-30-45'],
       ['8506.10.00.10', '8506 10 00 10', '8506-10-00-10'],

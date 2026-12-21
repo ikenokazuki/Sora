@@ -93,7 +93,7 @@ import { app } from './index.js';
 import { mcpSessionManager } from './routes/mcp_route.js';
 import { createAuthMiddleware, isSecureEqual } from './auth.js';
 import { createMcpServer, isModuleActive, McpSessionManager, searchCatalog, SORA_MCP_INSTRUCTIONS, sanitizeMcpResponse, clearSharedActivatedTools } from './mcp.js';
-import { PredictHtsCodeResultSchema, SORA_VERSION, generateOpenApiDocument } from './types.js';
+import { PredictHtsCodeResultSchema, SORA_VERSION, VerifyHsCodeResultSchema, generateOpenApiDocument } from './types.js';
 import { sanitizeJsonSchemaForGemini } from './schema_sanitizer.js';
 import { getProxyConfig } from './browser_engine.js';
 import { extractTwitterHandleFromHtml } from './html_parser.js';
@@ -3496,6 +3496,26 @@ describe('Sora REST & MCP Endpoints', () => {
     const verifyJson = (await resVerify.json()) as any;
     expect(verifyJson.verified).toBe(true);
     expect(verifyJson.matchLevel).toBe('exact');
+    expect(verifyJson.tariff).toBe('us');
+
+    // EU（tariff: eu）はモデルの EU の小包の表で確かめる。both は照合には無い（400）
+    if (!process.env.SORA_LIVE_TESTS) {
+      const eu = await app.request('/trade/hs-verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hsCode: '6912.00.29.90', productDescription: 'Stoneware coffee mug', tariff: 'eu' }),
+      });
+      expect(eu.status).toBe(200);
+      const euJson = (await eu.json()) as any;
+      expect(euJson).toMatchObject({ tariff: 'eu', source: 'zeiban-eu-pack', matchLevel: 'exact' });
+      expect(VerifyHsCodeResultSchema.safeParse(euJson).success).toBe(true);
+    }
+    const both = await app.request('/trade/hs-verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ hsCode: '9503.00.0073', productDescription: 'plastic toy car for children', tariff: 'both' }),
+    });
+    expect(both.status).toBe(400);
   });
 
   it('GET /health?detailed=true should return detailed health report with dependencies', async () => {
@@ -4337,9 +4357,10 @@ describe('Sora REST & MCP Endpoints', () => {
     });
     expect(result.verified).toBe(true);
     expect(result.matchLevel).toBe('exact');
-    expect(result.officialDescription).toBeDefined();
-    expect(result.officialDescription!.length).toBeGreaterThan(0);
-    expect(result.hsCode).toBe('950300');
+    expect(result.description).toBeDefined();
+    expect(result.description!.length).toBeGreaterThan(0);
+    expect(result.sixDigit).toBe('9503.00');
+    expect(result.hsCode).toBe('9503.00.0073');
     expect(result.productDescription).toBe('plastic toy car for children aged 3 to 12');
   });
 
@@ -4475,7 +4496,7 @@ describe('Sora REST & MCP Endpoints', () => {
 
     expect(res.matchLevel).toBe('6-digit-category');
     expect(res.inputCompleteness).toBe('partial');
-    expect(res.missingInputs).toContain('hts10DigitSubdivision');
+    expect(res.missingInputs).toContain('codeSubdivision');
     expect(res.clarifyingQuestions).toBeDefined();
     expect(res.clarifyingQuestions?.some((q) => q.includes('10桁'))).toBe(true);
     expect(res.impactExplanation).toContain('6桁国際共通');

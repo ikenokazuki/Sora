@@ -41,7 +41,7 @@ const SPIED: Array<{ mod: Record<string, unknown>; name: string; cases: Case[] }
   { mod: gov, name: 'getLawData', cases: [{ path: '/gov/law-text', body: { lawId: '129AC0000000089' } }] },
   { mod: gov, name: 'searchDietMinutes', cases: [{ path: '/gov/diet-minutes', body: { keyword: '予算' } }, { method: 'GET', path: '/gov/diet-minutes?keyword=予算' }] },
   { mod: trade, name: 'checkCpscCertificate', cases: [{ path: '/trade/cpsc-check', body: { htsCode: '9503.00.0073', targetAge: 'child' } }] },
-  { mod: trade, name: 'verifyHtsCode', cases: [{ path: '/trade/hs-verify', body: { hsCode: '9503.00.0073', productDescription: 'toy' } }] },
+  { mod: trade, name: 'verifyHsCode', cases: [{ path: '/trade/hs-verify', body: { hsCode: '9503.00.0073', productDescription: 'toy' } }, { path: '/trade/hs-verify', body: { hsCode: '6912.00.29.90', productDescription: 'mug', tariff: 'eu' } }] },
   { mod: trade, name: 'predictHtsCode', cases: [{ path: '/trade/hs-predict', body: { productName: 'toy' } }] },
   { mod: trade, name: 'checkProductCompliance', cases: [{ path: '/trade/compliance', body: { productName: 'toy' } }] },
   { mod: gcc, name: 'generateGccCertificate', cases: [{ path: '/trade/gcc-generate', body: { items: [{ htsCode: '9503000073', productName: 'toy' }] } }] },

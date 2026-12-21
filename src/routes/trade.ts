@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import {
   checkCpscCertificate,
   checkFdaRegulated,
-  verifyHtsCode,
+  verifyHsCode,
   predictHtsCode,
   checkProductCompliance,
   generateGccCertificate,
@@ -12,7 +12,7 @@ import {
 import {
   CpscCertificateCheckRequestSchema,
   FdaRegulatedCheckRequestSchema,
-  VerifyHtsCodeRequestSchema,
+  VerifyHsCodeRequestSchema,
   PredictHtsCodeRequestSchema,
   ProductComplianceRequestSchema,
   GenerateGccCertificateRequestSchema,
@@ -77,13 +77,13 @@ tradeRoutes.post('/trade/hs-verify', async (c) => {
     return formatError(c, 'Invalid JSON body', 'INVALID_JSON', 400, false);
   }
 
-  const parsed = VerifyHtsCodeRequestSchema.safeParse(rawBody);
+  const parsed = VerifyHsCodeRequestSchema.safeParse(rawBody);
   if (!parsed.success) {
     return formatError(c, 'hsCode and productDescription are required for HS code verification', 'INVALID_INPUT', 400, false, parsed.error.format());
   }
 
   try {
-    const result = await verifyHtsCode(parsed.data);
+    const result = await verifyHsCode(parsed.data);
     return c.json(result);
   } catch (err) {
     if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);

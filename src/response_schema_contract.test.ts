@@ -125,6 +125,7 @@ const cases: Array<[string, 'GET' | 'POST', string, unknown?]> = [
   ['artist search', 'POST', '/search/artist', { query: 'YOASOBI', limit: 2 }],
   ['music search', 'POST', '/search/music', { query: 'YOASOBI', limit: 2 }],
   ['HTS verify', 'POST', '/trade/hs-verify', { hsCode: '9503.00.0073', productDescription: 'plastic toy car for children' }],
+  ['HTS verify (EU)', 'POST', '/trade/hs-verify', { hsCode: '6912.00.29', productDescription: 'Stoneware coffee mug', tariff: 'eu' }],
   ['HTS predict', 'POST', '/trade/hs-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic', foodContact: true }],
   ['HTS predict (EU)', 'POST', '/trade/hs-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', tariff: 'eu' }],
   ['HTS predict (both)', 'POST', '/trade/hs-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic', tariff: 'both' }],

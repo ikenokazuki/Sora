@@ -1013,26 +1013,34 @@ export function checkFdaRegulated(options: {
   };
 }
 
-export interface HtsCandidate {
-  htsCode: string;
+export interface HsCandidate {
+  code: string;
   description: string;
 }
 
-export interface VerifyHtsCodeResult {
-  htsCode: string;
+/** HS コードの照合の答え（米国は手元の USITC の表、EU はモデルの EU の小包の表）。 */
+export interface VerifyHsCodeResult {
+  tariff: 'us' | 'eu';
+  /** 入力のコードの写し。 */
+  hsCode: string;
   productDescription: string;
   verified: boolean;
   matchLevel: 'exact' | '6-digit-category' | 'unmatched';
-  hsCode?: string;
-  officialDescription?: string;
-  /** 公式の階層での位置（最上位の見出しから親まで）。"Other" のような説明だけでは分からないときの手がかり。 */
-  officialPath?: string[];
+  /** 6 桁（"6912.00" の形）。 */
+  sixDigit?: string;
+  /** 説明（米国は公式の説明、EU は小包の表の英語の道筋）。 */
+  description?: string;
+  /** 公式の階層での位置（最上位の見出しから親まで。米国だけ）。"Other" のような説明だけでは分からないときの手がかり。 */
+  path?: string[];
+  /** 税率（米国だけ）。 */
   generalRate?: string;
   otherRate?: string;
   specialRate?: string;
-  nearbyCandidates: HtsCandidate[];
+  /** 表の版（EU だけ。例: XI-20261216）。 */
+  tableVersion?: string;
+  nearbyCandidates: HsCandidate[];
   disclaimer: string;
-  source: 'usitc-hts';
+  source: 'usitc-hts' | 'zeiban-eu-pack';
   inputCompleteness?: 'complete' | 'partial';
   missingInputs?: string[];
   clarifyingQuestions?: string[];
@@ -1063,9 +1071,9 @@ function describeCandidate(line: HtsLine): string {
 export async function verifyHtsCode(options: {
   hsCode: string;
   productDescription: string;
-}): Promise<VerifyHtsCodeResult> {
-  const htsCode = options.hsCode?.trim();
-  if (!htsCode) {
+}): Promise<VerifyHsCodeResult> {
+  const hsCode = options.hsCode?.trim();
+  if (!hsCode) {
     throw new Error('hsCode is required for HS code verification');
   }
   const productDescription = options.productDescription?.trim();
@@ -1073,30 +1081,32 @@ export async function verifyHtsCode(options: {
     throw new Error('productDescription is required for HTS code verification (推論根拠の明示が必須)');
   }
 
-  const normalized = normalizeHtsCode(htsCode);
+  const normalized = normalizeHtsCode(hsCode);
   const line = normalized.length >= 8 ? await getHtsLine(normalized) : undefined;
+  const sixDigit = normalized.length >= 6 ? formatSubheading(normalized.slice(0, 6)) : undefined;
 
   if (line) {
     // 8桁の行にこれより細かい行（10桁の統計細分）がある場合は、10桁の確定を促す
     const finer = line.leaf ? [] : await htsLinesUnder(normalized, { leafOnly: true, limit: 30 });
     return {
-      htsCode,
+      tariff: 'us',
+      hsCode,
       productDescription,
       verified: true,
       matchLevel: 'exact',
-      hsCode: normalized.slice(0, 6),
-      officialDescription: line.description,
-      officialPath: line.path.map(tidyHts),
+      sixDigit,
+      description: line.description,
+      path: line.path.map(tidyHts),
       generalRate: line.general || undefined,
       otherRate: line.other || undefined,
       specialRate: line.special || undefined,
-      nearbyCandidates: finer.map((l) => ({ htsCode: l.code, description: describeCandidate(l) })),
+      nearbyCandidates: finer.map((l) => ({ code: l.code, description: describeCandidate(l) })),
       disclaimer: DISCLAIMER_USITC,
       source: 'usitc-hts',
       ...(finer.length > 0
         ? {
             inputCompleteness: 'partial' as const,
-            missingInputs: ['hts10DigitSubdivision'],
+            missingInputs: ['codeSubdivision'],
             clarifyingQuestions: [
               '指定されたコードには、より細かい10桁の統計細分があります。製品の詳細な素材構成比率、寸法、または特定機能（手動/電動等）を教えていただけますか？',
             ],
@@ -1113,16 +1123,17 @@ export async function verifyHtsCode(options: {
   const categoryLines = normalized.length >= 4 ? await htsLinesUnder(normalized.slice(0, 6), { leafOnly: true, limit: 30 }) : [];
   if (categoryLines.length > 0) {
     return {
-      htsCode,
+      tariff: 'us',
+      hsCode,
       productDescription,
       verified: false,
       matchLevel: '6-digit-category',
-      hsCode: normalized.slice(0, 6),
-      nearbyCandidates: categoryLines.map((l) => ({ htsCode: l.code, description: describeCandidate(l) })),
+      sixDigit,
+      nearbyCandidates: categoryLines.map((l) => ({ code: l.code, description: describeCandidate(l) })),
       disclaimer: DISCLAIMER_USITC,
       source: 'usitc-hts',
       inputCompleteness: 'partial',
-      missingInputs: ['hts10DigitSubdivision'],
+      missingInputs: ['codeSubdivision'],
       clarifyingQuestions: [
         '正確な10桁HTS統計細分および一般関税率を特定するため、製品の詳細な素材構成比率、寸法、または特定機能（手動/電動等）を教えていただけますか？',
       ],
@@ -1132,7 +1143,8 @@ export async function verifyHtsCode(options: {
   }
 
   return {
-    htsCode,
+    tariff: 'us',
+    hsCode,
     productDescription,
     verified: false,
     matchLevel: 'unmatched',
@@ -1140,13 +1152,119 @@ export async function verifyHtsCode(options: {
     disclaimer: DISCLAIMER_USITC,
     source: 'usitc-hts',
     inputCompleteness: 'partial',
-    missingInputs: ['validHtsCode'],
+    missingInputs: ['validCode'],
     clarifyingQuestions: [
-      '指定されたHTSコードはUSITC公式データに見つかりませんでした。商品の素材・用途・品名から推測（lookup_hs の htsCode を省く）を実行するか、最新のHTSコード番号をご確認いただけますか？',
+      '指定されたHTSコードはUSITC公式データに見つかりませんでした。商品の素材・用途・品名から推測（lookup_hs の hsCode を省く）を実行するか、最新のHTSコード番号をご確認いただけますか？',
     ],
     impactExplanation:
       '無効または未存在のHTSコードでは通関時にCBPシステム（ACE）でエラーとなり貨物が保留されるリスクがあります。',
   };
+}
+
+/** EU の答えの、コードごとの説明（1 位は hsCode、2 位からは alternates）。 */
+function euDescriptions(eu: HtsModelTariffAnswer): Map<string, string> {
+  const described = new Map(eu.alternates.map((x) => [x.code, x.description]));
+  described.set(eu.codes[0], eu.hsCode.description);
+  return described;
+}
+
+/** 道筋（" > " 区切り）の並びに共通の、祖先の部分。 */
+function commonPath(paths: string[]): string {
+  const split = paths.map((p) => p.split(' > '));
+  const shared: string[] = [];
+  for (let i = 0; split.every((s) => i < s.length - 1 && s[i] === split[0][i]); i++) shared.push(split[0][i]);
+  return shared.join(' > ');
+}
+
+/**
+ * EU の CN（8 桁）・TARIC（10 桁）を、モデルの EU の小包の表で確かめる（コードを prefix として渡すと、表にあればその下の行が、無ければ空の答えが返る）。
+ * 無ければ 6 桁で引き直す。候補はモデルの上位 5 件まで（表の全部ではない）。EU の公式の表（TARIC）とは照合していない。
+ */
+export async function verifyEuCode(options: { hsCode: string; productDescription: string }): Promise<VerifyHsCodeResult> {
+  const hsCode = options.hsCode?.trim();
+  if (!hsCode) throw new Error('hsCode is required for HS code verification');
+  const productDescription = options.productDescription?.trim();
+  if (!productDescription) throw new Error('productDescription is required for HS code verification (推論根拠の明示が必須)');
+  const code = htsDigits(hsCode);
+  if (![6, 8, 10].includes(code.length)) {
+    throw new TradeInputError(`EU の照合の hsCode "${hsCode.slice(0, 40)}" は、6・8・10 桁の数字にしてください（CN は 8 桁、TARIC は 10 桁）`);
+  }
+  // 空の答え（表に無い）は HtsModelInputError。そのほかの失敗（EU の小包を用意できない）は、そのまま投げる
+  const look = (prefix: string) =>
+    classifyHts({ name: productDescription, tariff: 'eu', prefix }).then(
+      (answer) => answer.tariffs.eu!,
+      (e: unknown) => {
+        if (e instanceof HtsModelInputError) return undefined;
+        throw e;
+      },
+    );
+  const candidatesOf = (eu: HtsModelTariffAnswer) => {
+    const described = euDescriptions(eu);
+    return eu.codes.map((c) => ({ code: c, description: described.get(c) ?? '' }));
+  };
+  const common = { tariff: 'eu' as const, hsCode, productDescription, disclaimer: `${DISCLAIMER_EU}表の出どころ: ${EU_SOURCE}`, source: 'zeiban-eu-pack' as const };
+  const sixDigit = formatSubheading(code.slice(0, 6));
+
+  const hit = code.length >= 8 ? await look(code) : undefined;
+  if (hit) {
+    const candidates = candidatesOf(hit);
+    const finer = candidates.length > 1;
+    return {
+      ...common,
+      verified: true,
+      matchLevel: 'exact',
+      sixDigit,
+      description: finer ? commonPath(candidates.map((c) => c.description)) : hit.hsCode.description,
+      tableVersion: hit.htsRelease,
+      nearbyCandidates: finer ? candidates : [],
+      ...(finer
+        ? {
+            inputCompleteness: 'partial' as const,
+            missingInputs: ['codeSubdivision'],
+            clarifyingQuestions: ['指定された CN の 8 桁には、より細かい TARIC の 10 桁があります。候補（nearbyCandidates）から商品に合う行を選ぶか、素材・用途などを教えていただけますか？'],
+            impactExplanation: 'CN の 8 桁は表にありますが、TARIC の 10 桁が未確定です。10 桁によって、EU の措置（追加の関税・規制）が変わることがあります。',
+          }
+        : {
+            inputCompleteness: 'complete' as const,
+            impactExplanation: 'モデルの EU の表にコードがありました（EU の公式の表〔TARIC〕とは照合していません）。',
+          }),
+    };
+  }
+
+  const six = await look(code.slice(0, 6));
+  if (six) {
+    return {
+      ...common,
+      verified: false,
+      matchLevel: '6-digit-category',
+      sixDigit,
+      tableVersion: six.htsRelease,
+      nearbyCandidates: candidatesOf(six),
+      inputCompleteness: 'partial',
+      missingInputs: ['codeSubdivision'],
+      clarifyingQuestions: ['指定されたコードは 6 桁だけが表に合いました。候補（nearbyCandidates）から商品に合う CN・TARIC の行を選ぶか、素材・用途などを教えていただけますか？'],
+      impactExplanation: '6 桁の国際共通の号だけが合っており、CN の 8 桁・TARIC の 10 桁が未確定です。',
+    };
+  }
+
+  return {
+    ...common,
+    verified: false,
+    matchLevel: 'unmatched',
+    nearbyCandidates: [],
+    inputCompleteness: 'partial',
+    missingInputs: ['validCode'],
+    clarifyingQuestions: ['指定されたコードはモデルの EU の表に見つかりませんでした。lookup_hs の hsCode を省いて tariff: "eu" で推測するか、番号をご確認いただけますか？'],
+    impactExplanation: '表に無いコードは、EU の輸入申告で使えないおそれがあります。',
+  };
+}
+
+/** HS コードを照合する。tariff: us（既定）は手元の USITC の表、eu はモデルの EU の小包の表。 */
+export async function verifyHsCode(options: { hsCode: string; productDescription: string; tariff?: 'us' | 'eu' }): Promise<VerifyHsCodeResult> {
+  const tariff = options.tariff ?? 'us';
+  if (tariff !== 'us' && tariff !== 'eu') throw new TradeInputError('照合の tariff は "us" か "eu" です（照合するコードは、どちらか 1 つの国の表のもの）。');
+  const target = { hsCode: options.hsCode, productDescription: options.productDescription };
+  return tariff === 'eu' ? verifyEuCode(target) : verifyHtsCode(target);
 }
 
 // ==========================================
@@ -1785,7 +1903,7 @@ export interface CheckProductComplianceResult {
   /** 不足情報がある場合のみ設定。LLMがユーザーへ確認すべき質問リスト。 */
   clarifyingQuestions?: string[];
   impactExplanation?: string;
-  htsVerification?: VerifyHtsCodeResult;
+  htsVerification?: VerifyHsCodeResult;
   htsPrediction?: PredictHtsUsResult;
   fda?: CheckFdaRegulatedResult;
   cpsc?: CpscCertificateCheckResult;
@@ -1796,7 +1914,7 @@ export interface CheckProductComplianceResult {
 }
 
 function buildIntegratedActionPlan(
-  htsResult: VerifyHtsCodeResult,
+  htsResult: VerifyHsCodeResult,
   fdaResult: CheckFdaRegulatedResult,
   cpscResult: CpscCertificateCheckResult,
 ): {
@@ -1831,7 +1949,7 @@ function buildIntegratedActionPlan(
   } else if (cpscResult.certificateRequired === 'unknown' && cpscResult.missingInfo.length > 0) {
     isPotentialAction = true;
     // 帽子・手袋・履物の見出しで確かめるのは、大人なら 16 CFR 1610.1(c) の条件（聞ける引数が無い）、年齢が不明なら年齢だけ
-    const section1610c = section1610cExclusionFor(htsResult.htsCode);
+    const section1610c = section1610cExclusionFor(htsResult.hsCode);
     summaryParts.push(
       !section1610c
         ? 'CPSC個別確認推奨（類似コード・生地仕様または対象年齢の確定が必要）'
@@ -1877,12 +1995,12 @@ function buildIntegratedActionPlan(
   // HTS実在確認 & 関税情報
   if (htsResult.verified) {
     if (htsResult.generalRate) {
-      actionPlan.push(`【関税情報】USITC一般関税率: ${htsResult.generalRate} (品目: ${htsResult.officialDescription || ''})`);
+      actionPlan.push(`【関税情報】USITC一般関税率: ${htsResult.generalRate} (品目: ${htsResult.description || ''})`);
     }
     actionPlan.push('【追加関税確認】HTS Revision 18等の大統領布告（PP 11059等）や通商法301条（中国原産品追加関税等）に基づくChapter 99の特別追加関税の適用有無を通関士にご確認ください。');
   } else {
     isPotentialAction = true;
-    actionPlan.push(`【HTS確認】HTSコード "${htsResult.htsCode}" は完全一致していません。近傍コードを確認の上、通関士等へ分類確定を依頼してください。`);
+    actionPlan.push(`【HTS確認】HTSコード "${htsResult.hsCode}" は完全一致していません。近傍コードを確認の上、通関士等へ分類確定を依頼してください。`);
   }
 
   const overallStatus: 'action_required' | 'potential_action_required' | 'likely_exempt' =

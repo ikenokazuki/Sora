@@ -1367,11 +1367,11 @@ describe('watch: action で登録・確認・一覧・削除（旧 watch_registe
 });
 
 describe('lookup_hs: hsCode があれば照合、省けば商品の説明から推測（旧 verify_hts_code・predict_hts_code）', () => {
-  const VERIFIED = { htsCode: '9503.00.0073', productDescription: 'plastic toy car', verified: true, matchLevel: 'exact', officialDescription: 'Toys', generalRate: 'Free', nearbyCandidates: [], disclaimer: 'd', source: 'usitc-hts' };
+  const VERIFIED = { tariff: 'us', hsCode: '9503.00.0073', productDescription: 'plastic toy car', verified: true, matchLevel: 'exact', sixDigit: '9503.00', description: 'Toys', generalRate: 'Free', nearbyCandidates: [], disclaimer: 'd', source: 'usitc-hts' };
   const PREDICTED = { detectedSubheading: '6912.00', bestMatch: { htsCode: '6912.00.4400' }, candidates: [], decisionPoints: [], evidence: { crossStatus: 'ok' } };
   /** 2 つのサービスを差し替える（関税率表も判例も読まない） */
   const mockAll = () => {
-    const verify = spyOn(scraper, 'verifyHtsCode').mockResolvedValue(VERIFIED as any);
+    const verify = spyOn(scraper, 'verifyHsCode').mockResolvedValue(VERIFIED as any);
     const predict = spyOn(scraper, 'predictHtsCode').mockResolvedValue(PREDICTED as any);
     restore.push(() => { verify.mockRestore(); predict.mockRestore(); });
     return { verify, predict };
@@ -1386,7 +1386,7 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
     expect(textOf(res)).toContain('Tool lookup_hts not found');
   });
 
-  test('hsCode と description: verifyHtsCode に hsCode と productDescription（description）だけを渡し、応答は旧 verify_hts_code と同じに mode: verify', async () => {
+  test('hsCode と description: verifyHsCode に hsCode と productDescription（description）だけを渡し、応答に mode: verify', async () => {
     const { verify, predict } = mockAll();
     const res = await call({ hsCode: '9503.00.0073', description: 'plastic toy car' });
     expect(res.isError, textOf(res)).toBeFalsy();
@@ -1406,16 +1406,19 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
     expect(predict.mock.calls[1][0]).toEqual({ productName: 'Green Tea' });
   });
 
-  test('tariff: hsCode と "us" は照合する。hsCode と "both" は入力の誤り（照合するコードは 1 つの国の表のもの）。推測には tariff をそのまま渡す', async () => {
+  test('tariff: hsCode と "us"・"eu" は照合する。hsCode と "both" は入力の誤り（照合するコードは 1 つの国の表のもの）。推測には tariff をそのまま渡す', async () => {
     const { verify, predict } = mockAll();
     const ok = await call({ hsCode: '9503.00.0073', description: 'plastic toy car', tariff: 'us' });
     expect(ok.isError, textOf(ok)).toBeFalsy();
     expect(body(ok).mode).toBe('verify');
+    const eu = await call({ hsCode: '6912.00.29.90', description: 'stoneware mug', tariff: 'eu' });
+    expect(eu.isError, textOf(eu)).toBeFalsy();
+    expect(verify.mock.calls[1][0]).toEqual({ hsCode: '6912.00.29.90', productDescription: 'stoneware mug', tariff: 'eu' });
     const both = await call({ hsCode: '9503.00.0073', description: 'plastic toy car', tariff: 'both' });
     expect(both.isError).toBe(true);
     expect(textOf(both)).toContain('入力の誤り');
     expect(textOf(both)).toContain('tariff');
-    expect(verify).toHaveBeenCalledTimes(1);
+    expect(verify).toHaveBeenCalledTimes(2);
     await call({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
     expect(predict.mock.calls[0][0]).toEqual({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
   });
