@@ -20,10 +20,11 @@ describe('Containerfile の固定: wreq-js の native をソースからビル�
   });
 
   test('自前の native は、npm のビルド済みの native と同じ場所（@wreq-js/binding-linux-x64-gnu の中）を置き換える', () => {
-    // 実行ファイルは wreq-js の JS を取り込むので、native は固定の名前 @wreq-js/binding-linux-x64-gnu から読む（patches/wreq-js@3.2.0.patch）。
-    // compile の段（実行ファイルに入る）と、prod-deps の段（イメージの確認に足す node_modules）の両方で置き換える
+    // 実行ファイルは、native を埋め込まず、実行ファイルの隣の node_modules の、この場所から読む（patches/wreq-js@3.2.0.patch）。
+    // 最終段（実行ファイルが読む）・compile の段（ビルドの時点のプロファイルの確認）・prod-deps の段（イメージの確認に足す node_modules）で置く
     const copy = 'COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node\n';
     for (const stage of ['compile', 'prod-deps']) expect(stageOf(stage)).toContain(copy);
+    expect(containerfile.split(/^FROM /m).at(-1)).toContain(copy);
     // 置き換える前にファイルがあることを確かめる（wreq-js のパッケージの構成が変わったら、黙って npm のものを使い続けずに、ビルドを落とす）
     expect(containerfile).toContain('test -f node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node');
   });
@@ -138,7 +139,9 @@ describe('Sora の実行ファイル（bun build --compile --aot。本体と、�
   const finalStage = containerfile.split(/^FROM /m).at(-1) ?? '';
 
   test('compile の入口は src/compiled_main.ts で、子の入口（PDF の解析・ページの変換・住所データの構築）を、その振り分けが読み込む（無いと、strict は起動しない）', () => {
-    expect(stageOf('compile')).toContain('RUN bun build ./src/compiled_main.ts --compile --aot --outfile /app/sora');
+    // wreq-js の native は埋め込まない（埋め込むと、起動のたびに一時フォルダへ書き出してから読む）
+    expect(stageOf('compile')).toContain('RUN bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile /app/sora');
+    expect(readFileSync(root('package.json'), 'utf8')).toContain('"build": "bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile sora"');
     const main = readFileSync(root('src/compiled_main.ts'), 'utf8');
     for (const entry of ['./pdf_child_main.js', './html_convert_child_main.js', './services/address_build_main.js']) expect(main).toContain(`import('${entry}')`);
   });
@@ -149,7 +152,7 @@ describe('Sora の実行ファイル（bun build --compile --aot。本体と、�
     expect(finalStage).not.toMatch(/\/usr\/local\/bin\/bun|server\.js|pdf-parse\.js|html-convert\.js|address-build\.js|COPY --from=\S+ \/app\/node_modules \/app\/node_modules/);
   });
 
-  test('実行ファイルの中の native を、/tmp に書き出さずに memfd から読ませる（BUN_TMPDIR=/dev/null。/tmp は別の uid の子と共有）', () => {
+  test('埋め込んだ native を、共有の /tmp に書き出させない（BUN_TMPDIR=/dev/null。/tmp は別の uid の子と共有。書き出しが要る native は、読み込みに失敗する）', () => {
     expect(finalStage).toMatch(/^ENV BUN_TMPDIR=\/dev\/null$/m);
   });
 });

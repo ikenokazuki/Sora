@@ -1,8 +1,8 @@
 /**
- * Sora の実行ファイルの `--check-native`（src/compiled_main.ts）。中の wreq-js の native（静的取得の TLS・HTTP の実装）を読めて、
+ * Sora の実行ファイルの `--check-native`（src/compiled_main.ts）。wreq-js の native（静的取得の TLS・HTTP の実装）を読めて、
  * 上限に決めた版（SORA_FETCH_MAX_CHROME_PROFILE）のプロファイルを持つかを確かめる。Containerfile のビルドの時点の確認（node_modules から読む）と
  * 同じことを、公開イメージの実行ファイルで行う（scripts/image-smoke.ts）。読めなければ、静的取得は黙って Bun の fetch に戻り、Chrome の姿を失う。
- * 読み込んだ場所（/proc/self/maps）も出す。イメージは BUN_TMPDIR=/dev/null で、ファイルに書き出さずに memfd から読む（Containerfile）。
+ * 読み込んだ場所（/proc/self/maps）も出す。イメージでは、実行ファイルの隣の node_modules のファイル（patches/wreq-js@3.2.0.patch。Containerfile）。
  */
 import { readFileSync } from 'node:fs';
 
@@ -10,7 +10,7 @@ export interface NativeReport {
   profiles: number;
   max: string;
   hasMax: boolean;
-  /** 埋め込みの native を読み込んだ場所（memfd なら /memfd:…。書き出したなら、そのファイル） */
+  /** native を読み込んだ場所（ファイルのパス。埋め込んだ native なら、書き出したファイルか /memfd:…） */
   loaded: string[];
 }
 

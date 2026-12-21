@@ -52,7 +52,9 @@ COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/b
 
 # Stage 1d: Sora を 1 つの実行ファイルにする（bun build --compile --aot。JS と TypeScript を、ビルドの時点で機械語にする。Bun の実験的な機能）。
 # 本体と子（PDF の解析・ページの変換・住所データの構築）は、同じ実行ファイルを、先頭の引数で起動し分ける（src/compiled_main.ts）。
-# wreq-js の native（Stage 1b で作ったもの）も中に入る。AOT は JIT を持たないので、WebAssembly は遅い（HTS の推測は zeiban の実行ファイルで動かす）。
+# wreq-js の native（Stage 1b で作ったもの）は、中に入れず（--external）、最終段で実行ファイルの隣の node_modules に置く（patches/wreq-js@3.2.0.patch が
+# 絶対パスで読む）。中に入れると、起動のたびに一時フォルダ（共有の /tmp）へ書き出してから読む（AOT は memfd を使わない）。
+# AOT は JIT を持たないので、WebAssembly は遅い（HTS の推測は zeiban の実行ファイルで動かす）。
 # .env と bunfig.toml は、AOT では読まない（既定）
 FROM builder AS compile
 COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
@@ -60,7 +62,7 @@ COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/b
 # 実行ファイルの中の native の確認は、イメージを作ったあとの scripts/verify-image.sh）
 ARG WREQ_MAX_CHROME_PROFILE
 RUN WREQ_MAX="$WREQ_MAX_CHROME_PROFILE" bun -e "const w = await import('wreq-js'); const p = w.getProfiles(); const max = 'chrome_' + process.env.WREQ_MAX; if (p.length < 100 || !p.includes(max)) { console.error('wreq-js native: no ' + max + ' (' + p.length + ' profiles)'); process.exit(1); } console.log('wreq-js native ok:', p.length, 'profiles, up to', max)"
-RUN bun build ./src/compiled_main.ts --compile --aot --outfile /app/sora \
+RUN bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile /app/sora \
     && test -x node_modules/zeiban-bin-linux-x64/zeiban
 
 # Stage 2: 本文の取り出しに使う rs-trafilatura（https://github.com/Murrough-Foley/rs-trafilatura、MIT OR Apache-2.0）。
@@ -149,8 +151,10 @@ RUN rustc -O -C panic=abort -C strip=symbols -o /sora-chromium-launch /src/main.
 FROM gcr.io/distroless/cc-debian12:latest
 WORKDIR /app
 
-# Sora の実行ファイル（Stage 1d。Bun の実行系と、本体・子の入口・依存・wreq-js の native が入っている）。イメージに bun と node_modules は無い
+# Sora の実行ファイル（Stage 1d。Bun の実行系と、本体・子の入口・依存が入っている）。イメージに bun と node_modules の全体は無い
 COPY --from=compile /app/sora /app/sora
+# 静的取得の wreq-js の native（Stage 1b）。実行ファイルが、隣の node_modules のこの場所から読む（root の持ち物で、子の uid は書き換えられない）
+COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
 # HTS の推測に使う zeiban の実行ファイル（npm の zeiban-bin-linux-x64）。src/services/hts_model.ts が、実行ファイルの隣の node_modules から探し、1 件ごとに起動する
 COPY --from=compile /app/node_modules/zeiban-bin-linux-x64/zeiban /app/node_modules/zeiban-bin-linux-x64/zeiban
 # MCP リソースとして配るスキル（src/mcp/resources.ts が、実行ファイルの隣の plugins/ から読む）
@@ -189,9 +193,9 @@ ENV PORT=8000 \
     SORA_RS_TRAFILATURA_PATH=/usr/local/bin/rs-trafilatura \
     SORA_FETCH_TRUST_STORE=defaultPaths
 
-# 実行ファイルの中の native（wreq-js）を、ファイルに書き出さずに、メモリ（memfd）から読ませる。Bun の既定は /tmp に .bun-<uid>-<hash>.node と
-# 書き出して読むが、/tmp は別の uid の子（Chromium・PDF の解析など）と共有なので、先に置かれたファイルを読まされうる。書き出せない場所
-# （ディレクトリでない /dev/null）を指すと、Bun は memfd から読む。os.tmpdir() には効かない
+# 実行ファイルに埋め込んだ native を、共有の /tmp に書き出させない。Bun の既定は /tmp に .bun-<uid>-<hash>.node と書き出して読むが、/tmp は
+# 別の uid の子（Chromium・PDF の解析など）と共有なので、先に置かれたファイルを読まされうる。書き出せない場所（ディレクトリでない /dev/null）を
+# 指すと、AOT の実行ファイルは、埋め込んだ native の読み込みに失敗する（wreq-js の native は埋め込まないので、いまは該当なし）。os.tmpdir() には効かない
 ENV BUN_TMPDIR=/dev/null
 
 # 静的取得とブラウザが名乗る Chrome の版の上限（src/http_fetcher.ts）。Stage 1b の native が持つ最新のプロファイル。

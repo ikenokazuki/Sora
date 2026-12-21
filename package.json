@@ -9,7 +9,7 @@
     "start": "bun run src/index.ts",
     "stdio": "bun run src/stdio.ts",
     "test": "bun test",
-    "build": "bun build ./src/index.ts --target=bun --outfile server.js",
+    "build": "bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile sora",
     "typecheck": "tsc --noEmit && tsc -p packages/audio-signature --noEmit",
     "gen:env": "bun --no-env-file scripts/gen-env-table.ts",
     "lint": "biome lint src scripts packages",

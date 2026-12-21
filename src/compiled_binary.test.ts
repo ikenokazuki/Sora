@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { convertPage } from './html_convert.js';
@@ -13,16 +13,24 @@ import { SORA_VERSION } from './types.js';
  * 本体も子（PDF の解析・ページの変換・住所データの構築）も兼ねる。子は、同じ実行ファイルを --sora-child=<役割> で起動する。
  * まとめたあとも動くこと（import.meta.main の守り〔子の入口が、本体の中で勝手に動かない〕・unpdf などの同梱・標準入出力の約束）を、
  * 同じ方法で compile して確かめる（--aot は付けない。振り分けとまとめ方は同じで、作るのが速い。--aot の実物は scripts/verify-image.sh）。
+ * wreq-js の native は、Containerfile と同じく埋め込まず（external）、実行ファイルの隣の node_modules に置く（patches/wreq-js@3.2.0.patch）。
  */
+const NATIVE = join('node_modules', '@wreq-js', 'binding-linux-x64-gnu', 'wreq-js.linux-x64-gnu.node');
 let dir: string;
 let binary: string;
 beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'sora-compiled-'));
   binary = join(dir, 'sora');
-  const built = await Bun.build({ entrypoints: [new URL('./compiled_main.ts', import.meta.url).pathname], compile: { outfile: binary } });
+  const built = await Bun.build({
+    entrypoints: [new URL('./compiled_main.ts', import.meta.url).pathname],
+    compile: { outfile: binary },
+    external: ['@wreq-js/binding-linux-x64-gnu'],
+  });
   expect(built.success, built.logs.join('\n')).toBe(true);
   // 入口が無いと、standard はこのプロセスの中で解析する代わりの経路に入り、試験が意味を失う。実在を確かめる
   expect(existsSync(binary)).toBe(true);
+  mkdirSync(join(dir, 'node_modules', '@wreq-js', 'binding-linux-x64-gnu'), { recursive: true });
+  cpSync(new URL(`../${NATIVE}`, import.meta.url).pathname, join(dir, NATIVE));
 }, 120_000);
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -58,19 +66,29 @@ describe('compile した Sora の実行ファイル（本番と同じ形）', ()
     expect(parsed.markdown).toBe(convertHtmlToMarkdown(html, 'https://example.com/a', 10_000, false, true).markdown);
   });
 
-  test('--check-native: 中の wreq-js の native を、BUN_TMPDIR=/dev/null（イメージの設定）なら、ファイルに書き出さずに memfd から読み、上限の版のプロファイルを確かめる', () => {
+  test('--check-native: wreq-js の native を、実行ファイルの隣の node_modules から（どこから起動しても）読み、上限の版のプロファイルを確かめる。一時フォルダに書き出さない', () => {
     const check = (max: string) => {
-      const run = Bun.spawnSync([binary, '--check-native'], { env: { BUN_TMPDIR: '/dev/null', SORA_FETCH_MAX_CHROME_PROFILE: max } });
+      const run = Bun.spawnSync([binary, '--check-native'], { cwd: '/', env: { BUN_TMPDIR: '/dev/null', SORA_FETCH_MAX_CHROME_PROFILE: max } });
       return { code: run.exitCode, report: JSON.parse(run.stdout.toString()) as { profiles: number; max: string; hasMax: boolean; loaded: string[] } };
     };
     // npm の wreq-js 3.2.0 の native（このリポジトリの node_modules）は chrome_149 まで。イメージは自前の native（Containerfile の WREQ_MAX_CHROME_PROFILE まで）
     const ok = check('149');
     expect(ok.code).toBe(0);
-    expect(ok.report).toMatchObject({ max: 'chrome_149', hasMax: true });
+    expect(ok.report).toMatchObject({ max: 'chrome_149', hasMax: true, loaded: [join(dir, NATIVE)] });
     expect(ok.report.profiles).toBeGreaterThanOrEqual(100);
-    expect(ok.report.loaded.length).toBeGreaterThan(0);
-    for (const path of ok.report.loaded) expect(path).toStartWith('/memfd:');
     expect(check('999')).toMatchObject({ code: 1, report: { max: 'chrome_999', hasMax: false } });
+  });
+
+  test('--check-native: 実行ファイルの隣に native が無ければ、失敗する（実行ファイルには入っていない）', () => {
+    const alone = mkdtempSync(join(tmpdir(), 'sora-compiled-alone-'));
+    try {
+      linkSync(binary, join(alone, 'sora'));
+      const run = Bun.spawnSync([join(alone, 'sora'), '--check-native'], { cwd: dir, env: { SORA_FETCH_MAX_CHROME_PROFILE: '149' } });
+      expect(run.exitCode).not.toBe(0);
+      expect(run.stderr.toString()).toContain('Failed to load native module');
+    } finally {
+      rmSync(alone, { recursive: true, force: true });
+    }
   });
 
   test('住所データの構築: 引数が無ければ、構築せずに終了コード 2（引数の誤り）', () => {

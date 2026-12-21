@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # ビルドしたイメージの中で、静的取得の native とブラウザの整合を確かめる。
 # .github/workflows/containerfile-check.yml（Containerfile などを変える PR）と、docker-publish.yml（押す候補のイメージ）と、wreq-native-update.yml（上流の新しい rev の試しビルド）が使う。
-#   1. Sora の実行ファイル（/app/sora）が版を出し、中の wreq-js の native（Containerfile で置き換えたもの）を、ファイルに書き出さずに memfd から読めて、
-#      確認用の node_modules の native も、置き換えたものである（scripts/image-smoke.ts）
+#   1. Sora の実行ファイル（/app/sora）が版を出し、wreq-js の native（Containerfile で置き換えたもの）を、隣の node_modules から読めて（公開のイメージそのもので）、
+#      一時フォルダに書き出さない。確認用の node_modules の native も、置き換えたものである（scripts/image-smoke.ts）
 #   2. ブラウザ（イメージの Chromium）と静的取得（自前の native）が、同じ ClientHello を送る（scripts/tls-fingerprint/run.ts。docs/browser-alignment.md）
 #   3. Chromium が別 uid で動き、運用者の秘密を読めない（scripts/browser-isolation-check.ts。設計: docs/superpowers/specs/2026-11-12-isolation-design.md）
 #   4. --cap-drop=ALL（uid を落とすのに要る capability が無い）でも、ブラウザが起動して描画でき、落とせないことを警告で知らせる（scripts/browser-capdrop-check.ts）
@@ -54,6 +54,10 @@ docker build -q -f Containerfile --target prod-deps -t "$deps" . >/dev/null
 printf 'FROM %s AS deps\nFROM %s\nCOPY --from=deps /usr/local/bin/bun /usr/local/bin/bun\nCOPY --from=deps /app/node_modules /app/node_modules\n' "$deps" "$image" >"$verify_ctx/Containerfile"
 docker build -q -t "$verify" "$verify_ctx" >/dev/null
 
+# 1. 公開のイメージそのもの（確認用の node_modules を重ねない）で、実行ファイルが、イメージに置いた native を読む
+native_report="$(docker run --rm "$image" --check-native 2>&1)" || { echo "公開のイメージの実行ファイルが、wreq-js の native を読めない: $native_report" >&2; exit 1; }
+grep -qF '"loaded":["/app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node"]' <<<"$native_report" \
+  || { echo "公開のイメージの実行ファイルが、native を想定の場所から読んでいない: $native_report" >&2; exit 1; }
 docker run --rm \
   -v "$PWD/scripts/image-smoke.ts:/app/image-smoke.ts:ro" \
   --entrypoint /usr/local/bin/bun "$verify" /app/image-smoke.ts

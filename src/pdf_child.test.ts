@@ -514,10 +514,10 @@ describe('子に渡す環境変数（運用者の秘密は渡さない。bun を
     expect(pdfChildEnv(source)).toEqual({ PATH: '/bin' });
   });
 
-  test('pdfChildEnv: PATH・HOME・TMPDIR・LD_LIBRARY_PATH・TZ だけを、あるものだけ渡す（入力を書き換えない）', () => {
-    const source = { PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo', LANG: 'ja_JP.UTF-8', HTTPS_PROXY: 'http://u:p@h', SORA_API_KEY: 'k', EMPTY: undefined };
+  test('pdfChildEnv: PATH・HOME・TMPDIR・BUN_TMPDIR・LD_LIBRARY_PATH・TZ だけを、あるものだけ渡す（入力を書き換えない）', () => {
+    const source = { PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', BUN_TMPDIR: '/dev/null', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo', LANG: 'ja_JP.UTF-8', HTTPS_PROXY: 'http://u:p@h', SORA_API_KEY: 'k', EMPTY: undefined };
     const before = JSON.stringify(source);
-    expect(pdfChildEnv(source)).toEqual({ PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo' });
+    expect(pdfChildEnv(source)).toEqual({ PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', BUN_TMPDIR: '/dev/null', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo' });
     expect(pdfChildEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin' });
     expect(pdfChildEnv({})).toEqual({});
     expect(JSON.stringify(source)).toBe(before);

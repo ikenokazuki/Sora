@@ -1,8 +1,8 @@
 /**
  * イメージの中で動かす確認（scripts/verify-image.sh の 1）。
  * - Sora の実行ファイル（/app/sora。公開のイメージそのもの）: 版を出し（Bun は、確認に使う bun〔Containerfile の prod-deps〕と同じ版）、
- *   中の wreq-js の native（Containerfile の Stage 1b で作ったもの）を読めて、上限の版のプロファイルを持つ（--check-native。src/native_check.ts）。
- *   読み込みは、ファイルに書き出さずに memfd から（イメージの BUN_TMPDIR=/dev/null）。/tmp に .bun-*.node を残さない
+ *   wreq-js の native（Containerfile の Stage 1b で作ったもの）を、実行ファイルの隣の node_modules から読めて、上限の版のプロファイルを持つ
+ *   （--check-native。src/native_check.ts）。一時フォルダに書き出さない（/tmp に .bun-*.node を残さない）
  * - 確認用に足した node_modules（prod-deps）の native も、Stage 1b で作って置き換えたもの（ほかの確認のスクリプトは、ソースから、こちらを読む）
  * 使い方: docker run --rm -v "$PWD/scripts/image-smoke.ts:/app/image-smoke.ts:ro" --entrypoint /usr/local/bin/bun <確認用のイメージ> /app/image-smoke.ts
  * /app に置くのは、bare の wreq-js を /app/node_modules から解決させるため。
@@ -27,8 +27,8 @@ if (version.exitCode !== 0 || !/^Sora \d+\.\d+\.\d+\S*\n/.test(versionText) || !
 const checked = Bun.spawnSync([SORA, '--check-native']);
 try {
   const report = JSON.parse(checked.stdout.toString()) as { profiles: number; max: string; hasMax: boolean; loaded: string[] };
-  if (checked.exitCode !== 0 || !report.hasMax) failures.push(`実行ファイルの中の native に、chrome_${max} のプロファイルが無い: ${JSON.stringify(report)}`);
-  if (report.loaded.length === 0 || report.loaded.some((path) => !path.startsWith('/memfd:'))) failures.push(`実行ファイルの中の native を、memfd から読んでいない: ${JSON.stringify(report.loaded)}`);
+  if (checked.exitCode !== 0 || !report.hasMax) failures.push(`実行ファイルが読んだ native に、chrome_${max} のプロファイルが無い: ${JSON.stringify(report)}`);
+  if (JSON.stringify(report.loaded) !== JSON.stringify([NATIVE])) failures.push(`実行ファイルが、native を ${NATIVE} から読んでいない: ${JSON.stringify(report.loaded)}`);
 } catch {
   failures.push(`${SORA} --check-native が、結果の JSON を出さない（終了コード ${checked.exitCode}）: ${checked.stdout.toString()} ${checked.stderr.toString()}`);
 }
@@ -49,4 +49,4 @@ if (failures.length > 0) {
   console.error(failures.join('\n'));
   process.exit(1);
 }
-console.log(`ok: ${versionText.trim().replace('\n', '・')}・実行ファイルの中の native（memfd）と ${NATIVE}、chrome_${max} まで`);
+console.log(`ok: ${versionText.trim().replace('\n', '・')}・native（${NATIVE}）は chrome_${max} まで`);
