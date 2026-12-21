@@ -105,6 +105,8 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/services/hts_model.ts loadingFor': LOADED,
   'src/services/hts_model.ts lastError': LOADED,
   'src/services/hts_model.ts retryAt': LOADED,
+  'src/services/hts_model.ts zeibanBinOverride': TEST_HOOK,
+  'src/services/hts_model.ts tmpSeq': '一時ファイルの名前の通し番号（上流の答えを持たない）',
   'src/services/social/weibo.ts WEIBO_PWA_HEADERS': CONSTANT,
   'src/services/trade.ts REESES_LAW_REGULATION': CONSTANT,
   'src/services/trade.ts CPSIA_CHILDREN_GENERAL_REGULATION': CONSTANT,
