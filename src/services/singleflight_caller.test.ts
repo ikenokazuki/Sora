@@ -137,11 +137,11 @@ describe('noCache の呼び出しは、同じ利用者のふつうの取得（�
  */
 const STORE_ALLOWED: Record<string, string> = {
   'src/cache.ts inFlightRequests': 'runWithSingleFlight の置き場。鍵は呼ぶ側（下の runWithSingleFlight の検査）で見る',
+  'src/compiled_main.ts children': '実行ファイルの子の役割ごとの入口の表（定数。呼ぶだけで、取得中の Promise を覚えない）',
   'src/http_fetcher.ts wreqModulePromise': 'ライブラリの読み込み（外への取得ではない）',
   'src/http_fetcher.ts httpSessionCreating': '静的な取得のセッションを作るだけ（手元。鍵に tenant が入る）。断るのは全体の上限で、加わった利用者にも同じ断りになる',
   'src/net/egress.ts starting': '外への接続の門番そのものの起動（手元のプロセス）',
   'src/net/egress.ts slotListeners': '同上（門番の待ち受けの口）',
-  'src/services/address_normalize.ts libraryChain': 'ライブラリの読み込みの順番（外への取得ではない）',
   'src/services/cross_index.ts loading': '待つ人のいない裏の用意（searchCrossIndex は待たずに undefined を返す）。断りは呼んだ利用者に返らず、次の呼び出しで取り直す',
   'src/services/health.ts probeCache': '外部の疎通の確認。失敗（混み合いも）は status: error にして投げない',
   'src/services/hts_archive.ts running': '起動時と 24 時間ごとの裏の確認（呼んだ利用者がいない）',
