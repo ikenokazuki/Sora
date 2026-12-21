@@ -21,8 +21,7 @@
 
 - EUDR など、EU の規則の判定（PR 2）。
 - EU の税率。小包に税率は入っていない。
-- 利用者が示した EU のコードの照合。
-  - 手元の確かめでは、`prefix` に 10 桁を渡すと、小包の木にあればその行（確度 1.0・説明つき）、無ければ空の答えが返る。PR 2 で EUDR の判定が利用者の CN を受けるなら、そこで使う。
+- EU の公式の表（TARIC）との照合。Sora は EU の公式の表を持たない（照合は、モデルの小包の表で行う。下の「照合」）。
 - check_product_compliance での EU。EUDR と一緒に PR 2 で足す。
 - 米国・EU のほかの国、zeiban の画像の入力、zeiban の参照データベース（zeiban-ref.sqlite）。
 
@@ -74,7 +73,11 @@
     - REST の `POST /trade/hts-predict` → `POST /trade/hs-predict`。
     - 引数の `htsPrefix` → `hsPrefix`（`lookup_hs`・`check_product_compliance`・`/trade/hs-predict`・`/trade/compliance`）。`htsPrefix` も v5.0.0 で生まれた名前。
     - `decisionPoints` の選択肢の欄（下の「質問の返し方」）。
-- 変えないもの（米国の表だけの意味なので、HTS のままで正しい）: 照合の引数 `htsCode` と REST の `/trade/hts-verify`（照合は米国だけ）、米国の答えの欄（`bestMatch.htsCode`・`candidates[].htsCode` など）、`check_regulations`。
+  - 照合も HS・EU に広げる（ユーザーの指示「/trade/hts-verify など HTS 固有のものも、HS コードや EU に拡張してほしい」）。
+    - REST の `POST /trade/hts-verify` → `POST /trade/hs-verify`。体の `htsCode` → `hsCode`。
+    - `lookup_hs` の照合の引数 `htsCode` → `hsCode`。
+    - 照合の答えの欄（下の「照合」）。
+- 変えないもの（米国の法令の判定で、HTS のままで正しい。EU の規則は PR 2）: `check_regulations`（CPSC・FDA）・`check_product_compliance`・`generate_gcc_certificate` の `htsCode`、`check_product_compliance` の答えの `htsVerification`・`htsPrediction`、モジュール `hts-archive`（米国の HTS の版の保存）、推測の米国の答えの欄（`bestMatch.htsCode`・`candidates[].htsCode` など。EU は `eu` の欄に分かれる）。
 - 中の名前（`predictHtsCode`・`hts_model.ts`・`HTS_MODEL_VERSION`）と、運用者の環境変数 `SORA_HTS_DIR`・`SORA_HTS_MODEL_URL` は変えない（呼ぶ側に見えない。環境変数を変えると運用者に負担がかかる）。
 - 過去の記録（`docs/superpowers` の 11-11 の設計・計画、`docs/evaluations/tool-selection/results-v5.json`）は書き換えない。ツールの選び方の評価の問い（`prompts.json`）の期待するツール名は、新しい名前にする。
 - `search_tools` の検索語には、旧ツール名（`predict_hts_code`・`verify_hts_code`）を今のまま入れておく。`lookup_hts` はリリースしていないので入れない。
@@ -87,7 +90,7 @@
   - `skip`: 「どれでもない」で外す頭の桁の並び。
 - check_product_compliance と REST の `/trade/compliance` には、`attrs` と `skip` だけを足す（米国の推測の質問に答えられるようにするため。国は PR 2）。
 - `tariff` が `"both"` のとき、`hsPrefix` は 6 桁まで。8 桁から先は国ごとに違うので、国を 1 つ選んで呼び直す（下の `next` が国を含む）。
-- `htsCode` を渡す照合のときに `tariff` が `"us"` でなければ、入力の誤りとして断る（EU の照合は目標にしない）。
+- `hsCode` を渡す照合のとき、`tariff` は `"us"`（既定）か `"eu"`。`"both"` は入力の誤り（照合するコードは、どちらか 1 つの国の表のもの）。
 
 ### 質問の返し方
 
@@ -108,6 +111,19 @@
   - `tableVersion`（`XI-20261216` の形）と、出どころの表示（英国の Trade Tariff の北アイルランド版の表を、モデルの小包に収めたもの。Sora は EU の公式の表で照合していない。税率は無い）。
 - `tariff` が `"eu"` だけのとき、米国にしか無い部分（`bestMatch`・`candidates`・CPSC・FDA・CBP の判例）は出さない。`detectedSubheading` は EU の 6 桁。
 - `"both"` のとき、上の段の米国の部分は今のまま、`eu` を足す。米国と EU で 6 桁が違うことがあると、応答の説明に書く。
+
+### 照合（ユーザーの指示で足した）
+
+- `lookup_hs` に `hsCode` を渡したとき（と REST の `/trade/hs-verify`）、`tariff` で国を選ぶ。`description`（REST は `productDescription`）は今と同じく必須。
+- 米国（`"us"`）: 今と同じく、手元の USITC の表で確かめる。
+- EU（`"eu"`）: モデルの EU の小包の表で確かめる。zeiban に `prefix` として渡すと、木にあればその下の行が返り、無ければ空の答えが返る（手元で確かめた。10 桁の実在の TARIC は確度 1.0・説明つきで返る）。
+  - 受けるのは 6・8・10 桁。10 桁が返れば `exact`。8 桁（CN）の下に 10 桁が分かれていれば、`exact` に細分の候補を添え、`partial` で 10 桁を聞く（米国の 8 桁と同じ扱い）。
+  - 無ければ、6 桁で引き直し、あれば `6-digit-category` と候補、それも無ければ `unmatched`。
+  - モデルの `name` には `description` を渡す。候補は上位 5 件まで（木の全部ではない）。
+  - 出どころは、推測の `eu` と同じ表示（英国の Trade Tariff の北アイルランド版の表をモデルの小包に収めたもの。EU の公式の表とは照合していない。税率は無い）と、表の版（`tableVersion`）。
+  - EU の照合は、コアと EU の小包を取る（推測の EU と同じ。米国の照合は取らない）。
+- 答えの欄（互換は考えない）: 入力の写しを `hsCode`、6 桁を `sixDigit`、説明を `description`（米国は公式の説明、EU は小包の表の説明）、位置を `path`（米国だけ）、候補を `nearbyCandidates[].code`。`tariff` と、`source`（`"usitc-hts"`・`"zeiban-eu-pack"`）を付ける。`missingInputs` の `hts10DigitSubdivision`・`validHtsCode` は `codeSubdivision`・`validCode` にする。税率の欄は米国だけ。
+- `check_product_compliance` の中の照合は、米国のまま（`htsVerification` の中身は上の新しい欄になる）。
 
 ### モデルの用意
 
@@ -143,6 +159,6 @@
 
 - 全体の試験・型の検査・lint。
 - 手元の v0.9.0 の一式（`file://`）で、本物の子を動かす試験。米国・EU・両方、属性の答え・「どれでもない」・8 桁の質問の呼び直し。
-- AOT のイメージで、REST の `/trade/hs-predict` を米国・EU・両方で呼ぶ。旧い `/trade/hts-predict` と MCP の `lookup_hts` が無いこと（404・`Tool lookup_hts not found`）。EU を選ばない要求では、EU の小包を取っていないこと。
+- AOT のイメージで、REST の `/trade/hs-predict` を米国・EU・両方で呼ぶ。`/trade/hs-verify` を米国・EU で呼ぶ。旧い `/trade/hts-predict`・`/trade/hts-verify` と MCP の `lookup_hts` が無いこと（404・`Tool lookup_hts not found`）。EU を選ばない要求では、EU の小包を取っていないこと。
 - linux-x64 でない経路（WebAssembly）の試験。
 - 子が同時に何件も動いたときのメモリの合計を測る（子 1 つが 29MB から約 70MB に増える。Sora は小さい機械でも使うので、同時数の上限に収まるかを確かめ、要れば上限の決め方を直す）。
