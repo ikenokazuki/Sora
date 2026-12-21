@@ -5,6 +5,7 @@
  * 読み込んだ場所（/proc/self/maps）も出す。イメージでは、実行ファイルの隣の node_modules のファイル（patches/wreq-js@3.2.0.patch。Containerfile）。
  */
 import { readFileSync } from 'node:fs';
+import { envInt } from './config.js';
 
 export interface NativeReport {
   profiles: number;
@@ -18,7 +19,7 @@ export interface NativeReport {
 export async function checkNative(): Promise<number> {
   const { getProfiles } = await import('wreq-js');
   const profiles: readonly string[] = getProfiles();
-  const max = `chrome_${process.env.SORA_FETCH_MAX_CHROME_PROFILE ?? ''}`;
+  const max = `chrome_${envInt('SORA_FETCH_MAX_CHROME_PROFILE')}`;
   const loaded = readFileSync('/proc/self/maps', 'utf8')
     .split('\n')
     .map((line) => line.trim().split(/\s+/).slice(5).join(' '))
