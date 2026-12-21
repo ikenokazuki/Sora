@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from 'node:fs';
 const root = (path: string) => new URL(`../${path}`, import.meta.url);
 const containerfile = readFileSync(root('Containerfile'), 'utf8');
 const arg = (name: string): string | undefined => containerfile.match(new RegExp(`^ARG ${name}=(\\S+)$`, 'm'))?.[1];
+/** `FROM … AS <name>` の段の中身（次の FROM まで） */
+const stageOf = (name: string): string => containerfile.split(/^FROM /m).find((stage) => new RegExp(`^\\S+ AS ${name}\\n`).test(stage)) ?? '';
 
 describe('Containerfile の固定: wreq-js の native をソースからビルドする段', () => {
   test('ソースの版は、bun.lock でインストールされる wreq-js と同じ（JS と native の版を食い違わせない）', () => {
@@ -18,8 +20,10 @@ describe('Containerfile の固定: wreq-js の native をソースからビル�
   });
 
   test('自前の native は、npm のビルド済みの native と同じ場所（@wreq-js/binding-linux-x64-gnu の中）を置き換える', () => {
-    // server.js は wreq-js の JS を取り込むので、native は bare の @wreq-js/binding-<target> から探される（../rust/... は server.js からの相対になる）
-    expect(containerfile).toContain('COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node');
+    // 実行ファイルは wreq-js の JS を取り込むので、native は固定の名前 @wreq-js/binding-linux-x64-gnu から読む（patches/wreq-js@3.2.0.patch）。
+    // compile の段（実行ファイルに入る）と、prod-deps の段（イメージの確認に足す node_modules）の両方で置き換える
+    const copy = 'COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node\n';
+    for (const stage of ['compile', 'prod-deps']) expect(stageOf(stage)).toContain(copy);
     // 置き換える前にファイルがあることを確かめる（wreq-js のパッケージの構成が変わったら、黙って npm のものを使い続けずに、ビルドを落とす）
     expect(containerfile).toContain('test -f node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node');
   });
@@ -92,6 +96,11 @@ describe('Bun の版（イメージと CI をそろえる）', () => {
     expect(new Set(images).size).toBe(1);
     expect(workflows.filter((line) => !line.endsWith(`: ${images[0]}`))).toEqual([]);
   });
+
+  test('実機の確認（scripts/vps-check.sh）が使う Bun のイメージも、同じ版（Sora のイメージには bun が無いので、公開の Bun のイメージで動かす）', () => {
+    const version = containerfile.match(/^FROM docker\.io\/oven\/bun:(\S+) /m)?.[1];
+    expect(readFileSync(root('scripts/vps-check.sh'), 'utf8')).toContain(`check_image='docker.io/oven/bun:${version}-distroless'`);
+  });
 });
 
 describe('依存に当てるパッチ（patchedDependencies）', () => {
@@ -125,17 +134,23 @@ describe('依存に当てるパッチ（patchedDependencies）', () => {
   });
 });
 
-describe('信頼できない入力を読む子プロセスの入口（server.js とは別に、1 つのファイルにまとめて同梱する）', () => {
+describe('Sora の実行ファイル（bun build --compile --aot。本体と、信頼できない入力を読む子の入口を、1 つにまとめる）', () => {
   const finalStage = containerfile.split(/^FROM /m).at(-1) ?? '';
 
-  test('ページの変換の入口（html-convert.js）を、PDF の入口（pdf-parse.js）と同じく、作って server.js の隣にコピーする（無いと、strict は起動せず、standard は本体の中で変換する）', () => {
-    for (const [entry, outfile] of [
-      ['./src/pdf_child_main.ts', 'pdf-parse.js'],
-      ['./src/html_convert_child_main.ts', 'html-convert.js'],
-    ]) {
-      expect(containerfile).toContain(`RUN bun build ${entry} --target=bun --outfile=${outfile}\n`);
-      expect(finalStage).toContain(`COPY --from=builder /app/${outfile} /app/${outfile}\n`);
-    }
+  test('compile の入口は src/compiled_main.ts で、子の入口（PDF の解析・ページの変換・住所データの構築）を、その振り分けが読み込む（無いと、strict は起動しない）', () => {
+    expect(stageOf('compile')).toContain('RUN bun build ./src/compiled_main.ts --compile --aot --outfile /app/sora');
+    const main = readFileSync(root('src/compiled_main.ts'), 'utf8');
+    for (const entry of ['./pdf_child_main.js', './html_convert_child_main.js', './services/address_build_main.js']) expect(main).toContain(`import('${entry}')`);
+  });
+
+  test('最終段は、実行ファイルを入口にし、bun・node_modules の全体・JS のまとめを置かない', () => {
+    expect(finalStage).toContain('COPY --from=compile /app/sora /app/sora\n');
+    expect(finalStage).toContain('ENTRYPOINT ["/usr/bin/tini", "--", "/app/sora"]');
+    expect(finalStage).not.toMatch(/\/usr\/local\/bin\/bun|server\.js|pdf-parse\.js|html-convert\.js|address-build\.js|COPY --from=\S+ \/app\/node_modules \/app\/node_modules/);
+  });
+
+  test('実行ファイルの中の native を、/tmp に書き出さずに memfd から読ませる（BUN_TMPDIR=/dev/null。/tmp は別の uid の子と共有）', () => {
+    expect(finalStage).toMatch(/^ENV BUN_TMPDIR=\/dev\/null$/m);
   });
 });
 
@@ -149,10 +164,11 @@ describe('イメージに入るライセンスの表示', () => {
   });
 
   test('HTS の推測に使う zeiban の実行ファイル（node_modules の中）のライセンスを入れる。npm の版は、範囲でなく 1 つに固定する', () => {
-    expect(finalStage).toContain('COPY --from=prod-deps /app/node_modules/zeiban-bin-linux-x64/LICENSE /usr/share/licenses/zeiban/LICENSE\n');
-    expect(finalStage).toContain('COPY --from=prod-deps /app/node_modules /app/node_modules\n');
+    expect(finalStage).toContain('COPY --from=compile /app/node_modules/zeiban-bin-linux-x64/LICENSE /usr/share/licenses/zeiban/LICENSE\n');
+    // Sora の実行ファイルの隣の node_modules から探す（src/services/hts_model.ts の zeibanSearchDir）
+    expect(finalStage).toContain('COPY --from=compile /app/node_modules/zeiban-bin-linux-x64/zeiban /app/node_modules/zeiban-bin-linux-x64/zeiban\n');
     // 実行ファイルが無ければ、ビルドを落とす（npm のパッケージの構成が変わったとき、黙って WebAssembly に戻らないため）
-    expect(containerfile).toContain('test -x node_modules/zeiban-bin-linux-x64/zeiban');
+    expect(stageOf('compile')).toContain('test -x node_modules/zeiban-bin-linux-x64/zeiban');
     const optional = JSON.parse(readFileSync(root('package.json'), 'utf8')).optionalDependencies as Record<string, string>;
     expect(optional['zeiban-bin-linux-x64']).toMatch(/^\d+\.\d+\.\d+$/);
     expect(readFileSync(root('NOTICE'), 'utf8')).toContain('/usr/share/licenses/zeiban/');
@@ -180,7 +196,7 @@ describe('ビルドの文脈（Containerfile が読むリポジトリのファ�
     const covered = (path: string) => globs.some((g) => g.match(path) || g.match(`${path}/x`));
     const inputs = imageInputs();
     expect(inputs).toContain('scripts/build-ca-bundle.ts');
-    expect(inputs).toContain('src/services/address_build_main.ts');
+    expect(inputs).toContain('src/compiled_main.ts');
     // COPY . . の中身は、.dockerignore で決まる
     if (containerfile.includes('\nCOPY . .\n')) inputs.push('.dockerignore');
     expect(inputs.filter((path) => !covered(path))).toEqual([]);

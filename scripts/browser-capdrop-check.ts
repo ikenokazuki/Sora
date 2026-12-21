@@ -3,7 +3,7 @@
  * ブラウザが起動して描画でき、落とせないことを警告で知らせ、従来どおり（Sora と同じ uid）で動くこと。
  * 既定（auto）の挙動が、--cap-drop=ALL で運用している環境を壊さないことの確認。
  * 使い方: docker run --rm --cap-drop=ALL -e NODE_ENV=test -e SORA_DB_PATH=:memory: -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" \
- *           --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/browser-capdrop-check.ts
+ *           --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/browser-capdrop-check.ts
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（設計 2）
  */
 import { readFileSync } from 'node:fs';

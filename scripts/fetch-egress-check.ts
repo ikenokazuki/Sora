@@ -7,7 +7,7 @@
  *  (4) 許す宛先の一覧（SORA_EGRESS_ALLOW_HOSTS。環境変数から読む）: 既定の方針（内部の IP は断る）で、挙げた宛先だけが、内部の IP でも、許していないポートでも届く。
  *      挙げていない内部の宛先は断られる。挙げた名前が、メタデータの IP（通さない範囲）に解決されたら、挙げても断られる
  * 使い方: docker run --rm -e NODE_ENV=test -e SORA_DB_PATH=:memory: -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" \
- *           --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/fetch-egress-check.ts
+ *           --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/fetch-egress-check.ts
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（設計 1。E17・E18）
  */
 import { once } from 'node:events';

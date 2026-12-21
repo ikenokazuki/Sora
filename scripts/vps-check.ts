@@ -1,8 +1,8 @@
 /**
  * 実機の VPS で、`SORA_ISOLATION=strict` のコンテナが、手引（docs/operations/strict.md・vps.md）どおりの状態かを確かめる（1 回流して、合否を見る）。
  * 単体テストと CI の verify-image は、イメージの中の動きを確かめる。ここが確かめるのは、運用者の起動の設定（docker run の引数・ホストのネットワーク・
- * リバースプロキシ）と、それで動いている本物のコンテナの状態。ふつうは scripts/vps-check.sh から、同じイメージの使い捨てのコンテナ（コンテナの
- * ネットワークと PID の名前空間を共有）で動く。bun は、ホストに要らない。
+ * リバースプロキシ）と、それで動いている本物のコンテナの状態。ふつうは scripts/vps-check.sh から、公開の Bun のイメージ（Sora のイメージには bun が無い）の
+ * 使い捨てのコンテナ（コンテナのネットワークと PID の名前空間を共有）で動く。bun は、ホストに要らない。
  *
  * 確かめるもの（1 行ずつ [PASS]・[WARN]・[FAIL]・[SKIP]。FAIL が 1 つでもあれば、終了コード 1）:
  *   container.*  docker inspect・podman inspect（標準入力の JSON）: 特権・capability・seccomp・メモリと PID の上限・ネットワーク・公開するポート・マウント・ユーザー
@@ -271,8 +271,11 @@ export function parseProcStatus(text: string): ProcStatus | undefined {
 
 const exeOf = (cmdline: string): string => cmdline.trim().split(/\s+/)[0] ?? '';
 const isChromium = (p: ProcInfo): boolean => /(^|\/)(chromium|chrome)(-browser)?$/.test(exeOf(p.cmdline));
-const isPdfChild = (p: ProcInfo): boolean => /(^|\s)\S*(pdf-parse\.js|pdf_child_main\.ts)(\s|$)/.test(p.cmdline);
-const isSoraMain = (p: ProcInfo): boolean => /(^|\/)bun$/.test(exeOf(p.cmdline)) && /(server\.js|src\/index\.ts)/.test(p.cmdline);
+/** イメージは、Sora の実行ファイル（/app/sora）が本体で、子は同じ実行ファイルを --sora-child=<役割> で起動する。ソースのままなら bun と TypeScript の入口 */
+const isSoraChild = (p: ProcInfo): boolean => /(^|\s)--sora-child=/.test(p.cmdline);
+const isPdfChild = (p: ProcInfo): boolean => /(^|\s)(--sora-child=pdf-parse|\S*pdf_child_main\.ts)(\s|$)/.test(p.cmdline);
+const isSoraMain = (p: ProcInfo): boolean =>
+  (/(^|\/)sora$/.test(exeOf(p.cmdline)) && !isSoraChild(p)) || (/(^|\/)bun$/.test(exeOf(p.cmdline)) && /(^|\s)\S*src\/index\.ts(\s|$)/.test(p.cmdline));
 const allZero = (hex: string): boolean => /^0*$/.test(hex);
 const anyRoot = (ids: number[]): boolean => ids.length === 0 || ids.some((id) => id === 0);
 

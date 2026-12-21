@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 実機の VPS で、strict で動いている Sora のコンテナが、手引（docs/operations/strict.md・vps.md）どおりの状態かを、1 回流して確かめる。
-# docker か podman だけが要る（bun は、ホストに要らない。Sora と同じイメージの bun で、scripts/vps-check.ts を動かす）。
+# docker か podman だけが要る（bun は、ホストに要らない。Sora のイメージには bun が無いので、公開の Bun のイメージ
+# docker.io/oven/bun:<Containerfile と同じ版>-distroless を取得して、その bun で scripts/vps-check.ts を動かす）。
 #
 # 使い方（確かめる用の鍵を、発行して渡す。管理者の鍵 1 つと、一般の鍵 2 つ。終わったら失効する。deploy/issue-key.sh・revoke-key.sh）:
 #   VPS_CHECK_ADMIN_KEY=<管理者の鍵> VPS_CHECK_KEY_A=<一般の鍵> VPS_CHECK_KEY_B=<別の一般の鍵> \
@@ -16,7 +17,7 @@
 # FAIL が 1 つでもあれば、終了コード 1。Sora のコンテナには、何も書かない（読むだけ。ウォッチを 1 つ作って、消す〔--offline でないとき〕）。
 set -uo pipefail
 
-usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; }
 
 name=''
 args=()
@@ -39,9 +40,10 @@ fi
 
 running="$("$runtime" inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" || { echo "コンテナ ${name} が見つかりません（${runtime} inspect ${name} が失敗しました）" >&2; exit 2; }
 [ "$running" = true ] || echo "[FAIL] container.running  コンテナ ${name} が動いていない" >&2
-image="$("$runtime" inspect -f '{{.Config.Image}}' "$name")"
 
 dir="$(cd "$(dirname "$0")" && pwd)"
+# 確認を動かす bun のイメージ。版は Containerfile の Bun とそろえる（src/containerfile_pins.test.ts）
+check_image='docker.io/oven/bun:1.5.0-distroless'
 
 envs=()
 for var in VPS_CHECK_ADMIN_KEY VPS_CHECK_KEY_A VPS_CHECK_KEY_B; do
@@ -63,8 +65,8 @@ podman_args=()
   --cap-drop=ALL --cap-add=DAC_OVERRIDE --security-opt no-new-privileges --memory=256m --pids-limit=128 \
   "${envs[@]}" \
   -v "${dir}/vps-check.ts:/check.ts:ro" \
-  --entrypoint /usr/local/bin/bun "$image" /check.ts --inspect-stdin "${args[@]}"
+  --entrypoint /usr/local/bin/bun "$check_image" /check.ts --inspect-stdin "${args[@]}"
 # 確認用のコンテナの終了コード（左の { } の中の head が先に閉じて、docker logs が SIGPIPE になっても、確認の結果にしない）
 code="${PIPESTATUS[1]}"
-[ "$code" -le 1 ] || echo "確認用のコンテナを動かせませんでした（終了コード ${code}）。イメージ ${image} に bun が無い・--pid=container: を使えない環境の可能性があります" >&2
+[ "$code" -le 1 ] || echo "確認用のコンテナを動かせませんでした（終了コード ${code}）。確認用のイメージ ${check_image} を取得できない・--pid=container: を使えない環境の可能性があります" >&2
 exit "$code"

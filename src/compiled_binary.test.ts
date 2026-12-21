@@ -58,6 +58,21 @@ describe('compile した Sora の実行ファイル（本番と同じ形）', ()
     expect(parsed.markdown).toBe(convertHtmlToMarkdown(html, 'https://example.com/a', 10_000, false, true).markdown);
   });
 
+  test('--check-native: 中の wreq-js の native を、BUN_TMPDIR=/dev/null（イメージの設定）なら、ファイルに書き出さずに memfd から読み、上限の版のプロファイルを確かめる', () => {
+    const check = (max: string) => {
+      const run = Bun.spawnSync([binary, '--check-native'], { env: { BUN_TMPDIR: '/dev/null', SORA_FETCH_MAX_CHROME_PROFILE: max } });
+      return { code: run.exitCode, report: JSON.parse(run.stdout.toString()) as { profiles: number; max: string; hasMax: boolean; loaded: string[] } };
+    };
+    // npm の wreq-js 3.2.0 の native（このリポジトリの node_modules）は chrome_149 まで。イメージは自前の native（Containerfile の WREQ_MAX_CHROME_PROFILE まで）
+    const ok = check('149');
+    expect(ok.code).toBe(0);
+    expect(ok.report).toMatchObject({ max: 'chrome_149', hasMax: true });
+    expect(ok.report.profiles).toBeGreaterThanOrEqual(100);
+    expect(ok.report.loaded.length).toBeGreaterThan(0);
+    for (const path of ok.report.loaded) expect(path).toStartWith('/memfd:');
+    expect(check('999')).toMatchObject({ code: 1, report: { max: 'chrome_999', hasMax: false } });
+  });
+
   test('住所データの構築: 引数が無ければ、構築せずに終了コード 2（引数の誤り）', () => {
     const run = Bun.spawnSync([binary, '--sora-child=address-build'], { env: {} });
     expect(run.exitCode).toBe(2);

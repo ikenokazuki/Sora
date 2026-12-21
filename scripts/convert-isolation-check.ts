@@ -1,10 +1,10 @@
 /**
- * イメージの中で動かす確認（scripts/verify-image.sh の 18）: ページの変換が、イメージに同梱の別プロセス（/app/html-convert.js。Containerfile の
- * `bun build ./src/html_convert_child_main.ts`）で、本体（root）と別の uid に落ちて動き、本体の中の変換と同じ結果を返し、
+ * イメージの中で動かす確認（scripts/verify-image.sh の 18）: ページの変換が、別プロセス（イメージの Sora の実行ファイル /app/sora を
+ * --sora-child=html-convert で起動したもの。Containerfile の bun build --compile --aot）で、本体（root）と別の uid に落ちて動き、本体の中の変換と同じ結果を返し、
  * メモリの暴走を、その変換のプロセスだけで止めること。子の中の本文の抽出（イメージの rs-trafilatura）も動くこと。
  * コンテナのメモリを 1GB に絞って流す（--memory=1g）。止められなければ、大きいページの変換が、この確認ごとコンテナを落とす。
  * 使い方: docker run --rm --memory=1g --memory-swap=1g -e NODE_ENV=test -e SORA_DB_PATH=:memory: \
- *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/convert-isolation-check.ts
+ *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/convert-isolation-check.ts
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { missingDropCapabilities } from '../src/browser_launch_plan.js';
@@ -24,13 +24,13 @@ const URL_OF = 'https://x.example/page';
 const BUNDLE_DIR = '/app';
 const strictChild = (limits?: { memoryMb?: number; hardMs?: number }) => ({ level: 'strict' as const, entryDir: BUNDLE_DIR, ...(limits ? { limits } : {}) });
 
-/** 動いている変換の別プロセス（コマンド行に html-convert.js を含む）の pid */
+/** 動いている変換の別プロセス（コマンド行に --sora-child=html-convert を含む）の pid */
 function childPids(): number[] {
   const pids: number[] = [];
   for (const name of readdirSync('/proc')) {
     if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
     try {
-      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes('html-convert.js')) pids.push(Number(name));
+      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes('--sora-child=html-convert')) pids.push(Number(name));
     } catch {}
   }
   return pids;
@@ -41,8 +41,8 @@ const rssMb = (): number => Number(/^VmRSS:\s+(\d+)/m.exec(readFileSync('/proc/s
 check(readChildRssMb(process.pid) !== undefined, 'プロセスのメモリ（RSS）を /proc/<pid>/status から読めない（メモリの上限が効かない）');
 check(process.getuid?.() === 0, `この確認は root（Sora 本体と同じ）で動かす（uid=${process.getuid?.()}）`);
 
-// 1. イメージに、同梱の入口がある（Containerfile の bun build と COPY）
-check(existsSync(`${BUNDLE_DIR}/html-convert.js`), `イメージに ${BUNDLE_DIR}/html-convert.js が無い（Containerfile の bun build と COPY を確かめる）`);
+// 1. イメージに、Sora の実行ファイルがある（Containerfile の compile の段と COPY）
+check(existsSync(`${BUNDLE_DIR}/sora`), `イメージに ${BUNDLE_DIR}/sora が無い（Containerfile の compile の段と COPY を確かめる）`);
 
 // 2. 変換の子は、本文の抽出と同じ uid の範囲から借りた uid に落ちる（同じ経路で、自分の uid を返す台本を動かす）
 const canDrop = missingDropCapabilities(readFileSync('/proc/self/status', 'utf8')).length === 0;

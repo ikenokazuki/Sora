@@ -22,7 +22,7 @@ import {
 } from './vps-check.js';
 
 /**
- * 実機の VPS で `strict` を確かめるスクリプト（scripts/vps-check.sh から、同じイメージの使い捨てのコンテナで動く）の、判定の部分。
+ * 実機の VPS で `strict` を確かめるスクリプト（scripts/vps-check.sh から、公開の Bun のイメージの使い捨てのコンテナで動く）の、判定の部分。
  * 実際の確認（Docker・Podman の inspect・/proc・HTTP・ネットワーク）は、CI の verify-image（15）で、本物の strict のコンテナに当てる。
  */
 
@@ -389,8 +389,8 @@ describe('auditProcesses（Sora のコンテナの中のプロセス。同じ PI
     cmdline,
     status: { name: 'x', state: 'S', threads: 1, ppid, uid: [uid, uid, uid, uid], gid: [uid, uid, uid, uid], nspid: [pid], capEff: uid === 0 ? '00000000000000e3' : '0000000000000000', noNewPrivs: 1, seccomp: 2, ...extra },
   });
-  const main = () => proc(7, 1, 0, '/usr/local/bin/bun /app/server.js');
-  const tini = () => proc(1, 0, 0, '/usr/bin/tini -- /usr/local/bin/bun /app/server.js');
+  const main = () => proc(7, 1, 0, '/app/sora');
+  const tini = () => proc(1, 0, 0, '/usr/bin/tini -- /app/sora');
   const chromium = (pid: number, uid: number, extra = '') => proc(pid, 7, uid, `/usr/bin/chromium --headless ${extra} --user-data-dir=/tmp/sora-chromium-abc123`);
 
   test('推奨の状態（本体は seccomp 付き・Chromium は root でなく、権限なし、サンドボックスあり）は、FAIL も WARN も出ない', () => {
@@ -507,11 +507,21 @@ describe('auditProcesses（Sora のコンテナの中のプロセス。同じ PI
     expect(of(auditProcesses([tini(), main(), shell], 999), 'WARN')).toContain('proc.unexpected-root');
   });
 
-  test('PDF の解析の別プロセス（pdf-parse.js・pdf_child_main.ts）は、本体の子の root でなければ PASS。root なら FAIL', () => {
-    const pdf = (uid: number) => proc(40, 7, uid, '/usr/local/bin/bun --no-env-file /app/pdf-parse.js --params {}');
+  test('PDF の解析の別プロセス（Sora の実行ファイルの --sora-child=pdf-parse・pdf_child_main.ts）は、本体の子の root でなければ PASS。root なら FAIL', () => {
+    const pdf = (uid: number) => proc(40, 7, uid, '/app/sora --sora-child=pdf-parse --params {}');
     expect(of(auditProcesses([tini(), main(), pdf(65530)], 999), 'FAIL')).toEqual([]);
     expect(of(auditProcesses([tini(), main(), pdf(65530)], 999), 'PASS')).toContain('proc.pdf-uid');
     expect(of(auditProcesses([tini(), main(), pdf(0)], 999), 'FAIL')).toContain('proc.pdf-uid');
+    const source = proc(41, 7, 65531, '/usr/local/bin/bun --no-env-file /repo/src/pdf_child_main.ts --params {}');
+    expect(of(auditProcesses([tini(), main(), source], 999), 'PASS')).toContain('proc.pdf-uid');
+  });
+
+  test('本体は、同じ実行ファイルの子（--sora-child=…）と取り違えない（子が一覧の先にあっても）', () => {
+    const pdf = proc(40, 7, 65530, '/app/sora --sora-child=pdf-parse --params {}');
+    const convert = proc(41, 7, 64001, '/app/sora --sora-child=html-convert');
+    const findings = auditProcesses([pdf, convert, tini(), main()], 999);
+    expect(of(findings, 'FAIL')).toEqual([]);
+    expect(of(findings, 'PASS')).toEqual(expect.arrayContaining(['proc.main-seccomp', 'proc.main-caps', 'proc.pdf-uid']));
   });
 });
 

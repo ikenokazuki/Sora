@@ -3,7 +3,7 @@
  * 読み込みをやめた本文の接続が、すぐ閉じること。パッチの前は、サーバーが本文を止めると、取り消しても、要求ごとの時間切れのエラーでも、
  * native の Cache の time_to_idle（300 秒）まで接続が残った。本文を最後まで読む、ふつうの読み込みが変わらないことも確かめる。
  * 宛先は、この確認の中の Bun.serve（ループバックだけ）。
- * 使い方: docker run --rm -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/wreq-cancel-check.ts
+ * 使い方: docker run --rm -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/wreq-cancel-check.ts
  */
 import { readFileSync } from 'node:fs';
 import { createSession } from 'wreq-js';

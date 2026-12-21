@@ -39,8 +39,9 @@ google="$(curl -fsS 'https://versionhistory.googleapis.com/v1/chrome/platforms/l
 # 静的取得が使う Chrome プロファイルの上限（Containerfile の ARG。次のリリースに入る値。自前でビルドした native が持つ最新の版）
 wreq_max="$(sed -n 's/^ARG WREQ_MAX_CHROME_PROFILE=//p' Containerfile | head -1)"
 
-# Bun
-bun_in_image="$(docker run --rm --entrypoint /usr/local/bin/bun "$image" --version)"
+# Bun。AOT のイメージ（v5.0.0 から）は bun が無いので、Sora の実行ファイルの --version の「Bun x.y.z」を読む。実行ファイルが無い前のイメージは、bun --version
+bun_in_image="$({ docker run --rm --entrypoint /app/sora "$image" --version 2>/dev/null || true; } | sed -n 's/^Bun //p')"
+[ -n "$bun_in_image" ] || bun_in_image="$(docker run --rm --entrypoint /usr/local/bin/bun "$image" --version)"
 bun_latest="$(gh api repos/oven-sh/bun/releases/latest --jq .tag_name)"
 bun_latest="${bun_latest#bun-v}"
 bun_ci="$(grep -hE '^\s+bun-version:' .github/workflows/test.yml | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
