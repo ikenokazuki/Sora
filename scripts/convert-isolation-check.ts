@@ -81,8 +81,9 @@ const memoryError = await convertPage({ html: densePage(1_000_000), url: URL_OF,
 check(memoryError instanceof ConvertLimitError && memoryError.reason === 'memory', `メモリの上限で止まらない: ${String(memoryError)}`);
 
 // 6. 監視を外しても（上限を巨大にしても）、コンテナのメモリが尽きたとき、カーネルが選ぶのは変換の子で、この確認は生き残る。
-//    リンクと画像の多い 1,000 万字（子は 3GB ほど要り、GC で減らない。500 万字で 1.5GB）を、1GB のコンテナで変換する。文章だけの記事は、
-//    子の中の GC で 1GB に収まる回があり（1,000 万字でも）、尽きずに変換が終わって、この確認が時々落ちた。止めた理由は crashed だけを通す
+//    リンクと画像の多い 2,000 万字を、1GB のコンテナで変換する（AOT の子は約 30 秒で尽きる）。1,000 万字では、AOT の子は 1GB の手前（約 940MB）で
+//    GC が回り続け、尽きずに時間の上限まで粘った（JIT の子は 3GB ほど要った。AOT のほうが少ない）。文章だけの記事は、子の中の GC で 1GB に収まる回があり、
+//    尽きずに変換が終わって、この確認が時々落ちた。止めた理由は crashed だけを通す
 //    止めたのはカーネル（メモリが尽きたときの OOM killer は SIGKILL を送る）で、ほかの異常終了（ページに固有の落ち方・終了コード・起動の失敗）では
 //    ないことも確かめる。止め方は、本体の記録（html_convert.ts の logKilled が書く、child_runner.ts の crashed の detail）にしか無いので、その行を見る
 //    （文言は src/html_convert.test.ts が、本物の子を SIGKILL で止めて確かめる）
@@ -95,7 +96,7 @@ console.warn = (...args: unknown[]) => {
 };
 let backstop: unknown;
 try {
-  backstop = await convertPage({ html: densePage(10_000_000), url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 100_000, hardMs: 120_000 }) }).catch((e: unknown) => e);
+  backstop = await convertPage({ html: densePage(20_000_000), url: URL_OF, maxChars: 30_000 }, { child: strictChild({ memoryMb: 100_000, hardMs: 120_000 }) }).catch((e: unknown) => e);
 } finally {
   console.warn = realWarn;
 }
