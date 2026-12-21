@@ -36,8 +36,8 @@ const post = (path: string, body: unknown) =>
 // 消した引数: ここに無い引数は MCP のスキーマに出ない
 const expectedProps: Record<string, string[]> = {
   check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
-  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'hsPrefix'],
-  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix'],
+  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'hsPrefix', 'attrs', 'skip'],
+  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip'],
   track_package: ['trackingNumber', 'carrier', 'preferredCarriers', 'noCache'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
 };
@@ -100,8 +100,14 @@ describe('貿易・荷物・監視の REST の引数', () => {
     for (const field of ['generateGcc', 'sku', 'certifier']) expect(parsed[field], field).toBeUndefined();
   });
 
-  test('ProductComplianceRequestSchema keeps hsPrefix (the decision point tells the caller to re-run with it)', () => {
+  test('ProductComplianceRequestSchema keeps hsPrefix, attrs and skip (the next of a decision point option carries them)', () => {
     expect(ProductComplianceRequestSchema.parse({ productName: 'x', hsPrefix: '9405' }).hsPrefix).toBe('9405');
+    const next = ProductComplianceRequestSchema.parse({ productName: 'x', attrs: { material: ['metal_copper_brass', 'metal_base_other'], use: null }, skip: ['9403', '940511'] });
+    expect(next.attrs).toEqual({ material: ['metal_copper_brass', 'metal_base_other'], use: null });
+    expect(next.skip).toEqual(['9403', '940511']);
+    // 属性の値は文字列・文字列の並び・null だけ。skip は 2・4・6・8・10 桁の数字
+    expect(ProductComplianceRequestSchema.safeParse({ productName: 'x', attrs: { material: 5 } }).success).toBe(false);
+    for (const bad of ['940', '9403a', '']) expect(ProductComplianceRequestSchema.safeParse({ productName: 'x', skip: [bad] }).success, bad).toBe(false);
   });
 
   test('POST /trade/cpsc-check と /trade/fda-check は、消した引数を送ってもエラーにならない', async () => {

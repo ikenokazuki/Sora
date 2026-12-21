@@ -5,7 +5,8 @@ import { type FakeHtsModel, fakeHtsModel, modelAnswer } from '../test_fixtures/h
 import { within } from '../test_fixtures/browser_slots.js';
 import { CPSC_HTS_LIST } from './cpsc_hts_data.js';
 import { HTS_EXPORT_URL, resetHtsDataForTest } from './hts_data.js';
-import { HTS_MODEL_VERSION, setHtsModelForTest } from './hts_model.js';
+import { PredictHtsCodeRequestSchema } from '../types.js';
+import { HTS_MODEL_VERSION, HtsModelInputError, type HtsModelQuestion, setHtsModelForTest } from './hts_model.js';
 import {
   TradeInputError,
   checkCpscCertificate,
@@ -39,6 +40,51 @@ const MODEL_RULES: Parameters<typeof fakeHtsModel>[0] = [
   [/t-shirt|undershirt|tee\b/i, modelAnswer(['6109100012', '6109100011'])],
   [/widget/i, modelAnswer(['9405114010', '9403608093'], { six: 0.2, ask: { digits: 4, options: [{ prefix: '9405', label: 'Luminaires and lighting fittings', code: '9405114010' }, { prefix: '9403', label: 'Other furniture', code: '9403608093' }] } })],
 ];
+/** v0.9.0 の属性の質問（EU の Coaster の実際の答えの形を、米国の頼みに当てたもの）。「その他」は値の並び */
+const MATERIAL_Q: HtsModelQuestion = {
+  kind: 'attribute',
+  attr: 'material',
+  ask: true,
+  confidence: 0.35,
+  prompt: 'What is the primary material?',
+  promptJa: '主な素材は何ですか？',
+  options: [
+    { value: 'wood_paper', label: 'Wood or paper', labelJa: '木・紙', probabilityMass: 0.6 },
+    { value: 'glass_ceramic_stone', label: 'Glass, ceramic, or stone', labelJa: 'ガラス・陶磁器・石材', probabilityMass: 0.3 },
+    { value: ['metal_copper_brass', 'metal_base_other'], isOther: true, label: 'Other', labelJa: 'その他', probabilityMass: 0.1 },
+  ],
+};
+/** v0.9.0 の 6 桁の質問（米国の Ceramic Coffee Mug の実際の答えを縮めたもの）。6913.90 の行は、手元の関税率表の抜粋に無い */
+const MUG_HEADING6: HtsModelQuestion = {
+  kind: 'heading6',
+  digits: 6,
+  ask: true,
+  confidence: 0.95,
+  prompt: 'Which heading best describes the product?',
+  promptJa: '商品に最も近い区分はどれですか？',
+  options: [
+    {
+      prefix: '691200',
+      code: '6912004400',
+      label: '',
+      labelJa: '陶磁製の食卓用品、台所用品その他の家庭用品及び化粧用品（磁器製のものを除く。）',
+      diffLabel: 'CERAMIC PRODUCTS > Ceramic tableware, kitchenware, other household articles and toilet articles, other than of porcelain or china:',
+      diffLabelJa: '陶磁製品 > 陶磁製の食卓用品、台所用品その他の家庭用品及び化粧用品（磁器製のものを除く。）',
+      probabilityMass: 0.99,
+    },
+    {
+      prefix: '691110',
+      code: '6911104500',
+      label: 'Tableware and kitchenware:',
+      labelJa: '食卓用品及び台所用品',
+      diffLabel: 'CERAMIC PRODUCTS > Tableware, kitchenware, other household articles and toilet articles, of porcelain or china: > Tableware and kitchenware:',
+      diffLabelJa: '陶磁製品 > 磁器製の食卓用品、台所用品その他の家庭用品及び化粧用品 > 食卓用品及び台所用品',
+      probabilityMass: 0.005,
+    },
+    { prefix: '691390', code: '6913905000', label: 'Other (other than: Of porcelain or china):', labelJa: 'その他のもの', probabilityMass: 0.005 },
+  ],
+  noneOfThese: { label: 'None of these', labelJa: 'どれでもない', skip: ['691200', '691110', '691390'] },
+};
 // ここでは実際の関税率表と判例の応答の抜粋（test_fixtures）で、推測の組み立てを確かめる。精度は eval/hts_predict_cases.json と scripts/eval-hts-predict.ts で測る。
 describe('HTS prediction and product compliance', () => {
   let restore: (() => void) | undefined;
@@ -90,7 +136,7 @@ describe('HTS prediction and product compliance', () => {
       // モデルに渡すのは、品名・素材・分類・説明だけ（年齢・食品接触・電池は CPSC・FDA の判定に使う）
       expect(model.calls).toHaveLength(1);
       expect(model.calls[0]).toMatchObject({ name: 'Wooden Building Blocks for Toddlers', material: 'wood' });
-      expect(Object.keys(model.calls[0]).sort()).toEqual(['categories', 'description', 'material', 'name', 'prefix', 'tariff']);
+      expect(Object.keys(model.calls[0]).sort()).toEqual(['attrs', 'categories', 'description', 'material', 'name', 'prefix', 'skip', 'tariff']);
     });
 
     it('flags FDA FD1 for tableware, and marks the candidates that a ruling also cites', async () => {
@@ -132,13 +178,18 @@ describe('HTS prediction and product compliance', () => {
       expect(res.bestMatch.confidence).toBe('medium');
       expect(res.missingInputs).toContain('classificationDetail');
       const dp = res.decisionPoints?.[0];
-      expect(dp?.question).toContain('分類の確認');
-      expect(dp?.question).toContain('hsPrefix');
-      // 自転車用ヘルメットの枝は、"helmet" の語を含まない公式の説明（Athletic, recreational and sporting headgear）
+      expect(dp?.kind).toBe('leaf10');
+      expect(dp?.tariff).toBe('us');
+      expect(dp?.question).toStartWith('どれが最も近いですか？');
+      expect(dp?.question).toContain('next');
+      // 自転車用ヘルメットの枝は、"helmet" の語を含まない公式の説明（Athletic, recreational and sporting headgear）。日本語の無い選択肢は英語だけ
       expect(dp?.options.map((o) => o.text)).toEqual(['Athletic, recreational and sporting headgear', 'Motorcycle helmets']);
       // 選択肢のコードと税率は、手元の関税率表から引く
-      expect(dp?.options.map((o) => o.htsCode)).toEqual(['6506.10.30.45', '6506.10.30.30']);
-      expect(dp?.options.map((o) => o.hsPrefix)).toEqual(['6506103045', '6506103030']);
+      expect(dp?.options.map((o) => o.code)).toEqual(['6506.10.30.45', '6506.10.30.30']);
+      expect(dp?.options.map((o) => o.next)).toEqual([
+        { tariff: 'us', hsPrefix: '6506103045' },
+        { tariff: 'us', hsPrefix: '6506103030' },
+      ]);
       expect(res.clarifyingQuestions?.some((q) => q.includes('選択肢'))).toBe(true);
       expect(res.impactExplanation).toContain('classificationDetail');
 
@@ -147,6 +198,83 @@ describe('HTS prediction and product compliance', () => {
       expect(again.bestMatch.reason).toContain('指定された頭の桁');
       for (const bad of ['650', '65061030301', 'abcd']) {
         await expect(predictHtsCode({ productName: 'Aerodynamic Bicycle Helmet', hsPrefix: bad })).rejects.toBeInstanceOf(TradeInputError);
+      }
+    });
+
+    it('an attribute question comes back with one option per value, a skip option, and next carrying the accumulated attrs', async () => {
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { questions: [MATERIAL_Q] })]]));
+      const res = await predictHtsCode({ productName: 'Ceramic Coffee Mug', hsPrefix: '69', attrs: { a: 'x' } });
+      const dp = res.decisionPoints?.[0];
+      expect(dp?.kind).toBe('attribute');
+      expect(dp?.tariff).toBe('us');
+      expect(dp?.question).toBe('主な素材は何ですか？ 選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直します。');
+      expect(dp?.options.map((o) => o.text)).toEqual(['木・紙 / Wood or paper', 'ガラス・陶磁器・石材 / Glass, ceramic, or stone', 'その他 / Other', '分からない（飛ばす）']);
+      expect(dp?.options[0].next).toEqual({ tariff: 'us', hsPrefix: '69', attrs: { a: 'x', material: 'wood_paper' } });
+      expect(dp?.options[2].next.attrs?.material).toEqual(['metal_copper_brass', 'metal_base_other']);
+      expect(dp?.options[3].next).toEqual({ tariff: 'us', hsPrefix: '69', attrs: { a: 'x', material: null } });
+      // 属性の選択肢には、コードと税率が無い
+      expect(dp?.options.some((o) => o.code !== undefined || o.generalRate !== undefined)).toBe(false);
+      expect(dp?.noneOfThese).toBeUndefined();
+      expect(res.missingInputs).toContain('classificationDetail');
+    });
+
+    it('a heading6 question puts Japanese first, keeps the official English, maps the code to the local table, and returns noneOfThese with the skip added', async () => {
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { questions: [MUG_HEADING6] })]]));
+      const res = await predictHtsCode({ productName: 'Ceramic Coffee Mug', skip: ['630499'] });
+      const dp = res.decisionPoints?.[0];
+      expect(dp?.kind).toBe('heading6');
+      // 6913.90 は手元の関税率表に無いので外す
+      expect(dp?.options.map((o) => o.text)).toEqual([
+        '陶磁製品 > 陶磁製の食卓用品、台所用品その他の家庭用品及び化粧用品（磁器製のものを除く。） / CERAMIC PRODUCTS > Ceramic tableware, kitchenware, other household articles and toilet articles, other than of porcelain or china:',
+        '陶磁製品 > 磁器製の食卓用品、台所用品その他の家庭用品及び化粧用品 > 食卓用品及び台所用品 / CERAMIC PRODUCTS > Tableware, kitchenware, other household articles and toilet articles, of porcelain or china: > Tableware and kitchenware:',
+      ]);
+      expect(dp?.options.map((o) => o.code)).toEqual(['6912.00.44.00', '6911.10.45.00']);
+      expect(dp?.options[0].next).toEqual({ tariff: 'us', hsPrefix: '691200', skip: ['630499'] });
+      expect(dp?.noneOfThese).toEqual({ text: 'どれでもない（None of these）', next: { tariff: 'us', skip: ['630499', '691200', '691110', '691390'] } });
+      expect(res.clarifyingQuestions?.some((q) => q.includes('どれでもない'))).toBe(true);
+    });
+
+    it('cuts each language part of an option text at 160 characters', async () => {
+      const long: HtsModelQuestion = { ...MUG_HEADING6, options: MUG_HEADING6.options.slice(0, 2).map((o) => ({ ...o, diffLabel: `${o.diffLabel} ${'x'.repeat(300)}` })) };
+      setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { questions: [long] })]]));
+      const [ja, en] = (await predictHtsCode({ productName: 'Ceramic Coffee Mug' })).decisionPoints?.[0].options[0].text.split(' / ') ?? [];
+      expect(ja).toBe(MUG_HEADING6.options[0].diffLabelJa ?? '');
+      expect(en.length).toBeLessThanOrEqual(160);
+    });
+
+    it('passes attrs and skip to the model and re-runs with them', async () => {
+      await predictHtsCode({ productName: 'Ceramic Coffee Mug', attrs: { material: 'glass_ceramic_stone' }, skip: ['691110'] });
+      expect(model.calls.at(-1)?.attrs).toEqual({ material: 'glass_ceramic_stone' });
+      expect(model.calls.at(-1)?.skip).toEqual(['691110']);
+    });
+
+    it('an unknown attribute value from the caller is an input error with the text of the model, not a server error', async () => {
+      setHtsModelForTest(() => {
+        throw new HtsModelInputError('不明な属性値: material=gold');
+      });
+      const err = await predictHtsCode({ productName: 'Ceramic Coffee Mug', attrs: { material: 'gold' } }).catch((e) => e);
+      expect(err).toBeInstanceOf(TradeInputError);
+      expect(err.message).toContain('不明な属性値: material=gold');
+    });
+
+    it('when hsPrefix and skip leave no rows, it is an input error that says so', async () => {
+      setHtsModelForTest(() => ({ codes: [], scores: [], htsRelease: '2026HTSRev24', tariff: 'us' }));
+      const err = await predictHtsCode({ productName: 'Ceramic Coffee Mug', hsPrefix: '6912', skip: ['6912'] }).catch((e) => e);
+      expect(err).toBeInstanceOf(TradeInputError);
+      expect(err.message).toContain('指定の hsPrefix・skip に当たる行がありません');
+    });
+
+    it('every next in the answer, merged onto the original arguments, is accepted by the request schema', async () => {
+      const runs: [HtsModelQuestion, Parameters<typeof predictHtsCode>[0]][] = [
+        [MATERIAL_Q, { productName: 'Ceramic Coffee Mug', hsPrefix: '69', attrs: { a: 'x' } }],
+        [MUG_HEADING6, { productName: 'Ceramic Coffee Mug', skip: ['630499'] }],
+      ];
+      for (const [question, args] of runs) {
+        setHtsModelForTest(fakeHtsModel([[/./, modelAnswer(['6912004400', '6912004500'], { questions: [question] })]]));
+        const res = await predictHtsCode(args);
+        const nexts = (res.decisionPoints ?? []).flatMap((dp) => [...dp.options.map((o) => o.next), ...(dp.noneOfThese ? [dp.noneOfThese.next] : [])]);
+        expect(nexts.length).toBeGreaterThan(2);
+        for (const next of nexts) expect(PredictHtsCodeRequestSchema.safeParse({ ...args, ...next }).success, JSON.stringify(next)).toBe(true);
       }
     });
 
@@ -388,9 +516,11 @@ describe('HTS prediction and product compliance', () => {
     it('re-runs the classification under the hsPrefix the caller chose, as the decision point question tells it to', async () => {
       const input = { productName: 'Quantum Widget Model X', description: 'A completely novel gadget with no established classification.' };
       const first = await checkProductCompliance(input);
-      expect(first.clarifyingQuestions?.some((q) => q.includes('hsPrefix を付けて再実行'))).toBe(true);
-      await checkProductCompliance({ ...input, hsPrefix: '9405' });
+      expect(first.clarifyingQuestions?.some((q) => q.includes('next を引数に重ねて再実行'))).toBe(true);
+      await checkProductCompliance({ ...input, hsPrefix: '9405', attrs: { material: 'metal_base_other' }, skip: ['9403'] });
       expect(model.calls.at(-1)?.prefix).toBe('9405');
+      expect(model.calls.at(-1)?.attrs).toEqual({ material: 'metal_base_other' });
+      expect(model.calls.at(-1)?.skip).toEqual(['9403']);
     });
 
     it('classifies a mug as tableware (not as food) and carries the FDA food-contact question', async () => {

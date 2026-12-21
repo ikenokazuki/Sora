@@ -3,7 +3,17 @@ import { errorMessage, ResourceBusyError } from '../errors.js';
 import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
 import { type CrossLookup, type CrossRuling, type CrossStatus, lookupCrossRulings } from './cbp_cross.js';
 import { CROSS_INDEX_ATTRIBUTION } from './cross_index.js';
-import { classifyHts, HTS_MODEL_HOMEPAGE, HTS_MODEL_NAME, HTS_MODEL_VERSION } from './hts_model.js';
+import {
+  classifyHts,
+  HTS_MODEL_HOMEPAGE,
+  HTS_MODEL_NAME,
+  HTS_MODEL_VERSION,
+  type HtsAttrValue,
+  HtsModelInputError,
+  type HtsModelOption,
+  type HtsModelQuestion,
+  type HtsTariff,
+} from './hts_model.js';
 import {
   type HtsLine,
   getHtsLine,
@@ -1162,8 +1172,12 @@ export interface PredictHtsOptions {
   targetAge?: 'adult' | 'child' | 'unknown';
   foodContact?: boolean;
   hasBattery?: boolean;
-  /** もう分かっている頭の桁（2・4・6・8・10 桁。decisionPoints の選択肢の hsPrefix）。その下の行だけから選び直す。 */
+  /** もう分かっている頭の桁（2・4・6・8・10 桁。decisionPoints の選択肢の next の値）。その下の行だけから選び直す。 */
   hsPrefix?: string;
+  /** 属性の質問の答え（next の値。null は「分からない（飛ばす）」）。 */
+  attrs?: Record<string, HtsAttrValue>;
+  /** 外す頭の桁（「どれでもない」の next の値）。 */
+  skip?: string[];
 }
 
 /** 候補の出どころ。model は関税分類モデル、cbp-ruling は、照会した判例にも同じ6桁を挙げたものがあること。 */
@@ -1178,18 +1192,33 @@ export interface PredictHtsCandidate {
   sources?: PredictHtsSource[];
 }
 
-export interface HtsDecisionOption {
-  text: string;
-  htsCode?: string;
-  generalRate?: string;
-  /** この選択肢を選んだときに、再実行で hsPrefix に渡す値。 */
+/** 選択肢を選んだときに、次に呼ぶ引数に重ねる値（それまでの hsPrefix・attrs・skip を合わせたもの。空の欄は出さない）。 */
+export interface HtsNextArgs {
+  tariff: 'us' | 'eu' | 'both';
   hsPrefix?: string;
+  attrs?: Record<string, HtsAttrValue>;
+  skip?: string[];
 }
 
-/** 候補が公式の階層のどこで分かれるか。選択肢は公式の説明文。選んだ選択肢の hsPrefix を付けて再実行すると、その下から選び直す。 */
+export interface HtsDecisionOption {
+  /** 日本語があれば日本語 / 公式の英語。 */
+  text: string;
+  /** その区分の代表コード（属性の質問には無い）。 */
+  code?: string;
+  /** 代表コードの一般関税率（米国だけ）。 */
+  generalRate?: string;
+  next: HtsNextArgs;
+}
+
+/** モデルの候補が最初に分かれる段の質問（属性・6 桁・8 桁・10 桁）。選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直す。 */
 export interface HtsDecisionPoint {
+  kind: HtsModelQuestion['kind'];
+  /** 国ごとの質問の国。 */
+  tariff?: HtsTariff;
   question: string;
   options: HtsDecisionOption[];
+  /** 「どれでもない」（選択肢の区分を外して選び直す）。 */
+  noneOfThese?: { text: string; next: HtsNextArgs };
 }
 
 export interface PredictHtsRuling {
@@ -1306,10 +1335,56 @@ async function modelLine(code: string): Promise<HtsLine | undefined> {
 }
 
 function decisionPointText(dp: HtsDecisionPoint): string {
-  const list = dp.options
-    .map((o, i) => `(${i + 1}) ${o.text}${o.htsCode ? ` [${o.htsCode}${o.generalRate ? `, ${o.generalRate}` : ''}]` : ''}`)
-    .join(' / ');
+  const all: { text: string; code?: string; generalRate?: string }[] = [...dp.options, ...(dp.noneOfThese ? [dp.noneOfThese] : [])];
+  const list = all.map((o, i) => `(${i + 1}) ${o.text}${o.code ? ` [${o.code}${o.generalRate ? `, ${o.generalRate}` : ''}]` : ''}`).join(' / ');
   return `${dp.question} 選択肢: ${list}`;
+}
+
+const SKIP_ATTRIBUTE_TEXT = '分からない（飛ばす）';
+const NONE_OF_THESE_TEXT = 'どれでもない（None of these）';
+
+/** 選択肢の文: 日本語があれば日本語を先に、公式の英語を添える（空の文字列は無いとみなす）。各部分を DECISION_TEXT_LIMIT 字で切る。 */
+function optionText(o: HtsModelOption): string {
+  return [o.diffLabelJa || o.labelJa, o.diffLabel || o.label]
+    .filter((t): t is string => !!t)
+    .map((t) => truncate(t, DECISION_TEXT_LIMIT))
+    .join(' / ');
+}
+
+/**
+ * モデルの質問を、分岐点の質問にする。next は、今の要求の引数（base）に選択肢の答えを重ねたもの。
+ * 属性の質問は、最後に「分からない（飛ばす）」を足す。6・8・10 桁の選択肢は手元の関税率表の行に直し、表に無い行は外す。選択肢が 2 つ未満なら出さない。
+ */
+async function decisionPointFor(question: HtsModelQuestion, tariff: HtsTariff, base: HtsNextArgs): Promise<HtsDecisionPoint | undefined> {
+  let options: HtsDecisionOption[];
+  if (question.kind === 'attribute') {
+    const attr = question.attr;
+    if (!attr) return undefined;
+    options = question.options
+      .filter((o): o is HtsModelOption & { value: string | string[] } => o.value !== undefined)
+      .slice(0, MAX_DECISION_OPTIONS)
+      .map((o) => ({ text: optionText(o), next: { ...base, attrs: { ...base.attrs, [attr]: o.value } } }));
+    if (options.length < 2) return undefined;
+    options.push({ text: SKIP_ATTRIBUTE_TEXT, next: { ...base, attrs: { ...base.attrs, [attr]: null } } });
+  } else {
+    const coded = question.options.filter((o): o is HtsModelOption & { code: string; prefix: string } => !!o.code && !!o.prefix);
+    const lines = await Promise.all(coded.map((o) => modelLine(o.code)));
+    options = coded
+      .flatMap((o, i) => {
+        const line = lines[i];
+        return line ? [{ text: optionText(o), code: line.code, generalRate: line.general || undefined, next: { ...base, hsPrefix: o.prefix } }] : [];
+      })
+      .slice(0, MAX_DECISION_OPTIONS);
+    if (options.length < 2) return undefined;
+  }
+  const none = question.noneOfThese;
+  return {
+    kind: question.kind,
+    tariff,
+    question: `${question.promptJa} 選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直します。`,
+    options,
+    ...(none ? { noneOfThese: { text: NONE_OF_THESE_TEXT, next: { ...base, skip: [...new Set([...(base.skip ?? []), ...none.skip])] } } } : {}),
+  };
 }
 
 /**
@@ -1323,7 +1398,7 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
   }
   const prefix = options.hsPrefix?.replace(/[.\s]/g, '') ?? '';
   if (!/^(\d{2}){0,5}$/.test(prefix)) {
-    throw new TradeInputError('hsPrefix は 2・4・6・8・10 桁の数字で指定してください（decisionPoints の選択肢の hsPrefix の値）。');
+    throw new TradeInputError('hsPrefix は 2・4・6・8・10 桁の数字で指定してください（decisionPoints の選択肢の next の値）。');
   }
   // 否定された語（"not ceramic"）は商品の特徴ではないので、モデルに渡す文から外す。外したあとに残る句読点の並び（" , , ."）は 1 つにまとめる
   const clean = (v?: string) =>
@@ -1344,7 +1419,12 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
       categories: clean(options.productCategory),
       description: clean(options.description),
       prefix: prefix || undefined,
+      skip: options.skip,
+      attrs: options.attrs,
       tariff: 'us',
+    }).catch((e: unknown) => {
+      // 頼みの誤り（知らない属性・値、hsPrefix と skip で行が残らない）は、利用者の入力の誤り
+      throw e instanceof HtsModelInputError ? new TradeInputError(e.message) : e;
     }),
     hasEnglishWords(productName)
       ? lookupCrossRulings(crossQueriesFor(productName, options.material))
@@ -1395,25 +1475,16 @@ export async function predictHtsCode(options: PredictHtsOptions): Promise<Predic
     sources: cross.rulings.some((r) => agrees(r, code.slice(0, 6))) ? ['model', 'cbp-ruling'] : ['model'],
   }));
 
-  // 6. 分岐点: モデルの候補が最初に分かれる段の質問（選択肢は公式の文）。モデルの1位を前提にした質問なので、1位を飛ばしたときは出さない。
+  // 6. 分岐点: モデルの候補が最初に分かれる段の質問（属性・6 桁・10 桁）。モデルの1位を前提にした質問なので、1位を飛ばしたときは出さない。
   //    利用者に確かめるよう促す（missingInputs・clarifyingQuestions に入れる）のは、モデルが「聞いたほうがよい」と印を付けたときと、確度が low のときだけ
-  // shortcut: 属性の質問（素材など。選択肢にコードが無い）はまだ返さない。Task 4（next 付きの質問）で作り直す
-  const question = fellBack ? undefined : model.questions.find((q) => q.kind !== 'attribute');
-  let decision: HtsDecisionPoint | undefined;
-  if (question) {
-    const coded = question.options.filter((o): o is typeof o & { code: string; prefix: string } => !!o.code && !!o.prefix);
-    const optionLines = await Promise.all(coded.map((o) => modelLine(o.code)));
-    const decisionOptions = coded
-      .flatMap((o, i) => (optionLines[i] ? [{ o, line: optionLines[i] as HtsLine }] : []))
-      .slice(0, MAX_DECISION_OPTIONS)
-      .map(({ o, line }) => ({ text: truncate(o.diffLabel || o.label, DECISION_TEXT_LIMIT), htsCode: line.code, generalRate: line.general || undefined, hsPrefix: o.prefix }));
-    if (decisionOptions.length >= 2) {
-      decision = {
-        question: `分類の確認: 候補が${question.digits ?? coded[0].prefix.length}桁の段で分かれています。商品が当たる区分はどれですか？ 選んだ選択肢の hsPrefix を付けて再実行すると、その下から選び直します。`,
-        options: decisionOptions,
-      };
-    }
-  }
+  const base: HtsNextArgs = {
+    tariff: 'us',
+    ...(prefix ? { hsPrefix: prefix } : {}),
+    ...(options.attrs && Object.keys(options.attrs).length ? { attrs: options.attrs } : {}),
+    ...(options.skip?.length ? { skip: options.skip } : {}),
+  };
+  const question = fellBack ? undefined : model.questions[0];
+  const decision = question ? await decisionPointFor(question, 'us', base) : undefined;
 
   // 9. CPSC・FDA の判定（最有力のコードで）
   const category = tidyHts(bestLine.path[0] ?? bestLine.description);
@@ -1546,8 +1617,10 @@ export interface CheckProductComplianceOptions {
   batteryType?: 'button_coin' | 'other';
   fabricSurface?: 'plain' | 'raised';
   fabricWeightOzPerSqYd?: number;
-  /** 前の応答の decisionPoints の選択肢の hsPrefix。HTS の推測をその区分の下から選び直す */
+  /** 前の応答の decisionPoints の選択肢の next の値（hsPrefix・attrs・skip）。HTS の推測をその答えで選び直す */
   hsPrefix?: string;
+  attrs?: Record<string, HtsAttrValue>;
+  skip?: string[];
 }
 
 export interface CheckProductComplianceResult {
@@ -1779,6 +1852,8 @@ export async function checkProductCompliance(
       foodContact: options.foodContact,
       hasBattery: options.hasBattery,
       hsPrefix: options.hsPrefix,
+      attrs: options.attrs,
+      skip: options.skip,
     });
   } catch (e) {
     // Sora の側の混み合い（モデル・関税率表の取得の、外への接続・本文の予算）は、htsCode があっても投げる（推測と食い違いの警告の無い結果にしない）

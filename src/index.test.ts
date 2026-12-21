@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, spyOn } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, beforeAll, afterAll, spyOn, test } from 'bun:test';
 import { installExternalApiFixtures } from './test_fixtures/external_apis.js';
-import { fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
+import { type FakeHtsModel, fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
 import { setHtsModelForTest } from './services/hts_model.js';
 // 外部サイトへのライブ依存テストは既定でスキップし、
 // SORA_LIVE_TESTS=1 のときのみ実行する（CI・オフラインでの誤失敗を防ぐ）。
@@ -11,16 +11,19 @@ const STEALTH_TEST_PAGE = 'data:text/html,<!doctype html><title>stealth</title>'
 
 // USITC・iTunes・気象庁・P2P地震情報・Yahoo! 道路交通情報は固定応答で確かめる（SORA_LIVE_TESTS=1 では本物を使う）
 let restoreExternalFetch: (() => void) | undefined;
+/** HTS の推測の偽のモデル（受け取った頼みは calls に残る。SORA_LIVE_TESTS では無い） */
+let htsModel: FakeHtsModel | undefined;
 beforeAll(() => {
   if (!process.env.SORA_LIVE_TESTS) {
     restoreExternalFetch = installExternalApiFixtures();
     // HTS の推測のモデル（約 62MB）は読まず、品名ごとの決まった応答に差し替える
     const helmet = [{ prefix: '6506103045', label: 'Athletic, recreational and sporting headgear', code: '6506103045' }, { prefix: '6506103030', label: 'Motorcycle helmets', code: '6506103030' }];
-    setHtsModelForTest(fakeHtsModel([
+    htsModel = fakeHtsModel([
       [/マグカップ|mug/i, modelAnswer(['6912004400'])],
       [/helmet/i, modelAnswer(['6506103045', '6506103030'], { six: 0.7, ask: { digits: 10, options: helmet } })],
       [/doll|toy|block/i, modelAnswer(['9503000073', '9503000071'], { six: 0.97 })],
-    ]));
+    ]);
+    setHtsModelForTest(htsModel);
   }
 });
 afterAll(() => {
@@ -4535,9 +4538,9 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(json.evidence.crossStatus).toBe('ok');
     expect(json.evidence.rulings[0].url).toContain('rulings.cbp.gov');
     expect(json.evidence.model.name).toBe('zeiban');
-    // 候補が公式の階層で分かれるので、分岐点の質問が付く。選択肢の hsPrefix を付けて再実行できる
+    // 候補が公式の階層で分かれるので、分岐点の質問が付く。選択肢の next を引数に重ねて再実行できる
     expect(json.decisionPoints[0].options.length).toBeGreaterThan(1);
-    expect(json.decisionPoints[0].options[0].hsPrefix).toBe('6506103045');
+    expect(json.decisionPoints[0].options[0].next).toEqual({ tariff: 'us', hsPrefix: '6506103045' });
     expect(json.missingInputs).toContain('classificationDetail');
   });
 
@@ -4563,6 +4566,23 @@ describe('Sora REST & MCP Endpoints', () => {
     const err = (await badPrefix.json()) as any;
     expect(err.code).toBe('INVALID_INPUT');
     expect(err.error).toContain('hsPrefix');
+    // 属性の答えは文字列・文字列の並び・null だけ
+    const badAttrs = await post({ productName: 'Ceramic Coffee Mug', attrs: { material: 5 } });
+    expect(badAttrs.status).toBe(400);
+    expect(((await badAttrs.json()) as any).code).toBe('INVALID_INPUT');
+  });
+
+  test.skipIf(!!process.env.SORA_LIVE_TESTS)('POST /trade/compliance passes attrs and skip on to the HTS prediction', async () => {
+    const res = await app.fetch(
+      new Request('http://localhost/trade/compliance', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ productName: 'Ceramic Coffee Mug', attrs: { material: 'glass_ceramic_stone' }, skip: ['691110'] }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(htsModel?.calls.at(-1)?.attrs).toEqual({ material: 'glass_ceramic_stone' });
+    expect(htsModel?.calls.at(-1)?.skip).toEqual(['691110']);
   });
 
   it('POST /trade/compliance REST endpoint should return structured compliance report', async () => {

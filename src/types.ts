@@ -710,6 +710,18 @@ export const VerifyHtsCodeRequestSchema = z.object({
   productDescription: z.string().min(1, 'productDescription は必須です').describe('製品の説明（素材・用途・機能・加工度合い等）。必須。判定には使わず、根拠の記録として応答に返す'),
 });
 
+/** 関税分類の質問の答え（decisionPoints の選択肢の next が運ぶ） */
+const HtsAttrsSchema = z
+  .record(z.string(), z.union([z.string(), z.array(z.string()), z.null()]))
+  .optional()
+  .describe('属性の質問の答え（{ "<attr>": 値 }。値は文字列か文字列の並び、null は「分からない（飛ばす）」）。前の応答の decisionPoints の選択肢の next の値をそのまま渡す');
+const HtsSkipSchema = z
+  .array(z.string().regex(/^(\d{2}){1,5}$/, 'skip は 2・4・6・8・10 桁の数字の並びです'))
+  .max(50)
+  .optional()
+  .describe('外す頭の桁の並び（「どれでもない」の答え）。前の応答の decisionPoints の noneOfThese の next の値をそのまま渡す');
+const HS_PREFIX_DESCRIPTION = 'もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の next の値をそのまま渡すと、その区分の下の行だけから選び直す';
+
 export const ProductComplianceRequestSchema = z.object({
   url: z.string().url('有効なURLを指定してください').optional().describe('商品ページのURL（Amazon、ECサイト、メーカー公式等。指定時は自動でスクレイピングして商品情報を取得）'),
   productName: z.string().optional().describe('商品の一般名（宣伝文句やブランド名は除く。例: "Wooden Building Blocks", "自転車用ヘルメット"）。英語でも日本語でもよい'),
@@ -722,7 +734,9 @@ export const ProductComplianceRequestSchema = z.object({
   hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か（true: ボタン電池・コイン電池またはリチウムイオン電池等を内蔵/同梱, false: 電池不使用）。HTSの推測には使わない（電池で動く品は品名か説明に書く）。batteryTypeがbutton_coinなら、CPSCの判定に16 CFR 1263を当て、注意書きを1行足す。falseでは何もしない（batteryType が button_coin だと 400）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   batteryType: z.enum(['button_coin', 'other']).optional().describe('電池の種類（button_coin: ボタン電池・コイン電池, other: リチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など）。button_coin は hasBattery を省いても電池あり（false とは矛盾で 400）。other は true のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   ...TradeFabricFieldsShape,
-  hsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の hsPrefix を渡すと、HTS の推測をその区分の下の行だけから選び直す'),
+  hsPrefix: z.string().optional().describe(`${HS_PREFIX_DESCRIPTION}（HTS の推測）`),
+  attrs: HtsAttrsSchema,
+  skip: HtsSkipSchema,
 });
 
 const GccPartyShape = {
@@ -770,7 +784,9 @@ export const PredictHtsCodeRequestSchema = z.object({
   targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下の子供向け, adult: 一般/大人向け, unknown: 未指定/不明）。【推測値のでっち上げ厳禁】CPSC証明書およびeFiling要件が分岐するため、不明な場合は省略すること'),
   foodContact: z.boolean().optional().describe('食品・飲料に接触する用途か（true: 飲食・調理用, false: 非食品用途）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること'),
   hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か。HTSの推測にもCPSC・FDAの判定にも使わない（電池で動く品は、品名か説明に書く）。【推測値のでっち上げ厳禁】不明な場合は省略すること'),
-  hsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の hsPrefix を渡すと、その区分の下の行だけから選び直す'),
+  hsPrefix: z.string().optional().describe(HS_PREFIX_DESCRIPTION),
+  attrs: HtsAttrsSchema,
+  skip: HtsSkipSchema,
 });
 export const ElevationRequestSchema = z.object({
   address: z.string().optional().describe('住所・地名文字列 (例: "東京都千代田区永田町1-7-1", "原宿")。番地まである住所は国土地理院、施設名・地名はNominatimで座標化し、Nominatimの未キャッシュ問い合わせは共有キューで1.1秒間隔を維持'),
@@ -2236,14 +2252,24 @@ export const PredictHtsCandidateSchema = z.object({
   sources: z.array(z.enum(['model', 'cbp-ruling'])).optional().describe('この候補の出どころ: "model"(関税分類モデル), "cbp-ruling"(照会した CBP 分類判例にも、同じ6桁を挙げたものがある)'),
 });
 
+const HtsNextArgsSchema = z.object({
+  tariff: z.enum(['us', 'eu', 'both']).describe('国'),
+  hsPrefix: z.string().optional(),
+  attrs: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()])).optional(),
+  skip: z.array(z.string()).optional(),
+}).describe('この選択肢を選んだときに、次に呼ぶときの引数に重ねる値（それまでの hsPrefix・attrs・skip を合わせたもの）');
+
 export const HtsDecisionPointSchema = z.object({
-  question: z.string().describe('分類の確認質問。モデルの候補が最初に分かれる段の区分を尋ねる'),
+  kind: z.enum(['attribute', 'heading6', 'heading8', 'leaf10']).describe('質問の段: attribute（素材などの属性）、heading6（6 桁）、heading8（EU の 8 桁）、leaf10（10 桁）'),
+  tariff: z.enum(['us', 'eu']).optional().describe('国ごとの質問の国'),
+  question: z.string().describe('分類の確認質問。モデルの候補が最初に分かれる段を尋ねる'),
   options: z.array(z.object({
-    text: z.string().describe('公式の区分の説明文'),
-    htsCode: z.string().optional().describe('その区分の代表コード'),
-    generalRate: z.string().optional().describe('その区分の代表コードの一般関税率'),
-    hsPrefix: z.string().optional().describe('この選択肢を選んだときに、再実行で hsPrefix に渡す値'),
-  })).describe('選択肢。選んだ選択肢の hsPrefix を付けて再実行すると、その区分の下から選び直す'),
+    text: z.string().describe('選択肢の文（日本語があれば日本語 / 公式の英語）'),
+    code: z.string().optional().describe('その区分の代表コード（属性の質問には無い）'),
+    generalRate: z.string().optional().describe('その区分の代表コードの一般関税率（米国だけ）'),
+    next: HtsNextArgsSchema,
+  })).describe('選択肢。選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直す'),
+  noneOfThese: z.object({ text: z.string(), next: HtsNextArgsSchema }).optional().describe('「どれでもない」。next を引数に重ねて再実行すると、選択肢の区分を外して選び直す'),
 });
 
 const PredictHtsRulingSchema = z.object({

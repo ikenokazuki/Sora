@@ -9,7 +9,7 @@ import {
   TradeInputError,
   verifyHtsCode,
 } from '../scraper.js';
-import { CpscCertificateCheckRequestSchema, GenerateGccCertificateRequestSchema, ProductComplianceRequestSchema } from '../types.js';
+import { CpscCertificateCheckRequestSchema, GenerateGccCertificateRequestSchema, PredictHtsCodeRequestSchema, ProductComplianceRequestSchema } from '../types.js';
 import { errorMessage } from '../errors.js';
 import { registerTool, toolJson } from './registry.js';
 import { notUrl, onlyForMode, usageError } from './args.js';
@@ -103,7 +103,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
   );
 
   // Tool: lookup_hs (HTS/HSコードの照合と推測。hsCode の有無で選ぶ) - DEFERRED
-  const HTS_USAGE = '使い方: hsCode（ユーザーが示したコード）があれば照合し、description（商品の説明）が必須。hsCode を省くと推測し、productName（商品の一般名。英語でも日本語でもよい）が必須で、description・material・productCategory・targetAge・foodContact・hasBattery・hsPrefix を添えられる。';
+  const HTS_USAGE = '使い方: hsCode（ユーザーが示したコード）があれば照合し、description（商品の説明）が必須。hsCode を省くと推測し、productName（商品の一般名。英語でも日本語でもよい）が必須で、description・material・productCategory・targetAge・foodContact・hasBattery・hsPrefix・attrs・skip を添えられる。';
   // onlyForMode に渡す語句。エラーの文にそのまま出る。入力の形で言う
   const WITH_HTS = 'hsCode を指定したとき';
   const WITHOUT_HTS = 'hsCode を省いたとき';
@@ -113,7 +113,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'lookup_hs',
     'trade',
-    '【必須・公式照合・推測厳禁】米国のHTS/HSコードを引く（CPSC・FDAの規制の対象かの判定は check_regulations）。hsCodeがあれば照合: ユーザーから明示提示されたコードを米国USITC公式データ(hts.usitc.gov)と照合し実在検証・正式品目名・一般関税率を取得（HTS Revision 18等の大統領布告・通商法301条Chapter 99特別追加関税リスクも提示。6桁一致時は詳細仕様の確認質問）。hsCodeを省けば推測: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデルが米国通関用10桁HTSコード候補を出し、USITC公式データの一般関税率、CPSC/FDA規制要件、根拠のCBP分類判例を添えます。1位の10桁はそのまま申告に使える精度ではないので、confidence と candidates を見ること。【推測値のでっち上げ厳禁】素材・年齢・食品接触・電池等が不明な場合は勝手に埋めず省略すること。候補が公式の階層で分かれるときは分岐点の質問を返すので、ユーザーが選んだ選択肢のhsPrefixを付けて再実行してください。返却: mode（verify / predict）と、verify は { verified, matchLevel, officialDescription, generalRate, clarifyingQuestions }、predict は { detectedSubheading, bestMatch, candidates, decisionPoints, evidence, clarifyingQuestions, impactExplanation }',
+    '【必須・公式照合・推測厳禁】米国のHTS/HSコードを引く（CPSC・FDAの規制の対象かの判定は check_regulations）。hsCodeがあれば照合: ユーザーから明示提示されたコードを米国USITC公式データ(hts.usitc.gov)と照合し実在検証・正式品目名・一般関税率を取得（HTS Revision 18等の大統領布告・通商法301条Chapter 99特別追加関税リスクも提示。6桁一致時は詳細仕様の確認質問）。hsCodeを省けば推測: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデルが米国通関用10桁HTSコード候補を出し、USITC公式データの一般関税率、CPSC/FDA規制要件、根拠のCBP分類判例を添えます。1位の10桁はそのまま申告に使える精度ではないので、confidence と candidates を見ること。【推測値のでっち上げ厳禁】素材・年齢・食品接触・電池等が不明な場合は勝手に埋めず省略すること。候補が分かれるときは分岐点の質問（素材などの属性・6桁・10桁。decisionPoints）を返すので、ユーザーが選んだ選択肢の next（「どれでもない」は noneOfThese の next）を引数に重ねて再実行してください。返却: mode（verify / predict）と、verify は { verified, matchLevel, officialDescription, generalRate, clarifyingQuestions }、predict は { detectedSubheading, bestMatch, candidates, decisionPoints, evidence, clarifyingQuestions, impactExplanation }',
     {
       hsCode: z.string().optional().describe('照合するHTSコード（例: "9503.00.0073"）。【推測入力禁止】ユーザーから明示提示されたコードだけを指定すること。コードを推測・特定したいときは省く（商品の説明から推測する）'),
       description: z.string().optional().describe('商品の説明（英語）。hsCode があれば必須で、判定には使わず、根拠の記録として応答の productDescription に返す。省いたときは推測の詳細説明・機能・用途（英語でも日本語でもよい）で、事実だけを書く（"not ceramic" のような否定の語は、読む前に外される）'),
@@ -123,13 +123,15 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下, adult: 大人/一般, unknown: 不明）。【推測値のでっち上げ厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
       foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true/false）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
       hasBattery: z.boolean().optional().describe('電池・バッテリーを搭載しているか（true/false）。HTSの推測にもCPSC・FDAの判定にも使わない（電池で動く品は、品名か説明に書く）。【推測値のでっち上げ厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
-      hsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の hsPrefix を渡すと、その区分の下の行だけから選び直す。hsCode を省いたときだけ'),
+      hsPrefix: z.string().optional().describe(`${PredictHtsCodeRequestSchema.shape.hsPrefix.description}。hsCode を省いたときだけ`),
+      attrs: PredictHtsCodeRequestSchema.shape.attrs.describe(`${PredictHtsCodeRequestSchema.shape.attrs.description}。hsCode を省いたときだけ`),
+      skip: PredictHtsCodeRequestSchema.shape.skip.describe(`${PredictHtsCodeRequestSchema.shape.skip.description}。hsCode を省いたときだけ`),
     },
     async (args) => {
       const { hsCode, description, productName } = args;
       // 空の hsCode は、指定しなかったのと同じ（推測）
       const mode = hsCode?.trim() ? WITH_HTS : WITHOUT_HTS;
-      const invalid = onlyForMode(mode, [WITHOUT_HTS], args, ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix'], HTS_USAGE)
+      const invalid = onlyForMode(mode, [WITHOUT_HTS], args, ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip'], HTS_USAGE)
         ?? (mode === WITH_HTS && !description?.trim() ? `${mode}は description が必要です（商品の説明。根拠の記録として応答に返す）。${HTS_USAGE}` : undefined)
         ?? (mode === WITHOUT_HTS && !productName?.trim() ? `${mode}は productName が必要です（商品の一般名）。${HTS_USAGE}` : undefined);
       if (invalid) return usageError(invalid);
@@ -175,6 +177,8 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       fabricSurface: ProductComplianceRequestSchema.shape.fabricSurface,
       fabricWeightOzPerSqYd: ProductComplianceRequestSchema.shape.fabricWeightOzPerSqYd,
       hsPrefix: ProductComplianceRequestSchema.shape.hsPrefix,
+      attrs: ProductComplianceRequestSchema.shape.attrs,
+      skip: ProductComplianceRequestSchema.shape.skip,
     },
     async (opts) => {
       const invalid = notUrl(opts, ['url']);

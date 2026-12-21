@@ -40,7 +40,7 @@ const expected: Record<string, string[]> = {
   search_laws: ['keyword', 'lawId', 'limit'],
   search_music: ['query', 'country', 'entity', 'attribute', 'limit'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
-  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix'],
+  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip'],
   check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
   get_country_context: ['contextId', 'part', 'evidenceIds', 'cursor', 'limit'],
   get_youtube: ['url', 'lang', 'fromSec', 'maxChars', 'limit', 'noCache'],
@@ -1378,7 +1378,7 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
   };
   const call = (args: Record<string, unknown>) => withClient((client) => client.callTool({ name: 'lookup_hs', arguments: args })) as Promise<any>;
   const body = (res: any) => JSON.parse(textOf(res));
-  const PREDICT_ARGS = { productName: 'Ceramic Coffee Mug', description: 'Stoneware mug for coffee', material: 'ceramic', productCategory: 'Tableware', targetAge: 'adult', foodContact: true, hasBattery: false, hsPrefix: '6912' } as const;
+  const PREDICT_ARGS = { productName: 'Ceramic Coffee Mug', description: 'Stoneware mug for coffee', material: 'ceramic', productCategory: 'Tableware', targetAge: 'adult' as const, foodContact: true, hasBattery: false, hsPrefix: '6912', attrs: { material: 'glass_ceramic_stone', use: null }, skip: ['691110'] };
 
   test('旧名の lookup_hts は無い（別名を残さない）', async () => {
     const res = (await withClient((client) => client.callTool({ name: 'lookup_hts', arguments: { productName: 'mug' } }))) as any;
@@ -1442,6 +1442,7 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
     ['hsCode と material・targetAge・foodContact: false・hasBattery: false', { hsCode: HTS, description: 'toy', material: 'plastic', targetAge: 'child', foodContact: false, hasBattery: false }, [`material, targetAge, foodContact, hasBattery は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
     ['hsCode と productCategory', { hsCode: HTS, description: 'toy', productCategory: 'Toys' }, [`productCategory は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
     ['hsCode と hsPrefix', { hsCode: HTS, description: 'toy', hsPrefix: '9503' }, [`hsPrefix は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
+    ['hsCode と attrs・skip', { hsCode: HTS, description: 'toy', attrs: { material: 'plastic_rubber' }, skip: ['9503'] }, [`attrs, skip は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
   ];
   for (const [label, args, mentions] of wrong) {
     test(`${label}: 照合も推測もせず、正しい使い方のエラー`, async () => {
@@ -1454,7 +1455,7 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
       expect(text).not.toContain('モード');
       // 正しい使い方（hsCode の有無と、それぞれの引数）を添える
       expect(text).toContain('使い方');
-      for (const key of ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix']) expect(text).toContain(key);
+      for (const key of ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip']) expect(text).toContain(key);
       for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
     });
   }
@@ -1463,7 +1464,7 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
   test('推測だけの引数には、スキーマの既定値が無い（照合で断る値に、既定値の例外は要らない）', async () => {
     await withClient(async (client) => {
       const schema = (await client.listTools()).tools.find((t) => t.name === 'lookup_hs')!.inputSchema as any;
-      for (const key of ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix']) expect(schema.properties[key].default, key).toBeUndefined();
+      for (const key of ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip']) expect(schema.properties[key].default, key).toBeUndefined();
       // hsCode・description・productName の要否は入力の形で決まるので、スキーマでは必須にしない
       expect(schema.required ?? []).toEqual([]);
     });
