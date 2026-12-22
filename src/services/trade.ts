@@ -3,6 +3,7 @@ import { errorMessage, ResourceBusyError } from '../errors.js';
 import { PUBLIC_TENANT_ID } from '../security/tenant_context.js';
 import { type CrossLookup, type CrossRuling, type CrossStatus, lookupCrossRulings } from './cbp_cross.js';
 import { CROSS_INDEX_ATTRIBUTION } from './cross_index.js';
+import { type CheckEudrResult, checkEudr } from './eudr.js';
 import {
   classifyHts,
   HTS_MODEL_HOMEPAGE,
@@ -1630,7 +1631,8 @@ async function predictEuOnly(options: PredictHtsOptions, answer: HtsModelAnswer,
  * 商品情報（商品名・説明・素材など。英語でも日本語でもよい）から、米国の10桁HTSコード候補・関税率・規制要件を推測する（tariff で EU の CN・TARIC も）。
  * 10桁は関税分類モデル（hts_model.ts）が決める。説明文・税率は USITC 公式の関税率表（最新の版）から引き、CBP の分類判例は根拠として添える。
  */
-export async function predictHtsCode(options: PredictHtsOptions & { tariff?: 'us' }): Promise<PredictHtsUsResult>;
+export async function predictHtsCode(options: PredictHtsOptions & { tariff?: 'us' | 'both' }): Promise<PredictHtsUsResult>;
+export async function predictHtsCode(options: PredictHtsOptions & { tariff: 'eu' }): Promise<PredictHtsEuOnlyResult>;
 export async function predictHtsCode(options: PredictHtsOptions): Promise<PredictHtsResult>;
 export async function predictHtsCode(options: PredictHtsOptions): Promise<PredictHtsResult> {
   const productName = options.productName?.trim();
@@ -1890,6 +1892,8 @@ export interface CheckProductComplianceOptions {
   hsPrefix?: string;
   attrs?: Record<string, HtsAttrValue>;
   skip?: string[];
+  /** 国: us（既定。HTS・CPSC・FDA）、eu（CN・TARIC の推測と、EUDR の対象か）、both（米国の答えに EU を足す） */
+  tariff?: 'us' | 'eu' | 'both';
 }
 
 export interface CheckProductComplianceResult {
@@ -1901,6 +1905,8 @@ export interface CheckProductComplianceResult {
     targetAge: 'adult' | 'child' | 'unknown';
     material?: string;
     htsCode?: string;
+    /** EUDR の判定に使った番号（推測した CN の 8 桁。htsCode があれば、その共通の 6 桁か 4 桁。tariff: eu・both） */
+    cnCode?: string;
   };
   overallStatus: 'action_required' | 'potential_action_required' | 'likely_exempt' | 'needs_more_info';
   summary: string;
@@ -1910,13 +1916,88 @@ export interface CheckProductComplianceResult {
   clarifyingQuestions?: string[];
   impactExplanation?: string;
   htsVerification?: VerifyHsCodeResult;
-  htsPrediction?: PredictHtsUsResult;
+  htsPrediction?: PredictHtsResult;
   fda?: CheckFdaRegulatedResult;
   cpsc?: CpscCertificateCheckResult;
+  /** EU の森林破壊防止規則の対象か（tariff: eu・both） */
+  eudr?: CheckEudrResult;
   actionPlan: string[];
   disclaimer: string;
-  /** 商品ページ（url）を読めなかったときの知らせ */
+  /** 商品ページ（url）を読めなかった・EUDR を判定できなかった（tariff: both）ときの知らせ */
   warnings?: string[];
+}
+
+/** 米国の答えだけか、米国の答えに EU を足したもの（tariff: us・both）。推測は米国の形 */
+export type CheckProductComplianceUsResult = CheckProductComplianceResult & { htsPrediction?: PredictHtsUsResult };
+
+const DISCLAIMER_COMPLIANCE_EU = 'EU について見ているのは、CN・TARIC の候補と、EUDR の対象かだけです。ほかの EU の規則・関税は見ていません。';
+
+type OverallStatus = 'action_required' | 'potential_action_required' | 'likely_exempt';
+const EUDR_OVERALL: Record<CheckEudrResult['status'], OverallStatus> = {
+  in_scope: 'action_required',
+  needs_confirmation: 'potential_action_required',
+  out_of_scope: 'likely_exempt',
+  not_listed: 'likely_exempt',
+};
+
+/**
+ * EU の番号で EUDR を判定する。番号は、渡された HTS コードの共通の桁（given）があればそれ、無ければ推測の 1 位。
+ * 番号が確かでなければ、対象・対象外と言い切らず、番号の確認を求める。
+ */
+function eudrOfProduct(eu: PredictHtsEu | undefined, given: string | undefined): {
+  eudr: CheckEudrResult;
+  overallStatus: OverallStatus;
+  summary: string;
+  missingInputs: string[];
+  clarifyingQuestions: string[];
+} {
+  const found = checkEudr({ cnCode: given ?? eu!.cnCode });
+  const spaced = (code: string) => code.replace(/^(\d{4})(\d{2})(\d{2})?$/, (_, a, b, c) => [a, b, c].filter(Boolean).join(' '));
+  const touches = (code: string) => checkEudr({ cnCode: code }).status !== 'not_listed';
+  const RECLASSIFY = '商品の素材・用途を教えてください（htsPrediction.decisionPoints の選択肢の next でも選び直せます）。';
+  const unsettled = ((): string | undefined => {
+    if (given) {
+      return found.status === 'not_listed' && eu && eu.confidence !== 'low' && touches(eu.cnCode)
+        ? `渡された HTS コードの ${spaced(given)} は EUDR の附属書 I にありませんが、商品の説明から推測した CN ${spaced(eu.cnCode)} は関わります。どちらの番号が商品に合いますか？`
+        : undefined;
+    }
+    if (!eu) return undefined;
+    if (eu.confidence === 'low') return `EU の番号（CN ${spaced(eu.cnCode)}）は確度が低いので、EUDR の答えも確かではありません。${RECLASSIFY}`;
+    if (found.status !== 'not_listed') return undefined;
+    // 確度は 6 桁までのもので、8 桁がどちらかは表さない。同じ 6 桁に対象の行があれば、確度に関わらず 8 桁を確かめる
+    const sibling = checkEudr({ cnCode: eu.cnCode.slice(0, 6) }).narrowerRows;
+    if (sibling) return `推測した CN ${spaced(eu.cnCode)} は EUDR の附属書 I にありませんが、同じ 6 桁の ${sibling.map((r) => `${r.code}（${r.description}）`).join('・')}は載っています。商品の CN の 8 桁はどちらですか？`;
+    const listed = [...new Set(eu.candidates.map((c) => c.taricCode.slice(0, 8)))].filter(touches);
+    return eu.confidence !== 'high' && listed.length > 0
+      ? `EU の番号の 1 位（CN ${spaced(eu.cnCode)}）は EUDR の附属書 I にありませんが、候補の CN ${listed.map(spaced).join('・')} は関わります。${RECLASSIFY}`
+      : undefined;
+  })();
+  // eudr の欄だけを読んでも、対象・対象外と読ませない
+  const eudr: CheckEudrResult = unsettled
+    ? {
+        ...found,
+        status: 'needs_confirmation',
+        inputCompleteness: 'partial',
+        missingInputs: [...new Set(['cnCode', ...(found.missingInputs ?? [])])],
+        clarifyingQuestions: [unsettled, ...(found.clarifyingQuestions ?? [])],
+        impactExplanation: unsettled,
+        nextActions: ['EU の番号（CN の 8 桁）が分かったら、check_regulations（agencies: ["eudr"]）か POST /trade/eudr-check の cnCode に渡して判定してください。', ...found.nextActions],
+      }
+    : found;
+  const rows = [...eudr.matches, ...(eudr.narrowerRows ?? [])];
+  return {
+    eudr,
+    overallStatus: EUDR_OVERALL[eudr.status],
+    summary: unsettled
+      ? 'EU の森林破壊防止規則（EUDR）は、EU の番号の確認が必要'
+      : eudr.status === 'in_scope'
+        ? `EU の森林破壊防止規則（EUDR）の対象（産品は${rows[0].commodityJa}）`
+        : eudr.status === 'needs_confirmation'
+          ? `EU の森林破壊防止規則（EUDR）の対象かの確認が必要（附属書 I の ${rows.map((r) => r.code).join('・')}）`
+          : 'EU の森林破壊防止規則（EUDR）の附属書 I に無い品',
+    missingInputs: [...(unsettled ? ['classificationDetail'] : []), ...(eudr.missingInputs ?? [])],
+    clarifyingQuestions: eudr.clarifyingQuestions ?? [],
+  };
 }
 
 function buildIntegratedActionPlan(
@@ -2027,10 +2108,11 @@ function buildIntegratedActionPlan(
 /**
  * 商品情報（URL または 商品名・説明・素材など）から、HTS実在検証・FDA規制判定・CPSC証明書/eFiling判定を一連のパイプラインとして一括実行。
  * HTSコードが未指定なら predictHtsCode で推測する。確度が低い・推測できないときは、既定のコードで進めず確認質問を返す。
+ * tariff が eu なら米国の判定の代わりに、both なら加えて、EU の番号を推測して EUDR の対象かを判定する。
  */
-export async function checkProductCompliance(
-  options: CheckProductComplianceOptions,
-): Promise<CheckProductComplianceResult> {
+export async function checkProductCompliance(options: CheckProductComplianceOptions & { tariff?: 'us' | 'both' }): Promise<CheckProductComplianceUsResult>;
+export async function checkProductCompliance(options: CheckProductComplianceOptions): Promise<CheckProductComplianceResult>;
+export async function checkProductCompliance(options: CheckProductComplianceOptions): Promise<CheckProductComplianceResult> {
   let productName = options.productName?.trim();
   let description = options.description?.trim();
   const targetAge = options.targetAge ?? 'unknown';
@@ -2039,6 +2121,10 @@ export async function checkProductCompliance(
   /** 呼び出し側が渡したコード（空白だけは渡さなかったのと同じ） */
   const givenHtsCode = options.htsCode?.trim() || undefined;
   let htsCode = givenHtsCode;
+  const tariff = options.tariff ?? 'us';
+  if (tariff === 'eu' && givenHtsCode) {
+    throw new TradeInputError('htsCode は米国のコードなので、tariff: "eu" では使えません。EU の番号が分かっているなら、check_regulations（agencies: ["eudr"]）か POST /trade/eudr-check の cnCode に渡してください。');
+  }
   if (givenHtsCode) normalizeHtsCode(givenHtsCode); // 数字の無いコードは、ページの取得・推測の前に断る
   if (options.hasBattery === false && options.batteryType === 'button_coin') {
     throw new TradeInputError(BATTERY_CONTRADICTION, 'INVALID_INPUT');
@@ -2081,13 +2167,13 @@ export async function checkProductCompliance(
   const needsMoreInfo = (
     questions: string[],
     missing: string[],
-    htsPrediction?: PredictHtsUsResult,
+    htsPrediction?: PredictHtsResult,
   ): CheckProductComplianceResult => ({
     product: {
       name: productName,
       description: combinedText || undefined,
       url: options.url,
-      detectedCategory: htsPrediction?.category || productCategory,
+      detectedCategory: (htsPrediction?.tariff === 'eu' ? undefined : htsPrediction?.category) || productCategory,
       targetAge,
       material,
     },
@@ -2097,10 +2183,12 @@ export async function checkProductCompliance(
     missingInputs: missing,
     clarifyingQuestions: questions,
     impactExplanation:
-      '商品の種類が特定できないため、HTSコード分類（関税率）やPGA規制（CPSC/FDA）の分岐を特定できません。',
+      tariff === 'eu'
+        ? '商品の種類が特定できないため、EU の番号（CN・TARIC）と、EUDR の対象かを決められません。'
+        : '商品の種類が特定できないため、HTSコード分類（関税率）やPGA規制（CPSC/FDA）の分岐を特定できません。',
     htsPrediction,
     actionPlan: ['上記の質問にご回答いただいた上で、再度お問い合わせください。'],
-    disclaimer: DISCLAIMER_COMPLIANCE,
+    disclaimer: tariff === 'eu' ? `${DISCLAIMER_EU}${DISCLAIMER_COMPLIANCE_EU}` : DISCLAIMER_COMPLIANCE,
     ...notices(),
   });
 
@@ -2109,21 +2197,55 @@ export async function checkProductCompliance(
   }
 
   // 2. HTSコードの確定: 指定が無ければ推測する。指定があっても、章の食い違いの検知のために推測を試みる
+  const predictInput = {
+    productName: productName || combinedText,
+    description: description || combinedText,
+    material,
+    productCategory,
+    targetAge,
+    foodContact: options.foodContact,
+    hasBattery: options.hasBattery,
+    hsPrefix: options.hsPrefix,
+    attrs: options.attrs,
+    skip: options.skip,
+  };
+  if (tariff === 'eu') {
+    let prediction: PredictHtsEuOnlyResult;
+    try {
+      prediction = await predictHtsCode({ ...predictInput, tariff });
+    } catch (e) {
+      if (!(e instanceof TradeInputError)) throw e;
+      return needsMoreInfo([e.message], ['productDetails']);
+    }
+    if (prediction.eu.confidence === 'low') {
+      return needsMoreInfo(
+        prediction.clarifyingQuestions ?? ['商品の一般名・素材・用途をより具体的に教えてください。入力された情報だけでは、EU の番号を高い確度で特定できませんでした。'],
+        ['classificationDetail'],
+        prediction,
+      );
+    }
+    const { eudr, ...found } = eudrOfProduct(prediction.eu, undefined);
+    const missingInputs = [...new Set([...(prediction.missingInputs ?? []), ...found.missingInputs])];
+    const clarifyingQuestions = [...new Set([...(prediction.clarifyingQuestions ?? []), ...found.clarifyingQuestions])];
+    return {
+      product: { name: productName, description: description || productName || combinedText, url: options.url, detectedCategory: productCategory, targetAge, material, cnCode: prediction.eu.cnCode },
+      overallStatus: found.overallStatus,
+      summary: found.summary,
+      inputCompleteness: missingInputs.length > 0 ? 'partial' : 'complete',
+      missingInputs: missingInputs.length > 0 ? missingInputs : undefined,
+      clarifyingQuestions: clarifyingQuestions.length > 0 ? clarifyingQuestions : undefined,
+      impactExplanation: `${eudr.impactExplanation}CN ${eudr.cnCode} は推測した番号です（6 桁の確度 ${prediction.eu.confidence}）。`,
+      htsPrediction: prediction,
+      eudr,
+      actionPlan: eudr.nextActions,
+      disclaimer: `${eudr.disclaimer}${DISCLAIMER_EU}${DISCLAIMER_COMPLIANCE_EU}`,
+      ...notices(),
+    };
+  }
   let htsPrediction: PredictHtsUsResult | undefined;
   let predictionNote: string | undefined;
   try {
-    htsPrediction = await predictHtsCode({
-      productName: productName || combinedText,
-      description: description || combinedText,
-      material,
-      productCategory,
-      targetAge,
-      foodContact: options.foodContact,
-      hasBattery: options.hasBattery,
-      hsPrefix: options.hsPrefix,
-      attrs: options.attrs,
-      skip: options.skip,
-    });
+    htsPrediction = await predictHtsCode({ ...predictInput, tariff });
   } catch (e) {
     // Sora の側の混み合い（モデル・関税率表の取得の、外への接続・本文の予算）は、htsCode があっても投げる（推測と食い違いの警告の無い結果にしない）
     if (e instanceof ResourceBusyError) throw e;
@@ -2167,11 +2289,13 @@ export async function checkProductCompliance(
   ]);
 
   // 4. アクションプラン & 総合レポート生成
-  const { overallStatus, summary, actionPlan } = buildIntegratedActionPlan(
+  const plan = buildIntegratedActionPlan(
     htsVerification,
     fdaResult,
     cpscResult,
   );
+  const { actionPlan } = plan;
+  let { overallStatus, summary } = plan;
 
   if (options.batteryType === 'button_coin') {
     actionPlan.push(
@@ -2199,6 +2323,20 @@ export async function checkProductCompliance(
     }
   }
 
+  // 4.7. EU（tariff: both）: EUDR の答えを足し、全体の状態は重い方にする
+  // 渡された htsCode は、共通の 6 桁（4 桁しか無ければ 4 桁）までを EU の番号として使う。推測より優先する
+  const givenDigits = givenHtsCode ? htsDigits(givenHtsCode) : '';
+  const givenCommon = givenDigits.length >= 6 ? givenDigits.slice(0, 6) : givenDigits.length >= 4 ? givenDigits.slice(0, 4) : undefined;
+  const euFound = tariff === 'both' && (givenCommon || htsPrediction?.eu) ? eudrOfProduct(htsPrediction?.eu, givenCommon) : undefined;
+  if (euFound) {
+    if (overallStatus !== 'action_required' && euFound.overallStatus !== 'likely_exempt') overallStatus = euFound.overallStatus;
+    summary = `${summary} / ${euFound.summary}`;
+    actionPlan.push(...euFound.eudr.nextActions);
+  } else if (tariff === 'both') {
+    if (overallStatus === 'likely_exempt') overallStatus = 'potential_action_required';
+    warnings.push(`EU の番号（CN・TARIC）を推測できず、htsCode も 4 桁に足りないので、EUDR は判定していません（${(predictionNote ?? '').slice(0, 200)}）`);
+  }
+
   // 5. サブモジュールからの不足情報・確認質問・実務影響の統合
   const subMissingInputs = Array.from(
     new Set([
@@ -2206,6 +2344,7 @@ export async function checkProductCompliance(
       ...(cpscResult.missingInputs || []),
       ...(fdaResult.missingInputs || []),
       ...(htsVerification.missingInputs || []),
+      ...(euFound?.missingInputs || []),
     ]),
   );
   const subClarifyingQuestions = Array.from(
@@ -2214,6 +2353,7 @@ export async function checkProductCompliance(
       ...(cpscResult.clarifyingQuestions || []),
       ...(fdaResult.clarifyingQuestions || []),
       ...(htsVerification.clarifyingQuestions || []),
+      ...(euFound?.clarifyingQuestions || []),
     ]),
   );
   const inputCompleteness: 'complete' | 'partial' = subMissingInputs.length > 0 ? 'partial' : 'complete';
@@ -2235,6 +2375,7 @@ export async function checkProductCompliance(
       targetAge,
       material,
       htsCode,
+      ...(euFound ? { cnCode: euFound.eudr.cnCode } : {}),
     },
     overallStatus,
     summary,
@@ -2246,8 +2387,9 @@ export async function checkProductCompliance(
     htsPrediction,
     fda: fdaResult,
     cpsc: cpscResult,
+    ...(euFound ? { eudr: euFound.eudr } : {}),
     actionPlan,
-    disclaimer: DISCLAIMER_COMPLIANCE,
+    disclaimer: euFound ? `${DISCLAIMER_COMPLIANCE}${euFound.eudr.disclaimer}${DISCLAIMER_COMPLIANCE_EU}` : DISCLAIMER_COMPLIANCE,
     ...notices(),
   };
 }

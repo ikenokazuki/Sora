@@ -69,6 +69,7 @@ export const REST_TOOLS: readonly RestTool[] = [
   t('search_diet_minutes', 'POST', '/gov/diet-minutes', 'gov'),
   t('check_cpsc_certificate', 'POST', '/trade/cpsc-check', 'trade'),
   t('check_fda_regulated', 'POST', '/trade/fda-check', 'trade'),
+  t('check_eudr', 'POST', '/trade/eudr-check', 'trade'),
   t('verify_hts_code', 'POST', '/trade/hs-verify', 'trade'),
   t('predict_hts_code', 'POST', '/trade/hs-predict', 'trade'),
   t('check_product_compliance', 'POST', '/trade/compliance', 'trade'),

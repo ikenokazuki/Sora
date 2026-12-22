@@ -4,6 +4,7 @@ import { finalizeOpenApi } from './rest_operations.js';
 import { CountryContextReportSchema, CountryContextRequestSchema } from './services/country_intel/types.js';
 import { SocialFetchInputSchema, SocialFetchResultSchema, SocialSearchInputSchema, SocialSearchResultSchema } from './services/social/types.js';
 import { EvidencePageSchema } from './services/country_intel/detail.js';
+import { EUDR_EXCLUSIONS, EUDR_GENERAL_EXCLUSIONS } from './services/eudr_annex.js';
 
 /**
  * サービスのバージョン。GET / のレスポンスと OpenAPI ドキュメントで共有する。
@@ -705,6 +706,12 @@ export const FdaRegulatedCheckRequestSchema = z.object({
   foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true: 接触, false: 非接触）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。ツール側が判定影響と確認質問を返却します'),
 });
 
+export const EudrCheckRequestSchema = z.object({
+  cnCode: z.string().min(1, 'cnCode は必須です').describe('EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"。/trade/hs-predict の tariff: "eu" の cnCode・taricCode を渡せる）。米国の HTS は、共通の 6 桁まで。【推測値の入力厳禁】'),
+  usesCommodity: z.boolean().optional().describe('附属書 I の行の産品（牛・カカオ・コーヒー・油ヤシ・天然ゴム・大豆・木材のうち、その行のもの）を含むか、使って作った品か。【推測値の入力厳禁】分からなければ省く（確認の質問を返す）'),
+  exclusion: z.enum(['none', ...EUDR_EXCLUSIONS, ...EUDR_GENERAL_EXCLUSIONS]).optional().describe('当たる除外。none: どれでもない。行ごとの除外（その行にあるときだけ効く）: used 中古品・waste 廃棄物・recovered 古紙やくずだけから作った品・single_use_packing と reusable_packing ほかの商品を運ぶだけの包装・medicinal 医薬品の製造用・correspondence 添え状や販促物。どの行でも効く除外: sample 見本や検査で使い切る品・waste_only 廃棄物だけから作った品・produced_before_2023_06_29 原料の収穫などがその日より前。【推測値の入力厳禁】分からなければ省く（確認の質問を返す）'),
+});
+
 export const VerifyHsCodeRequestSchema = z.object({
   hsCode: z.string().min(1, 'hsCode は必須です').describe('検証したいコード（米国の HTS は例 "9503.00.0073"、EU の CN 8 桁・TARIC 10 桁は例 "6912.00.29.90"）。推測ではなく既知・候補のコードを指定すること'),
   productDescription: z.string().min(1, 'productDescription は必須です').describe('製品の説明（素材・用途・機能・加工度合い等）。必須。米国の照合では使わず根拠の記録として返す。EU の照合ではモデルに渡す（候補の並びに効く）'),
@@ -745,6 +752,11 @@ export const ProductComplianceRequestSchema = z.object({
   hsPrefix: z.string().optional().describe(`${HS_PREFIX_DESCRIPTION}（HTS の推測）`),
   attrs: HtsAttrsSchema,
   skip: HtsSkipSchema,
+  tariff: z
+    .enum(['us', 'eu', 'both'])
+    .optional()
+    .describe('国: "us"（HTS・CPSC・FDA）、"eu"（EU の番号 CN を推測し、森林破壊防止規則 EUDR の対象かだけを判定。htsCode は使えない）、"both"（米国の答えに EU を足す）')
+    .meta({ default: 'us' }),
 });
 
 const GccPartyShape = {
@@ -2231,6 +2243,33 @@ export const CheckFdaRegulatedResultSchema = z.object({
   impactExplanation: z.string().optional().describe('判定分岐の影響説明'),
 });
 
+const EudrRowSchema = z.object({
+  code: z.string().describe('附属書 I の番号（例: "9401 61 00"）'),
+  ex: z.boolean().describe('「ex」: 番号の一部だけが対象'),
+  commodity: z.enum(['cattle', 'cocoa', 'coffee', 'oil_palm', 'rubber', 'soya', 'wood']).describe('この行の産品'),
+  commodityJa: z.string().describe('産品の日本語'),
+  description: z.string().describe('行の公式の英語'),
+  exclusions: z.array(z.object({ value: z.enum(EUDR_EXCLUSIONS).describe('exclusion に渡す値'), text: z.string().describe('参考訳') })).describe('この行の除外'),
+  appliesFrom: z.string().describe('適用日 (YYYY-MM-DD)'),
+  appliesFromSmall: z.string().describe('2024-12-31 までに設立された小さい事業者（個人・零細・小規模）の適用日'),
+});
+
+export const CheckEudrResultSchema = z.object({
+  status: z.enum(['in_scope', 'needs_confirmation', 'out_of_scope', 'not_listed']).describe('in_scope: 対象 / needs_confirmation: 行に関わるが、事実が足りない（clarifyingQuestions） / out_of_scope: 行に当たるが、渡された答えで対象外 / not_listed: 附属書 I に無い'),
+  cnCode: z.string().describe('判定した番号（数字だけ）'),
+  matches: z.array(EudrRowSchema).describe('当たった行'),
+  narrowerRows: z.array(EudrRowSchema).optional().describe('渡された番号より細かい行（番号が粗くて決められないとき）'),
+  notes: z.array(z.string()).describe('どの行にもかかる除外'),
+  nextActions: z.array(z.string()).describe('次にすること（対象か、対象かもしれないときは、規則が求めること）'),
+  annexVersion: z.string().describe('附属書 I の統合版の日付 (YYYY-MM-DD)'),
+  sourceUrl: z.string().describe('附属書 I の本文（EU 出版局の統合版）'),
+  disclaimer: z.string().describe('免責事項文'),
+  inputCompleteness: z.enum(['complete', 'partial']).describe('入力充足度'),
+  missingInputs: z.array(z.string()).optional().describe('足りない引数（cnCode: 番号が粗いか、推測が確かでない・usesCommodity・exclusion）'),
+  clarifyingQuestions: z.array(z.string()).optional().describe('ユーザーへの確認質問リスト'),
+  impactExplanation: z.string().describe('答えの理由と適用日'),
+});
+
 export const HsCandidateSchema = z.object({
   code: z.string().describe('候補のコード（米国は "XXXX.XX.XXXX"、EU は 10 桁の数字）'),
   description: z.string().describe('説明（米国は USITC の公式の解説、EU は小包の表の英語の道筋）'),
@@ -2367,6 +2406,7 @@ export const CheckProductComplianceResultSchema = z.object({
     targetAge: z.enum(['adult', 'child', 'unknown']).describe('対象年齢層'),
     material: z.string().optional().describe('主な素材'),
     htsCode: z.string().optional().describe('判定に使用した HTS コード'),
+    cnCode: z.string().optional().describe('EUDR の判定に使った番号（推測した CN の 8 桁。htsCode があれば、その共通の 6 桁か 4 桁。tariff: eu・both）'),
   }).describe('判定対象商品プロファイル'),
   overallStatus: z.enum(['action_required', 'potential_action_required', 'likely_exempt', 'needs_more_info']).describe('総合コンプライアンス判定: "action_required"(要手続/証明書必須), "potential_action_required"(条件付き要確認), "likely_exempt"(規制対象外の可能性高), "needs_more_info"(情報不足)'),
   summary: z.string().describe('コンプライアンス診断結果の日本語総括サマリー'),
@@ -2378,9 +2418,10 @@ export const CheckProductComplianceResultSchema = z.object({
   htsPrediction: PredictHtsCodeResultSchema.optional().describe('HTS コード推論結果'),
   fda: CheckFdaRegulatedResultSchema.optional().describe('FDA 規制フラグ・Prior Notice 判定'),
   cpsc: CpscCertificateCheckResultSchema.optional().describe('CPSC 証明書・eFiling 義務化判定'),
-  actionPlan: z.array(z.string()).describe('米国輸出・通関に向けた具体的な実務ToDoチェックリスト'),
+  eudr: CheckEudrResultSchema.optional().describe('EU の森林破壊防止規則（EUDR）の対象か（tariff: eu・both）'),
+  actionPlan: z.array(z.string()).describe('通関に向けた具体的な実務ToDoチェックリスト（米国・EU）'),
   disclaimer: z.string().describe('法的免責事項文'),
-  warnings: z.array(z.string()).optional().describe('商品ページ (url) を読めず、ページの内容を判定に使っていない知らせ'),
+  warnings: z.array(z.string()).optional().describe('商品ページ (url) を読めず、ページの内容を判定に使っていない・EUDR を判定できなかった (tariff: both) 知らせ'),
 });
 
 export const GccItemSummarySchema = z.object({
@@ -3627,6 +3668,31 @@ export function generateOpenApiDocument() {
           },
         },
       },
+      '/trade/eudr-check': {
+        post: {
+          summary: 'EU の森林破壊防止規則（EUDR）の附属書 I の対象かを、CN・TARIC の番号から判定（産品・除外の確認質問つき）',
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: zodToOpenApiSchema(EudrCheckRequestSchema),
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: '対象か・当たった行・適用日・確認質問',
+              content: {
+                'application/json': {
+                  schema: zodToOpenApiSchema(CheckEudrResultSchema),
+                },
+              },
+            },
+            '400': {
+              description: '入力の誤り: cnCode が無い、4・6・8・10 桁の数字でない（INVALID_INPUT）',
+            },
+          },
+        },
+      },
       '/trade/hs-verify': {
         post: {
           summary: 'HS コードの実在確認・検証（米国は USITC の HTS、EU〔tariff: "eu"〕はモデルの EU の小包の表で照合。10 桁の特定の確認質問つき）',
@@ -3651,7 +3717,7 @@ export function generateOpenApiDocument() {
       },
       '/trade/compliance': {
         post: {
-          summary: '商品統合コンプライアンス一括判定（HTS検証・FDA判定・CPSC証明書/eFiling義務・総合ヒアリング誘導）',
+          summary: '商品統合コンプライアンス一括判定（HTS検証・FDA判定・CPSC証明書/eFiling義務・総合ヒアリング誘導。tariff で EU の EUDR の対象かも）',
           requestBody: {
             content: {
               'application/json': {

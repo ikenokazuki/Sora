@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import {
   checkCpscCertificate,
   checkFdaRegulated,
+  checkEudr,
   verifyHsCode,
   predictHtsCode,
   checkProductCompliance,
@@ -12,6 +13,7 @@ import {
 import {
   CpscCertificateCheckRequestSchema,
   FdaRegulatedCheckRequestSchema,
+  EudrCheckRequestSchema,
   VerifyHsCodeRequestSchema,
   PredictHtsCodeRequestSchema,
   ProductComplianceRequestSchema,
@@ -65,6 +67,28 @@ tradeRoutes.post('/trade/fda-check', async (c) => {
   } catch (err) {
     if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
     return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'FDA regulation check failed', 'TRADE_ERROR', 500);
+  }
+});
+
+// EU の森林破壊防止規則（EUDR）の対象かの判定 (POST /trade/eudr-check)
+tradeRoutes.post('/trade/eudr-check', async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return formatError(c, 'Invalid JSON body', 'INVALID_JSON', 400, false);
+  }
+
+  const parsed = EudrCheckRequestSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return formatError(c, 'cnCode is required for EUDR check', 'INVALID_INPUT', 400, false, parsed.error.format());
+  }
+
+  try {
+    return c.json(checkEudr(parsed.data));
+  } catch (err) {
+    if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'EUDR check failed', 'TRADE_ERROR', 500);
   }
 });
 

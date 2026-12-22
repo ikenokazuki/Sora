@@ -3472,6 +3472,20 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(checkJson.possiblePrograms).toContain('DRU');
   });
 
+  it('POST /trade/eudr-check: 附属書 I の対象かを返し、番号が無い・読めないときは 400', async () => {
+    const post = (body: unknown) =>
+      app.request('/trade/eudr-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    for (const bad of [{}, { cnCode: '' }, { cnCode: 'abc' }, { cnCode: '44' }, { cnCode: '4419.90.00', usesCommodity: 'yes' }, { cnCode: '4419.90.00', exclusion: 'old' }]) {
+      const res = await post(bad);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as any).code).toBe('INVALID_INPUT');
+    }
+    const ask = await post({ cnCode: '4419.90.00' });
+    expect(ask.status).toBe(200);
+    expect(await ask.json()).toMatchObject({ status: 'needs_confirmation', missingInputs: ['usesCommodity', 'exclusion'] });
+    expect(await (await post({ cnCode: '4419.90.00', usesCommodity: true, exclusion: 'none' })).json()).toMatchObject({ status: 'in_scope' });
+  });
+
   it('POST /trade/hs-verify should handle REST requests', async () => {
     const resEmpty = await app.request('/trade/hs-verify', {
       method: 'POST',
@@ -4615,6 +4629,21 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(htsModel?.calls.at(-1)?.skip).toEqual(['691110']);
   });
 
+  it('POST /trade/compliance: tariff eu は EUDR の判定、both は米国の答えに足す。ほかの値は 400', async () => {
+    const post = (body: unknown) => app.request('/trade/compliance', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const mug = { productName: 'Ceramic Coffee Mug', material: 'ceramic', targetAge: 'adult' };
+    const eu = (await (await post({ ...mug, tariff: 'eu' })).json()) as any;
+    expect(eu).toMatchObject({ product: { cnCode: '69120029' }, eudr: { status: 'not_listed', annexVersion: '2026-09-18' } });
+    expect(eu.fda).toBeUndefined();
+    const both = (await (await post({ ...mug, tariff: 'both' })).json()) as any;
+    expect(both.eudr.status).toBe('not_listed');
+    expect(both.fda.fdFlag).toBe('FD1');
+    expect((await post({ ...mug, tariff: 'jp' })).status).toBe(400);
+    const usCode = await post({ ...mug, tariff: 'eu', htsCode: '6912.00.44.00' });
+    expect(usCode.status).toBe(400);
+    expect(((await usCode.json()) as any).code).toBe('INVALID_INPUT');
+  });
+
   it('POST /trade/compliance REST endpoint should return structured compliance report', async () => {
     const req = new Request('http://localhost/trade/compliance', {
       method: 'POST',
@@ -5676,7 +5705,7 @@ describe('Sora REST & MCP Endpoints', () => {
   });
 
   describe('OpenAPI 3.0 Document and Zod Response Schemas', () => {
-    it('should generate OpenAPI 3.0 document with all 81 operations having rich 200 response schemas', () => {
+    it('should generate OpenAPI 3.0 document with all 82 operations having rich 200 response schemas', () => {
       const doc = generateOpenApiDocument();
       expect(doc.openapi).toBe('3.0.0');
       expect(doc.info.title).toContain('Sora');
@@ -5708,8 +5737,8 @@ describe('Sora REST & MCP Endpoints', () => {
         }
       }
 
-      expect(operationCount).toBe(81);
-      expect(withContentCount).toBe(81);
+      expect(operationCount).toBe(82);
+      expect(withContentCount).toBe(82);
     });
 
     it('GET /client と GET /client/<path> は v5.0.0 で廃止した（404。OpenAPI と操作の台帳にも載らない）', async () => {

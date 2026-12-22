@@ -41,7 +41,7 @@ const expected: Record<string, string[]> = {
   search_music: ['query', 'country', 'entity', 'attribute', 'limit'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
   lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip', 'tariff'],
-  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
+  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'cnCode', 'usesCommodity', 'exclusion'],
   get_country_context: ['contextId', 'part', 'evidenceIds', 'cursor', 'limit'],
   get_youtube: ['url', 'lang', 'fromSec', 'maxChars', 'limit', 'noCache'],
 };
@@ -1488,7 +1488,7 @@ describe('lookup_hs: hsCode があれば照合、省けば商品の説明から�
   });
 });
 
-describe('check_regulations: agencies で CPSC と FDA を選び、機関ごとの節で返す（旧 check_cpsc_certificate・check_fda_regulated）', () => {
+describe('check_regulations: agencies で CPSC・FDA・EUDR を選び、機関ごとの節で返す（旧 check_cpsc_certificate・check_fda_regulated）', () => {
   const CPSC = { certificateRequired: true, certificateType: 'CCC', eFilingRequired: true, applicableRegulations: [], missingInfo: [], nextActions: [], disclaimer: 'd' };
   const FDA = { fdaRegulatedLikely: false, fdFlag: 'none', possiblePrograms: [], priorNoticeMayApply: false, matchedChapter: '95', confidence: 'chapter-level-estimate', missingInfo: [], nextActions: [], disclaimer: 'd' };
   /** 2 つのサービスを差し替える */
@@ -1555,7 +1555,25 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
     expect(textOf(down)).toBe('FDA regulation check error: f');
   });
 
+  test('eudr は頼んだときだけ: cnCode と答えを渡し、htsCode・targetAge は要らない。米国の機関と一緒にも頼める', async () => {
+    const { cpsc, fda } = mockAll();
+    const only = body(await call({ agencies: ['eudr'], cnCode: '4419.90.00', usesCommodity: true, exclusion: 'none' }));
+    expect(Object.keys(only)).toEqual(['agencies', 'eudr']);
+    expect(only.eudr).toMatchObject({ status: 'in_scope', annexVersion: '2026-09-18' });
+    expect(cpsc).not.toHaveBeenCalled();
+    expect(fda).not.toHaveBeenCalled();
+    const all = body(await call({ agencies: ['eudr', 'fda', 'cpsc'], htsCode: HTS, targetAge: 'adult', cnCode: '9503.00.41' }));
+    expect(Object.keys(all)).toEqual(['agencies', 'cpsc', 'fda', 'eudr']);
+    expect(all.eudr.status).toBe('not_listed');
+    expect(cpsc.mock.calls[0][0]).toEqual({ htsCode: HTS, targetAge: 'adult' });
+    expect(fda.mock.calls[0][0]).toEqual({ htsCode: HTS });
+    const bad = await call({ agencies: ['eudr'], cnCode: 'abc' });
+    expect(bad.isError).toBe(true);
+    expect(textOf(bad)).toContain('cnCode "abc" は、4・6・8・10 桁');
+  });
+
   // 誤った組み合わせ・足りない引数・使えない agencies: 判定しない
+  const WITH_EUDR = 'agencies に eudr を含むとき';
   const WITH_CPSC = 'agencies に cpsc を含むとき';
   const WITH_FDA = 'agencies に fda を含むとき';
   const wrong: Array<[string, Record<string, unknown>, string[]]> = [
@@ -1566,6 +1584,11 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
     ['agencies: ["fda"] と targetAge・material・hasBattery: false', { htsCode: HTS, agencies: ['fda'], targetAge: 'adult', material: 'wood', hasBattery: false }, [`targetAge, material, hasBattery は ${WITH_CPSC}だけ指定できます（いま: agencies: ["fda"]）`]],
     ['agencies: ["fda"] と生地の引数', { htsCode: HTS, agencies: ['fda'], fabricSurface: 'raised', fabricWeightOzPerSqYd: 2 }, [`fabricSurface, fabricWeightOzPerSqYd は ${WITH_CPSC}だけ指定できます（いま: agencies: ["fda"]）`]],
     ['agencies: ["cpsc"] と foodContact: false', { htsCode: HTS, agencies: ['cpsc'], targetAge: 'adult', foodContact: false }, [`foodContact は ${WITH_FDA}だけ指定できます（いま: agencies: ["cpsc"]）`]],
+    ['既定（米国）で htsCode が無い', { targetAge: 'adult' }, [`${WITH_CPSC}（既定）は htsCode`]],
+    ['agencies: ["fda"] で htsCode が無い', { agencies: ['fda'] }, [`${WITH_FDA}（既定）は htsCode`]],
+    ['agencies: ["eudr"] で cnCode が無い', { agencies: ['eudr'] }, [`${WITH_EUDR}は cnCode`]],
+    ['agencies: ["eudr"] と htsCode', { agencies: ['eudr'], cnCode: '44199000', htsCode: HTS }, [`htsCode は ${WITH_CPSC} か ${WITH_FDA}だけ指定できます（いま: agencies: ["eudr"]）`]],
+    ['既定（米国）と cnCode・usesCommodity', { htsCode: HTS, targetAge: 'adult', cnCode: '44199000', usesCommodity: false }, [`cnCode, usesCommodity は ${WITH_EUDR}だけ指定できます`]],
   ];
   for (const [label, args, mentions] of wrong) {
     test(`${label}: 判定せず、正しい使い方のエラー`, async () => {
@@ -1578,7 +1601,7 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
       expect(text).not.toContain('モード');
       // 正しい使い方（agencies の値と、それぞれの引数）を添える
       expect(text).toContain('使い方');
-      for (const key of ['htsCode', 'agencies', 'cpsc', 'fda', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact']) expect(text).toContain(key);
+      for (const key of ['htsCode', 'agencies', 'cpsc', 'fda', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'eudr', 'cnCode', 'usesCommodity', 'exclusion']) expect(text).toContain(key);
       for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
     });
   }
@@ -1590,17 +1613,33 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
     expect(fda).toHaveBeenCalledTimes(1);
   });
 
-  test('スキーマ: htsCode だけが必須、agencies の既定値は ["cpsc","fda"] でそのまま入れても通り、機関だけの引数に既定値は無い', async () => {
+  test('スキーマ: 必須は無く（htsCode・cnCode の要否は agencies で決まる）、agencies の既定値は ["cpsc","fda"] でそのまま入れても通り、機関だけの引数に既定値は無い', async () => {
     mockAll();
     await withClient(async (client) => {
       const schema = (await client.listTools()).tools.find((t) => t.name === 'check_regulations')!.inputSchema as any;
-      expect(schema.required).toEqual(['htsCode']);
+      expect(schema.required ?? []).toEqual([]);
       expect(schema.properties.agencies.default).toEqual(['cpsc', 'fda']);
       // 機関だけの引数に既定値が付いたら、頼まなかった機関でその値を断らないよう onlyForMode に defaults を渡すこと
-      for (const key of ['targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact']) expect(schema.properties[key].default, key).toBeUndefined();
+      for (const key of ['targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'cnCode', 'usesCommodity', 'exclusion']) expect(schema.properties[key].default, key).toBeUndefined();
       const res: any = await client.callTool({ name: 'check_regulations', arguments: { htsCode: HTS, targetAge: 'adult', agencies: schema.properties.agencies.default } });
       expect(res.isError, textOf(res)).toBeFalsy();
       expect(JSON.parse(textOf(res)).agencies).toEqual(['cpsc', 'fda']);
+    });
+  });
+});
+
+describe('check_product_compliance: tariff で EU（EUDR）も判定する', () => {
+  test('tariff をそのまま渡し、省けば渡さない。使えない値は断る', async () => {
+    const spy = spyOn(scraper, 'checkProductCompliance').mockResolvedValue({ overallStatus: 'likely_exempt' } as any);
+    restore.push(() => spy.mockRestore());
+    await withClient(async (client) => {
+      const call = (args: Record<string, unknown>) => client.callTool({ name: 'check_product_compliance', arguments: { productName: 'Wooden Cutting Board', ...args } }) as Promise<any>;
+      await call({ tariff: 'eu' });
+      expect(spy.mock.calls[0][0]).toMatchObject({ productName: 'Wooden Cutting Board', tariff: 'eu' });
+      await call({});
+      expect((spy.mock.calls[1][0] as any).tariff).toBeUndefined();
+      expect((await call({ tariff: 'jp' })).isError).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(2);
     });
   });
 });

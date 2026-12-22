@@ -81,6 +81,7 @@ systemRoutes.get('/', (c) => {
       browserAction: 'POST /browser/action, POST /action',
       tradeCpscCheck: 'POST /trade/cpsc-check',
       tradeFdaCheck: 'POST /trade/fda-check',
+      tradeEudrCheck: 'POST /trade/eudr-check',
       tradeHsVerify: 'POST /trade/hs-verify',
       tradeHsPredict: 'POST /trade/hs-predict',
       tradeCompliance: 'POST /trade/compliance',
