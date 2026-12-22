@@ -3,7 +3,7 @@
  * 読み込みをやめた本文の接続が、すぐ閉じること。パッチの前は、サーバーが本文を止めると、取り消しても、要求ごとの時間切れのエラーでも、
  * native の Cache の time_to_idle（300 秒）まで接続が残った。本文を最後まで読む、ふつうの読み込みが変わらないことも確かめる。
  * 宛先は、この確認の中の Bun.serve（ループバックだけ）。
- * 使い方: docker run --rm -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/wreq-cancel-check.ts
+ * 使い方: docker run --rm -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/wreq-cancel-check.ts
  */
 import { readFileSync } from 'node:fs';
 import { createSession } from 'wreq-js';
@@ -68,6 +68,9 @@ async function run(how: 'hold' | 'drop' | 'cancel' | 'timeout'): Promise<{ open:
     const closed = await closesWithin(port, how === 'timeout' ? 3000 : 1500);
     return { open, closed };
   } finally {
+    // 計測のあいだ keep を生かしておく。ここで使わないと、Bun 1.5 は await をまたぐ keep を保たず、応答が回収されて、
+    // wreq-js の FinalizationRegistry が本文を取り消す（対照の接続が閉じる）。1.4 までは、使わなくても保たれていた
+    keep.length = 0;
     await session.close().catch(() => {});
     server.stop(true);
   }

@@ -20,7 +20,7 @@
 | `SORA_EGRESS_GATEWAY` | `on` | 外向きの通信を、出口のゲートウェイに通して、内部のネットワークへの接続を断ちます |
 | `SORA_BROWSER_UID` | `off` 以外（未設定でよい） | tenant ごとの Chromium を、別の uid に落として分けるため |
 | `SORA_PDF_UID` | `off` 以外（未設定でよい） | PDF の解析の別プロセスを、別の uid に落として、運用者の秘密とほかの利用者のプロセスから離すため |
-| `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです。公開イメージの Bun は、ビルドした時点の `oven/bun:1` の版で、版を固定していません（`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` で確かめます）。Bun が 1.4.4 より古いときは、`true` にします |
+| `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです。公開イメージの Bun は、`Containerfile` で固定した版（1.5.0）です（`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` で確かめます）。Bun が 1.4.4 より古いときは、`true` にします |
 | `SORA_FETCH_ALLOW_PRIVATE_NETWORK` | `true` にしない | `true` のとき、出口のゲートウェイは使われません |
 | `SORA_TRACKING_PAGE_SECRET` | 設定するなら 32 文字以上 | 荷物ごとの表示ページの署名には期限が無いので、短い秘密は、発行した URL 1 つから総当たりで見つけられます |
 
@@ -30,7 +30,7 @@
 - **capability** `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID`（Docker の既定にあります。`--cap-drop=ALL` の運用は、この 5 つを足します）。Chromium と PDF の解析の別プロセスを、別の uid に落とすのに要ります。
 - **uid 65532〜65535**（`SORA_BROWSER_UID` の基準 + 0〜`SORA_BROWSER_MAX_PROCESSES` − 1。既定の 4 なら 0〜3）は、Sora の Chromium 専用にします。利用者の入れ替えのときと、起動の確認のあとに、その uid で動いているプロセスを、Sora が終わらせます。ホストで直接動かすときは、別の用途に使わないでください（コンテナなら問題になりません）。
 - **uid 65530・65531**（`SORA_PDF_UID` の基準 + 0〜1）は、Sora の PDF の解析の別プロセス専用にします。同時に動く 2 件が別々の uid になり、解析が終わるたびに、その uid で動いているプロセスを、Sora が終わらせます。Chromium の uid と重ならないようにしてください（`SORA_BROWSER_UID` や `SORA_BROWSER_MAX_PROCESSES` を変えたとき。重なると、`strict` は PDF の解析を断ります）。rootless Podman や user namespace を使うときは、これらの uid が、コンテナの中で使えること（既定の 0〜65535 の範囲なら使えます）を確かめます。
-- **uid 64000〜64255**（`SORA_RS_TRAFILATURA_UID` の基準 + 0〜255）は、本文の抽出（rs-trafilatura）の別プロセス専用にします。同時に動く抽出は 1 件ずつ別の uid で、抽出が終わるたびに、その uid で動いているプロセスを、Sora が終わらせます。Chromium と PDF の解析の uid と重ならないようにしてください（重なる設定では、`strict` は起動しません）。
+- **uid 64000〜64255**（`SORA_RS_TRAFILATURA_UID` の基準 + 0〜255）は、本文の抽出（rs-trafilatura）・ページの変換・HTS の推測（zeiban の実行ファイル）の別プロセス専用にします。同時に動く子は 1 件ずつ別の uid で、子が終わるたびに、その uid で動いているプロセスを、Sora が終わらせます。Chromium と PDF の解析の uid と重ならないようにしてください（重なる設定では、`strict` は起動しません）。
 - **ユーザー名前空間を許す seccomp。** Docker の既定は止めているので、[`deploy/seccomp-sora.json`](../../deploy/seccomp-sora.json) を渡します（README 4.5）。rootless Podman の既定は、cap を落とさないなら、渡さなくても動きました。**`--cap-drop=ALL` と組むときは、Podman の既定の seccomp ではサンドボックスを有効にできず、`strict` は起動を断ります**（Podman 5.7.0 で確かめました。`no-new-privileges` の有無は関係ありません。同じファイルを渡すと通ります）。AppArmor は、Docker の既定のままにします。
 - 起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージに入っています）と、Chromium。
 - **stdio では使えません。** `strict` は共有のサービス（HTTP）用で、stdio には、利用者を分ける鍵がありません。
@@ -69,8 +69,8 @@ PDF の解析は、別プロセスで動きます。同時に動くのは 2 件�
 1. **環境変数の検査。** 誤りを、すべて標準エラーに出します（1 つ直すたびに起動し直さなくてよいように）。
 2. **`strict` の検査。** 上の設定と実行環境を満たしているかを調べます。
 3. **前回の異常終了が残したプロファイルの掃除**（3 章）。
-4. **PDF の解析の試し読み。** ごく小さな PDF を、いつもの経路（別の uid に落とした別プロセス）で 1 回読みます。同梱の `pdf-parse.js` と bun が動くこと、別の uid に落とせること（root・起動用バイナリ・capability・uid の範囲）、そして、メモリの上限を効かせるための `/proc/<pid>/status` を読めることを、最初の PDF ではなく、起動のときに知るためです。
-5. **ページの変換の試し。** ごく小さな HTML を、いつもの経路（別の uid に落とした別プロセス）で 1 回変換します。`strict` は、取得したページの変換（本文の抽出の前後も）を、重いページが全員の要求を止めないよう、すべて別プロセスで動かすので、同梱の `html-convert.js` と bun が動くこと、別の uid に落とせること（本文の抽出と同じ `SORA_RS_TRAFILATURA_UID` の範囲）を、起動のときに知るためです。
+4. **PDF の解析の試し読み。** ごく小さな PDF を、いつもの経路（別の uid に落とした別プロセス）で 1 回読みます。子（イメージの Sora の実行ファイル `/app/sora` を `--sora-child=pdf-parse` で起動したもの）が動くこと、別の uid に落とせること（root・起動用バイナリ・capability・uid の範囲）、そして、メモリの上限を効かせるための `/proc/<pid>/status` を読めることを、最初の PDF ではなく、起動のときに知るためです。
+5. **ページの変換の試し。** ごく小さな HTML を、いつもの経路（別の uid に落とした別プロセス）で 1 回変換します。`strict` は、取得したページの変換（本文の抽出の前後も）を、重いページが全員の要求を止めないよう、すべて別プロセスで動かすので、子（`/app/sora` の `--sora-child=html-convert`）が動くこと、別の uid に落とせること（本文の抽出と同じ `SORA_RS_TRAFILATURA_UID` の範囲）を、起動のときに知るためです。
 6. **Chromium の試し起動。** サンドボックス有効・別の uid で、実際に 1 回起動して、閉じます。設定の値を見るだけでは分からない、実際に起動できるか（seccomp・ユーザー名前空間・capability）を、最初の要求ではなく、起動のときに知るためです。
 7. 待ち受けます。
 
@@ -102,12 +102,12 @@ Chromium が見つからない環境では、試し起動を省いて、警告�
 | `…capability が足りません（CAP_…）` | 示された `--cap-add=…` を足します |
 | `起動用バイナリ（…）がありません` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の `chromium-launcher` の段階で作るファイルを、その場所に置きます |
 | `Chromium を、サンドボックス有効・別の uid で起動できませんでした: …` | seccomp（Docker は `deploy/seccomp-sora.json`）・AppArmor（`unconfined` にしない）・Chromium の場所を確かめます。`strict` は `auto` に戻せません |
-| `PDF の解析を別プロセスで動かせませんでした: …` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の `pdf-parse.js` の 2 行（`bun build` と `COPY`）を含め、`/app/pdf-parse.js` を server.js の隣に置きます。`bun` が実行できることも確かめます |
+| `PDF の解析を別プロセスで動かせませんでした: …` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の compile の段（`bun build ./src/compiled_main.ts --compile --aot`）で作った `/app/sora` を入口にします（子は、同じ実行ファイルを `--sora-child=pdf-parse` で起動します） |
 | `PDF の解析の別プロセスを、別の uid に落とせませんでした: …` | 続く文のとおりに直します: `SORA_PDF_UID=off` を外す・root で起動する・起動用バイナリを置く・示された `--cap-add=…` を足す・Chromium の uid と重ならないように `SORA_PDF_UID` か `SORA_BROWSER_UID` を替える |
-| `PDF の解析を別プロセスで試しましたが、結果の本文が合いません` | 同梱の `pdf-parse.js` が、この版の Sora のものかを確かめます（イメージを部分的に差し替えていないか） |
-| `ページの変換を別プロセスで動かせませんでした: …` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の `html-convert.js` の 2 行（`bun build` と `COPY`）を含め、`/app/html-convert.js` を server.js の隣に置きます |
+| `PDF の解析を別プロセスで試しましたが、結果の本文が合いません` | `/app/sora` が、この版の Sora のものかを確かめます（イメージを部分的に差し替えていないか。`/app/sora --version`） |
+| `ページの変換を別プロセスで動かせませんでした: …` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の compile の段で作った `/app/sora` を入口にします（子は `--sora-child=html-convert`） |
 | `ページの変換の別プロセスを、別の uid に落とせませんでした: …` | 続く文のとおりに直します: `SORA_RS_TRAFILATURA_UID=off` を外す・root で起動する・起動用バイナリを置く・示された `--cap-add=…` を足す・ほかの uid の範囲と重ならないようにする |
-| `ページの変換を別プロセスで試しましたが、結果の本文が合いません` | 同梱の `html-convert.js` が、この版の Sora のものかを確かめます |
+| `ページの変換を別プロセスで試しましたが、結果の本文が合いません` | `/app/sora` が、この版の Sora のものかを確かめます（`/app/sora --version`） |
 | `プロセスのメモリ（RSS）を /proc/<pid>/status から読めません` | `/proc` を隠さない環境（Linux）で起動します |
 | `stdio は使えません` | HTTP で起動します |
 

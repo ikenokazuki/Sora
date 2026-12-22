@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import {
   checkCpscCertificate,
   checkFdaRegulated,
-  verifyHtsCode,
+  checkEudr,
+  verifyHsCode,
   predictHtsCode,
   checkProductCompliance,
   generateGccCertificate,
@@ -12,7 +13,8 @@ import {
 import {
   CpscCertificateCheckRequestSchema,
   FdaRegulatedCheckRequestSchema,
-  VerifyHtsCodeRequestSchema,
+  EudrCheckRequestSchema,
+  VerifyHsCodeRequestSchema,
   PredictHtsCodeRequestSchema,
   ProductComplianceRequestSchema,
   GenerateGccCertificateRequestSchema,
@@ -68,8 +70,8 @@ tradeRoutes.post('/trade/fda-check', async (c) => {
   }
 });
 
-// HTS/HSコード実在確認・検証 (POST /trade/hts-verify)
-tradeRoutes.post('/trade/hts-verify', async (c) => {
+// EU の森林破壊防止規則（EUDR）の対象かの判定 (POST /trade/eudr-check)
+tradeRoutes.post('/trade/eudr-check', async (c) => {
   let rawBody: unknown;
   try {
     rawBody = await c.req.json();
@@ -77,13 +79,35 @@ tradeRoutes.post('/trade/hts-verify', async (c) => {
     return formatError(c, 'Invalid JSON body', 'INVALID_JSON', 400, false);
   }
 
-  const parsed = VerifyHtsCodeRequestSchema.safeParse(rawBody);
+  const parsed = EudrCheckRequestSchema.safeParse(rawBody);
   if (!parsed.success) {
-    return formatError(c, 'htsCode and productDescription are required for HTS code verification', 'INVALID_INPUT', 400, false, parsed.error.format());
+    return formatError(c, 'cnCode is required for EUDR check', 'INVALID_INPUT', 400, false, parsed.error.format());
   }
 
   try {
-    const result = await verifyHtsCode(parsed.data);
+    return c.json(checkEudr(parsed.data));
+  } catch (err) {
+    if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
+    return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'EUDR check failed', 'TRADE_ERROR', 500);
+  }
+});
+
+// HTS/HSコード実在確認・検証 (POST /trade/hs-verify)
+tradeRoutes.post('/trade/hs-verify', async (c) => {
+  let rawBody: unknown;
+  try {
+    rawBody = await c.req.json();
+  } catch {
+    return formatError(c, 'Invalid JSON body', 'INVALID_JSON', 400, false);
+  }
+
+  const parsed = VerifyHsCodeRequestSchema.safeParse(rawBody);
+  if (!parsed.success) {
+    return formatError(c, 'hsCode and productDescription are required for HS code verification', 'INVALID_INPUT', 400, false, parsed.error.format());
+  }
+
+  try {
+    const result = await verifyHsCode(parsed.data);
     return c.json(result);
   } catch (err) {
     if (err instanceof TradeInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
@@ -91,8 +115,8 @@ tradeRoutes.post('/trade/hts-verify', async (c) => {
   }
 });
 
-// HTS/HSコード商品情報からの推測 (POST /trade/hts-predict)
-tradeRoutes.post('/trade/hts-predict', async (c) => {
+// HTS/HSコード商品情報からの推測 (POST /trade/hs-predict)
+tradeRoutes.post('/trade/hs-predict', async (c) => {
   let rawBody: unknown;
   try {
     rawBody = await c.req.json();

@@ -41,6 +41,10 @@ on:
       - src/http_fetcher.ts
       - src/services/address_builder.ts
       - src/services/address_build_main.ts
+      - src/services/hts_model.ts
+      - src/compiled_main.ts
+      - src/child_role.ts
+      - src/native_check.ts
       - src/tls_trust.ts
       - src/net/egress.ts
       - src/net/egress_fetch.ts

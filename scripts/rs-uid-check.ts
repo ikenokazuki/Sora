@@ -4,7 +4,7 @@
  * 子の中から調べるために、抽出のコマンドの代わりに、同じ引数・入出力で、自分の状態を本文として返す台本（bun）を使う。
  * root で動かす。uid を落とすのに要る capability が足りない運用（--cap-drop=ALL）では、standard は従来どおり抽出でき、strict は抽出コマンドを動かさないことを確かめる。
  * 使い方: docker run --rm -e NODE_ENV=test -e SORA_DB_PATH=:memory: -e SORA_API_KEY=sk-verify-image-fake-secret \
- *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/rs-uid-check.ts
+ *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/rs-uid-check.ts
  */
 import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { missingDropCapabilities } from '../src/browser_launch_plan.js';

@@ -35,15 +35,15 @@ const post = (path: string, body: unknown) =>
 
 // 消した引数: ここに無い引数は MCP のスキーマに出ない
 const expectedProps: Record<string, string[]> = {
-  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
-  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'htsPrefix'],
-  lookup_hts: ['htsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'htsPrefix'],
+  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'cnCode', 'usesCommodity', 'exclusion'],
+  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'hsPrefix', 'attrs', 'skip', 'tariff'],
+  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip', 'tariff'],
   track_package: ['trackingNumber', 'carrier', 'preferredCarriers', 'noCache'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
 };
 
 describe('貿易・荷物・監視の MCP の引数', () => {
-  test('消した引数はスキーマに無い。check_regulations の htsCode は必須のまま（lookup_hts の description の要否は htsCode の有無で、ハンドラが確かめる）', async () => {
+  test('消した引数はスキーマに無い。check_regulations の htsCode・cnCode と lookup_hs の description の要否は、ハンドラが確かめる', async () => {
     await withClient(async (client) => {
       const { tools } = await client.listTools();
       for (const [name, keys] of Object.entries(expectedProps)) {
@@ -51,7 +51,7 @@ describe('貿易・荷物・監視の MCP の引数', () => {
         expect(Object.keys(schema.properties ?? {}).sort(), name).toEqual([...keys].sort());
       }
       const regulations = tools.find((t) => t.name === 'check_regulations')?.inputSchema as { required?: string[] };
-      expect(regulations.required).toEqual(['htsCode']);
+      expect(regulations.required ?? []).toEqual([]);
     });
   });
 
@@ -100,8 +100,14 @@ describe('貿易・荷物・監視の REST の引数', () => {
     for (const field of ['generateGcc', 'sku', 'certifier']) expect(parsed[field], field).toBeUndefined();
   });
 
-  test('ProductComplianceRequestSchema keeps htsPrefix (the decision point tells the caller to re-run with it)', () => {
-    expect(ProductComplianceRequestSchema.parse({ productName: 'x', htsPrefix: '9405' }).htsPrefix).toBe('9405');
+  test('ProductComplianceRequestSchema keeps hsPrefix, attrs and skip (the next of a decision point option carries them)', () => {
+    expect(ProductComplianceRequestSchema.parse({ productName: 'x', hsPrefix: '9405' }).hsPrefix).toBe('9405');
+    const next = ProductComplianceRequestSchema.parse({ productName: 'x', attrs: { material: ['metal_copper_brass', 'metal_base_other'], use: null }, skip: ['9403', '940511'] });
+    expect(next.attrs).toEqual({ material: ['metal_copper_brass', 'metal_base_other'], use: null });
+    expect(next.skip).toEqual(['9403', '940511']);
+    // 属性の値は文字列・文字列の並び・null だけ。skip は 2・4・6・8・10 桁の数字
+    expect(ProductComplianceRequestSchema.safeParse({ productName: 'x', attrs: { material: 5 } }).success).toBe(false);
+    for (const bad of ['940', '9403a', '']) expect(ProductComplianceRequestSchema.safeParse({ productName: 'x', skip: [bad] }).success, bad).toBe(false);
   });
 
   test('POST /trade/cpsc-check と /trade/fda-check は、消した引数を送ってもエラーにならない', async () => {
@@ -237,7 +243,7 @@ describe('HTS コードの正規化: 全角の数字と、数字の無いコー�
       for (const [path, body] of [
         ['/trade/cpsc-check', { htsCode, targetAge: 'child' }],
         ['/trade/fda-check', { htsCode }],
-        ['/trade/hts-verify', { htsCode, productDescription: 'wooden toy' }],
+        ['/trade/hs-verify', { hsCode: htsCode, productDescription: 'wooden toy' }],
         ['/trade/compliance', { htsCode, productName: 'wooden toy', targetAge: 'child' }],
       ] as const) {
         const res = await post(path, body);
@@ -249,12 +255,12 @@ describe('HTS コードの正規化: 全角の数字と、数字の無いコー�
     }
   });
 
-  test('MCP の check_regulations・lookup_hts・check_product_compliance も、数字の無いコードは判定せずエラー', async () => {
+  test('MCP の check_regulations・lookup_hs・check_product_compliance も、数字の無いコードは判定せずエラー', async () => {
     await withClient(async (client) => {
       for (const [name, args] of [
         ['check_regulations', { htsCode: 'abc', targetAge: 'child' }],
         ['check_regulations', { htsCode: 'abc', agencies: ['fda'] }],
-        ['lookup_hts', { htsCode: '---', description: 'wooden toy' }],
+        ['lookup_hs', { hsCode: '---', description: 'wooden toy' }],
         ['check_product_compliance', { htsCode: 'abc', productName: 'wooden toy', targetAge: 'child' }],
       ] as const) {
         const res = await client.callTool({ name, arguments: args });

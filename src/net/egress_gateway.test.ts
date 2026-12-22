@@ -292,7 +292,10 @@ describe('入口の頑丈さ', () => {
     await new Promise<void>((resolve) => socket.once('end', () => resolve())); // 応答と、こちらへの送信終了（FIN）を受けた
     await new Promise((resolve) => setTimeout(resolve, 300)); // 100ms を過ぎるのを待つ
 
-    // ゲートウェイが切っていれば、いま送ると RST が返り、こちらの接続も閉じる（切っていなければ、閉じない）
+    // ゲートウェイが切っていれば、いま送ると RST が返り、こちらの接続も閉じる（切っていなければ、閉じない）。
+    // Bun 1.5 は、相手の送信終了（FIN）を受けたあとの接続では、届いた RST を次の書き込みまで知らせないので、間をあけて 2 回送る
+    socket.write('x');
+    await new Promise((resolve) => setTimeout(resolve, 100));
     socket.write('x');
     expect(await closesWithin(socket, 2000)).toBe(true);
   });

@@ -44,7 +44,7 @@ export class AccessDeniedError extends Error {}
 export type BusyReason = 'tenant_queue_full' | 'queue_full' | 'queue_timeout' | 'tenant_budget' | 'session_limit' | 'process_limit' | 'connection_limit' | 'memory_limit';
 
 /** 混み合った資源: ブラウザの枠・セッション（browser）、地名の検索（geocoding）、Yahoo、国の情報の提供元（country_intel）、住所データの構築（address）、出口のゲートウェイの接続（egress）、読み込み中の本文の量（body） */
-export type BusyResource = 'browser' | 'geocoding' | 'yahoo' | 'country_intel' | 'address' | 'pdf' | 'convert' | 'egress' | 'body';
+export type BusyResource = 'browser' | 'geocoding' | 'yahoo' | 'country_intel' | 'address' | 'pdf' | 'convert' | 'hts' | 'egress' | 'body';
 
 /**
  * 資源（ブラウザの枠・セッションの数・共有の外部資源の順番）が混み合っていて、待たせずに（または待たせたあとに）断ったときの例外。

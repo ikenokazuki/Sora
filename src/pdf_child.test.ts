@@ -514,10 +514,10 @@ describe('子に渡す環境変数（運用者の秘密は渡さない。bun を
     expect(pdfChildEnv(source)).toEqual({ PATH: '/bin' });
   });
 
-  test('pdfChildEnv: PATH・HOME・TMPDIR・LD_LIBRARY_PATH・TZ だけを、あるものだけ渡す（入力を書き換えない）', () => {
-    const source = { PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo', LANG: 'ja_JP.UTF-8', HTTPS_PROXY: 'http://u:p@h', SORA_API_KEY: 'k', EMPTY: undefined };
+  test('pdfChildEnv: PATH・HOME・TMPDIR・BUN_TMPDIR・LD_LIBRARY_PATH・TZ だけを、あるものだけ渡す（入力を書き換えない）', () => {
+    const source = { PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', BUN_TMPDIR: '/dev/null', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo', LANG: 'ja_JP.UTF-8', HTTPS_PROXY: 'http://u:p@h', SORA_API_KEY: 'k', EMPTY: undefined };
     const before = JSON.stringify(source);
-    expect(pdfChildEnv(source)).toEqual({ PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo' });
+    expect(pdfChildEnv(source)).toEqual({ PATH: '/bin', HOME: '/home/x', TMPDIR: '/tmp', BUN_TMPDIR: '/dev/null', LD_LIBRARY_PATH: '/lib', TZ: 'Asia/Tokyo' });
     expect(pdfChildEnv({ PATH: '/bin' })).toEqual({ PATH: '/bin' });
     expect(pdfChildEnv({})).toEqual({});
     expect(JSON.stringify(source)).toBe(before);
@@ -589,16 +589,21 @@ describe('LineBuffer（バイトを行に分ける。足した分だけを調べ
 });
 
 describe('入口の探し方と起動コマンド', () => {
-  test('同梱の pdf-parse.js（本番）を優先し、無ければ TypeScript の入口（開発・テスト）、どちらも無ければ undefined', () => {
-    expect(resolvePdfChildEntry('/app', (path) => path === '/app/pdf-parse.js')).toBe('/app/pdf-parse.js');
-    expect(resolvePdfChildEntry('/app', () => true)).toBe('/app/pdf-parse.js');
+  test('イメージの Sora の実行ファイル（本番）を優先し、無ければ TypeScript の入口（開発・テスト）、どちらも無ければ undefined', () => {
+    expect(resolvePdfChildEntry('/app', (path) => path === '/app/sora')).toBe('/app/sora');
+    expect(resolvePdfChildEntry('/app', () => true)).toBe('/app/sora');
     expect(resolvePdfChildEntry('/src', (path) => path === '/src/pdf_child_main.ts')).toBe('/src/pdf_child_main.ts');
     expect(resolvePdfChildEntry('/nowhere', () => false)).toBeUndefined();
   });
 
-  test('起動コマンド: bun --no-env-file <入口> --params <JSON>。.env を読ませない', () => {
-    const command = pdfChildCommand('/app/pdf-parse.js', { pageLimit: 200, needed: 451_000, budgetMs: 15_000 });
-    expect(command.slice(0, 3)).toEqual([process.execPath, '--no-env-file', '/app/pdf-parse.js']);
+  test('Sora の実行ファイルの起動コマンド: <実行ファイル> --sora-child=pdf-parse --params <JSON>', () => {
+    const command = pdfChildCommand('/app/sora', { pageLimit: 200, needed: 451_000, budgetMs: 15_000 });
+    expect(command).toEqual(['/app/sora', '--sora-child=pdf-parse', '--params', JSON.stringify({ pageLimit: 200, needed: 451_000, budgetMs: 15_000 })]);
+  });
+
+  test('TypeScript の入口の起動コマンド: bun --no-env-file <入口> --params <JSON>。.env を読ませない', () => {
+    const command = pdfChildCommand('/src/pdf_child_main.ts', { pageLimit: 200, needed: 451_000, budgetMs: 15_000 });
+    expect(command.slice(0, 3)).toEqual([process.execPath, '--no-env-file', '/src/pdf_child_main.ts']);
     expect(command[3]).toBe('--params');
     expect(JSON.parse(command[4] ?? '')).toEqual({ pageLimit: 200, needed: 451_000, budgetMs: 15_000 });
     expect(command).toHaveLength(5);

@@ -89,7 +89,7 @@ describe('REST の経路: 無効なモジュールは 404（MODULE_DISABLED）',
 
   test('SORA_MODULES=web: web の経路は通り、ほかのモジュールの経路は閉じる', async () => {
     modules('web');
-    for (const [method, path] of [['GET', '/watch/list'], ['POST', '/trade/hts-verify'], ['POST', '/weather'], ['GET', '/weather'], ['POST', '/gov/laws'], ['POST', '/intelligence/country'], ['POST', '/search/image'], ['POST', '/youtube/transcript'], ['POST', '/browser/action'], ['POST', '/action'], ['DELETE', '/watch/wt_1'], ['GET', '/intelligence/context/abc/evidence']] as const) {
+    for (const [method, path] of [['GET', '/watch/list'], ['POST', '/trade/hs-verify'], ['POST', '/weather'], ['GET', '/weather'], ['POST', '/gov/laws'], ['POST', '/intelligence/country'], ['POST', '/search/image'], ['POST', '/youtube/transcript'], ['POST', '/browser/action'], ['POST', '/action'], ['DELETE', '/watch/wt_1'], ['GET', '/intelligence/context/abc/evidence']] as const) {
       const res = await (method === 'POST' ? post(path) : get(path, { method }));
       expect(res.status, `${method} ${path}`).toBe(404);
       expect(await code(res), `${method} ${path}`).toBe('MODULE_DISABLED');
@@ -119,7 +119,7 @@ describe('REST の経路: 無効なモジュールは 404（MODULE_DISABLED）',
 
   test('既定（all）では、これまでどおり、どの経路も通る', async () => {
     modules(undefined);
-    for (const [method, path] of [['GET', '/watch/list'], ['POST', '/trade/hts-verify'], ['POST', '/weather']] as const) {
+    for (const [method, path] of [['GET', '/watch/list'], ['POST', '/trade/hs-verify'], ['POST', '/weather']] as const) {
       const res = await (method === 'POST' ? post(path) : get(path));
       expect(await code(res), `${method} ${path}`).not.toBe('MODULE_DISABLED');
     }
@@ -172,13 +172,13 @@ describe('OpenAPI と /tools も、絞ったモジュールに従う（文書に
   test('SORA_MODULES=web: 閉じた経路は載らず、web・media・システムの経路は載る', () => {
     modules('web');
     const list = paths();
-    for (const path of ['/watch/list', '/watch/register', '/trade/hts-verify', '/weather', '/gov/laws', '/browser/action']) expect(list, path).not.toContain(path);
+    for (const path of ['/watch/list', '/watch/register', '/trade/hs-verify', '/weather', '/gov/laws', '/browser/action']) expect(list, path).not.toContain(path);
     for (const path of ['/scrape', '/crawl', '/search/deep', '/media/inspect-image', '/health', '/cache/clear']) expect(list, path).toContain(path);
   });
 
   test('既定（all）の文書は、これまでと同じ（閉じた経路は無い）', () => {
     modules(undefined);
     const list = paths();
-    for (const path of ['/watch/list', '/trade/hts-verify', '/weather', '/scrape', '/health']) expect(list, path).toContain(path);
+    for (const path of ['/watch/list', '/trade/hs-verify', '/weather', '/scrape', '/health']) expect(list, path).toContain(path);
   });
 });

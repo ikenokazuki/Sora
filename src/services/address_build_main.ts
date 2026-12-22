@@ -55,12 +55,15 @@ export async function runChild(argv: readonly string[], deps: ChildDeps = {}): P
   }
 }
 
-if (import.meta.main) {
+/** 子の本体。argv は起動の引数（--dir … --job …） */
+export async function main(argv: readonly string[]): Promise<never> {
   try {
     // 本体のイベントループと CPU を奪わないよう、優先度を下げる。下げられなくても構築はできる。
     setPriority(0, 10);
   } catch {
     // 続行する
   }
-  process.exit(await runChild(process.argv.slice(2)));
+  process.exit(await runChild(argv));
 }
+
+if (import.meta.main) await main(process.argv.slice(2));

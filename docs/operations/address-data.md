@@ -11,7 +11,7 @@
 ### 主な特徴
 - **使わない環境に負担をかけない**: サーバー起動時の通信・データ取得・子プロセス起動は一切行いません（運用者が `SORA_ADDRESS_PRELOAD` を指定した場合を除く）。使われない環境ではファイル作成も子プロセス起動もゼロです（`SORA_ADDRESS_MODE=off` ならツールの登録もしません）。
 - **オンデマンド・市区町村単位の遅延ロード**: 全国一括ダウンロード（住居表示で約 480MB、地番で約 10GB と推定）を行わず、要求があった市区町村（6桁自治体コード単位）のデータのみを順次取得・構築します。
-- **軽量な分離子プロセス**: データのダウンロード、ZIP 解凍、CSV 結合、SQLite 構築は、優先度を落とした専用子プロセス（`address-build.js`、nice 10）で実行され、本体サーバーのイベントループやメモリを圧迫しません。
+- **軽量な分離子プロセス**: データのダウンロード、ZIP 解凍、CSV 結合、SQLite 構築は、優先度を落とした専用子プロセス（イメージの Sora の実行ファイルの `--sora-child=address-build`、nice 10）で実行され、本体サーバーのイベントループやメモリを圧迫しません。
 - **自動世代管理とディスク予算**: 一時ディレクトリで検証した後に原子的（atomic）に反映。設定されたディスク予算（既定 2GB）を超過した場合は、最終利用日時が古い市区町村から安全に破棄（LRU evict）します。
 - **複数の利用者が使うときの公平と上限**: 構築の待ち行列は、全国の小さな構築（マスター・郵便番号・索引）を先に、市区町村の構築は、いちばん長く順番が来ていない利用者から動かします。1 人が待たせられる新しい構築の数・全体で待てる数・1 人が 1 分に頼める新しい構築の回数に、`SORA_ISOLATION`（`standard`・`strict`）で決まる上限があり、超えたら 429（`RESOURCE_BUSY`）です。取れている範囲で答える呼び出しは、断られたデータを `unavailable` に記録して答えます。事前取得（`SORA_ADDRESS_PRELOAD`）はこの上限に数えません。値の表は README の 4.6 にあります。
 
@@ -120,22 +120,22 @@ SORA_ADDRESS_PRELOAD=all
 
 ### 単体ジョブの手動実行（コンテナ内）
 
-コンテナの外のバッチなどで、特定のデータだけを準備したい場合は、同梱の `address-build.js` を直接実行できます。
+コンテナの外のバッチなどで、特定のデータだけを準備したい場合は、イメージの Sora の実行ファイルを、住所データの構築の役割（`--sora-child=address-build`）で直接実行できます。
 ```bash
 # 全国マスターの構築
-bun /app/address-build.js --dir /data/address --job '{"kind":"master"}'
+/app/sora --sora-child=address-build --dir /data/address --job '{"kind":"master"}'
 
 # 郵便番号データベースの構築
-bun /app/address-build.js --dir /data/address --job '{"kind":"postal"}'
+/app/sora --sora-child=address-build --dir /data/address --job '{"kind":"postal"}'
 
 # 町字逆ジオコーディング索引の構築
-bun /app/address-build.js --dir /data/address --job '{"kind":"index"}'
+/app/sora --sora-child=address-build --dir /data/address --job '{"kind":"index"}'
 
 # 東京都千代田区（131016）の段A（町字）の構築
-bun /app/address-build.js --dir /data/address --job '{"kind":"city","lgCode":"131016"}'
+/app/sora --sora-child=address-build --dir /data/address --job '{"kind":"city","lgCode":"131016"}'
 
 # 東京都千代田区（131016）の段B（住居表示・地番・番地号）の構築
-bun /app/address-build.js --dir /data/address --job '{"kind":"num","lgCode":"131016"}'
+/app/sora --sora-child=address-build --dir /data/address --job '{"kind":"num","lgCode":"131016"}'
 ```
 
 終了コード:

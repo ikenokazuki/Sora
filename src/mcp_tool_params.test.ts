@@ -26,7 +26,7 @@ afterEach(() => { while (restore.length) restore.pop()!(); });
 // v4.0.0 の MCP の引数（docs/superpowers/specs/2026-11-04-v4-extraction-and-params-design.md の 5）。
 // v5.0.0 で scrape に旧 scrape_batch の urls・concurrency・webhookUrl を、crawl_site に旧 map_site の listOnly・limit・since・until を足した。
 // 統合したツールの引数は、旧ツールの引数の和（fetch_social_post は旧 fetch_x_post の statusId、search_media・search_keywords は Yahoo の 5 ツール。
-// lookup_hts は旧 verify_hts_code の productDescription を、旧 predict_hts_code の description にまとめる。
+// lookup_hs は旧 verify_hts_code の productDescription を、旧 predict_hts_code の description にまとめる。
 // get_country_context は旧 get_country_context_evidence の引数に part を（旧 get_country_context_updates は v5.0.0 で廃止）、get_youtube は旧 2 ツールの引数の和）
 const expected: Record<string, string[]> = {
   scrape: ['url', 'urls', 'concurrency', 'webhookUrl', 'maxChars', 'mode', 'formats', 'fullPage', 'stripLinks', 'maskPii', 'query', 'onlyMainContent', 'headers', 'verbose', 'keepDataImages', 'annotateTemporal', 'highlightMaxCount', 'includeMedia', 'responseMode'],
@@ -40,8 +40,8 @@ const expected: Record<string, string[]> = {
   search_laws: ['keyword', 'lawId', 'limit'],
   search_music: ['query', 'country', 'entity', 'attribute', 'limit'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
-  lookup_hts: ['htsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'htsPrefix'],
-  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
+  lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip', 'tariff'],
+  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'cnCode', 'usesCommodity', 'exclusion'],
   get_country_context: ['contextId', 'part', 'evidenceIds', 'cursor', 'limit'],
   get_youtube: ['url', 'lang', 'fromSec', 'maxChars', 'limit', 'noCache'],
 };
@@ -64,7 +64,7 @@ async function withClient<T>(fn: (client: Client) => Promise<T>, options: Parame
 const textOf = (res: any): string => res.content?.[0]?.text ?? '';
 
 describe('MCP のツールの引数', () => {
-  test('統合したツール（scrape・crawl_site・fetch_social_post・search_media・search_keywords・lookup_address・get_place_info・get_disaster_info・search_laws・search_music・watch・lookup_hts・check_regulations・get_country_context・get_youtube）の引数が決めたとおり、search_deep は 26 個', async () => {
+  test('統合したツール（scrape・crawl_site・fetch_social_post・search_media・search_keywords・lookup_address・get_place_info・get_disaster_info・search_laws・search_music・watch・lookup_hs・check_regulations・get_country_context・get_youtube）の引数が決めたとおり、search_deep は 26 個', async () => {
     const [ct, st] = InMemoryTransport.createLinkedPair();
     const server = createMcpServer({ deferTools: false });
     const client = new Client({ name: 'tool-params', version: '1.0.0' });
@@ -1366,30 +1366,36 @@ describe('watch: action で登録・確認・一覧・削除（旧 watch_registe
   }
 });
 
-describe('lookup_hts: htsCode があれば照合、省けば商品の説明から推測（旧 verify_hts_code・predict_hts_code）', () => {
-  const VERIFIED = { htsCode: '9503.00.0073', productDescription: 'plastic toy car', verified: true, matchLevel: 'exact', officialDescription: 'Toys', generalRate: 'Free', nearbyCandidates: [], disclaimer: 'd', source: 'usitc-hts' };
+describe('lookup_hs: hsCode があれば照合、省けば商品の説明から推測（旧 verify_hts_code・predict_hts_code）', () => {
+  const VERIFIED = { tariff: 'us', hsCode: '9503.00.0073', productDescription: 'plastic toy car', verified: true, matchLevel: 'exact', sixDigit: '9503.00', description: 'Toys', generalRate: 'Free', nearbyCandidates: [], disclaimer: 'd', source: 'usitc-hts' };
   const PREDICTED = { detectedSubheading: '6912.00', bestMatch: { htsCode: '6912.00.4400' }, candidates: [], decisionPoints: [], evidence: { crossStatus: 'ok' } };
   /** 2 つのサービスを差し替える（関税率表も判例も読まない） */
   const mockAll = () => {
-    const verify = spyOn(scraper, 'verifyHtsCode').mockResolvedValue(VERIFIED as any);
+    const verify = spyOn(scraper, 'verifyHsCode').mockResolvedValue(VERIFIED as any);
     const predict = spyOn(scraper, 'predictHtsCode').mockResolvedValue(PREDICTED as any);
     restore.push(() => { verify.mockRestore(); predict.mockRestore(); });
     return { verify, predict };
   };
-  const call = (args: Record<string, unknown>) => withClient((client) => client.callTool({ name: 'lookup_hts', arguments: args })) as Promise<any>;
+  const call = (args: Record<string, unknown>) => withClient((client) => client.callTool({ name: 'lookup_hs', arguments: args })) as Promise<any>;
   const body = (res: any) => JSON.parse(textOf(res));
-  const PREDICT_ARGS = { productName: 'Ceramic Coffee Mug', description: 'Stoneware mug for coffee', material: 'ceramic', productCategory: 'Tableware', targetAge: 'adult', foodContact: true, hasBattery: false, htsPrefix: '6912' } as const;
+  const PREDICT_ARGS = { productName: 'Ceramic Coffee Mug', description: 'Stoneware mug for coffee', material: 'ceramic', productCategory: 'Tableware', targetAge: 'adult' as const, foodContact: true, hasBattery: false, hsPrefix: '6912', attrs: { material: 'glass_ceramic_stone', use: null }, skip: ['691110'] };
 
-  test('htsCode と description: verifyHtsCode に htsCode と productDescription（description）だけを渡し、応答は旧 verify_hts_code と同じに mode: verify', async () => {
+  test('旧名の lookup_hts は無い（別名を残さない）', async () => {
+    const res = (await withClient((client) => client.callTool({ name: 'lookup_hts', arguments: { productName: 'mug' } }))) as any;
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('Tool lookup_hts not found');
+  });
+
+  test('hsCode と description: verifyHsCode に hsCode と productDescription（description）だけを渡し、応答に mode: verify', async () => {
     const { verify, predict } = mockAll();
-    const res = await call({ htsCode: '9503.00.0073', description: 'plastic toy car' });
+    const res = await call({ hsCode: '9503.00.0073', description: 'plastic toy car' });
     expect(res.isError, textOf(res)).toBeFalsy();
     expect(body(res)).toEqual({ mode: 'verify', ...VERIFIED });
-    expect(verify.mock.calls[0][0]).toEqual({ htsCode: '9503.00.0073', productDescription: 'plastic toy car' });
+    expect(verify.mock.calls[0][0]).toEqual({ hsCode: '9503.00.0073', productDescription: 'plastic toy car' });
     expect(predict).not.toHaveBeenCalled();
   });
 
-  test('htsCode なし: predictHtsCode に旧 predict_hts_code の引数だけを渡し、応答は旧 predict_hts_code と同じに mode: predict', async () => {
+  test('hsCode なし: predictHtsCode に旧 predict_hts_code の引数だけを渡し、応答は旧 predict_hts_code と同じに mode: predict', async () => {
     const { verify, predict } = mockAll();
     const res = await call(PREDICT_ARGS);
     expect(res.isError, textOf(res)).toBeFalsy();
@@ -1400,10 +1406,27 @@ describe('lookup_hts: htsCode があれば照合、省けば商品の説明か�
     expect(predict.mock.calls[1][0]).toEqual({ productName: 'Green Tea' });
   });
 
-  test('空の htsCode は、指定しなかったのと同じ（推測）', async () => {
+  test('tariff: hsCode と "us"・"eu" は照合する。hsCode と "both" は入力の誤り（照合するコードは 1 つの国の表のもの）。推測には tariff をそのまま渡す', async () => {
     const { verify, predict } = mockAll();
-    for (const htsCode of ['', '  ']) {
-      const res = await call({ htsCode, productName: 'Green Tea', material: 'tea leaves' });
+    const ok = await call({ hsCode: '9503.00.0073', description: 'plastic toy car', tariff: 'us' });
+    expect(ok.isError, textOf(ok)).toBeFalsy();
+    expect(body(ok).mode).toBe('verify');
+    const eu = await call({ hsCode: '6912.00.29.90', description: 'stoneware mug', tariff: 'eu' });
+    expect(eu.isError, textOf(eu)).toBeFalsy();
+    expect(verify.mock.calls[1][0]).toEqual({ hsCode: '6912.00.29.90', productDescription: 'stoneware mug', tariff: 'eu' });
+    const both = await call({ hsCode: '9503.00.0073', description: 'plastic toy car', tariff: 'both' });
+    expect(both.isError).toBe(true);
+    expect(textOf(both)).toContain('入力の誤り');
+    expect(textOf(both)).toContain('tariff');
+    expect(verify).toHaveBeenCalledTimes(2);
+    await call({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
+    expect(predict.mock.calls[0][0]).toEqual({ productName: 'Ceramic Coffee Mug', tariff: 'both' });
+  });
+
+  test('空の hsCode は、指定しなかったのと同じ（推測）', async () => {
+    const { verify, predict } = mockAll();
+    for (const hsCode of ['', '  ']) {
+      const res = await call({ hsCode, productName: 'Green Tea', material: 'tea leaves' });
       expect(res.isError, textOf(res)).toBeFalsy();
       expect(body(res).mode).toBe('predict');
     }
@@ -1415,7 +1438,7 @@ describe('lookup_hts: htsCode があれば照合、省けば商品の説明か�
     const { verify, predict } = mockAll();
     verify.mockRejectedValue(new Error('v'));
     predict.mockRejectedValue(new Error('p'));
-    const bad = await call({ htsCode: '9503.00.0073', description: 'toy' });
+    const bad = await call({ hsCode: '9503.00.0073', description: 'toy' });
     expect(bad.isError).toBe(true);
     expect(textOf(bad)).toBe('HTS code verification error: v');
     const down = await call({ productName: 'Green Tea' });
@@ -1424,18 +1447,19 @@ describe('lookup_hts: htsCode があれば照合、省けば商品の説明か�
   });
 
   // 誤った組み合わせ・足りない引数: 照合も推測もしない
-  const VERIFY = 'htsCode を指定したとき';
-  const PREDICT = 'htsCode を省いたとき';
+  const VERIFY = 'hsCode を指定したとき';
+  const PREDICT = 'hsCode を省いたとき';
   const HTS = '9503.00.0073';
   const wrong: Array<[string, Record<string, unknown>, string[]]> = [
     ['何も無い', {}, [`${PREDICT}は productName が必要です`]],
     ['空の productName', { productName: '  ', description: 'mug' }, [`${PREDICT}は productName が必要です`]],
-    ['htsCode に description が無い', { htsCode: HTS }, [`${VERIFY}は description が必要です`]],
-    ['htsCode に空の description', { htsCode: HTS, description: ' ' }, [`${VERIFY}は description が必要です`]],
-    ['htsCode と productName', { htsCode: HTS, description: 'toy', productName: 'Toy Car' }, [`productName は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
-    ['htsCode と material・targetAge・foodContact: false・hasBattery: false', { htsCode: HTS, description: 'toy', material: 'plastic', targetAge: 'child', foodContact: false, hasBattery: false }, [`material, targetAge, foodContact, hasBattery は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
-    ['htsCode と productCategory', { htsCode: HTS, description: 'toy', productCategory: 'Toys' }, [`productCategory は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
-    ['htsCode と htsPrefix', { htsCode: HTS, description: 'toy', htsPrefix: '9503' }, [`htsPrefix は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
+    ['hsCode に description が無い', { hsCode: HTS }, [`${VERIFY}は description が必要です`]],
+    ['hsCode に空の description', { hsCode: HTS, description: ' ' }, [`${VERIFY}は description が必要です`]],
+    ['hsCode と productName', { hsCode: HTS, description: 'toy', productName: 'Toy Car' }, [`productName は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
+    ['hsCode と material・targetAge・foodContact: false・hasBattery: false', { hsCode: HTS, description: 'toy', material: 'plastic', targetAge: 'child', foodContact: false, hasBattery: false }, [`material, targetAge, foodContact, hasBattery は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
+    ['hsCode と productCategory', { hsCode: HTS, description: 'toy', productCategory: 'Toys' }, [`productCategory は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
+    ['hsCode と hsPrefix', { hsCode: HTS, description: 'toy', hsPrefix: '9503' }, [`hsPrefix は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
+    ['hsCode と attrs・skip', { hsCode: HTS, description: 'toy', attrs: { material: 'plastic_rubber' }, skip: ['9503'] }, [`attrs, skip は ${PREDICT}だけ指定できます（いま: ${VERIFY}）`]],
   ];
   for (const [label, args, mentions] of wrong) {
     test(`${label}: 照合も推測もせず、正しい使い方のエラー`, async () => {
@@ -1446,9 +1470,9 @@ describe('lookup_hts: htsCode があれば照合、省けば商品の説明か�
       expect(text).toContain('入力の誤り');
       for (const m of mentions) expect(text).toContain(m);
       expect(text).not.toContain('モード');
-      // 正しい使い方（htsCode の有無と、それぞれの引数）を添える
+      // 正しい使い方（hsCode の有無と、それぞれの引数）を添える
       expect(text).toContain('使い方');
-      for (const key of ['htsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'htsPrefix']) expect(text).toContain(key);
+      for (const key of ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip']) expect(text).toContain(key);
       for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
     });
   }
@@ -1456,15 +1480,15 @@ describe('lookup_hts: htsCode があれば照合、省けば商品の説明か�
   // 推測だけの引数にスキーマの既定値が付いたら、照合のときにその値を断らないよう onlyForMode に defaults を渡すこと
   test('推測だけの引数には、スキーマの既定値が無い（照合で断る値に、既定値の例外は要らない）', async () => {
     await withClient(async (client) => {
-      const schema = (await client.listTools()).tools.find((t) => t.name === 'lookup_hts')!.inputSchema as any;
-      for (const key of ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'htsPrefix']) expect(schema.properties[key].default, key).toBeUndefined();
-      // htsCode・description・productName の要否は入力の形で決まるので、スキーマでは必須にしない
+      const schema = (await client.listTools()).tools.find((t) => t.name === 'lookup_hs')!.inputSchema as any;
+      for (const key of ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip']) expect(schema.properties[key].default, key).toBeUndefined();
+      // hsCode・description・productName の要否は入力の形で決まるので、スキーマでは必須にしない
       expect(schema.required ?? []).toEqual([]);
     });
   });
 });
 
-describe('check_regulations: agencies で CPSC と FDA を選び、機関ごとの節で返す（旧 check_cpsc_certificate・check_fda_regulated）', () => {
+describe('check_regulations: agencies で CPSC・FDA・EUDR を選び、機関ごとの節で返す（旧 check_cpsc_certificate・check_fda_regulated）', () => {
   const CPSC = { certificateRequired: true, certificateType: 'CCC', eFilingRequired: true, applicableRegulations: [], missingInfo: [], nextActions: [], disclaimer: 'd' };
   const FDA = { fdaRegulatedLikely: false, fdFlag: 'none', possiblePrograms: [], priorNoticeMayApply: false, matchedChapter: '95', confidence: 'chapter-level-estimate', missingInfo: [], nextActions: [], disclaimer: 'd' };
   /** 2 つのサービスを差し替える */
@@ -1531,7 +1555,25 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
     expect(textOf(down)).toBe('FDA regulation check error: f');
   });
 
+  test('eudr は頼んだときだけ: cnCode と答えを渡し、htsCode・targetAge は要らない。米国の機関と一緒にも頼める', async () => {
+    const { cpsc, fda } = mockAll();
+    const only = body(await call({ agencies: ['eudr'], cnCode: '4419.90.00', usesCommodity: true, exclusion: 'none' }));
+    expect(Object.keys(only)).toEqual(['agencies', 'eudr']);
+    expect(only.eudr).toMatchObject({ status: 'in_scope', annexVersion: '2026-09-18' });
+    expect(cpsc).not.toHaveBeenCalled();
+    expect(fda).not.toHaveBeenCalled();
+    const all = body(await call({ agencies: ['eudr', 'fda', 'cpsc'], htsCode: HTS, targetAge: 'adult', cnCode: '9503.00.41' }));
+    expect(Object.keys(all)).toEqual(['agencies', 'cpsc', 'fda', 'eudr']);
+    expect(all.eudr.status).toBe('not_listed');
+    expect(cpsc.mock.calls[0][0]).toEqual({ htsCode: HTS, targetAge: 'adult' });
+    expect(fda.mock.calls[0][0]).toEqual({ htsCode: HTS });
+    const bad = await call({ agencies: ['eudr'], cnCode: 'abc' });
+    expect(bad.isError).toBe(true);
+    expect(textOf(bad)).toContain('cnCode "abc" は、4・6・8・10 桁');
+  });
+
   // 誤った組み合わせ・足りない引数・使えない agencies: 判定しない
+  const WITH_EUDR = 'agencies に eudr を含むとき';
   const WITH_CPSC = 'agencies に cpsc を含むとき';
   const WITH_FDA = 'agencies に fda を含むとき';
   const wrong: Array<[string, Record<string, unknown>, string[]]> = [
@@ -1542,6 +1584,11 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
     ['agencies: ["fda"] と targetAge・material・hasBattery: false', { htsCode: HTS, agencies: ['fda'], targetAge: 'adult', material: 'wood', hasBattery: false }, [`targetAge, material, hasBattery は ${WITH_CPSC}だけ指定できます（いま: agencies: ["fda"]）`]],
     ['agencies: ["fda"] と生地の引数', { htsCode: HTS, agencies: ['fda'], fabricSurface: 'raised', fabricWeightOzPerSqYd: 2 }, [`fabricSurface, fabricWeightOzPerSqYd は ${WITH_CPSC}だけ指定できます（いま: agencies: ["fda"]）`]],
     ['agencies: ["cpsc"] と foodContact: false', { htsCode: HTS, agencies: ['cpsc'], targetAge: 'adult', foodContact: false }, [`foodContact は ${WITH_FDA}だけ指定できます（いま: agencies: ["cpsc"]）`]],
+    ['既定（米国）で htsCode が無い', { targetAge: 'adult' }, [`${WITH_CPSC}（既定）は htsCode`]],
+    ['agencies: ["fda"] で htsCode が無い', { agencies: ['fda'] }, [`${WITH_FDA}（既定）は htsCode`]],
+    ['agencies: ["eudr"] で cnCode が無い', { agencies: ['eudr'] }, [`${WITH_EUDR}は cnCode`]],
+    ['agencies: ["eudr"] と htsCode', { agencies: ['eudr'], cnCode: '44199000', htsCode: HTS }, [`htsCode は ${WITH_CPSC} か ${WITH_FDA}だけ指定できます（いま: agencies: ["eudr"]）`]],
+    ['既定（米国）と cnCode・usesCommodity', { htsCode: HTS, targetAge: 'adult', cnCode: '44199000', usesCommodity: false }, [`cnCode, usesCommodity は ${WITH_EUDR}だけ指定できます`]],
   ];
   for (const [label, args, mentions] of wrong) {
     test(`${label}: 判定せず、正しい使い方のエラー`, async () => {
@@ -1554,7 +1601,7 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
       expect(text).not.toContain('モード');
       // 正しい使い方（agencies の値と、それぞれの引数）を添える
       expect(text).toContain('使い方');
-      for (const key of ['htsCode', 'agencies', 'cpsc', 'fda', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact']) expect(text).toContain(key);
+      for (const key of ['htsCode', 'agencies', 'cpsc', 'fda', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'eudr', 'cnCode', 'usesCommodity', 'exclusion']) expect(text).toContain(key);
       for (const spy of Object.values(spies)) expect(spy).not.toHaveBeenCalled();
     });
   }
@@ -1566,17 +1613,33 @@ describe('check_regulations: agencies で CPSC と FDA を選び、機関ごと�
     expect(fda).toHaveBeenCalledTimes(1);
   });
 
-  test('スキーマ: htsCode だけが必須、agencies の既定値は ["cpsc","fda"] でそのまま入れても通り、機関だけの引数に既定値は無い', async () => {
+  test('スキーマ: 必須は無く（htsCode・cnCode の要否は agencies で決まる）、agencies の既定値は ["cpsc","fda"] でそのまま入れても通り、機関だけの引数に既定値は無い', async () => {
     mockAll();
     await withClient(async (client) => {
       const schema = (await client.listTools()).tools.find((t) => t.name === 'check_regulations')!.inputSchema as any;
-      expect(schema.required).toEqual(['htsCode']);
+      expect(schema.required ?? []).toEqual([]);
       expect(schema.properties.agencies.default).toEqual(['cpsc', 'fda']);
       // 機関だけの引数に既定値が付いたら、頼まなかった機関でその値を断らないよう onlyForMode に defaults を渡すこと
-      for (const key of ['targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact']) expect(schema.properties[key].default, key).toBeUndefined();
+      for (const key of ['targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'cnCode', 'usesCommodity', 'exclusion']) expect(schema.properties[key].default, key).toBeUndefined();
       const res: any = await client.callTool({ name: 'check_regulations', arguments: { htsCode: HTS, targetAge: 'adult', agencies: schema.properties.agencies.default } });
       expect(res.isError, textOf(res)).toBeFalsy();
       expect(JSON.parse(textOf(res)).agencies).toEqual(['cpsc', 'fda']);
+    });
+  });
+});
+
+describe('check_product_compliance: tariff で EU（EUDR）も判定する', () => {
+  test('tariff をそのまま渡し、省けば渡さない。使えない値は断る', async () => {
+    const spy = spyOn(scraper, 'checkProductCompliance').mockResolvedValue({ overallStatus: 'likely_exempt' } as any);
+    restore.push(() => spy.mockRestore());
+    await withClient(async (client) => {
+      const call = (args: Record<string, unknown>) => client.callTool({ name: 'check_product_compliance', arguments: { productName: 'Wooden Cutting Board', ...args } }) as Promise<any>;
+      await call({ tariff: 'eu' });
+      expect(spy.mock.calls[0][0]).toMatchObject({ productName: 'Wooden Cutting Board', tariff: 'eu' });
+      await call({});
+      expect((spy.mock.calls[1][0] as any).tariff).toBeUndefined();
+      expect((await call({ tariff: 'jp' })).isError).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(2);
     });
   });
 });
@@ -1815,10 +1878,10 @@ describe('旧名で search_tools を引くと、統合先が見つかる', () =>
     ['watch_check', 'watch', 'watch'],
     ['watch_list', 'watch', 'watch'],
     ['watch_delete', 'watch', 'watch'],
-    ['predict_hts_code', 'lookup_hts', 'trade'],
-    ['verify_hts_code', 'lookup_hts', 'trade'],
-    ['HTS推測', 'lookup_hts', 'trade'],
-    ['実在確認', 'lookup_hts', 'trade'],
+    ['predict_hts_code', 'lookup_hs', 'trade'],
+    ['verify_hts_code', 'lookup_hs', 'trade'],
+    ['HTS推測', 'lookup_hs', 'trade'],
+    ['実在確認', 'lookup_hs', 'trade'],
     ['check_cpsc_certificate', 'check_regulations', 'trade'],
     ['check_fda_regulated', 'check_regulations', 'trade'],
     ['Prior Notice', 'check_regulations', 'trade'],

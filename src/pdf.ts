@@ -35,7 +35,7 @@ export interface PdfParseOptions {
   inline?: boolean;
   /** 現在の時刻（ミリ秒）。1 回の解析の時間の上限（pdfMaxParseMs）を調べる。既定は Date.now。inline のときだけ効く（試験用） */
   now?: () => number;
-  /** 別プロセスの扱いを替える（試験用）。limits = 上限の一部・command = 起動コマンド・entryDir = 入口（pdf-parse.js）を探す場所・onSpawn = 起動した pid を知らせる */
+  /** 別プロセスの扱いを替える（試験用）。limits = 上限の一部・command = 起動コマンド・entryDir = 入口（Sora の実行ファイル sora か pdf_child_main.ts）を探す場所・onSpawn = 起動した pid を知らせる */
   child?: { limits?: Partial<PdfChildLimits>; command?: string[]; entryDir?: string; onSpawn?: (pid: number) => void };
 }
 
@@ -61,7 +61,7 @@ const PDF_CHILD_POLL_MS = 25;
 const PDF_HARD_GRACE_MS = 10_000;
 /** 別プロセスが done のあと、終わるのを待つ時間（ミリ秒）。過ぎたら止める */
 const PDF_CHILD_EXIT_GRACE_MS = 2_000;
-/** 同梱の入口（pdf-parse.js。本番は server.js と同じ場所）か、TypeScript の入口（開発・テスト）を探す場所 */
+/** TypeScript の入口（開発・テスト）を探す場所。compile した実行ファイル（本番）では、入口は実行ファイルの中にある */
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
 /**
@@ -111,7 +111,7 @@ function warnIfMemoryWatchOff(): void {
 function warnInlineOnce(): void {
   if (warnedInline) return;
   warnedInline = true;
-  console.warn('[Sora/PDF] PDF の解析の入口（pdf-parse.js）が見つからないので、このプロセスの中で解析します（重い PDF が、本体のメモリと時間を使い切るのを止められません）');
+  console.warn('[Sora/PDF] PDF の解析の入口（Sora の実行ファイルか pdf_child_main.ts）が見つからないので、このプロセスの中で解析します（重い PDF が、本体のメモリと時間を使い切るのを止められません）');
 }
 
 /** 別プロセスの起動コマンド。undefined は、このプロセスの中で解析する（standard で入口が見つからないとき）。strict は、見つからなければ失敗する */
@@ -120,7 +120,7 @@ function childCommandFor(params: PdfExtractParams, options: PdfParseOptions): st
   const entry = resolvePdfChildEntry(options.child?.entryDir ?? MODULE_DIR);
   if (entry !== undefined) return pdfChildCommand(entry, params);
   if (isolationLevel() === 'strict') {
-    throw new Error('PDF の解析の入口（pdf-parse.js）が見つかりません。SORA_ISOLATION=strict は、PDF の解析を別プロセスで動かすので、同梱の pdf-parse.js が要ります');
+    throw new Error('PDF の解析の入口（Sora の実行ファイルか pdf_child_main.ts）が見つかりません。SORA_ISOLATION=strict は、PDF の解析を別プロセスで動かすので、入口が要ります');
   }
   warnInlineOnce();
   return undefined;

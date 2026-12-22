@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 最新のリリースのイメージの Chromium・Bun・distroless の土台を、新しい版と比べ、遅れていれば issue で知らせる。
 #   - Chromium: Debian（bookworm）が出している chromium のほうが新しいか
-#   - Bun: GitHub の最新の安定版のほうが新しいか（イメージのビルドは oven/bun:1 の浮動タグなので、ビルドした時点の最新になる）
+#   - Bun: GitHub の最新の安定版のほうが新しいか（イメージの Bun は Containerfile の oven/bun の版で固定し、CI の bun-version とそろえる）
 #   - distroless の土台（glibc・OpenSSL・ca-certificates・tzdata など）: 最新の gcr.io/distroless/cc-debian12 のほうが新しいか
 #   - CI の Bun（.github/workflows/test.yml）が、最新の安定版より古くないか
 # イメージの作成・配布はしない（リリースは人が決める）。読むのは、公開イメージ・Debian・Google・GitHub の公開の情報だけ。
@@ -39,8 +39,9 @@ google="$(curl -fsS 'https://versionhistory.googleapis.com/v1/chrome/platforms/l
 # 静的取得が使う Chrome プロファイルの上限（Containerfile の ARG。次のリリースに入る値。自前でビルドした native が持つ最新の版）
 wreq_max="$(sed -n 's/^ARG WREQ_MAX_CHROME_PROFILE=//p' Containerfile | head -1)"
 
-# Bun
-bun_in_image="$(docker run --rm --entrypoint /usr/local/bin/bun "$image" --version)"
+# Bun。AOT のイメージ（v5.0.0 から）は bun が無いので、Sora の実行ファイルの --version の「Bun x.y.z」を読む。実行ファイルが無い前のイメージは、bun --version
+bun_in_image="$({ docker run --rm --entrypoint /app/sora "$image" --version 2>/dev/null || true; } | sed -n 's/^Bun //p')"
+[ -n "$bun_in_image" ] || bun_in_image="$(docker run --rm --entrypoint /usr/local/bin/bun "$image" --version)"
 bun_latest="$(gh api repos/oven-sh/bun/releases/latest --jq .tag_name)"
 bun_latest="${bun_latest#bun-v}"
 bun_ci="$(grep -hE '^\s+bun-version:' .github/workflows/test.yml | head -1 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')"
@@ -137,8 +138,8 @@ ${summary}
 
 1. 修正の内容と、悪用の有無を確かめる: [Chrome Releases](https://chromereleases.googleblog.com/)、[Debian Security Tracker](https://security-tracker.debian.org/tracker/source-package/chromium)、[Bun のセキュリティ勧告](https://github.com/oven-sh/bun/security/advisories)
 2. Chromium が新しいとき: 新しい Chromium で、ブラウザと静的取得の TLS のずれを確かめる: \`bun scripts/tls-fingerprint/run.ts\`（手順は docs/browser-alignment.md）
-3. CI の Bun が古いとき: 手元でその版の Bun で全テストを通してから、test.yml・live-tools.yml・wreq-native-update.yml の \`bun-version\` を上げる
-4. イメージの Chromium・Bun・distroless の土台が古いとき: パッチリリースを出す（タグの公開パイプラインが、その時点の Debian の chromium・\`oven/bun:1\`・distroless の \`latest\` でイメージを作る）。distroless の土台は、[Debian Security Tracker](https://security-tracker.debian.org/) で、更新されたパッケージ（glibc・OpenSSL など）の内容を確かめる
+3. Bun が古いとき: 手元でその版の Bun で全テストを通してから、test.yml・live-tools.yml・docker-publish.yml・wreq-native-update.yml の \`bun-version\` と、Containerfile の \`oven/bun\` の版を、一緒に上げる（src/containerfile_pins.test.ts が、食い違いを落とす）。そのあと、パッチリリースを出す
+4. イメージの Chromium・distroless の土台が古いとき: パッチリリースを出す（タグの公開パイプラインが、その時点の Debian の chromium・distroless の \`latest\` でイメージを作る）。distroless の土台は、[Debian Security Tracker](https://security-tracker.debian.org/) で、更新されたパッケージ（glibc・OpenSSL など）の内容を確かめる
 
 この issue は、週 1 回の確認（.github/workflows/runtime-update-check.yml）が作ります。すべて解消すると、自動で閉じます。
 BODY

@@ -140,7 +140,7 @@ export KEYS_DIR=/srv/sora/keys                 # 鍵ファイルのディレク�
 
 ## 6. 起動のあとに確かめる
 
-Sora は、起動の設定を 1 つ間違えても動きます（メモリの上限を付け忘れる・seccomp を外す・ポートをすべてのアドレスに公開する、など）。この手引と [`strict.md`](strict.md) のとおりの状態かを、1 回流して、合否で見るスクリプト（[`scripts/vps-check.sh`](../../scripts/vps-check.sh)）があります。動いているコンテナを**読むだけ**です（`--offline` でなければ、ウォッチを 1 つ作って、消します）。`docker` か `podman` だけが要ります（bun は、ホストに要りません。Sora と同じイメージの bun を、使い捨てのコンテナで動かします）。Sora のコンテナと**同じ Linux のホスト**（bash 4.4 以上）で動かします（リモートの docker〔`DOCKER_HOST`〕には対応しません）。
+Sora は、起動の設定を 1 つ間違えても動きます（メモリの上限を付け忘れる・seccomp を外す・ポートをすべてのアドレスに公開する、など）。この手引と [`strict.md`](strict.md) のとおりの状態かを、1 回流して、合否で見るスクリプト（[`scripts/vps-check.sh`](../../scripts/vps-check.sh)）があります。動いているコンテナを**読むだけ**です（`--offline` でなければ、ウォッチを 1 つ作って、消します）。`docker` か `podman` だけが要ります（bun は、ホストに要りません。Sora のイメージには bun が無いので、公開の Bun のイメージ `docker.io/oven/bun:1.5.0-distroless` を取得して、使い捨てのコンテナで動かします）。Sora のコンテナと**同じ Linux のホスト**（bash 4.4 以上）で動かします（リモートの docker〔`DOCKER_HOST`〕には対応しません）。
 
 ```bash
 # 確かめる用の鍵を発行します（5 章。管理者の鍵 1 つと、一般の鍵 2 つ。利用者のあいだの分離を確かめるのに、一般の鍵が 2 つ要ります）
@@ -176,7 +176,7 @@ bash scripts/vps-check.sh sora --url https://sora.example.com    # sora は、�
 
 ## 7. 日々の運用
 
-- **更新:** `docker pull ghcr.io/ikenokazuki/sora:latest` で取り直して、作り直します（2 章と同じ `-v sora-data:/data` を付けます。付けないと、DB が空で始まります）。版をまたぐ更新（v4 から v5 など）は、先に [RELEASE_NOTES.md の「更新の手順」](../../RELEASE_NOTES.md#更新の手順)を読みます。Chromium が入っているので、その修正を取り込むため、定期的に（目安: 週に 1 回）。戻せるよう、動かしていたイメージのタグ（`sha-` と 7 桁）を控えておきます。土台のイメージ（`oven/bun:1`・Debian bookworm の Chromium・distroless）は版を固定していないので、Bun と Chromium の版は、ビルドごとに違いえます（同じコミットでも、`:5.0.0` などのリリースのタグと、main のビルドの `:latest` は、別のビルドです）。動かしているイメージの版は、`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` と `docker run --rm --entrypoint /usr/lib/chromium/chromium <イメージ> --version` で確かめます。
+- **更新:** `docker pull ghcr.io/ikenokazuki/sora:latest` で取り直して、作り直します（2 章と同じ `-v sora-data:/data` を付けます。付けないと、DB が空で始まります）。版をまたぐ更新（v4 から v5 など）は、先に [RELEASE_NOTES.md の「更新の手順」](../../RELEASE_NOTES.md#更新の手順)を読みます。Chromium が入っているので、その修正を取り込むため、定期的に（目安: 週に 1 回）。戻せるよう、動かしていたイメージのタグ（`sha-` と 7 桁）を控えておきます。Bun は `Containerfile` で版を固定していますが、土台のイメージ（Debian bookworm の Chromium・distroless）は版を固定していないので、Chromium の版は、ビルドごとに違いえます（同じコミットでも、`:5.0.0` などのリリースのタグと、main のビルドの `:latest` は、別のビルドです）。動かしているイメージの版は、`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` と `docker run --rm --entrypoint /usr/lib/chromium/chromium <イメージ> --version` で確かめます。
 - **見るもの:** `/metrics`（JSON。管理者の鍵を付けて、Sora に直接）の `counters` に、`sora_auth_rejected_missing_total`（鍵なし）・`sora_auth_rejected_invalid_total`（誤った鍵）・`sora_auth_rejected_not_admin_total`・`sora_auth_keys_reload_total`・`sora_auth_keys_reload_failed_total`・`sora_quota_exceeded_total`（日次の上限で断った）・`sora_precheck_denied_<理由>_total`（内部の宛先への取得を断った）などがあります（起きるまで出ないものもあります。一覧は [`strict.md` の 4 章](strict.md#拒否制限を数えるカウンタ)）。**鍵ファイルを読み直せず、前の鍵で動いている間は、消した鍵がまだ有効です。** `sora_auth_keys_stale` が 1 になるので、アラートを置いてください（`/health?detailed=true` の `isolation.authKeys` にも出ます。[`strict.md` の 4 章](strict.md#見えるもの隔離の状態)）。拒否が急に増えたら、プロキシのログで接続元を探して、プロキシかホストのファイアウォールで止めます。利用者ごとの詳しい状態は、管理者の鍵で `/health?detailed=true` です。
 - **悪用への対応:** その利用者の鍵を失効します（約 1 秒で効きます）。量は、日次の上限（`SORA_AUTH_DAILY_LIMIT`。`strict` の既定は 1 日 5,000 回）で利用者ごとに絞れます。接続元の遮断は、プロキシかファイアウォールです。
 - **メモリ:** [`strict.md` の 1 章](strict.md#1-起動に必要なもの)のとおりです。同時に持つブラウザのプロセス（既定 4。`SORA_BROWSER_MAX_PROCESSES`）と、同時に開くページ（`SORA_BROWSER_MAX_CONCURRENCY`）が、メモリを決めます。VPS のメモリに合わせて決めてください。

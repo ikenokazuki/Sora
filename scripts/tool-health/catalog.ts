@@ -46,7 +46,7 @@ export const CANONICAL_TOOLS: readonly string[] = [
   'get_place_info', 'search_poi', 'lookup_address',
   'watch',
   'search_music', 'search_laws', 'search_diet_minutes',
-  'check_regulations', 'lookup_hts',
+  'check_regulations', 'lookup_hs',
   'check_product_compliance', 'generate_gcc_certificate', 'inspect_image', 'get_youtube', 'recognize_song', 'research_country_context', 'get_country_context',
   'search_tools',
 ];
@@ -114,9 +114,9 @@ export const REST_MAP: RestMap = {
     { method: 'POST', path: '/trade/cpsc-check' },
     { method: 'POST', path: '/trade/fda-check' },
   ],
-  lookup_hts: [
-    { method: 'POST', path: '/trade/hts-verify' },
-    { method: 'POST', path: '/trade/hts-predict' },
+  lookup_hs: [
+    { method: 'POST', path: '/trade/hs-verify' },
+    { method: 'POST', path: '/trade/hs-predict' },
   ],
   check_product_compliance: { method: 'POST', path: '/trade/compliance' },
   generate_gcc_certificate: { method: 'POST', path: '/trade/gcc-generate' },
@@ -990,23 +990,23 @@ export const TOOL_CASES: HealthCase[] = [
     if (!raw.fda) throw new LiveFail('check_regulations returned no fda section for agencies: ["fda"]');
     return mustContain(raw.fda, ['6912'], 'fda-rules');
   }),
-  toolCase('trade.verify', ['lookup_hts'], ['usitc'], true, 90000, async (ctx) => {
+  toolCase('trade.verify', ['lookup_hs'], ['usitc'], true, 90000, async (ctx) => {
     await ensureEnabled(ctx, 'trade', 30000);
-    const { text: rawJsonText } = await mcpJson(ctx, 'lookup_hts', { htsCode: '9503.00.0073', description: 'toy' }, 60000);
-    const raw = toolPayload(rawJsonText, 'lookup_hts (verify)');
-    expectMode(raw, 'verify', 'lookup_hts');
+    const { text: rawJsonText } = await mcpJson(ctx, 'lookup_hs', { hsCode: '9503.00.0073', description: 'toy' }, 60000);
+    const raw = toolPayload(rawJsonText, 'lookup_hs (verify)');
+    expectMode(raw, 'verify', 'lookup_hs');
     return mustContain(raw, ['9503'], 'usitc-verify');
   }),
-  toolCase('trade.predict', ['lookup_hts'], ['usitc', 'cbp-cross'], true, 90000, async (ctx) => {
+  toolCase('trade.predict', ['lookup_hs'], ['usitc', 'cbp-cross'], true, 90000, async (ctx) => {
     await ensureEnabled(ctx, 'trade', 30000);
-    const { text: rawJsonText } = await mcpJson(ctx, 'lookup_hts', { productName: 'Green Tea' }, 80000);
-    const raw = toolPayload(rawJsonText, 'lookup_hts (predict)');
-    expectMode(raw, 'predict', 'lookup_hts');
+    const { text: rawJsonText } = await mcpJson(ctx, 'lookup_hs', { productName: 'Green Tea' }, 80000);
+    const raw = toolPayload(rawJsonText, 'lookup_hs (predict)');
+    expectMode(raw, 'predict', 'lookup_hs');
     // 緑茶は 0902（茶）か 2101（茶の抽出物）。関税分類モデルの取得と読み込み（初回）、USITC の全件データ、CBP 判例の構造（evidence）まで確かめる
-    const parsed = parseFirstJson(textOf(raw), 'lookup_hts (predict)') as { bestMatch?: { htsCode?: string }; evidence?: { crossStatus?: string; dataFetchedAt?: string; model?: { name?: string } } };
-    if (!/^(0902|2101)/.test(parsed.bestMatch?.htsCode ?? '')) throw new LiveFail('lookup_hts (predict) classified Green Tea as ' + (parsed.bestMatch?.htsCode ?? 'nothing'));
-    if (!parsed.evidence?.dataFetchedAt) throw new LiveFail('lookup_hts (predict) returned no evidence.dataFetchedAt');
-    if (!parsed.evidence.model?.name) throw new LiveFail('lookup_hts (predict) returned no evidence.model');
+    const parsed = parseFirstJson(textOf(raw), 'lookup_hs (predict)') as { bestMatch?: { htsCode?: string }; evidence?: { crossStatus?: string; dataFetchedAt?: string; model?: { name?: string } } };
+    if (!/^(0902|2101)/.test(parsed.bestMatch?.htsCode ?? '')) throw new LiveFail('lookup_hs (predict) classified Green Tea as ' + (parsed.bestMatch?.htsCode ?? 'nothing'));
+    if (!parsed.evidence?.dataFetchedAt) throw new LiveFail('lookup_hs (predict) returned no evidence.dataFetchedAt');
+    if (!parsed.evidence.model?.name) throw new LiveFail('lookup_hs (predict) returned no evidence.model');
     // 判例の照会が失敗（unavailable）でも推測は返る。判例の応答の形が変わったときは no_rulings が続くので、ここでは状態を記録する
     return { sources: [
       { source: 'usitc-export', count: 1, format: 'json', upstreamStatus: 'unknown' },

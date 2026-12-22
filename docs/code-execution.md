@@ -83,13 +83,13 @@ v2.40.0 から型付き TypeScript クライアントを配っていた `GET /cl
 
 **固定で文脈に載る量（`tools/list`、`bun scripts/measure-context.ts`）**
 
-2026-12-20 に測り直した（`check_product_compliance` に `htsPrefix` を足し、文書・定義の点検の直しで、instructions・`search_tools` の案内・いくつかのツールの説明を直した後。2026-12-17 の値〔REST の操作名が v4 までのツール名のままであることを、instructions と `search_tools` の案内に足した後〕は既定 23,326・全ツール 57,679・`instructions` 8,923。2026-12-06 の値〔4 回目の再監査の直しの後〕は既定 23,326・全ツール 57,681・`instructions` 8,792。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
+2026-12-22 に測り直した（`check_regulations` に EUDR の引数、`check_product_compliance` に `tariff` を足し、文書・定義の点検の直しで、instructions・`search_tools` の案内・いくつかのツールの説明を直した後。2026-12-21 の値〔`lookup_hts` を `lookup_hs` にし、EU の `tariff` と質問の答えの引数〔`attrs`・`skip`〕を足した後〕は既定 24,035・全ツール 59,510・`instructions` 8,922。2026-12-20 の値〔`check_product_compliance` に `htsPrefix` を足した後〕は既定 23,468・全ツール 57,821・`instructions` 8,923。2026-12-17 の値〔REST の操作名が v4 までのツール名のままであることを、instructions と `search_tools` の案内に足した後〕は既定 23,326・全ツール 57,679・`instructions` 8,923。2026-12-06 の値〔4 回目の再監査の直しの後〕は既定 23,326・全ツール 57,681・`instructions` 8,792。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
 
 | | 文字数 |
 |---|---|
-| 既定（13 ツール） | 23,468 |
-| 全ツール（33 ツール） | 57,916 |
-| `instructions` | 8,975 |
+| 既定（13 ツール） | 24,262 |
+| 全ツール（33 ツール） | 60,917 |
+| `instructions` | 8,989 |
 
 `search_tools` の応答（クエリ「住所」）: 既定 880、`names` 578、`summary` 825、`schema` 3,856 文字（末尾の案内に、REST の同じ名前の操作が MCP のモードを持たないことの一文を足した。前の値は既定 776、`names` 474、`summary` 721、`schema` 3,744〔REST の操作名の一文を足した後〕。その前は既定 681、`names` 377、`summary` 626、`schema` 3,649。その前は既定 649、`names` 390、`summary` 594、`schema` 2,624。当たるのは `get_place_info`・`search_poi`・`lookup_address`）。
 

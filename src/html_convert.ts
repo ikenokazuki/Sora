@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
+import { childCommandHead, resolveChildEntry } from './child_role.js';
 import { fileURLToPath } from 'node:url';
 import { type ChildKilled, type ChildKillReason, type ChildLimits, type ChildLineVerdict, readChildRssMb, runLimitedChild } from './child_runner.js';
 import { envPath } from './config.js';
@@ -150,7 +150,7 @@ const CONVERT_CHILD_EXIT_GRACE_MS = 2_000;
 /** error の行の名前・文の長さの上限（字）。利用者に見える文になりうるので、切る */
 const ERROR_NAME_MAX = 100;
 const ERROR_MESSAGE_MAX = 300;
-/** 同梱の入口（html-convert.js。本番は server.js と同じ場所）か、TypeScript の入口（開発・試験）を探す場所 */
+/** TypeScript の入口（開発・試験）を探す場所。compile した実行ファイル（本番）では、入口は実行ファイルの中にある */
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
 /** 別プロセスの上限。メモリは機械のメモリから、時間は水準の表（convertMaxMs）。overrides は試験用 */
@@ -165,17 +165,12 @@ export function convertChildLimits(overrides?: Partial<ChildLimits>): ChildLimit
   };
 }
 
-/** 同梱の html-convert.js（本番）を優先し、無ければ TypeScript の入口（開発・試験）を使う。どちらも無ければ undefined */
-export function resolveConvertChildEntry(moduleDir: string, exists: (path: string) => boolean = existsSync): string | undefined {
-  for (const name of ['html-convert.js', 'html_convert_child_main.ts']) {
-    const path = join(moduleDir, name);
-    if (exists(path)) return path;
-  }
-  return undefined;
-}
+/** イメージの Sora の実行ファイル（本番）を優先し、無ければ TypeScript の入口（開発・試験）を使う。どちらも無ければ undefined */
+export const resolveConvertChildEntry = (moduleDir: string, exists?: (path: string) => boolean): string | undefined =>
+  resolveChildEntry(moduleDir, ['sora', 'html_convert_child_main.ts'], exists);
 
 /** 子の起動コマンド。.env を読ませない（--no-env-file）。頼み方は標準入力で渡す */
-export const convertChildCommand = (entry: string): string[] => [process.execPath, '--no-env-file', entry];
+export const convertChildCommand = (entry: string): string[] => childCommandHead('html-convert', entry, ['--no-env-file']);
 
 let warnedInline = false;
 let rssWatchable: boolean | undefined;
@@ -197,7 +192,7 @@ function warnIfMemoryWatchOff(): void {
 function warnInlineOnce(): void {
   if (warnedInline) return;
   warnedInline = true;
-  console.warn('[Sora/変換] ページの変換の入口（html-convert.js）が見つからないので、このプロセスの中で変換します（大きいページが、本体のメモリと時間を使い切るのを止められません）');
+  console.warn('[Sora/変換] ページの変換の入口（Sora の実行ファイルか html_convert_child_main.ts）が見つからないので、このプロセスの中で変換します（大きいページが、本体のメモリと時間を使い切るのを止められません）');
 }
 
 /** 別プロセスの起動コマンド。undefined は、このプロセスの中で変換する（standard で入口が見つからないとき）。strict は、見つからなければ失敗する */
@@ -206,7 +201,7 @@ function childCommandFor(options: ConvertOptions, level: IsolationLevel): string
   const entry = resolveConvertChildEntry(options.child?.entryDir ?? MODULE_DIR);
   if (entry !== undefined) return convertChildCommand(entry);
   if (level === 'strict') {
-    throw new Error('ページの変換の入口（html-convert.js）が見つかりません。SORA_ISOLATION=strict は、ページの変換を別プロセスで動かすので、同梱の html-convert.js が要ります');
+    throw new Error('ページの変換の入口（Sora の実行ファイルか html_convert_child_main.ts）が見つかりません。SORA_ISOLATION=strict は、ページの変換を別プロセスで動かすので、入口が要ります');
   }
   warnInlineOnce();
   return undefined;

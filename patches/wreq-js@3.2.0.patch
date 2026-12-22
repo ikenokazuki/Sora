@@ -1,0 +1,27 @@
+diff --git a/dist/wreq-js.cjs b/dist/wreq-js.cjs
+index 80d0216d2c9b4cf2d9f7f9a2eb13d14a04534041..636985fe8fd2c546fd75eca71d9ecce52705d5e4 100644
+--- a/dist/wreq-js.cjs
++++ b/dist/wreq-js.cjs
+@@ -103,6 +103,22 @@ function loadNativeBinding() {
+ 	];
+ 	let notFoundError;
+ 	let loadError;
++	// Sora のパッチ: linux-x64-gnu の native を、決まった場所から読む（下の変数の名前の require は、bun build --compile が追えない）。
++	// compile した Sora の実行ファイル（イメージの /app/sora）は、native を埋め込まず（bun build --external）、実行ファイルの隣の
++	// node_modules のファイルを、絶対パスで読む。埋め込むと、起動のたびに一時フォルダ（共有の /tmp）へ書き出してから読む（AOT は memfd を使わない）。
++	// それ以外（ソースから動かす bun）は、固定の名前で読む
++	if (target === "linux-x64-gnu") try {
++		if (globalThis.Bun?.isStandaloneExecutable) {
++			const path = require("node:path");
++			const native = { exports: {} };
++			process.dlopen(native, path.join(path.dirname(process.execPath), "node_modules", "@wreq-js", "binding-linux-x64-gnu", "wreq-js.linux-x64-gnu.node"));
++			return native.exports;
++		}
++		return require("@wreq-js/binding-linux-x64-gnu");
++	} catch (error) {
++		if (error?.code === "MODULE_NOT_FOUND") notFoundError ??= error;
++		else loadError ??= error;
++	}
+ 	for (const candidate of candidates) try {
+ 		return nativeRequire(candidate);
+ 	} catch (error) {

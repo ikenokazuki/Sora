@@ -1,0 +1,31 @@
+diff --git a/dist/main-node-esm.mjs b/dist/main-node-esm.mjs
+index d34bca076f889a0350d22c28ba489a4dc851c845..75daec67f31d9862e3bf05a688dfca98426ad902 100644
+--- a/dist/main-node-esm.mjs
++++ b/dist/main-node-esm.mjs
+@@ -5,6 +5,10 @@ import { cityName, machiAzaName, prefectureName, rsdtToString, chibanToString }
+ import { promises } from 'node:fs';
+ import { fetch as fetch$1 } from 'undici';
+ 
++// Sora のパッチ: モジュールの状態（町の一覧などのキャッシュ・config・requestHandlers）を、呼ぶたびに新しく作る。
++// 読み直さずに新しいインスタンスを作れるので、bun build --compile の実行ファイルの中でも使える
++function __soraCreateInstance() {
++
+ /******************************************************************************
+ Copyright (c) Microsoft Corporation.
+ 
+@@ -1174,5 +1178,14 @@ const version = version$1;
+ const config = config$1;
+ const normalize = normalize$1;
+ 
+-export { config, normalize, requestHandlers, version };
++return { config, normalize, requestHandlers, version };
++}
++
++const __soraDefault = __soraCreateInstance();
++const config = __soraDefault.config;
++const normalize = __soraDefault.normalize;
++const requestHandlers = __soraDefault.requestHandlers;
++const version = __soraDefault.version;
++
++export { config, normalize, requestHandlers, version, __soraCreateInstance };
+ //# sourceMappingURL=main-node-esm.mjs.map

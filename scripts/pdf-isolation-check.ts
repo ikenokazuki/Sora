@@ -1,10 +1,10 @@
 /**
- * イメージの中で動かす確認（scripts/verify-image.sh から）: PDF の解析が、イメージに同梱の別プロセス（/app/pdf-parse.js。Containerfile の
- * `bun build ./src/pdf_child_main.ts`）で動き、メモリの暴走（Flate で膨らむ PDF）を、その解析のプロセスだけで止めること。
+ * イメージの中で動かす確認（scripts/verify-image.sh から）: PDF の解析が、別プロセス（イメージの Sora の実行ファイル /app/sora を
+ * --sora-child=pdf-parse で起動したもの。Containerfile の bun build --compile --aot）で動き、メモリの暴走（Flate で膨らむ PDF）を、その解析のプロセスだけで止めること。
  * コンテナのメモリを 1GB に絞って流す（--memory=1g）。止められなければ、1.6GB に膨らむ PDF が、この確認ごとコンテナを落とす
  * （隔離の前は、そうなった。実測）。止めたあとは、本体（この確認）が無事で、別プロセスが残らず、メモリが戻っていること。
  * 使い方: docker run --rm --memory=1g --memory-swap=1g -e NODE_ENV=test -e SORA_DB_PATH=:memory: \
- *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <イメージ> /app/scripts/pdf-isolation-check.ts
+ *           -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" --entrypoint /usr/local/bin/bun <確認用のイメージ（scripts/verify-image.sh が作る）> /app/scripts/pdf-isolation-check.ts
  * 設計: docs/superpowers/specs/2026-11-12-isolation-design.md（穴 26。実装の状態「PDF の解析の隔離」）
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -21,13 +21,13 @@ const URL_OF = 'https://x.example/a.pdf';
 const BUNDLE_DIR = '/app';
 const inBundle = { entryDir: BUNDLE_DIR };
 
-/** 動いている別プロセス（コマンド行に pdf-parse.js を含む）の pid */
+/** 動いている別プロセス（コマンド行に --sora-child=pdf-parse を含む）の pid */
 function childPids(): number[] {
   const pids: number[] = [];
   for (const name of readdirSync('/proc')) {
     if (!/^\d+$/.test(name) || Number(name) === process.pid) continue;
     try {
-      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes('pdf-parse.js')) pids.push(Number(name));
+      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes('--sora-child=pdf-parse')) pids.push(Number(name));
     } catch {}
   }
   return pids;
@@ -37,8 +37,8 @@ const rssMb = (): number => Number(/^VmRSS:\s+(\d+)/m.exec(readFileSync('/proc/s
 // 0. メモリの上限を効かせるための、/proc/<pid>/status の読み取りが、この運用（seccomp・capability）でできる
 check(readChildRssMb(process.pid) !== undefined, 'プロセスのメモリ（RSS）を /proc/<pid>/status から読めない（メモリの上限が効かない）');
 
-// 1. イメージに、同梱の入口がある（Containerfile の bun build と COPY）
-check(existsSync(`${BUNDLE_DIR}/pdf-parse.js`), `イメージに ${BUNDLE_DIR}/pdf-parse.js が無い（Containerfile の bun build と COPY を確かめる）`);
+// 1. イメージに、Sora の実行ファイルがある（Containerfile の compile の段と COPY）
+check(existsSync(`${BUNDLE_DIR}/sora`), `イメージに ${BUNDLE_DIR}/sora が無い（Containerfile の compile の段と COPY を確かめる）`);
 
 // 2. 同梱の入口で、普通の PDF を読める。このプロセスの中で解析した結果と同じ
 const make = () => makePdf([['Hello from the bundled child'], ['second page']], { title: 'Image Check', author: 'Verify' });

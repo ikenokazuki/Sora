@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { childEnv } from './child_env.js';
+import { childEnv, minimalChildEnv } from './child_env.js';
 
 const SECRETS = {
   SORA_API_KEY: 'sk-sora',
@@ -44,5 +44,11 @@ describe('childEnv（子プロセスに渡す環境変数の許可リスト）',
 
   test('値が undefined の環境変数は渡さない', () => {
     expect(childEnv({}, { PATH: undefined, TZ: 'UTC' })).toEqual({ TZ: 'UTC' });
+  });
+});
+
+describe('minimalChildEnv（信頼できない入力を読む子に渡す、最小の環境変数）', () => {
+  test('BUN_TMPDIR は渡す（子は Sora の実行ファイルなので、中の native を読むときも、共有の /tmp に書き出さずに memfd から読む。Containerfile）', () => {
+    expect(minimalChildEnv({ BUN_TMPDIR: '/dev/null', PATH: '/usr/bin', ...SECRETS, HTTPS_PROXY: 'http://user:pass@proxy:8080' })).toEqual({ BUN_TMPDIR: '/dev/null', PATH: '/usr/bin' });
   });
 });
