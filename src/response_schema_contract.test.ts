@@ -24,7 +24,7 @@ import { generateOpenApiDocument } from './types.js';
 import { deleteWatchTarget } from './services/watch.js';
 import { resolveChromiumPath } from './browser_engine.js';
 import { installExternalApiFixtures } from './test_fixtures/external_apis.js';
-import { fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
+import { byTariff, fakeHtsModel, modelAnswer } from './test_fixtures/hts_model.js';
 import { setHtsModelForTest } from './services/hts_model.js';
 import { missingExampleKeys } from '../scripts/schema-notation/readme_examples.js';
 import { createAddressContext, setAddressContextForTest } from './services/address_context.js';
@@ -82,8 +82,10 @@ beforeAll(() => {
   restoreFetch = installExternalApiFixtures();
   // HTS の推測のモデルは読まず、質問つき・判例つきの応答（項目がいちばん多い形）を返す差し替えにする
   const mugOptions = [{ prefix: '6912004400', label: 'Mugs and other steins', code: '6912004400' }, { prefix: '6912004500', label: 'Cups valued over $5.25 per dozen', code: '6912004500' }];
+  const euMug = modelAnswer(['6912002990', '6912002390'], { tariff: 'eu', six: 0.6, ask: { digits: 8, options: [{ prefix: '69120029', label: 'Other', code: '6912002990' }, { prefix: '69120023', label: 'Stoneware', code: '6912002390' }] } });
+  euMug.hsCode = { code: '6912002990', description: 'CERAMIC PRODUCTS > Other', descriptionJa: '陶磁製品' };
   setHtsModelForTest(fakeHtsModel([
-    [/mug/i, modelAnswer(['6912004400', '6912004500', '9503000073'], { six: 0.8, ask: { digits: 10, options: mugOptions } })],
+    [/mug/i, byTariff(modelAnswer(['6912004400', '6912004500', '9503000073'], { six: 0.8, ask: { digits: 10, options: mugOptions } }), euMug)],
     [/block|toy/i, modelAnswer(['9503000073', '9503000071'])],
   ]));
   const html = '<!doctype html><html><head><title>Contract Page</title><meta name="description" content="Contract test page"></head>'
@@ -122,8 +124,11 @@ const cases: Array<[string, 'GET' | 'POST', string, unknown?]> = [
   ['song search', 'POST', '/search/song', { query: 'アイドル', limit: 2 }],
   ['artist search', 'POST', '/search/artist', { query: 'YOASOBI', limit: 2 }],
   ['music search', 'POST', '/search/music', { query: 'YOASOBI', limit: 2 }],
-  ['HTS verify', 'POST', '/trade/hts-verify', { htsCode: '9503.00.0073', productDescription: 'plastic toy car for children' }],
-  ['HTS predict', 'POST', '/trade/hts-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic', foodContact: true }],
+  ['HTS verify', 'POST', '/trade/hs-verify', { hsCode: '9503.00.0073', productDescription: 'plastic toy car for children' }],
+  ['HTS verify (EU)', 'POST', '/trade/hs-verify', { hsCode: '6912.00.29', productDescription: 'Stoneware coffee mug', tariff: 'eu' }],
+  ['HTS predict', 'POST', '/trade/hs-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic', foodContact: true }],
+  ['HTS predict (EU)', 'POST', '/trade/hs-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', tariff: 'eu' }],
+  ['HTS predict (both)', 'POST', '/trade/hs-predict', { productName: 'Ceramic Coffee Mug', description: 'Stoneware coffee mug for kitchen use', material: 'ceramic', tariff: 'both' }],
   ['compliance', 'POST', '/trade/compliance', { productName: 'Wooden Building Blocks for Toddlers', description: 'Educational wooden puzzle block toy for children aged 3+.' }],
   ['GCC generate', 'POST', '/trade/gcc-generate', { items: [{ htsCode: '6109.90.10.07', productName: 'Adult Polyester T-Shirt', identifier: 'TEE-001', targetAge: 'adult', material: '100% polyester' }] }],
   ['health', 'GET', '/health'],

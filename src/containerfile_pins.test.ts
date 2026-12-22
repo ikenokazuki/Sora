@@ -180,6 +180,8 @@ describe('イメージに入るライセンスの表示', () => {
     expect(stageOf('compile')).toContain('test -x node_modules/zeiban-bin-linux-x64/zeiban');
     const optional = JSON.parse(readFileSync(root('package.json'), 'utf8')).optionalDependencies as Record<string, string>;
     expect(optional['zeiban-bin-linux-x64']).toMatch(/^\d+\.\d+\.\d+$/);
+    // arm64 の Linux（ソースから動かすとき）の実行ファイルも、同じ版に固定する
+    expect(optional['zeiban-bin-linux-arm64']).toBe(optional['zeiban-bin-linux-x64']);
     expect(readFileSync(root('NOTICE'), 'utf8')).toContain('/usr/share/licenses/zeiban/');
   });
 });

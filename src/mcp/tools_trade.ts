@@ -7,9 +7,9 @@ import {
   predictHtsCode,
   TradeGccIncompleteError,
   TradeInputError,
-  verifyHtsCode,
+  verifyHsCode,
 } from '../scraper.js';
-import { CpscCertificateCheckRequestSchema, GenerateGccCertificateRequestSchema, ProductComplianceRequestSchema } from '../types.js';
+import { CpscCertificateCheckRequestSchema, GenerateGccCertificateRequestSchema, PredictHtsCodeRequestSchema, ProductComplianceRequestSchema } from '../types.js';
 import { errorMessage } from '../errors.js';
 import { registerTool, toolJson } from './registry.js';
 import { notUrl, onlyForMode, usageError } from './args.js';
@@ -55,7 +55,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'check_regulations',
     'trade',
-    '【必須・即時推測厳禁】HTSコードの商品が米国のCPSC・FDAの規制の対象になるか（規制の判定）は、推測せず必ず本ツールを実行してください。HTSコードの照合・推測は lookup_hts。agenciesで機関を選ぶ（既定は両方）。cpsc: CPSC適合証明書（GCC/CPC）要否と2026年7月完全義務化されたCBP ACE電子申告（eFiling）義務、非対象時のACE免責申告コード(Disclaimer)と根拠条文（16 CFR）。fda: FDA規制対象（FD1〜FD4フラグ・Prior Notice要否・MoCRA・ACE免責Disclaimer要件）。素材・年齢層・食品接触用途が不明な場合は推測で埋めず、未指定/unknownで呼び出すこと。不足時は確認質問(clarifyingQuestions)と影響説明を返却します。返却: { agencies, cpsc: { certificateRequired, eFilingRequired, applicableRegulations, clarifyingQuestions, impactExplanation }, fda: { fdaRegulatedLikely, fdFlag, possiblePrograms, priorNoticeRequired, clarifyingQuestions, impactExplanation } }',
+    '【必須・即時推測厳禁】HTSコードの商品が米国のCPSC・FDAの規制の対象になるか（規制の判定）は、推測せず必ず本ツールを実行してください。HTSコードの照合・推測は lookup_hs。agenciesで機関を選ぶ（既定は両方）。cpsc: CPSC適合証明書（GCC/CPC）要否と2026年7月完全義務化されたCBP ACE電子申告（eFiling）義務、非対象時のACE免責申告コード(Disclaimer)と根拠条文（16 CFR）。fda: FDA規制対象（FD1〜FD4フラグ・Prior Notice要否・MoCRA・ACE免責Disclaimer要件）。素材・年齢層・食品接触用途が不明な場合は推測で埋めず、未指定/unknownで呼び出すこと。不足時は確認質問(clarifyingQuestions)と影響説明を返却します。返却: { agencies, cpsc: { certificateRequired, eFilingRequired, applicableRegulations, clarifyingQuestions, impactExplanation }, fda: { fdaRegulatedLikely, fdFlag, possiblePrograms, priorNoticeRequired, clarifyingQuestions, impactExplanation } }',
     {
       htsCode: z.string().min(1).describe('HTSコード（例: "9503.00.0073", "3004.90.0000"）。判定の主軸キー'),
       agencies: z.array(z.string()).optional().describe(`判定する機関 (${AGENCIES.join('・')}。既定 ${JSON.stringify(AGENCIES_DEFAULT)})。cpsc: CPSC適合証明書とeFiling、fda: FDA規制対象とFDフラグ`).meta({ default: AGENCIES_DEFAULT }),
@@ -102,54 +102,61 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     { defaultEnabled: deferredDefault, keywords: ['CPSC', 'GCC', 'CCC', 'eFiling', '適合証明書', 'FDA', '食品医薬品局', 'Prior Notice', '事前通知', 'FD Flag', 'MoCRA', '規制判定', '輸出', '輸入', 'HTS', '貿易', 'コンプライアンス', 'check_cpsc_certificate', 'check_fda_regulated'] },
   );
 
-  // Tool: lookup_hts (HTS/HSコードの照合と推測。htsCode の有無で選ぶ) - DEFERRED
-  const HTS_USAGE = '使い方: htsCode（ユーザーが示したコード）があれば照合し、description（商品の説明）が必須。htsCode を省くと推測し、productName（商品の一般名。英語でも日本語でもよい）が必須で、description・material・productCategory・targetAge・foodContact・hasBattery・htsPrefix を添えられる。';
+  // Tool: lookup_hs (HTS/HSコードの照合と推測。hsCode の有無で選ぶ) - DEFERRED
+  const HTS_USAGE = '使い方: hsCode（ユーザーが示したコード）があれば照合し、description（商品の説明）が必須。hsCode を省くと推測し、productName（商品の一般名。英語でも日本語でもよい）が必須で、description・material・productCategory・targetAge・foodContact・hasBattery・hsPrefix・attrs・skip を添えられる。tariff で国（us・eu・both）を選ぶ（照合は us か eu）。';
   // onlyForMode に渡す語句。エラーの文にそのまま出る。入力の形で言う
-  const WITH_HTS = 'htsCode を指定したとき';
-  const WITHOUT_HTS = 'htsCode を省いたとき';
+  const WITH_HTS = 'hsCode を指定したとき';
+  const WITHOUT_HTS = 'hsCode を省いたとき';
   registerTool(
     mcpServer,
     toolCatalog,
     sessionActivated,
-    'lookup_hts',
+    'lookup_hs',
     'trade',
-    '【必須・公式照合・推測厳禁】米国のHTS/HSコードを引く（CPSC・FDAの規制の対象かの判定は check_regulations）。htsCodeがあれば照合: ユーザーから明示提示されたコードを米国USITC公式データ(hts.usitc.gov)と照合し実在検証・正式品目名・一般関税率を取得（HTS Revision 18等の大統領布告・通商法301条Chapter 99特別追加関税リスクも提示。6桁一致時は詳細仕様の確認質問）。htsCodeを省けば推測: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデルが米国通関用10桁HTSコード候補を出し、USITC公式データの一般関税率、CPSC/FDA規制要件、根拠のCBP分類判例を添えます。1位の10桁はそのまま申告に使える精度ではないので、confidence と candidates を見ること。【推測値のでっち上げ厳禁】素材・年齢・食品接触・電池等が不明な場合は勝手に埋めず省略すること。候補が公式の階層で分かれるときは分岐点の質問を返すので、ユーザーが選んだ選択肢のhtsPrefixを付けて再実行してください。返却: mode（verify / predict）と、verify は { verified, matchLevel, officialDescription, generalRate, clarifyingQuestions }、predict は { detectedSubheading, bestMatch, candidates, decisionPoints, evidence, clarifyingQuestions, impactExplanation }',
+    '【必須・公式照合・推測厳禁】米国のHTS/HSコードと、EU の CN・TARIC コードを引く（tariff: us・eu・both。CPSC・FDAの規制の対象かの判定は check_regulations）。hsCodeがあれば照合: ユーザーから明示提示されたコードを米国USITC公式データ(hts.usitc.gov)と照合し実在検証・正式品目名・一般関税率を取得（HTS Revision 18等の大統領布告・通商法301条Chapter 99特別追加関税リスクも提示。6桁一致時は詳細仕様の確認質問）。tariff: eu なら CN 8 桁・TARIC 10 桁をモデルの EU の小包の表で照合（税率は無い）。hsCodeを省けば推測: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデルが米国通関用10桁HTSコード候補を出し、USITC公式データの一般関税率、CPSC/FDA規制要件、根拠のCBP分類判例を添えます。1位の10桁はそのまま申告に使える精度ではないので、confidence と candidates を見ること。【推測値のでっち上げ厳禁】素材・年齢・食品接触・電池等が不明な場合は勝手に埋めず省略すること。候補が分かれるときは分岐点の質問（素材などの属性・6桁・10桁。decisionPoints）を返すので、ユーザーが選んだ選択肢の next（「どれでもない」は noneOfThese の next）を引数に重ねて再実行してください。返却: mode（verify / predict）と、verify は { tariff, verified, matchLevel, sixDigit, description, generalRate（米国だけ）, tableVersion（EU だけ）, nearbyCandidates, clarifyingQuestions }、predict は { tariff, detectedSubheading, bestMatch, candidates, decisionPoints, evidence, eu, clarifyingQuestions, impactExplanation }（tariff: eu は bestMatch・candidates・evidence が無く、eu に CN・TARIC・確度・候補・表の版）',
     {
-      htsCode: z.string().optional().describe('照合するHTSコード（例: "9503.00.0073"）。【推測入力禁止】ユーザーから明示提示されたコードだけを指定すること。コードを推測・特定したいときは省く（商品の説明から推測する）'),
-      description: z.string().optional().describe('商品の説明（英語）。htsCode があれば必須で、判定には使わず、根拠の記録として応答の productDescription に返す。省いたときは推測の詳細説明・機能・用途（英語でも日本語でもよい）で、事実だけを書く（"not ceramic" のような否定の語は、読む前に外される）'),
-      productName: z.string().optional().describe('商品の一般名（宣伝文句やブランド名は除く。例: "Ceramic Coffee Mug", "メンズ 半袖 Tシャツ"）。英語でも日本語でもよい。htsCode を省いたとき（推測）だけで、必須'),
-      material: z.string().optional().describe('主な素材（例: wood, ceramic, cotton, stainless steel, plastic）。【推測値のでっち上げ厳禁】不明な場合は省略すること。htsCode を省いたときだけ'),
-      productCategory: z.string().optional().describe('製品カテゴリ（例: Toys, Tableware, Apparel, Cosmetics, Food, Electronics）。推測のモデルには渡すが、CPSCの判定は読まない。【推測値の入力厳禁】不明な場合は省略すること。htsCode を省いたときだけ'),
-      targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下, adult: 大人/一般, unknown: 不明）。【推測値のでっち上げ厳禁】不明な場合は省略すること。htsCode を省いたときだけ'),
-      foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true/false）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。htsCode を省いたときだけ'),
-      hasBattery: z.boolean().optional().describe('電池・バッテリーを搭載しているか（true/false）。HTSの推測にもCPSC・FDAの判定にも使わない（電池で動く品は、品名か説明に書く）。【推測値のでっち上げ厳禁】不明な場合は省略すること。htsCode を省いたときだけ'),
-      htsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の htsPrefix を渡すと、その区分の下の行だけから選び直す。htsCode を省いたときだけ'),
+      hsCode: z.string().optional().describe('照合するコード（米国の HTS は例 "9503.00.0073"、tariff: eu なら CN・TARIC の例 "6912.00.29.90"）。【推測入力禁止】ユーザーから明示提示されたコードだけを指定すること。コードを推測・特定したいときは省く（商品の説明から推測する）'),
+      description: z.string().optional().describe('商品の説明（英語）。hsCode があれば必須で、判定には使わず、根拠の記録として応答の productDescription に返す。省いたときは推測の詳細説明・機能・用途（英語でも日本語でもよい）で、事実だけを書く（"not ceramic" のような否定の語は、読む前に外される）'),
+      productName: z.string().optional().describe('商品の一般名（宣伝文句やブランド名は除く。例: "Ceramic Coffee Mug", "メンズ 半袖 Tシャツ"）。英語でも日本語でもよい。hsCode を省いたとき（推測）だけで、必須'),
+      material: z.string().optional().describe('主な素材（例: wood, ceramic, cotton, stainless steel, plastic）。【推測値のでっち上げ厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
+      productCategory: z.string().optional().describe('製品カテゴリ（例: Toys, Tableware, Apparel, Cosmetics, Food, Electronics）。推測のモデルには渡すが、CPSCの判定は読まない。【推測値の入力厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
+      targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下, adult: 大人/一般, unknown: 不明）。【推測値のでっち上げ厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
+      foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true/false）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
+      hasBattery: z.boolean().optional().describe('電池・バッテリーを搭載しているか（true/false）。HTSの推測にもCPSC・FDAの判定にも使わない（電池で動く品は、品名か説明に書く）。【推測値のでっち上げ厳禁】不明な場合は省略すること。hsCode を省いたときだけ'),
+      hsPrefix: z.string().optional().describe(`${PredictHtsCodeRequestSchema.shape.hsPrefix.description}。hsCode を省いたときだけ`),
+      attrs: PredictHtsCodeRequestSchema.shape.attrs.describe(`${PredictHtsCodeRequestSchema.shape.attrs.description}。hsCode を省いたときだけ`),
+      skip: PredictHtsCodeRequestSchema.shape.skip.describe(`${PredictHtsCodeRequestSchema.shape.skip.description}。hsCode を省いたときだけ`),
+      tariff: z
+        .enum(['us', 'eu', 'both'])
+        .optional()
+        .describe('国: "us"（既定。米国の HTS）、"eu"（EU の CN・TARIC。税率は無い）、"both"（推測だけ。米国の答えに eu を足す。hsPrefix は 6 桁まで）。hsCode を指定したとき（照合）は "us" か "eu"'),
     },
     async (args) => {
-      const { htsCode, description, productName } = args;
-      // 空の htsCode は、指定しなかったのと同じ（推測）
-      const mode = htsCode?.trim() ? WITH_HTS : WITHOUT_HTS;
-      const invalid = onlyForMode(mode, [WITHOUT_HTS], args, ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'htsPrefix'], HTS_USAGE)
+      const { hsCode, description, productName } = args;
+      // 空の hsCode は、指定しなかったのと同じ（推測）
+      const mode = hsCode?.trim() ? WITH_HTS : WITHOUT_HTS;
+      const invalid = onlyForMode(mode, [WITHOUT_HTS], args, ['productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip'], HTS_USAGE)
+        ?? (mode === WITH_HTS && args.tariff === 'both' ? `${mode}は tariff に "us" か "eu" を指定してください（照合するコードは 1 つの国の表のもの）。${HTS_USAGE}` : undefined)
         ?? (mode === WITH_HTS && !description?.trim() ? `${mode}は description が必要です（商品の説明。根拠の記録として応答に返す）。${HTS_USAGE}` : undefined)
         ?? (mode === WITHOUT_HTS && !productName?.trim() ? `${mode}は productName が必要です（商品の一般名）。${HTS_USAGE}` : undefined);
       if (invalid) return usageError(invalid);
       // 応答とエラーの文は、統合前の 2 ツールのまま（REST の 2 ルートと同じサービス）。mode を足す
       if (mode === WITH_HTS) {
         try {
-          return { content: [{ type: 'text', text: toolJson({ mode: 'verify', ...await verifyHtsCode({ htsCode: htsCode!, productDescription: description! }) }) }] };
+          return { content: [{ type: 'text', text: toolJson({ mode: 'verify', ...await verifyHsCode({ hsCode: hsCode!, productDescription: description!, ...(args.tariff ? { tariff: args.tariff as 'us' | 'eu' } : {}) }) }) }] };
         } catch (err) {
           return { isError: true, content: [{ type: 'text', text: `HTS code verification error: ${errorMessage(err) || err}` }] };
         }
       }
-      // 推測の引数（htsCode を除く全部。REST の /trade/hts-predict と同じ）をそのまま渡す
-      const { htsCode: _htsCode, ...options } = args;
+      // 推測の引数（hsCode を除く全部。REST の /trade/hs-predict と同じ）をそのまま渡す
+      const { hsCode: _hsCode, ...options } = args;
       try {
         return { content: [{ type: 'text', text: toolJson({ mode: 'predict', ...await predictHtsCode({ ...options, productName: productName! }) }) }] };
       } catch (err) {
         return { isError: true, content: [{ type: 'text', text: `HTS code prediction error: ${errorMessage(err) || err}` }] };
       }
     },
-    { defaultEnabled: deferredDefault, keywords: ['HTS', 'HSコード', '関税分類', 'USITC', '実在確認', '検証', '関税率', 'HTS推測', 'HS推測', '関税分類推測', 'コード検索', 'CBP分類判例', '輸出', '輸入', '貿易', 'コンプライアンス', 'predict_hts_code', 'verify_hts_code'] },
+    { defaultEnabled: deferredDefault, keywords: ['HTS', 'HSコード', '関税分類', 'USITC', 'CN', 'TARIC', 'EU関税分類', '実在確認', '検証', '関税率', 'HTS推測', 'HS推測', '関税分類推測', 'コード検索', 'CBP分類判例', '輸出', '輸入', '貿易', 'コンプライアンス', 'predict_hts_code', 'verify_hts_code'] },
   );
 
   // Tool: check_product_compliance (商品統合コンプライアンス一括判定) - CORE (defaultEnabled: true)
@@ -174,7 +181,9 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       batteryType: z.enum(['button_coin', 'other']).optional().describe('電池の種類（button_coin: ボタン電池・コイン電池, other: リチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など）。button_coin は hasBattery を省いても電池あり（false とは矛盾でエラー）。other は true のときだけ。不明な場合は省略しユーザーに確認すること。推測値を入れないこと'),
       fabricSurface: ProductComplianceRequestSchema.shape.fabricSurface,
       fabricWeightOzPerSqYd: ProductComplianceRequestSchema.shape.fabricWeightOzPerSqYd,
-      htsPrefix: ProductComplianceRequestSchema.shape.htsPrefix,
+      hsPrefix: ProductComplianceRequestSchema.shape.hsPrefix,
+      attrs: ProductComplianceRequestSchema.shape.attrs,
+      skip: ProductComplianceRequestSchema.shape.skip,
     },
     async (opts) => {
       const invalid = notUrl(opts, ['url']);

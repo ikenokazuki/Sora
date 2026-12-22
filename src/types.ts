@@ -705,10 +705,30 @@ export const FdaRegulatedCheckRequestSchema = z.object({
   foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true: 接触, false: 非接触）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。ツール側が判定影響と確認質問を返却します'),
 });
 
-export const VerifyHtsCodeRequestSchema = z.object({
-  htsCode: z.string().min(1, 'htsCode は必須です').describe('検証したいHTSコード（例: "9503.00.0073"）。推測ではなく既知・候補のコードを指定すること'),
-  productDescription: z.string().min(1, 'productDescription は必須です').describe('製品の説明（素材・用途・機能・加工度合い等）。必須。判定には使わず、根拠の記録として応答に返す'),
+export const VerifyHsCodeRequestSchema = z.object({
+  hsCode: z.string().min(1, 'hsCode は必須です').describe('検証したいコード（米国の HTS は例 "9503.00.0073"、EU の CN 8 桁・TARIC 10 桁は例 "6912.00.29.90"）。推測ではなく既知・候補のコードを指定すること'),
+  productDescription: z.string().min(1, 'productDescription は必須です').describe('製品の説明（素材・用途・機能・加工度合い等）。必須。米国の照合では使わず根拠の記録として返す。EU の照合ではモデルに渡す（候補の並びに効く）'),
+  tariff: z
+    .enum(['us', 'eu'])
+    .optional()
+    .describe('どの国の表で照合するか。"us"（既定）は手元の USITC の HTS、"eu" はモデルの EU の小包の表（CN・TARIC。英国歳入関税庁の北アイルランド版の写し）')
+    .meta({ default: 'us' }),
 });
+
+/** 関税分類の質問の答え（decisionPoints の選択肢の next が運ぶ） */
+// 上限: 応答の next は、選択肢ごとに attrs の写しを運ぶので、大きな attrs は応答で何倍にも膨らむ（zeiban v0.9.0 の属性は 7 つ・名前 12 字・値 21 字・1 つの属性の値 16 個まで）
+const HTS_ATTR_TEXT = z.string().max(64);
+const HtsAttrsSchema = z
+  .record(HTS_ATTR_TEXT, z.union([HTS_ATTR_TEXT, z.array(HTS_ATTR_TEXT).max(32), z.null()]))
+  .refine((attrs) => Object.keys(attrs).length <= 16, 'attrs の属性は 16 個までです')
+  .optional()
+  .describe('属性の質問の答え（{ "<attr>": 値 }。値は文字列か文字列の並び、null は「分からない（飛ばす）」。属性は 16 個まで、名前と値は 64 字まで、並びは 32 個まで）。前の応答の decisionPoints の選択肢の next の値をそのまま渡す');
+const HtsSkipSchema = z
+  .array(z.string().regex(/^(\d{2}){1,5}$/, 'skip は 2・4・6・8・10 桁の数字の並びです'))
+  .max(50)
+  .optional()
+  .describe('外す頭の桁の並び（「どれでもない」の答え）。前の応答の decisionPoints の noneOfThese の next の値をそのまま渡す');
+const HS_PREFIX_DESCRIPTION = 'もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の next の値をそのまま渡すと、その区分の下の行だけから選び直す';
 
 export const ProductComplianceRequestSchema = z.object({
   url: z.string().url('有効なURLを指定してください').optional().describe('商品ページのURL（Amazon、ECサイト、メーカー公式等。指定時は自動でスクレイピングして商品情報を取得）'),
@@ -722,7 +742,9 @@ export const ProductComplianceRequestSchema = z.object({
   hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か（true: ボタン電池・コイン電池またはリチウムイオン電池等を内蔵/同梱, false: 電池不使用）。HTSの推測には使わない（電池で動く品は品名か説明に書く）。batteryTypeがbutton_coinなら、CPSCの判定に16 CFR 1263を当て、注意書きを1行足す。falseでは何もしない（batteryType が button_coin だと 400）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   batteryType: z.enum(['button_coin', 'other']).optional().describe('電池の種類（button_coin: ボタン電池・コイン電池, other: リチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など）。button_coin は hasBattery を省いても電池あり（false とは矛盾で 400）。other は true のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   ...TradeFabricFieldsShape,
-  htsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の htsPrefix を渡すと、HTS の推測をその区分の下の行だけから選び直す'),
+  hsPrefix: z.string().optional().describe(`${HS_PREFIX_DESCRIPTION}（HTS の推測）`),
+  attrs: HtsAttrsSchema,
+  skip: HtsSkipSchema,
 });
 
 const GccPartyShape = {
@@ -770,7 +792,14 @@ export const PredictHtsCodeRequestSchema = z.object({
   targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下の子供向け, adult: 一般/大人向け, unknown: 未指定/不明）。【推測値のでっち上げ厳禁】CPSC証明書およびeFiling要件が分岐するため、不明な場合は省略すること'),
   foodContact: z.boolean().optional().describe('食品・飲料に接触する用途か（true: 飲食・調理用, false: 非食品用途）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること'),
   hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か。HTSの推測にもCPSC・FDAの判定にも使わない（電池で動く品は、品名か説明に書く）。【推測値のでっち上げ厳禁】不明な場合は省略すること'),
-  htsPrefix: z.string().optional().describe('もう分かっている頭の桁（2・4・6・8・10 桁の数字）。前の応答の decisionPoints の選択肢の htsPrefix を渡すと、その区分の下の行だけから選び直す'),
+  hsPrefix: z.string().optional().describe(HS_PREFIX_DESCRIPTION),
+  attrs: HtsAttrsSchema,
+  skip: HtsSkipSchema,
+  tariff: z
+    .enum(['us', 'eu', 'both'])
+    .optional()
+    .describe('国: "us"（米国の HTS 10 桁。関税率・CPSC・FDA・CBP 判例つき）、"eu"（EU の CN 8 桁・TARIC 10 桁だけ。税率は無い）、"both"（米国の答えに eu を足す。hsPrefix は 6 桁まで）')
+    .meta({ default: 'us' }),
 });
 export const ElevationRequestSchema = z.object({
   address: z.string().optional().describe('住所・地名文字列 (例: "東京都千代田区永田町1-7-1", "原宿")。番地まである住所は国土地理院、施設名・地名はNominatimで座標化し、Nominatimの未キャッシュ問い合わせは共有キューで1.1秒間隔を維持'),
@@ -2202,25 +2231,27 @@ export const CheckFdaRegulatedResultSchema = z.object({
   impactExplanation: z.string().optional().describe('判定分岐の影響説明'),
 });
 
-export const HtsCandidateSchema = z.object({
-  htsCode: z.string().describe('HTS 10桁コード (XXXX.XX.XXXX)'),
-  description: z.string().describe('USITC 公式品目解説 (英語)'),
+export const HsCandidateSchema = z.object({
+  code: z.string().describe('候補のコード（米国は "XXXX.XX.XXXX"、EU は 10 桁の数字）'),
+  description: z.string().describe('説明（米国は USITC の公式の解説、EU は小包の表の英語の道筋）'),
 });
 
-export const VerifyHtsCodeResultSchema = z.object({
-  htsCode: z.string().describe('検証対象の HTS コード'),
+export const VerifyHsCodeResultSchema = z.object({
+  tariff: z.enum(['us', 'eu']).describe('照合した表の国'),
+  hsCode: z.string().describe('検証対象のコード（入力の写し）'),
   productDescription: z.string().describe('指定された製品説明'),
-  verified: z.boolean().describe('USITC 公式データベースに実在するコードか'),
+  verified: z.boolean().describe('表に実在するコードか（米国は USITC、EU はモデルの EU の小包の表）'),
   matchLevel: z.enum(['exact', '6-digit-category', 'unmatched']).describe('一致レベル: "exact"(8桁または10桁の行が実在), "6-digit-category"(6桁類一致), "unmatched"(不一致)'),
-  hsCode: z.string().optional().describe('国際共通 6桁 HS コード'),
-  officialDescription: z.string().optional().describe('USITC 公式品名解説'),
-  officialPath: z.array(z.string()).optional().describe('公式の階層での位置（最上位の見出しから親まで）。"Other" のように説明だけでは分からないときの手がかり'),
-  generalRate: z.string().optional().describe('基本関税率 (General Rate of Duty)。その行に率が無ければ最も近い祖先の率を継承した値'),
-  otherRate: z.string().optional().describe('第2欄税率 (Column 2 Rate)'),
-  specialRate: z.string().optional().describe('特恵関税・特定協定税率 (Special Rate)'),
-  nearbyCandidates: z.array(HtsCandidateSchema).describe('近隣・関連する候補 HTS コード一覧'),
+  sixDigit: z.string().optional().describe('国際共通の 6 桁（"XXXX.XX"）'),
+  description: z.string().optional().describe('説明（米国は USITC の公式の解説、EU は小包の表の英語の道筋。CN の 8 桁なら下の行に共通の部分）'),
+  path: z.array(z.string()).optional().describe('公式の階層での位置（最上位の見出しから親まで。米国だけ）。"Other" のように説明だけでは分からないときの手がかり'),
+  generalRate: z.string().optional().describe('基本関税率 (General Rate of Duty。米国だけ)。その行に率が無ければ最も近い祖先の率を継承した値'),
+  otherRate: z.string().optional().describe('第2欄税率 (Column 2 Rate。米国だけ)'),
+  specialRate: z.string().optional().describe('特恵関税・特定協定税率 (Special Rate。米国だけ)'),
+  tableVersion: z.string().optional().describe('照合した表の版（EU だけ。例: "XI-20261216"）'),
+  nearbyCandidates: z.array(HsCandidateSchema).describe('近隣・関連する候補コード一覧（EU はモデルの上位 5 件まで）'),
   disclaimer: z.string().describe('法的免責事項文'),
-  source: z.literal('usitc-hts').describe('情報提供元 ("usitc-hts")'),
+  source: z.enum(['usitc-hts', 'zeiban-eu-pack']).describe('情報提供元（"usitc-hts" は USITC の HTS、"zeiban-eu-pack" はモデルの EU の小包の表）'),
   inputCompleteness: z.enum(['complete', 'partial']).optional().describe('入力充足度'),
   missingInputs: z.array(z.string()).optional().describe('不足項目一覧'),
   clarifyingQuestions: z.array(z.string()).optional().describe('確認質問'),
@@ -2236,14 +2267,24 @@ export const PredictHtsCandidateSchema = z.object({
   sources: z.array(z.enum(['model', 'cbp-ruling'])).optional().describe('この候補の出どころ: "model"(関税分類モデル), "cbp-ruling"(照会した CBP 分類判例にも、同じ6桁を挙げたものがある)'),
 });
 
+const HtsNextArgsSchema = z.object({
+  tariff: z.enum(['us', 'eu', 'both']).describe('国'),
+  hsPrefix: z.string().optional(),
+  attrs: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.null()])).optional(),
+  skip: z.array(z.string()).optional(),
+}).describe('この選択肢を選んだときに、次に呼ぶときの引数に重ねる値（それまでの hsPrefix・attrs・skip を合わせたもの）');
+
 export const HtsDecisionPointSchema = z.object({
-  question: z.string().describe('分類の確認質問。モデルの候補が最初に分かれる段の区分を尋ねる'),
+  kind: z.enum(['attribute', 'heading6', 'heading8', 'leaf10']).describe('質問の段: attribute（素材などの属性）、heading6（6 桁）、heading8（EU の 8 桁）、leaf10（10 桁）'),
+  tariff: z.enum(['us', 'eu']).optional().describe('国ごとの質問の国'),
+  question: z.string().describe('分類の確認質問。モデルの候補が最初に分かれる段を尋ねる'),
   options: z.array(z.object({
-    text: z.string().describe('公式の区分の説明文'),
-    htsCode: z.string().optional().describe('その区分の代表コード'),
-    generalRate: z.string().optional().describe('その区分の代表コードの一般関税率'),
-    htsPrefix: z.string().optional().describe('この選択肢を選んだときに、再実行で htsPrefix に渡す値'),
-  })).describe('選択肢。選んだ選択肢の htsPrefix を付けて再実行すると、その区分の下から選び直す'),
+    text: z.string().describe('選択肢の文（日本語があれば日本語 / 公式の英語）'),
+    code: z.string().optional().describe('その区分の代表コード（属性の質問には無い）'),
+    generalRate: z.string().optional().describe('その区分の代表コードの一般関税率（米国だけ）'),
+    next: HtsNextArgsSchema,
+  })).describe('選択肢。選んだ選択肢の next を引数に重ねて再実行すると、その答えで選び直す'),
+  noneOfThese: z.object({ text: z.string(), next: HtsNextArgsSchema }).optional().describe('「どれでもない」。next を引数に重ねて再実行すると、選択肢の区分を外して選び直す'),
 });
 
 const PredictHtsRulingSchema = z.object({
@@ -2260,7 +2301,6 @@ export const PredictHtsEvidenceSchema = z.object({
     name: z.string().describe('関税分類モデルの名前'),
     version: z.string().describe('モデルの版'),
     htsRelease: z.string().describe('モデルが持つ関税率表の版（例: "2026HTSRev22"）。説明文と税率は、手元の最新の表から引く'),
-    reader: z.enum(['ja']).optional().describe('日本語用の層で読んだとき "ja"'),
     url: z.string().describe('モデルの配布元'),
   }).describe('推測に使った関税分類モデル'),
   crossStatus: z.enum(['ok', 'no_rulings', 'unavailable']).describe('CBP 判例(CROSS)の照会結果: "ok"(判例あり), "no_rulings"(該当なし。英語の語が無い品名では照会しない), "unavailable"(判例の索引の準備中・取得の失敗など)。判例は推測には使わず、根拠として添えるだけ'),
@@ -2271,9 +2311,29 @@ export const PredictHtsEvidenceSchema = z.object({
   otherRulings: z.array(PredictHtsRulingSchema).optional().describe('照会した判例のうち、別の6桁を挙げているもの（上位3件）。商品がその判例の品と同じなら、判例の側を確かめる'),
 });
 
+const PredictHtsEuSchema = z.object({
+  cnCode: z.string().describe('CN の 8 桁（数字だけ。例: "69120029"）'),
+  taricCode: z.string().describe('TARIC の 10 桁（数字だけ。例: "6912002990"）'),
+  description: z.string().describe('表の英語の道筋'),
+  descriptionJa: z.string().optional().describe('6 桁までの公式の日本語（関税定率法の別表）'),
+  sixDigit: z.string().describe('6 桁（例: "6912.00"）'),
+  score: z.number().describe('モデルの「この 10 桁が正しい確率」(0〜100)'),
+  confidence: z.enum(['high', 'medium', 'low']).describe('モデルの「6 桁までが正しい確率」から（米国と同じ線: high 0.9 以上、medium 0.5 以上）'),
+  candidates: z.array(z.object({
+    taricCode: z.string().describe('TARIC の 10 桁'),
+    description: z.string().describe('表の英語の道筋'),
+    score: z.number().describe('候補の中での割合 (0〜100)。正しい確率ではない'),
+  })).describe('上位候補（最大 5 件。先頭は taricCode と同じ）'),
+  tableVersion: z.string().describe('表の版（例: "XI-20261216"）'),
+  source: z.string().describe('表の出どころ（英国 HMRC の Trade Tariff の北アイルランド版を、関税分類モデルの小包に収めたもの。EU の公式の表とは照合していない）'),
+  model: z.object({ name: z.string(), version: z.string(), url: z.string() }).describe('推測に使った関税分類モデル'),
+  note: z.string().optional().describe('米国と EU で 6 桁が違うときの注意（tariff: both）'),
+}).describe('EU の CN・TARIC の答え（tariff: eu・both）。税率は無い');
+
 export const PredictHtsCodeResultSchema = z.object({
-  detectedSubheading: z.string().describe('推定された 6桁 HS 号 (例: "9503.00")'),
-  category: z.string().describe('最有力コードの属する公式の見出しの説明'),
+  tariff: z.enum(['us', 'eu', 'both']).describe('国（要求の tariff）'),
+  detectedSubheading: z.string().describe('推定された 6桁 HS 号 (例: "9503.00")。tariff: eu は EU の 6 桁'),
+  category: z.string().optional().describe('最有力コードの属する公式の見出しの説明（米国だけ）'),
   bestMatch: z.object({
     htsCode: z.string().describe('最有力候補 HTS 10桁コード'),
     description: z.string().describe('最有力品目の説明'),
@@ -2286,10 +2346,11 @@ export const PredictHtsCodeResultSchema = z.object({
     reason: z.string().describe('推論理由・分類根拠'),
     cpsc: CpscCertificateCheckResultSchema.optional().describe('該当品目の CPSC 規制判定結果'),
     fda: CheckFdaRegulatedResultSchema.optional().describe('該当品目の FDA 規制判定結果'),
-  }).describe('最適マッチ品目'),
-  candidates: z.array(PredictHtsCandidateSchema).describe('上位候補（モデルの上位の10桁の行、最大5件。先頭は最有力と同じ）'),
+  }).optional().describe('最適マッチ品目（米国だけ）'),
+  candidates: z.array(PredictHtsCandidateSchema).optional().describe('上位候補（モデルの上位の10桁の行、最大5件。先頭は最有力と同じ。米国だけ）'),
   decisionPoints: z.array(HtsDecisionPointSchema).optional().describe('モデルの候補が、公式の階層のどこで最初に分かれるか。missingInputs に classificationDetail があるときは、利用者に確かめる（モデルが、聞いたほうがよいと判断したか、confidence が low）'),
-  evidence: PredictHtsEvidenceSchema.describe('根拠: 使ったモデル、参照したデータの取得日時、CBP 判例'),
+  evidence: PredictHtsEvidenceSchema.optional().describe('根拠: 使ったモデル、参照したデータの取得日時、CBP 判例（米国だけ）'),
+  eu: PredictHtsEuSchema.optional(),
   disclaimer: z.string().describe('法的免責事項文'),
   inputCompleteness: z.enum(['complete', 'partial']).optional().describe('入力充足度'),
   missingInputs: z.array(z.string()).optional().describe('未指定項目一覧（classificationDetail: 分類の確認が必要）'),
@@ -2313,7 +2374,7 @@ export const CheckProductComplianceResultSchema = z.object({
   missingInputs: z.array(z.string()).optional().describe('不足情報項目'),
   clarifyingQuestions: z.array(z.string()).optional().describe('LLM がユーザーに尋ねるべき確認質問リスト'),
   impactExplanation: z.string().optional().describe('不足項目が判定に与える影響解説'),
-  htsVerification: VerifyHtsCodeResultSchema.optional().describe('HTS コード実在検証結果'),
+  htsVerification: VerifyHsCodeResultSchema.optional().describe('HTS コード実在検証結果'),
   htsPrediction: PredictHtsCodeResultSchema.optional().describe('HTS コード推論結果'),
   fda: CheckFdaRegulatedResultSchema.optional().describe('FDA 規制フラグ・Prior Notice 判定'),
   cpsc: CpscCertificateCheckResultSchema.optional().describe('CPSC 証明書・eFiling 義務化判定'),
@@ -3566,22 +3627,22 @@ export function generateOpenApiDocument() {
           },
         },
       },
-      '/trade/hts-verify': {
+      '/trade/hs-verify': {
         post: {
-          summary: 'HTS/HSコード実在確認・検証（USITC公式データ照合・10桁特定ヒアリング誘導対応）',
+          summary: 'HS コードの実在確認・検証（米国は USITC の HTS、EU〔tariff: "eu"〕はモデルの EU の小包の表で照合。10 桁の特定の確認質問つき）',
           requestBody: {
             content: {
               'application/json': {
-                schema: zodToOpenApiSchema(VerifyHtsCodeRequestSchema),
+                schema: zodToOpenApiSchema(VerifyHsCodeRequestSchema),
               },
             },
           },
           responses: {
             '200': {
-              description: 'HTS 実在検証結果・公式品目解説・基本関税率・近隣候補',
+              description: '実在検証結果・説明・近隣候補（税率は米国だけ）',
               content: {
                 'application/json': {
-                  schema: zodToOpenApiSchema(VerifyHtsCodeResultSchema),
+                  schema: zodToOpenApiSchema(VerifyHsCodeResultSchema),
                 },
               },
             },
@@ -3610,9 +3671,9 @@ export function generateOpenApiDocument() {
           },
         },
       },
-      '/trade/hts-predict': {
+      '/trade/hs-predict': {
         post: {
-          summary: '商品情報からのHTS/HSコード推測（関税分類モデルが10桁の候補を出し、USITC公式データの説明・関税率と、根拠のCBP分類判例、分岐点の確認質問を添える）。入力は英語でも日本語でもよい',
+          summary: '商品情報からのHTS/HSコード推測（関税分類モデルが10桁の候補を出し、USITC公式データの説明・関税率と、根拠のCBP分類判例、分岐点の確認質問を添える。tariff で EU の CN・TARIC も）。入力は英語でも日本語でもよい',
           requestBody: {
             content: {
               'application/json': {
@@ -3630,7 +3691,7 @@ export function generateOpenApiDocument() {
               },
             },
             '400': {
-              description: '入力の誤り: productName が空、または htsPrefix が 2・4・6・8・10 桁の数字でない（INVALID_INPUT）',
+              description: '入力の誤り: productName が空、hsPrefix が 2・4・6・8・10 桁の数字でない、tariff: both で hsPrefix が 8 桁以上、知らない属性の値、hsPrefix と skip で行が残らない（INVALID_INPUT）',
             },
           },
         },
