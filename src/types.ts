@@ -705,6 +705,12 @@ export const FdaRegulatedCheckRequestSchema = z.object({
   foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true: 接触, false: 非接触）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。ツール側が判定影響と確認質問を返却します'),
 });
 
+export const EudrCheckRequestSchema = z.object({
+  cnCode: z.string().min(1, 'cnCode は必須です').describe('EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"。/trade/hs-predict の tariff: "eu" の cnCode・taricCode を渡せる）。米国の HTS は、共通の 6 桁まで。【推測値の入力厳禁】'),
+  usesCommodity: z.boolean().optional().describe('附属書 I の行の産品（牛・カカオ・コーヒー・油ヤシ・天然ゴム・大豆・木材のうち、その行のもの）を含むか、使って作った品か。【推測値の入力厳禁】分からなければ省く（確認の質問を返す）'),
+  exclusionApplies: z.boolean().optional().describe('行の除外（中古品・廃棄物・包装・医薬品の製造用など）か、全体の除外（見本など）に当たるか。【推測値の入力厳禁】分からなければ省く（確認の質問を返す）'),
+});
+
 export const VerifyHsCodeRequestSchema = z.object({
   hsCode: z.string().min(1, 'hsCode は必須です').describe('検証したいコード（米国の HTS は例 "9503.00.0073"、EU の CN 8 桁・TARIC 10 桁は例 "6912.00.29.90"）。推測ではなく既知・候補のコードを指定すること'),
   productDescription: z.string().min(1, 'productDescription は必須です').describe('製品の説明（素材・用途・機能・加工度合い等）。必須。米国の照合では使わず根拠の記録として返す。EU の照合ではモデルに渡す（候補の並びに効く）'),
@@ -2231,6 +2237,33 @@ export const CheckFdaRegulatedResultSchema = z.object({
   impactExplanation: z.string().optional().describe('判定分岐の影響説明'),
 });
 
+const EudrRowSchema = z.object({
+  code: z.string().describe('附属書 I の番号（例: "9401 61 00"）'),
+  ex: z.boolean().describe('「ex」: 番号の一部だけが対象'),
+  commodity: z.enum(['cattle', 'cocoa', 'coffee', 'oil_palm', 'rubber', 'soya', 'wood']).describe('この行の産品'),
+  commodityJa: z.string().describe('産品の日本語'),
+  description: z.string().describe('行の公式の英語'),
+  exclusions: z.array(z.string()).describe('この行の除外（参考訳）'),
+  appliesFrom: z.string().describe('適用日 (YYYY-MM-DD)'),
+  appliesFromSmall: z.string().describe('2024-12-31 までに設立された小さい事業者（個人・零細・小規模）の適用日'),
+});
+
+export const CheckEudrResultSchema = z.object({
+  status: z.enum(['in_scope', 'needs_confirmation', 'out_of_scope', 'not_listed']).describe('in_scope: 対象 / needs_confirmation: 行に関わるが、事実が足りない（clarifyingQuestions） / out_of_scope: 行に当たるが、渡された答えで対象外 / not_listed: 附属書 I に無い'),
+  cnCode: z.string().describe('判定した番号（数字だけ）'),
+  matches: z.array(EudrRowSchema).describe('当たった行'),
+  narrowerRows: z.array(EudrRowSchema).optional().describe('渡された番号より細かい行（番号が粗くて決められないとき）'),
+  notes: z.array(z.string()).describe('どの行にもかかる除外'),
+  nextActions: z.array(z.string()).describe('次にすること（対象か、対象かもしれないときは、規則が求めること）'),
+  annexVersion: z.string().describe('附属書 I の統合版の日付 (YYYY-MM-DD)'),
+  sourceUrl: z.string().describe('附属書 I の本文（EU 出版局の統合版）'),
+  disclaimer: z.string().describe('免責事項文'),
+  inputCompleteness: z.enum(['complete', 'partial']).describe('入力充足度'),
+  missingInputs: z.array(z.string()).optional().describe('足りない引数（cnCode: 番号が粗い・usesCommodity・exclusionApplies）'),
+  clarifyingQuestions: z.array(z.string()).optional().describe('ユーザーへの確認質問リスト'),
+  impactExplanation: z.string().describe('答えの理由と適用日'),
+});
+
 export const HsCandidateSchema = z.object({
   code: z.string().describe('候補のコード（米国は "XXXX.XX.XXXX"、EU は 10 桁の数字）'),
   description: z.string().describe('説明（米国は USITC の公式の解説、EU は小包の表の英語の道筋）'),
@@ -3623,6 +3656,31 @@ export function generateOpenApiDocument() {
                   schema: zodToOpenApiSchema(CheckFdaRegulatedResultSchema),
                 },
               },
+            },
+          },
+        },
+      },
+      '/trade/eudr-check': {
+        post: {
+          summary: 'EU の森林破壊防止規則（EUDR）の附属書 I の対象かを、CN・TARIC の番号から判定（産品・除外の確認質問つき）',
+          requestBody: {
+            content: {
+              'application/json': {
+                schema: zodToOpenApiSchema(EudrCheckRequestSchema),
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description: '対象か・当たった行・適用日・確認質問',
+              content: {
+                'application/json': {
+                  schema: zodToOpenApiSchema(CheckEudrResultSchema),
+                },
+              },
+            },
+            '400': {
+              description: '入力の誤り: cnCode が無い、4・6・8・10 桁の数字でない（INVALID_INPUT）',
             },
           },
         },

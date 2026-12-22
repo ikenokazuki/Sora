@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   checkCpscCertificate,
+  checkEudr,
   checkFdaRegulated,
   checkProductCompliance,
   generateGccCertificate,
@@ -9,7 +10,7 @@ import {
   TradeInputError,
   verifyHsCode,
 } from '../scraper.js';
-import { CpscCertificateCheckRequestSchema, GenerateGccCertificateRequestSchema, PredictHtsCodeRequestSchema, ProductComplianceRequestSchema } from '../types.js';
+import { CpscCertificateCheckRequestSchema, EudrCheckRequestSchema, GenerateGccCertificateRequestSchema, PredictHtsCodeRequestSchema, ProductComplianceRequestSchema } from '../types.js';
 import { errorMessage } from '../errors.js';
 import { registerTool, toolJson } from './registry.js';
 import { notUrl, onlyForMode, usageError } from './args.js';
@@ -19,46 +20,57 @@ import type { ToolRegistrationContext } from './registry.js';
 /** 🚢 Category: Trade Compliance (モジュール: 'trade') */
 export function registerTradeTools(context: ToolRegistrationContext): void {
   const { mcpServer, toolCatalog, sessionActivated, deferredDefault } = context;
-  // Tool: check_regulations (HTSコードからCPSC・FDAの規制を判定。agencies で選ぶ) - DEFERRED
-  // agencies の機関ごとの節。機関を足すときは、ここに 1 項目足す（args はその機関の引数、check は足りない引数の検査）。
-  // 節の中身は、統合前のツールの応答のまま（REST の /trade/cpsc-check・/trade/fda-check と同じ）
-  type RegulationArgs = Omit<z.infer<typeof CpscCertificateCheckRequestSchema>, 'targetAge'>
-    & Partial<Pick<z.infer<typeof CpscCertificateCheckRequestSchema>, 'targetAge'>> & { foodContact?: boolean };
+  // Tool: check_regulations (米国の CPSC・FDA と EU の EUDR の規制を判定。agencies で選ぶ) - DEFERRED
+  // agencies の機関・規則ごとの節。足すときは、ここに 1 項目足す（args はその節の引数、check は足りない引数の検査）。
+  // 節の中身は、REST の /trade/cpsc-check・/trade/fda-check・/trade/eudr-check と同じ
+  type RegulationArgs = Partial<z.infer<typeof CpscCertificateCheckRequestSchema>> & Partial<z.infer<typeof EudrCheckRequestSchema>> & { foodContact?: boolean };
   type RegulationSection = {
     label: string;
     usage: string;
-    args: Array<Exclude<keyof RegulationArgs, 'htsCode'>>;
+    args: Array<keyof RegulationArgs>;
     check?: (args: RegulationArgs) => string | undefined;
     run: (input: RegulationArgs) => unknown;
   };
+  const NEEDS_HTS = 'htsCode（米国の HTS コード）が必要です。EU の EUDR だけなら agencies: ["eudr"] と cnCode。';
   const REGULATION_SECTIONS: Record<string, RegulationSection> = {
     cpsc: {
       label: 'CPSC certificate check',
-      usage: 'CPSC の証明書と eFiling。targetAge（必須。不明なら "unknown"）・material・hasBattery・batteryType・fabricSurface・fabricWeightOzPerSqYd',
-      args: ['targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd'],
-      check: ({ targetAge }) => (targetAge ? undefined : 'agencies に cpsc を含むとき（既定）は targetAge が必要です（不明なら "unknown"）。FDA だけなら agencies: ["fda"]。'),
-      run: (input) => checkCpscCertificate({ ...input, targetAge: input.targetAge! }),
+      usage: 'CPSC の証明書と eFiling。htsCode（必須。米国の HTS コード）・targetAge（必須。不明なら "unknown"）・material・hasBattery・batteryType・fabricSurface・fabricWeightOzPerSqYd',
+      args: ['htsCode', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd'],
+      check: ({ htsCode, targetAge }) =>
+        !htsCode?.trim() ? `agencies に cpsc を含むとき（既定）は ${NEEDS_HTS}`
+          : targetAge ? undefined : 'agencies に cpsc を含むとき（既定）は targetAge が必要です（不明なら "unknown"）。FDA だけなら agencies: ["fda"]。',
+      run: (input) => checkCpscCertificate({ ...input, htsCode: input.htsCode!, targetAge: input.targetAge! }),
     },
     fda: {
       label: 'FDA regulation check',
-      usage: 'FDA の規制対象と FD フラグ。foodContact',
-      args: ['foodContact'],
-      run: (input) => checkFdaRegulated(input),
+      usage: 'FDA の規制対象と FD フラグ。htsCode（必須）・foodContact',
+      args: ['htsCode', 'foodContact'],
+      check: ({ htsCode }) => (htsCode?.trim() ? undefined : `agencies に fda を含むとき（既定）は ${NEEDS_HTS}`),
+      run: (input) => checkFdaRegulated({ ...input, htsCode: input.htsCode! }),
+    },
+    eudr: {
+      label: 'EUDR check',
+      usage: 'EU の森林破壊防止規則（EUDR）の附属書 I の対象か。cnCode（必須。EU の CN・TARIC）・usesCommodity・exclusionApplies',
+      args: ['cnCode', 'usesCommodity', 'exclusionApplies'],
+      check: ({ cnCode }) => (cnCode?.trim() ? undefined : 'agencies に eudr を含むときは cnCode（EU の CN・TARIC の番号）が必要です。分からなければ lookup_hs の tariff: "eu" で調べてください。'),
+      run: (input) => checkEudr({ ...input, cnCode: input.cnCode! }),
     },
   };
   const AGENCIES = Object.keys(REGULATION_SECTIONS);
-  const AGENCIES_DEFAULT = AGENCIES;
-  const REGULATION_USAGE = `使い方: htsCode（必須）を、agencies で選んだ機関で判定する（${AGENCIES.map((agency) => `${agency}: ${REGULATION_SECTIONS[agency].usage}`).join('。')}）。既定は ${JSON.stringify(AGENCIES_DEFAULT)}。`;
+  /** 既定は米国の 2 つ。EUDR は、頼まれたときだけ */
+  const AGENCIES_DEFAULT = ['cpsc', 'fda'];
+  const REGULATION_USAGE = `使い方: agencies で選んだ機関・規則で判定する（${AGENCIES.map((agency) => `${agency}: ${REGULATION_SECTIONS[agency].usage}`).join('。')}）。既定は ${JSON.stringify(AGENCIES_DEFAULT)}。`;
   registerTool(
     mcpServer,
     toolCatalog,
     sessionActivated,
     'check_regulations',
     'trade',
-    '【必須・即時推測厳禁】HTSコードの商品が米国のCPSC・FDAの規制の対象になるか（規制の判定）は、推測せず必ず本ツールを実行してください。HTSコードの照合・推測は lookup_hs。agenciesで機関を選ぶ（既定は両方）。cpsc: CPSC適合証明書（GCC/CPC）要否と2026年7月完全義務化されたCBP ACE電子申告（eFiling）義務、非対象時のACE免責申告コード(Disclaimer)と根拠条文（16 CFR）。fda: FDA規制対象（FD1〜FD4フラグ・Prior Notice要否・MoCRA・ACE免責Disclaimer要件）。素材・年齢層・食品接触用途が不明な場合は推測で埋めず、未指定/unknownで呼び出すこと。不足時は確認質問(clarifyingQuestions)と影響説明を返却します。返却: { agencies, cpsc: { certificateRequired, eFilingRequired, applicableRegulations, clarifyingQuestions, impactExplanation }, fda: { fdaRegulatedLikely, fdFlag, possiblePrograms, priorNoticeRequired, clarifyingQuestions, impactExplanation } }',
+    '【必須・即時推測厳禁】商品が米国のCPSC・FDAの規制や、EU の森林破壊防止規則（EUDR）の対象になるか（規制の判定）は、推測せず必ず本ツールを実行してください。コードの照合・推測は lookup_hs。agenciesで選ぶ（既定は米国の cpsc と fda）。cpsc: CPSC適合証明書（GCC/CPC）要否と2026年7月完全義務化されたCBP ACE電子申告（eFiling）義務、非対象時のACE免責申告コード(Disclaimer)と根拠条文（16 CFR）。fda: FDA規制対象（FD1〜FD4フラグ・Prior Notice要否・MoCRA・ACE免責Disclaimer要件）。eudr: EU の CN・TARIC の番号（cnCode）が附属書 I の対象か、適用日、要る申告（木材・紙・家具・ゴム・牛・カカオ・コーヒー・大豆・パーム油の品）。素材・年齢層・食品接触用途・産品の使用が不明な場合は推測で埋めず、未指定/unknownで呼び出すこと。不足時は確認質問(clarifyingQuestions)と影響説明を返却します。返却: { agencies, cpsc: { certificateRequired, eFilingRequired, applicableRegulations, clarifyingQuestions, impactExplanation }, fda: { fdaRegulatedLikely, fdFlag, possiblePrograms, priorNoticeRequired, clarifyingQuestions, impactExplanation }, eudr: { status, matches, annexVersion, clarifyingQuestions, impactExplanation } }',
     {
-      htsCode: z.string().min(1).describe('HTSコード（例: "9503.00.0073", "3004.90.0000"）。判定の主軸キー'),
-      agencies: z.array(z.string()).optional().describe(`判定する機関 (${AGENCIES.join('・')}。既定 ${JSON.stringify(AGENCIES_DEFAULT)})。cpsc: CPSC適合証明書とeFiling、fda: FDA規制対象とFDフラグ`).meta({ default: AGENCIES_DEFAULT }),
+      htsCode: z.string().optional().describe('米国の HTS コード（例: "9503.00.0073", "3004.90.0000"）。cpsc・fda の判定の主軸キーで、agencies に cpsc か fda を含むとき（既定）は必須'),
+      agencies: z.array(z.string()).optional().describe(`判定する機関・規則 (${AGENCIES.join('・')}。既定 ${JSON.stringify(AGENCIES_DEFAULT)})。cpsc: CPSC適合証明書とeFiling、fda: FDA規制対象とFDフラグ、eudr: EU の森林破壊防止規則の対象か`).meta({ default: AGENCIES_DEFAULT }),
       targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下, adult: 一般/大人, unknown: 未指定/不明）。12歳以下は GCC でなく CPC。agencies に cpsc を含むとき（既定）は必須。【推測値の入力厳禁】不明な場合は"unknown"を指定すること。cpsc のときだけ'),
       material: z.string().optional().describe('主な素材。衣料では繊維の組成（"100% polyester" の形）で 16 CFR 1610.1(d)(2) の免除を決める。ほかでは確認の質問を出すか消すかだけ。【推測値の入力厳禁】不明な場合は省略すること。cpsc のときだけ'),
       hasBattery: CpscCertificateCheckRequestSchema.shape.hasBattery,
@@ -66,6 +78,9 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       fabricSurface: CpscCertificateCheckRequestSchema.shape.fabricSurface,
       fabricWeightOzPerSqYd: CpscCertificateCheckRequestSchema.shape.fabricWeightOzPerSqYd,
       foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true: 接触, false: 非接触）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。fda のときだけ'),
+      cnCode: z.string().optional().describe('EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"。lookup_hs の tariff: "eu" の cnCode）。agencies に eudr を含むとき必須。【推測値の入力厳禁】。eudr のときだけ'),
+      usesCommodity: z.boolean().optional().describe(`${EudrCheckRequestSchema.shape.usesCommodity.description}。eudr のときだけ`),
+      exclusionApplies: z.boolean().optional().describe(`${EudrCheckRequestSchema.shape.exclusionApplies.description}。eudr のときだけ`),
     },
     async (args) => {
       // 空の配列は省略と同じ（args.ts の given と同じ読み方）
@@ -81,16 +96,20 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
           const missing = section.check?.(args);
           if (missing) return usageError(`${missing}${REGULATION_USAGE}`);
         } else {
+          // 2 つの機関が使う引数（htsCode）は、その両方を挙げて断る
+          const users = (key: keyof RegulationArgs) => AGENCIES.filter((a) => REGULATION_SECTIONS[a].args.includes(key));
           const only = section.args.filter((key) => !accepted.has(key));
-          const invalid = onlyForMode(`agencies: ${JSON.stringify(agencies)}`, [`agencies に ${agency} を含むとき`], args, only, REGULATION_USAGE);
-          if (invalid) return usageError(invalid);
+          for (const group of new Set(only.map((key) => users(key).join()))) {
+            const invalid = onlyForMode(`agencies: ${JSON.stringify(agencies)}`, group.split(',').map((a) => `agencies に ${a} を含むとき`), args, only.filter((key) => users(key).join() === group), REGULATION_USAGE);
+            if (invalid) return usageError(invalid);
+          }
         }
       }
       // サービスには、その機関の旧ツールの引数だけを渡す
       const answer: Record<string, unknown> = { agencies };
       for (const agency of agencies) {
         const section = REGULATION_SECTIONS[agency];
-        const input = { htsCode: args.htsCode, ...Object.fromEntries(section.args.filter((key) => args[key] !== undefined).map((key) => [key, args[key]])) };
+        const input = Object.fromEntries(section.args.filter((key) => args[key] !== undefined).map((key) => [key, args[key]]));
         try {
           answer[agency] = await section.run(input);
         } catch (err) {
@@ -99,7 +118,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       }
       return { content: [{ type: 'text', text: toolJson(answer) }] };
     },
-    { defaultEnabled: deferredDefault, keywords: ['CPSC', 'GCC', 'CCC', 'eFiling', '適合証明書', 'FDA', '食品医薬品局', 'Prior Notice', '事前通知', 'FD Flag', 'MoCRA', '規制判定', '輸出', '輸入', 'HTS', '貿易', 'コンプライアンス', 'check_cpsc_certificate', 'check_fda_regulated'] },
+    { defaultEnabled: deferredDefault, keywords: ['CPSC', 'GCC', 'CCC', 'eFiling', '適合証明書', 'FDA', '食品医薬品局', 'Prior Notice', '事前通知', 'FD Flag', 'MoCRA', '規制判定', '輸出', '輸入', 'HTS', '貿易', 'コンプライアンス', 'check_cpsc_certificate', 'check_fda_regulated', 'EUDR', '森林破壊防止規則', 'EU規制', 'EU輸出', 'deforestation'] },
   );
 
   // Tool: lookup_hs (HTS/HSコードの照合と推測。hsCode の有無で選ぶ) - DEFERRED

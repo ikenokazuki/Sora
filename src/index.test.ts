@@ -3472,6 +3472,20 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(checkJson.possiblePrograms).toContain('DRU');
   });
 
+  it('POST /trade/eudr-check: 附属書 I の対象かを返し、番号が無い・読めないときは 400', async () => {
+    const post = (body: unknown) =>
+      app.request('/trade/eudr-check', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    for (const bad of [{}, { cnCode: '' }, { cnCode: 'abc' }, { cnCode: '44' }, { cnCode: '4419.90.00', usesCommodity: 'yes' }]) {
+      const res = await post(bad);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as any).code).toBe('INVALID_INPUT');
+    }
+    const ask = await post({ cnCode: '4419.90.00' });
+    expect(ask.status).toBe(200);
+    expect(await ask.json()).toMatchObject({ status: 'needs_confirmation', missingInputs: ['usesCommodity', 'exclusionApplies'] });
+    expect(await (await post({ cnCode: '4419.90.00', usesCommodity: true, exclusionApplies: false })).json()).toMatchObject({ status: 'in_scope' });
+  });
+
   it('POST /trade/hs-verify should handle REST requests', async () => {
     const resEmpty = await app.request('/trade/hs-verify', {
       method: 'POST',

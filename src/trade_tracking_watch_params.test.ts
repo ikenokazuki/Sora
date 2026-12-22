@@ -35,7 +35,7 @@ const post = (path: string, body: unknown) =>
 
 // 消した引数: ここに無い引数は MCP のスキーマに出ない
 const expectedProps: Record<string, string[]> = {
-  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact'],
+  check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'cnCode', 'usesCommodity', 'exclusionApplies'],
   check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'hsPrefix', 'attrs', 'skip'],
   lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip', 'tariff'],
   track_package: ['trackingNumber', 'carrier', 'preferredCarriers', 'noCache'],
@@ -43,7 +43,7 @@ const expectedProps: Record<string, string[]> = {
 };
 
 describe('貿易・荷物・監視の MCP の引数', () => {
-  test('消した引数はスキーマに無い。check_regulations の htsCode は必須のまま（lookup_hs の description の要否は hsCode の有無で、ハンドラが確かめる）', async () => {
+  test('消した引数はスキーマに無い。check_regulations の htsCode・cnCode と lookup_hs の description の要否は、ハンドラが確かめる', async () => {
     await withClient(async (client) => {
       const { tools } = await client.listTools();
       for (const [name, keys] of Object.entries(expectedProps)) {
@@ -51,7 +51,7 @@ describe('貿易・荷物・監視の MCP の引数', () => {
         expect(Object.keys(schema.properties ?? {}).sort(), name).toEqual([...keys].sort());
       }
       const regulations = tools.find((t) => t.name === 'check_regulations')?.inputSchema as { required?: string[] };
-      expect(regulations.required).toEqual(['htsCode']);
+      expect(regulations.required ?? []).toEqual([]);
     });
   });
 
