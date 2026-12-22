@@ -51,8 +51,8 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     },
     eudr: {
       label: 'EUDR check',
-      usage: 'EU の森林破壊防止規則（EUDR）の附属書 I の対象か。cnCode（必須。EU の CN・TARIC）・usesCommodity・exclusionApplies',
-      args: ['cnCode', 'usesCommodity', 'exclusionApplies'],
+      usage: 'EU の森林破壊防止規則（EUDR）の附属書 I の対象か。cnCode（必須。EU の CN・TARIC）・usesCommodity・exclusion',
+      args: ['cnCode', 'usesCommodity', 'exclusion'],
       check: ({ cnCode }) => (cnCode?.trim() ? undefined : 'agencies に eudr を含むときは cnCode（EU の CN・TARIC の番号）が必要です。分からなければ lookup_hs の tariff: "eu" で調べてください。'),
       run: (input) => checkEudr({ ...input, cnCode: input.cnCode! }),
     },
@@ -80,7 +80,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       foodContact: z.boolean().optional().describe('食品・飲料接触用途か（true: 接触, false: 非接触）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略すること。fda のときだけ'),
       cnCode: z.string().optional().describe('EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"。lookup_hs の tariff: "eu" の cnCode）。agencies に eudr を含むとき必須。【推測値の入力厳禁】。eudr のときだけ'),
       usesCommodity: z.boolean().optional().describe(`${EudrCheckRequestSchema.shape.usesCommodity.description}。eudr のときだけ`),
-      exclusionApplies: z.boolean().optional().describe(`${EudrCheckRequestSchema.shape.exclusionApplies.description}。eudr のときだけ`),
+      exclusion: EudrCheckRequestSchema.shape.exclusion.describe(`${EudrCheckRequestSchema.shape.exclusion.description}。eudr のときだけ`),
     },
     async (args) => {
       // 空の配列は省略と同じ（args.ts の given と同じ読み方）

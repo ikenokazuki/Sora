@@ -36,7 +36,7 @@
 
 ## 判定
 
-入力は `cnCode`（4・6・8・10 桁。6 桁までは米国の HTS と共通）、`usesCommodity`、`exclusionApplies`（どちらも true・false。分からなければ省く）。
+入力は `cnCode`（4・6・8・10 桁。6 桁までは米国の HTS と共通）、`usesCommodity`（true・false）、`exclusion`（当たる除外の名前。どれでもなければ `none`）。分からなければ省く。除外は行ごとに違うので、はい・いいえでなく名前で受け取り、その行にあるかをコードが確かめる（レビューで直した）。
 
 答え `status`:
 
@@ -44,8 +44,8 @@
 - `needs_confirmation`: 行に当たるが、事実が足りない。`missingInputs` と質問を返す。
   - `cnCode`: 番号が行より粗い（例: 4012.90 は、行の 4012 90 30 を含むが同じではない）。
   - `usesCommodity`: 行が ex。
-  - `exclusionApplies`: 行に「〜を除く」がある。
-- `out_of_scope`: 行に当たるが、`usesCommodity: false` か `exclusionApplies: true`。
+  - `exclusion`: 行に「〜を除く」がある。
+- `out_of_scope`: 行に当たるが、`usesCommodity: false` か 効く `exclusion`。
 - `in_scope`: 行に当たり、聞くことが残っていない。
 
 桁の比べ方: 行の番号の末尾の `00` は「そこから先に分かれない」という意味なので、外して比べる（0206 21 00 は 0206.21 の全部）。
@@ -60,8 +60,9 @@
   - `eu`: CN を推測し（確度が low なら今と同じく質問で止める）、EUDR を判定する。米国の部分（HTS の照合・CPSC・FDA）は出さない。`htsCode` は米国のコードなので断る。
   - `both`: 米国の答えはそのまま、`eudr` を足す。
   - 応答に `product.cnCode` と `eudr` を足す。
-  - 推測の確度が high でなく、1 位が附属書 I に無いのに、ほかの候補が載っているときは、対象外と言い切らず、分類の確認を求める。
-  - 常時載るツールなので、足す引数は `tariff` だけにする。EUDR の質問の答えは、`check_regulations` の `cnCode`・`usesCommodity`・`exclusionApplies` で渡すよう案内する（推測のやり直しも要らない）。
+  - 推測の確度が high でなく、1 位が附属書 I に無いのに、ほかの候補が載っているときは、対象外と言い切らず、分類の確認を求める。確度は 6 桁までのものなので、同じ 6 桁のほかの 8 桁が載っていれば、確度に関わらず 8 桁を聞く（レビューで直した）。
+  - `both` で `htsCode` があれば、推測より、その共通の 6 桁を優先する（レビューで直した）。
+  - 常時載るツールなので、足す引数は `tariff` だけにする。EUDR の質問の答えは、`check_regulations` の `cnCode`・`usesCommodity`・`exclusion` で渡すよう案内する（推測のやり直しも要らない）。
 
 ## 作る順
 

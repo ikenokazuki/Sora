@@ -1039,9 +1039,9 @@ describe('HTS prediction and product compliance', () => {
         expect(res.product).not.toHaveProperty('htsCode');
         for (const key of ['htsVerification', 'fda', 'cpsc']) expect(res).not.toHaveProperty(key);
         expect(res.htsPrediction?.eu?.taricCode).toBe('4419119000');
-        expect(res.eudr).toMatchObject({ status: 'needs_confirmation', cnCode: '44191190', missingInputs: ['usesCommodity', 'exclusionApplies'] });
+        expect(res.eudr).toMatchObject({ status: 'needs_confirmation', cnCode: '44191190', missingInputs: ['usesCommodity', 'exclusion'] });
         expect(res.overallStatus).toBe('potential_action_required');
-        expect(res.missingInputs).toEqual(['usesCommodity', 'exclusionApplies']);
+        expect(res.missingInputs).toEqual(['usesCommodity', 'exclusion']);
         expect(res.clarifyingQuestions).toEqual(res.eudr!.clarifyingQuestions);
         // 答えの渡し方（常時載るこのツールには引数を足していない）
         expect(res.actionPlan.join('')).toContain('check_regulations（agencies: ["eudr"]、cnCode: "44191190"）');
@@ -1064,13 +1064,29 @@ describe('HTS prediction and product compliance', () => {
       it('推測が確かでなく、1 位は附属書 I に無いが候補は載っているとき、対象外と言い切らない', async () => {
         useEu(euAnswer(['3924100019', '4419119000', '4419900000'], { six: 0.6 }));
         const res = await checkProductCompliance({ ...BOARD, tariff: 'eu' });
-        expect(res.eudr?.status).toBe('not_listed');
+        // 欄だけを読む人にも、対象外と読ませない
+        expect(res.eudr).toMatchObject({ status: 'needs_confirmation', missingInputs: ['cnCode'] });
         expect(res.overallStatus).toBe('potential_action_required');
         expect(res.missingInputs).toContain('classificationDetail');
         expect(res.clarifyingQuestions!.join('')).toContain('4419 11 90');
+        expect(res.impactExplanation).not.toContain('対象ではありません');
+        expect(res.eudr!.impactExplanation).not.toContain('対象ではありません');
         // 確度が high なら、下の候補では迷わない
         useEu(euAnswer(['3924100019', '4419119000'], { six: 0.97 }));
         expect((await checkProductCompliance({ ...BOARD, tariff: 'eu' })).overallStatus).toBe('likely_exempt');
+      });
+
+      it('8 桁で対象が分かれる 6 桁（9401 91・4012 90・2916 19）では、確度が high でも、対象外と言い切らない', async () => {
+        // 確度は 6 桁までのもので、8 桁がどちらかは表さない。候補に対象の行が無くても同じ（2916 19）
+        for (const [codes, row] of [[['9401911000', '9401919000'], '9401 91 90'], [['4012902000'], '4012 90 30'], [['2916199500'], '2916 19 10']] as const) {
+          useEu(euAnswer([...codes], { six: 0.97 }));
+          for (const tariff of ['eu', 'both'] as const) {
+            const res = await checkProductCompliance({ ...BOARD, targetAge: 'adult', tariff });
+            expect(res.eudr?.status, row).toBe('needs_confirmation');
+            expect(res.clarifyingQuestions!.join(''), row).toContain(row);
+            expect(res.overallStatus, row).not.toBe('likely_exempt');
+          }
+        }
       });
 
       it('eu: 確度が low なら、判定せずに質問で止める', async () => {
@@ -1112,16 +1128,33 @@ describe('HTS prediction and product compliance', () => {
         expect((await checkProductCompliance({ ...shirt, tariff: 'both' })).overallStatus).toBe('potential_action_required');
         // EU の番号の確度が low なら、対象と出ても言い切らない
         useEu(euAnswer(['0901210000'], { six: 0.3 }), modelAnswer(['6109901007']));
-        const unsure = await checkProductCompliance({ ...shirt, tariff: 'both' });
+        const unsure = await checkProductCompliance({ ...shirt, htsCode: undefined, tariff: 'both' });
+        expect(unsure.eudr?.status).toBe('needs_confirmation');
         expect(unsure.overallStatus).toBe('potential_action_required');
         expect(unsure.missingInputs).toContain('classificationDetail');
       });
 
-      it('both: htsCode があって推測できなかったときは、EUDR を判定していないと知らせる', async () => {
+      it('both: 渡された htsCode があれば、推測でなく、その共通の 6 桁で EUDR を判定する', async () => {
+        useEu(euAnswer(['6912002990']), modelAnswer(['4419909140']));
+        const board = await checkProductCompliance({ ...BOARD, targetAge: 'adult', htsCode: '4419.90.9140', tariff: 'both' });
+        expect(board.eudr).toMatchObject({ status: 'needs_confirmation', cnCode: '441990', missingInputs: ['usesCommodity', 'exclusion'] });
+        expect(board.product.cnCode).toBe('441990');
+        // 渡されたコードは対象の行に無いのに、説明からの推測は当たるとき: どちらかを確かめさせる
+        useEu(euAnswer(['4419119000']), modelAnswer(['6912004400']));
+        const mug = await checkProductCompliance({ ...BOARD, targetAge: 'adult', htsCode: '6912.00.44.00', tariff: 'both' });
+        expect(mug.eudr?.status).toBe('needs_confirmation');
+        expect(mug.clarifyingQuestions!.join('')).toContain('4419 11 90');
+      });
+
+      it('both: 推測できなくても、htsCode の 6 桁で判定する。桁が足りなければ、EUDR を判定していないと知らせる', async () => {
         setHtsModelForTest(() => {
           throw new Error('model down');
         });
-        const res = await checkProductCompliance({ productName: 'Ceramic Coffee Mug', htsCode: '6912.00.44.00', targetAge: 'adult', tariff: 'both' });
+        const mug = { productName: 'Ceramic Coffee Mug', targetAge: 'adult' as const, tariff: 'both' as const };
+        const six = await checkProductCompliance({ ...mug, htsCode: '6912.00.44.00' });
+        expect(six.eudr).toMatchObject({ status: 'not_listed', cnCode: '691200' });
+        expect(six.warnings).toBeUndefined();
+        const res = await checkProductCompliance({ ...mug, htsCode: '69' });
         expect(res).not.toHaveProperty('eudr');
         expect(res.fda).toBeDefined();
         expect(res.warnings?.join('')).toContain('EUDR は判定していません');

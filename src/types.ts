@@ -4,6 +4,7 @@ import { finalizeOpenApi } from './rest_operations.js';
 import { CountryContextReportSchema, CountryContextRequestSchema } from './services/country_intel/types.js';
 import { SocialFetchInputSchema, SocialFetchResultSchema, SocialSearchInputSchema, SocialSearchResultSchema } from './services/social/types.js';
 import { EvidencePageSchema } from './services/country_intel/detail.js';
+import { EUDR_EXCLUSIONS, EUDR_GENERAL_EXCLUSIONS } from './services/eudr_annex.js';
 
 /**
  * サービスのバージョン。GET / のレスポンスと OpenAPI ドキュメントで共有する。
@@ -708,7 +709,7 @@ export const FdaRegulatedCheckRequestSchema = z.object({
 export const EudrCheckRequestSchema = z.object({
   cnCode: z.string().min(1, 'cnCode は必須です').describe('EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"。/trade/hs-predict の tariff: "eu" の cnCode・taricCode を渡せる）。米国の HTS は、共通の 6 桁まで。【推測値の入力厳禁】'),
   usesCommodity: z.boolean().optional().describe('附属書 I の行の産品（牛・カカオ・コーヒー・油ヤシ・天然ゴム・大豆・木材のうち、その行のもの）を含むか、使って作った品か。【推測値の入力厳禁】分からなければ省く（確認の質問を返す）'),
-  exclusionApplies: z.boolean().optional().describe('行の除外（中古品・廃棄物・包装・医薬品の製造用など）か、全体の除外（見本など）に当たるか。【推測値の入力厳禁】分からなければ省く（確認の質問を返す）'),
+  exclusion: z.enum(['none', ...EUDR_EXCLUSIONS, ...EUDR_GENERAL_EXCLUSIONS]).optional().describe('当たる除外。none: どれでもない。行ごとの除外（その行にあるときだけ効く）: used 中古品・waste 廃棄物・recovered 古紙やくずだけから作った品・single_use_packing と reusable_packing ほかの商品を運ぶだけの包装・medicinal 医薬品の製造用・correspondence 添え状や販促物。どの行でも効く除外: sample 見本や検査で使い切る品・waste_only 廃棄物だけから作った品・produced_before_2023_06_29 原料の収穫などがその日より前。【推測値の入力厳禁】分からなければ省く（確認の質問を返す）'),
 });
 
 export const VerifyHsCodeRequestSchema = z.object({
@@ -2248,7 +2249,7 @@ const EudrRowSchema = z.object({
   commodity: z.enum(['cattle', 'cocoa', 'coffee', 'oil_palm', 'rubber', 'soya', 'wood']).describe('この行の産品'),
   commodityJa: z.string().describe('産品の日本語'),
   description: z.string().describe('行の公式の英語'),
-  exclusions: z.array(z.string()).describe('この行の除外（参考訳）'),
+  exclusions: z.array(z.object({ value: z.enum(EUDR_EXCLUSIONS).describe('exclusion に渡す値'), text: z.string().describe('参考訳') })).describe('この行の除外'),
   appliesFrom: z.string().describe('適用日 (YYYY-MM-DD)'),
   appliesFromSmall: z.string().describe('2024-12-31 までに設立された小さい事業者（個人・零細・小規模）の適用日'),
 });
@@ -2264,7 +2265,7 @@ export const CheckEudrResultSchema = z.object({
   sourceUrl: z.string().describe('附属書 I の本文（EU 出版局の統合版）'),
   disclaimer: z.string().describe('免責事項文'),
   inputCompleteness: z.enum(['complete', 'partial']).describe('入力充足度'),
-  missingInputs: z.array(z.string()).optional().describe('足りない引数（cnCode: 番号が粗い・usesCommodity・exclusionApplies）'),
+  missingInputs: z.array(z.string()).optional().describe('足りない引数（cnCode: 番号が粗いか、推測が確かでない・usesCommodity・exclusion）'),
   clarifyingQuestions: z.array(z.string()).optional().describe('ユーザーへの確認質問リスト'),
   impactExplanation: z.string().describe('答えの理由と適用日'),
 });
@@ -2405,7 +2406,7 @@ export const CheckProductComplianceResultSchema = z.object({
     targetAge: z.enum(['adult', 'child', 'unknown']).describe('対象年齢層'),
     material: z.string().optional().describe('主な素材'),
     htsCode: z.string().optional().describe('判定に使用した HTS コード'),
-    cnCode: z.string().optional().describe('EUDR の判定に使った CN の 8 桁（推測。tariff: eu・both）'),
+    cnCode: z.string().optional().describe('EUDR の判定に使った番号（推測した CN の 8 桁。htsCode があれば、その共通の 6 桁か 4 桁。tariff: eu・both）'),
   }).describe('判定対象商品プロファイル'),
   overallStatus: z.enum(['action_required', 'potential_action_required', 'likely_exempt', 'needs_more_info']).describe('総合コンプライアンス判定: "action_required"(要手続/証明書必須), "potential_action_required"(条件付き要確認), "likely_exempt"(規制対象外の可能性高), "needs_more_info"(情報不足)'),
   summary: z.string().describe('コンプライアンス診断結果の日本語総括サマリー'),
@@ -2420,7 +2421,7 @@ export const CheckProductComplianceResultSchema = z.object({
   eudr: CheckEudrResultSchema.optional().describe('EU の森林破壊防止規則（EUDR）の対象か（tariff: eu・both）'),
   actionPlan: z.array(z.string()).describe('通関に向けた具体的な実務ToDoチェックリスト（米国・EU）'),
   disclaimer: z.string().describe('法的免責事項文'),
-  warnings: z.array(z.string()).optional().describe('商品ページ (url) を読めず、ページの内容を判定に使っていない知らせ'),
+  warnings: z.array(z.string()).optional().describe('商品ページ (url) を読めず、ページの内容を判定に使っていない・EUDR を判定できなかった (tariff: both) 知らせ'),
 });
 
 export const GccItemSummarySchema = z.object({

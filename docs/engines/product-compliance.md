@@ -47,10 +47,14 @@
 ### `tariff` が `eu`・`both` のとき
 
 - `eu` は、1〜3 のあと EU の番号（CN・TARIC）を推測し、確度が `low` なら `needs_more_info` で止め、そうでなければ CN の 8 桁で EUDR を判定します。HTS の実在確認・CPSC・FDA・判例の照会はしません。`htsCode` は米国のコードなので、400 `INVALID_INPUT` で断ります。
-- `both` は、上の手順をそのまま行い、同じ推測の EU の番号で EUDR の判定を足します。`htsCode` があって推測できなかったときは、EUDR を判定していないことを `warnings` で知らせます。
+- `both` は、上の手順をそのまま行い、EUDR の判定を足します。使う番号は、`htsCode` があればその頭の 6 桁（世界共通。4 桁しか無ければ 4 桁）、無ければ推測した CN の 8 桁です。`htsCode` が 4 桁に足りず推測もできなかったときは、EUDR を判定していないことを `warnings` で知らせます。
 - EUDR の答えが `in_scope` なら `action_required`、`needs_confirmation` なら `potential_action_required` で、`both` では米国の状態と比べて重い方にします。
-- 番号が確かでないときは、対象・対象外と言い切りません。確度が `low` のとき（`both` だけ）と、確度が `high` でなく、1 位が附属書 I に無いのにほかの候補が関わるときは、`potential_action_required` にして、分類を確かめる質問（`classificationDetail`）を足します。
-- EUDR の質問（`usesCommodity`・`exclusionApplies`）の答えは、このツールでは受け取りません。`product.cnCode` と一緒に `check_regulations`（`agencies: ["eudr"]`）か `POST /trade/eudr-check` へ渡します。推測のやり直しが要らず、いつも載るこのツールの定義も大きくしないためです。
+- 番号が確かでないときは、対象・対象外と言い切りません。次のどれかなら、`eudr.status` を `needs_confirmation`、全体を `potential_action_required` にして、番号を確かめる質問（`classificationDetail`）を足します。
+  - 確度が `low`（`both` だけ。`eu` はその前に止まります）。
+  - 1 位の CN は附属書 I に無いが、同じ 6 桁のほかの 8 桁が載っている（`9401 91`・`4012 90`・`2916 19`）。確度は 6 桁までのもので、8 桁がどちらかは表さないので、`high` でも聞きます。
+  - 1 位の CN は附属書 I に無いが、ほかの候補が関わる（確度が `high` のときを除く）。
+  - 渡された `htsCode` の 6 桁は附属書 I に無いが、商品の説明から推測した CN は関わる。
+- EUDR の質問（`usesCommodity`・`exclusion`）の答えは、このツールでは受け取りません。`product.cnCode` と一緒に `check_regulations`（`agencies: ["eudr"]`）か `POST /trade/eudr-check` へ渡します。推測のやり直しが要らず、いつも載るこのツールの定義も大きくしないためです。
 
 ## 決められないとき
 

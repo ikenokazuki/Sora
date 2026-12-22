@@ -123,7 +123,11 @@ export function renderEudrAnnex(celex: string, url: string, { rows, notes }: Eud
  * 統合版は参考の本文で、法的に正しいのは官報の本文。
  */
 export type EudrCommodity = 'cattle' | 'cocoa' | 'coffee' | 'oil_palm' | 'rubber' | 'soya' | 'wood';
-export type EudrExclusion = 'waste' | 'used' | 'recovered' | 'single_use_packing' | 'reusable_packing' | 'medicinal' | 'correspondence';
+/** 行ごとの除外（その行にあるときだけ効く） */
+export const EUDR_EXCLUSIONS = ['used', 'waste', 'recovered', 'single_use_packing', 'reusable_packing', 'medicinal', 'correspondence'] as const;
+export type EudrExclusion = (typeof EUDR_EXCLUSIONS)[number];
+/** どの行にもかかる除外（附属書 I の注 5・前書き、第 1 条 2） */
+export const EUDR_GENERAL_EXCLUSIONS = ['sample', 'waste_only', 'produced_before_2023_06_29'] as const;
 
 export interface EudrAnnexRow {
   /** CN の番号（数字だけ。2〜8 桁） */

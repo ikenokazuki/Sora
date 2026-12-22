@@ -1905,7 +1905,7 @@ export interface CheckProductComplianceResult {
     targetAge: 'adult' | 'child' | 'unknown';
     material?: string;
     htsCode?: string;
-    /** EUDR の判定に使った CN の 8 桁（推測。tariff: eu・both） */
+    /** EUDR の判定に使った番号（推測した CN の 8 桁。htsCode があれば、その共通の 6 桁か 4 桁。tariff: eu・both） */
     cnCode?: string;
   };
   overallStatus: 'action_required' | 'potential_action_required' | 'likely_exempt' | 'needs_more_info';
@@ -1923,7 +1923,7 @@ export interface CheckProductComplianceResult {
   eudr?: CheckEudrResult;
   actionPlan: string[];
   disclaimer: string;
-  /** 商品ページ（url）を読めなかったときの知らせ */
+  /** 商品ページ（url）を読めなかった・EUDR を判定できなかった（tariff: both）ときの知らせ */
   warnings?: string[];
 }
 
@@ -1940,28 +1940,54 @@ const EUDR_OVERALL: Record<CheckEudrResult['status'], OverallStatus> = {
   not_listed: 'likely_exempt',
 };
 
-/** 推測した EU の番号で EUDR を判定する。番号が確かでなければ、1 位の答えだけで対象・対象外と言い切らない。 */
-function eudrOfPrediction(eu: PredictHtsEu): {
+/**
+ * EU の番号で EUDR を判定する。番号は、渡された HTS コードの共通の桁（given）があればそれ、無ければ推測の 1 位。
+ * 番号が確かでなければ、対象・対象外と言い切らず、番号の確認を求める。
+ */
+function eudrOfProduct(eu: PredictHtsEu | undefined, given: string | undefined): {
   eudr: CheckEudrResult;
   overallStatus: OverallStatus;
   summary: string;
   missingInputs: string[];
   clarifyingQuestions: string[];
 } {
-  const eudr = checkEudr({ cnCode: eu.cnCode });
-  const spaced = (code: string) => code.replace(/^(\d{4})(\d{2})(\d{2})$/, '$1 $2 $3');
-  const listed = [...new Set(eu.candidates.map((c) => c.taricCode.slice(0, 8)))].filter((code) => checkEudr({ cnCode: code }).status !== 'not_listed');
+  const found = checkEudr({ cnCode: given ?? eu!.cnCode });
+  const spaced = (code: string) => code.replace(/^(\d{4})(\d{2})(\d{2})?$/, (_, a, b, c) => [a, b, c].filter(Boolean).join(' '));
+  const touches = (code: string) => checkEudr({ cnCode: code }).status !== 'not_listed';
   const RECLASSIFY = '商品の素材・用途を教えてください（htsPrediction.decisionPoints の選択肢の next でも選び直せます）。';
-  const unsettled =
-    eu.confidence === 'low'
-      ? `EU の番号（CN ${spaced(eu.cnCode)}）は確度が低いので、EUDR の答えも確かではありません。${RECLASSIFY}`
-      : eudr.status === 'not_listed' && eu.confidence !== 'high' && listed.length > 0
-        ? `EU の番号の 1 位（CN ${spaced(eu.cnCode)}）は EUDR の附属書 I にありませんが、候補の CN ${listed.map(spaced).join('・')} は関わります。${RECLASSIFY}`
+  const unsettled = ((): string | undefined => {
+    if (given) {
+      return found.status === 'not_listed' && eu && eu.confidence !== 'low' && touches(eu.cnCode)
+        ? `渡された HTS コードの ${spaced(given)} は EUDR の附属書 I にありませんが、商品の説明から推測した CN ${spaced(eu.cnCode)} は関わります。どちらの番号が商品に合いますか？`
         : undefined;
+    }
+    if (!eu) return undefined;
+    if (eu.confidence === 'low') return `EU の番号（CN ${spaced(eu.cnCode)}）は確度が低いので、EUDR の答えも確かではありません。${RECLASSIFY}`;
+    if (found.status !== 'not_listed') return undefined;
+    // 確度は 6 桁までのもので、8 桁がどちらかは表さない。同じ 6 桁に対象の行があれば、確度に関わらず 8 桁を確かめる
+    const sibling = checkEudr({ cnCode: eu.cnCode.slice(0, 6) }).narrowerRows;
+    if (sibling) return `推測した CN ${spaced(eu.cnCode)} は EUDR の附属書 I にありませんが、同じ 6 桁の ${sibling.map((r) => `${r.code}（${r.description}）`).join('・')}は載っています。商品の CN の 8 桁はどちらですか？`;
+    const listed = [...new Set(eu.candidates.map((c) => c.taricCode.slice(0, 8)))].filter(touches);
+    return eu.confidence !== 'high' && listed.length > 0
+      ? `EU の番号の 1 位（CN ${spaced(eu.cnCode)}）は EUDR の附属書 I にありませんが、候補の CN ${listed.map(spaced).join('・')} は関わります。${RECLASSIFY}`
+      : undefined;
+  })();
+  // eudr の欄だけを読んでも、対象・対象外と読ませない
+  const eudr: CheckEudrResult = unsettled
+    ? {
+        ...found,
+        status: 'needs_confirmation',
+        inputCompleteness: 'partial',
+        missingInputs: [...new Set(['cnCode', ...(found.missingInputs ?? [])])],
+        clarifyingQuestions: [unsettled, ...(found.clarifyingQuestions ?? [])],
+        impactExplanation: unsettled,
+        nextActions: ['EU の番号（CN の 8 桁）が分かったら、check_regulations（agencies: ["eudr"]）か POST /trade/eudr-check の cnCode に渡して判定してください。', ...found.nextActions],
+      }
+    : found;
   const rows = [...eudr.matches, ...(eudr.narrowerRows ?? [])];
   return {
     eudr,
-    overallStatus: unsettled ? 'potential_action_required' : EUDR_OVERALL[eudr.status],
+    overallStatus: EUDR_OVERALL[eudr.status],
     summary: unsettled
       ? 'EU の森林破壊防止規則（EUDR）は、EU の番号の確認が必要'
       : eudr.status === 'in_scope'
@@ -1970,7 +1996,7 @@ function eudrOfPrediction(eu: PredictHtsEu): {
           ? `EU の森林破壊防止規則（EUDR）の対象かの確認が必要（附属書 I の ${rows.map((r) => r.code).join('・')}）`
           : 'EU の森林破壊防止規則（EUDR）の附属書 I に無い品',
     missingInputs: [...(unsettled ? ['classificationDetail'] : []), ...(eudr.missingInputs ?? [])],
-    clarifyingQuestions: [...(unsettled ? [unsettled] : []), ...(eudr.clarifyingQuestions ?? [])],
+    clarifyingQuestions: eudr.clarifyingQuestions ?? [],
   };
 }
 
@@ -2198,7 +2224,7 @@ export async function checkProductCompliance(options: CheckProductComplianceOpti
         prediction,
       );
     }
-    const { eudr, ...found } = eudrOfPrediction(prediction.eu);
+    const { eudr, ...found } = eudrOfProduct(prediction.eu, undefined);
     const missingInputs = [...new Set([...(prediction.missingInputs ?? []), ...found.missingInputs])];
     const clarifyingQuestions = [...new Set([...(prediction.clarifyingQuestions ?? []), ...found.clarifyingQuestions])];
     return {
@@ -2298,14 +2324,17 @@ export async function checkProductCompliance(options: CheckProductComplianceOpti
   }
 
   // 4.7. EU（tariff: both）: EUDR の答えを足し、全体の状態は重い方にする
-  const euFound = htsPrediction?.eu ? eudrOfPrediction(htsPrediction.eu) : undefined;
+  // 渡された htsCode は、共通の 6 桁（4 桁しか無ければ 4 桁）までを EU の番号として使う。推測より優先する
+  const givenDigits = givenHtsCode ? htsDigits(givenHtsCode) : '';
+  const givenCommon = givenDigits.length >= 6 ? givenDigits.slice(0, 6) : givenDigits.length >= 4 ? givenDigits.slice(0, 4) : undefined;
+  const euFound = tariff === 'both' && (givenCommon || htsPrediction?.eu) ? eudrOfProduct(htsPrediction?.eu, givenCommon) : undefined;
   if (euFound) {
     if (overallStatus !== 'action_required' && euFound.overallStatus !== 'likely_exempt') overallStatus = euFound.overallStatus;
     summary = `${summary} / ${euFound.summary}`;
     actionPlan.push(...euFound.eudr.nextActions);
   } else if (tariff === 'both') {
     if (overallStatus === 'likely_exempt') overallStatus = 'potential_action_required';
-    warnings.push(`EU の番号（CN・TARIC）を推測できなかったので、EUDR は判定していません（${(predictionNote ?? '').slice(0, 200)}）`);
+    warnings.push(`EU の番号（CN・TARIC）を推測できず、htsCode も 4 桁に足りないので、EUDR は判定していません（${(predictionNote ?? '').slice(0, 200)}）`);
   }
 
   // 5. サブモジュールからの不足情報・確認質問・実務影響の統合
@@ -2346,7 +2375,7 @@ export async function checkProductCompliance(options: CheckProductComplianceOpti
       targetAge,
       material,
       htsCode,
-      ...(euFound ? { cnCode: htsPrediction!.eu!.cnCode } : {}),
+      ...(euFound ? { cnCode: euFound.eudr.cnCode } : {}),
     },
     overallStatus,
     summary,
