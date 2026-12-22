@@ -60,7 +60,7 @@ describe('GET / のサービスの案内', () => {
   };
 
   test('挙げる経路は、どれも実在する（無い POST /search/stream を挙げない）', async () => {
-    process.env.SORA_MODULES = 'all,lyrics,shazam,hts-archive';
+    process.env.SORA_MODULES = 'all,lyrics,shazam';
     const endpoints = await endpointsOf();
     expect(Object.values(endpoints).join('\n')).not.toContain('/search/stream');
     const routes = app.routes.map((r) => `${r.method} ${r.path}`);

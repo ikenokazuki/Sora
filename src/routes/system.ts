@@ -96,7 +96,6 @@ systemRoutes.get('/', (c) => {
       lyrics: 'POST /lyrics',
       musicRecognize: 'POST /music/recognize',
       musicRecognizeSignature: 'POST /music/recognize/signature',
-      tradeHtsReleases: 'GET /trade/hts/releases, GET /trade/hts/releases/:id',
     }).filter(([, line]) => isListed(line))),
   });
 });

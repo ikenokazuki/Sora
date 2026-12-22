@@ -94,7 +94,6 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/services/cross_index.ts lastError': LOADED,
   'src/services/cross_index.ts retryAt': LOADED,
   'src/services/health.ts probeCache': '/health の疎通の確認の結果を短く覚える（失敗も、その時の疎通の状態として返す。答えの中身ではない）',
-  'src/services/hts_archive.ts running': PROCESS,
   'src/services/hts_data.ts current': LOADED,
   'src/services/hts_data.ts loading': LOADED,
   'src/services/hts_data.ts loadingFor': LOADED,

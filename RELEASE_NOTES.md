@@ -1,3 +1,13 @@
+# Sora v5.1.0（未リリース）— HTS の版の保存（モジュール hts-archive）を無くした
+
+## 先に気づく変更
+
+- **モジュール `hts-archive` と、REST の `GET /trade/hts/releases`・`GET /trade/hts/releases/:id` を無くしました。** 米国の HTS（関税率表）の全件を、改訂のたびに保存する機能でした（v5.0.0 で追加。`SORA_MODULES` に名前を挙げたときだけ有効）。同じ保存は、関税分類モデル zeiban のリポジトリが毎日しています。
+  - 名前を挙げていない運用には影響しません。HS コードの推測と照合（`lookup_hs`・`/trade/hs-predict`・`/trade/hs-verify`）は変わりません。
+  - `SORA_MODULES=all,hts-archive` のようにほかの名前と一緒に挙げていれば、起動のときに警告して無視します。`SORA_MODULES` から消してください。`hts-archive` だけを挙げていた場合は、起動しません（無視すると、選んでいないモジュールまで有効になるためです）。
+  - 保存済みのファイル（`SORA_HTS_DIR` の `releases/`）は消しません。要らなければ手で消してください。
+  - 過去の版が要るときは、zeiban のリポジトリの [releases/](https://github.com/ikenokazuki/zeiban/tree/main/releases)（全件）と [diffs/](https://github.com/ikenokazuki/zeiban/tree/main/diffs)（改訂の差分）を使えます。
+
 # Sora v5.0.0 — MCP のツールを用途ごとに 53 個から 33 個にまとめ、環境変数の名前を整理した
 
 用途の近い MCP のツールを 1 つにまとめ、53 個を 33 個にしました（初期公開は 14 個から 13 個）。ツールが多いと、LLM が似た名前のツールの中から選び間違えるためです。まとめたツールは、入力（`type`・`action`・`include`・`part`・`agencies`、URL の形、どの引数を渡したか）で使い方を選び、元のツールと同じ処理を呼びます。ツールの統合では、REST を変えていません（v4.2.0 からの REST の変更は、下の `GET /client` の廃止・`search_road_traffic` の `source`・「REST の応答の文」・「v4.2.0 以降に main に入った、そのほかの変更」のとおりです）。型付きクライアント（`client/`）は消しました（「先に気づく変更（呼び出し側）」）。`scripts/measure-context.ts` の値は、既定 24,262・全ツール 60,917・`instructions` 8,989 です（v4.2.0 は 22,269・63,529・8,948）。あわせて、環境変数の名前を整理しました（旧名は読みません。「先に気づく変更（運用者）」と「環境変数の整理」）。

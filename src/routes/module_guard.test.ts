@@ -7,7 +7,7 @@ import { restModuleGuard } from './module_guard.js';
 
 /**
  * REST の経路も、SORA_MODULES で絞ったモジュールに従う（設計 5。穴 20。ユーザーの決定: standard でも入れる）。
- * これまで、REST は lyrics・shazam・hts-archive しかモジュールを確かめず、SORA_MODULES=web にしても、/watch/*・/trade/* などが開いたままだった
+ * これまで、REST は lyrics・shazam しかモジュールを確かめず、SORA_MODULES=web にしても、/watch/*・/trade/* などが開いたままだった
  * （MCP のツールだけが隠れた）。経路とモジュールの対応は、操作の台帳（rest_operations.ts）を使う。
  */
 
@@ -65,7 +65,7 @@ describe('isRestModuleActive', () => {
   test('既定（all）では、all に含まれるモジュールが有効で、名前を挙げたときだけのものは無効', () => {
     modules(undefined);
     for (const name of ['web', 'browser', 'yahoo', 'life', 'disaster', 'watch', 'music', 'gov', 'trade', 'media', 'intel', 'youtube']) expect(isRestModuleActive(name), name).toBe(true);
-    for (const name of ['lyrics', 'shazam', 'hts-archive']) expect(isRestModuleActive(name), name).toBe(false);
+    for (const name of ['lyrics', 'shazam']) expect(isRestModuleActive(name), name).toBe(false);
   });
 
   test('絞ると、名前を挙げたものだけ有効。media は、web でも有効（MCP のツールの登録と同じ）', () => {

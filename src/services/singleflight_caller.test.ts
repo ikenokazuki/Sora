@@ -144,7 +144,6 @@ const STORE_ALLOWED: Record<string, string> = {
   'src/net/egress.ts slotListeners': '同上（門番の待ち受けの口）',
   'src/services/cross_index.ts loading': '待つ人のいない裏の用意（searchCrossIndex は待たずに undefined を返す）。断りは呼んだ利用者に返らず、次の呼び出しで取り直す',
   'src/services/health.ts probeCache': '外部の疎通の確認。失敗（混み合いも）は status: error にして投げない',
-  'src/services/hts_archive.ts running': '起動時と 24 時間ごとの裏の確認（呼んだ利用者がいない）',
 };
 const FLIGHT_ALLOWED: Record<string, string> = {
   'src/services/song_recognition.ts recognizeSong': '鍵の tenantId は REST・MCP の認証が決めた呼んだ利用者（public は渡らない）。枠・外への接続もその tenant で数える',

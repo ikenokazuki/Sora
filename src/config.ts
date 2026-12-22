@@ -6,7 +6,7 @@
  * - 不正な値と旧名を止めるのは、起動時の checkEnv だけ。旧名は別名として読まない。
  * - README §4.3 の表は renderEnvTable() で作る（この登録簿が正本）。
  */
-import { EXPLICIT_ONLY_MODULES, MODULE_NAMES } from './modules.js';
+import { EXPLICIT_ONLY_MODULES, MODULE_NAMES, REMOVED_MODULES } from './modules.js';
 import { canonicalHost, ipLiteralVersion, parseIpv4ToUint32 } from './net/ip_policy.js';
 import { normalizeHost, normalizeOrigin } from './security/host_origin.js';
 
@@ -59,6 +59,8 @@ export interface Setting {
   keepTrailingSlash?: boolean;
   /** list の要素の検査と正規化（不正なら undefined） */
   item?: (value: string) => string | undefined;
+  /** 列の、無くした要素（小文字）。ほかに要素があれば、警告して無視する。 */
+  removed?: readonly string[];
   /** list で `all` を許す */
   allowAll?: boolean;
   /** エラー文の「正しい形」（種類から作れないとき: list・pattern つき） */
@@ -136,9 +138,9 @@ export const SETTINGS = {
     doc: '`true` で匿名の利用を認めます。キーが未設定なら、値によらず認証なしで使えます（`true` はキー無しの警告を止めるだけ）。キーを設定していて `true` のときは、キー無しの要求も誤ったキーの要求も匿名として通します（`401` で断るのは `false` のときだけ）。`SORA_AUTH_KEYS_FILE` があるときは効きません（鍵ファイルがあると、匿名は認めません）',
   },
   SORA_MODULES: {
-    area: 'core', kind: 'list', default: ['all'], allowAll: true, item: moduleName, legacy: ['ENABLED_MODULES'], legacyOnly: 'error',
+    area: 'core', kind: 'list', default: ['all'], allowAll: true, item: moduleName, removed: REMOVED_MODULES, legacy: ['ENABLED_MODULES'], legacyOnly: 'error',
     form: `カンマ区切りのモジュール名（${MODULE_NAMES.join('・')}）か all`,
-    doc: `有効にするモジュール（カンマ区切り: \`${MODULES_IN_ALL}\` または \`all\`）。自己責任の \`lyrics\`・楽曲認識の \`shazam\`・HTS の版の保存の \`hts-archive\` は \`all\` に含まれず、\`all,lyrics\` のように名前を挙げたときだけ有効。絞ったモジュールは、MCP のツールだけでなく、REST の経路も閉じます（404・\`code: MODULE_DISABLED\`。\`/openapi.json\` と \`GET /tools\` にも載りません）。\`media\` は \`media\` か \`web\` のどちらかで有効です。システム（\`/health\` など）と公開の文書は、絞っても開いています。知らない名前があると起動しません`,
+    doc: `有効にするモジュール（カンマ区切り: \`${MODULES_IN_ALL}\` または \`all\`）。自己責任の \`lyrics\`・楽曲認識の \`shazam\` は \`all\` に含まれず、\`all,lyrics\` のように名前を挙げたときだけ有効。絞ったモジュールは、MCP のツールだけでなく、REST の経路も閉じます（404・\`code: MODULE_DISABLED\`。\`/openapi.json\` と \`GET /tools\` にも載りません）。\`media\` は \`media\` か \`web\` のどちらかで有効です。システム（\`/health\` など）と公開の文書は、絞っても開いています。知らない名前があると起動しません`,
   },
   SORA_ISOLATION: {
     area: 'core', kind: 'enum', values: ['standard', 'strict'], default: 'standard',
@@ -384,7 +386,7 @@ export const SETTINGS = {
   SORA_HTS_DIR: {
     area: 'hts', kind: 'path',
     defaultDoc: '`<SORA_DB_PATH のあるディレクトリ>/hts`',
-    doc: '米国 HTS（関税率表）全件のローカルコピー（`hts.sqlite`、約 21MB）の保存先。`/trade/hs-predict`・`/trade/hs-verify`・`/trade/compliance` が初めて呼ばれたときに USITC から取得し（約 12MB・初回のみ約 20 秒）、7 日を過ぎると次の利用時に裏で更新します（失敗時は古いコピーのまま答えます）。起動時の取得・常駐処理はありません。`SORA_DB_PATH` が `:memory:` のときはメモリ上にだけ置きます。`hts-archive` モジュールを有効にすると、保存した HTS の版も `releases/` に置きます（Module 15）',
+    doc: '米国 HTS（関税率表）全件のローカルコピー（`hts.sqlite`、約 21MB）の保存先。`/trade/hs-predict`・`/trade/hs-verify`・`/trade/compliance` が初めて呼ばれたときに USITC から取得し（約 12MB・初回のみ約 20 秒）、7 日を過ぎると次の利用時に裏で更新します（失敗時は古いコピーのまま答えます）。起動時の取得・常駐処理はありません。`SORA_DB_PATH` が `:memory:` のときはメモリ上にだけ置きます',
   },
   SORA_HTS_CROSS_INDEX_URL: {
     area: 'hts', kind: 'url', schemes: ['https', 'file'], keepTrailingSlash: true, legacy: ['SORA_CROSS_INDEX_URL'], legacyOnly: 'error',
@@ -506,16 +508,21 @@ export const NOT_SETTINGS: readonly string[] = ['PATH', 'LOCALAPPDATA', 'SORA_LI
 
 const BOOL = new Map([['true', true], ['1', true], ['on', true], ['yes', true], ['false', false], ['0', false], ['off', false], ['no', false]]);
 
-/** 列の要素を検査・正規化する。items は正しい要素（重複なし）、bad は不正な要素。 */
-function listItems(s: Setting, value: string): { items: string[]; bad: string[] } {
+/** 列の要素を検査・正規化する。items は正しい要素（重複なし）、bad は不正な要素、gone は無くした要素。 */
+function listItems(s: Setting, value: string): { items: string[]; bad: string[]; gone: string[] } {
   const items = new Set<string>();
   const bad: string[] = [];
+  const gone: string[] = [];
   for (const part of value.split(',').map((p) => p.trim()).filter(Boolean)) {
+    if (s.removed?.includes(part.toLowerCase())) {
+      gone.push(part.toLowerCase());
+      continue;
+    }
     const item = part.toLowerCase() === 'all' ? (s.allowAll ? 'all' : undefined) : s.item?.(part);
     if (item === undefined) bad.push(part);
     else items.add(item);
   }
-  return { items: [...items], bad };
+  return { items: [...items], bad, gone };
 }
 
 /** 空でない値を読む。不正なら undefined（列は、不正な要素が 1 つでもあれば不正）。 */
@@ -535,8 +542,9 @@ function parse(s: Setting, raw: string): unknown {
     case 'enum':
       return s.values?.find((x) => x.toLowerCase() === v.toLowerCase());
     case 'list': {
-      const { items, bad } = listItems(s, v);
-      return bad.length > 0 ? undefined : items;
+      const { items, bad, gone } = listItems(s, v);
+      // 無くした要素だけなら不正（無視すると、既定値になって、選んでいないものまで有効になる）
+      return bad.length > 0 || (items.length === 0 && gone.length > 0) ? undefined : items;
     }
     case 'url':
       return url(v, s.schemes ?? HTTP, s.keepTrailingSlash);
@@ -699,6 +707,10 @@ export function checkEnv(env: Env = process.env): { errors: string[]; warnings: 
   for (const name of Object.keys(TABLE)) {
     const error = envError(name as EnvName, env);
     if (error) errors.push(error);
+    const s = settingOf(name);
+    if (!error && s.removed && !isBlank(env[name])) {
+      for (const gone of new Set(listItems(s, env[name] as string).gone)) warnings.push(`${name} の ${gone} は無くなりました。無視します。${name} から消してください`);
+    }
   }
 
   // 空の値は未設定（Fail-Open）。旧い実装はキーの名前があれば認証を掛けていたので、黙って外れないよう知らせる

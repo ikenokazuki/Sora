@@ -16,7 +16,7 @@ const REFRESH_AFTER_MS = 7 * 24 * 60 * 60 * 1000; // 古いデータで答えつ
 const REFRESH_RETRY_MS = 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 90_000;
 /** USITC の全件データ（exportList）と版の一覧の大きさの上限（2026-12-01 の実測で、全件データは 12.6MB） */
-export const HTS_EXPORT_MAX_BYTES = 64 * 1024 * 1024;
+const HTS_EXPORT_MAX_BYTES = 64 * 1024 * 1024;
 
 export interface HtsExportRow {
   htsno?: string | null;

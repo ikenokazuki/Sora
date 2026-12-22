@@ -504,8 +504,6 @@ const ALLOWED: Record<string, string> = {
   'src/services/social/transport.ts#getJson@readJsonWithLimit': 'Meta の oEmbed の JSON（1 つの投稿の文。一覧ではない）。文が無ければ呼ぶ側が警告を付け、ページにも本文が無ければ "no readable body" の失敗にする',
   'src/browser_stealth.ts#renderWithStealthBrowser': 'TimeTree の予定の JSON（Puppeteer の HTTPResponse.json()）は、描いたページに足すだけ。読めない・予定を読めない答えは足さず、描いたページをそのまま読む（enrichTimeTreeHtml。0 件の答えを作らない）',
   'src/html_parser.ts#convertHtmlToMarkdown': 'ページの JSON-LD（題名・日付などの付け足しの情報）。読めない JSON-LD は省くだけで、本文は HTML から読む',
-  'src/services/hts_archive.ts#runCheck': 'USITC の全件は行を読まず、受けたバイト列のまま保存する（配列で 100 行以上かだけを確かめる）。版の一覧は現行版（status: current）の名前を読めなければ失敗（lastError）にする',
-  'src/services/hts_archive.ts#readArchiveIndex': 'Sora が書いた版の一覧のファイル（index.json）を読む（上流の応答ではない）',
   'src/services/cross_index.ts#download': '取得した索引の SHA-256 を、Sora に書き込んだ値と照らしてから読む（中身が変われば失敗。上流の形は変わりえない）',
   'src/services/country_intel/providers/baidu_hot.ts#jsonHotEntries': '呼ぶ側は空なら次の段（HTML・TopHub）へ進み、全部の段が空なら 502（envelope unexpected）にする',
   'src/services/yahoo.ts#yahooResultHasData': '同梱の検索バイナリの答えに項目があるかを、混雑の判定のためだけに見る（答えには使わない）',
