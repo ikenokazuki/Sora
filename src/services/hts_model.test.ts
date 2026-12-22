@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { ResourceBusyError } from '../errors.js';
 import { bodyBudget } from '../net/body_budget.js';
+import { SimpleSemaphore } from '../security/fair_queue.js';
 import { resetHtsDataForTest } from './hts_data.js';
 import { bothAnswer, modelAnswer } from '../test_fixtures/hts_model.js';
 import { within } from '../test_fixtures/wait.js';
@@ -16,6 +17,7 @@ import {
   classifyHts,
   ensureHtsModel,
   findZeibanBin,
+  htsChildConcurrency,
   nativeHtsClassifier,
   setHtsModelForTest,
   setHtsModelShaForTest,
@@ -476,5 +478,41 @@ describe('HTS classification model: the native zeiban executable, one child per 
     const slow = await errorOf(nativeHtsClassifier(fakeZeiban('slow', 'sleep 30'), work, { ...limits, hardMs: 300 })({ name: 'cup', tariff: 'us' }));
     expect(slow.message).toContain('関税分類モデル');
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it('starts one child per gigabyte of machine memory, from 1 to 4 (a child is stopped at 256 MB, so the children stay within a quarter of the memory)', () => {
+    const GB = 1024 ** 3;
+    expect(htsChildConcurrency(undefined)).toBe(1);
+    expect(htsChildConcurrency(GB / 2)).toBe(1);
+    expect(htsChildConcurrency(2.5 * GB)).toBe(2);
+    expect(htsChildConcurrency(4 * GB)).toBe(4);
+    expect(htsChildConcurrency(64 * GB)).toBe(4);
+  });
+
+  it('classifyHts starts no more children at once than the slots allow (the others wait for their turn instead of starting together)', async () => {
+    // 同時に 2 つ動くと、2 つ目の mkdir が失敗して答えない
+    const bin = fakeZeiban('lock', `mkdir "${work}/running" 2>/dev/null || exit 5\nsleep 0.2\nrmdir "${work}/running"\necho '${JSON.stringify(answer)}'`);
+    setHtsModelForTest(nativeHtsClassifier(bin, work, limits), new SimpleSemaphore(1, { resource: 'hts' }));
+    try {
+      const got = await within(10_000, Promise.all([1, 2, 3].map(() => classifyHts({ name: 'cup', tariff: 'us' }))));
+      expect(got.map((one) => one.tariffs.us?.codes)).toEqual([answer.codes, answer.codes, answer.codes]);
+    } finally {
+      setHtsModelForTest();
+    }
+  });
+
+  it('classifyHts refuses with a busy error of the classification model when too many requests wait for their turn', async () => {
+    const bin = fakeZeiban('hold', `sleep 0.3\necho '${JSON.stringify(answer)}'`);
+    setHtsModelForTest(nativeHtsClassifier(bin, work, limits), new SimpleSemaphore(1, { resource: 'hts', policy: () => ({ perTenant: 1, total: 1, waitMs: 5_000, sharePercent: 100 }) }));
+    try {
+      const running = [classifyHts({ name: 'cup', tariff: 'us' }), classifyHts({ name: 'cup', tariff: 'us' })];
+      const err = await errorOf(classifyHts({ name: 'cup', tariff: 'us' }));
+      expect(err).toBeInstanceOf(ResourceBusyError);
+      expect((err as ResourceBusyError).resource).toBe('hts');
+      expect(err.message).toContain('関税分類モデル');
+      expect((await within(10_000, Promise.all(running))).length).toBe(2);
+    } finally {
+      setHtsModelForTest();
+    }
   });
 });

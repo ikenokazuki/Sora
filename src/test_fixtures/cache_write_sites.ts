@@ -103,6 +103,7 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/services/hts_model.ts slots': `${LOADED}。コア・国の小包ごとに、用意の途中・用意できた分類器・失敗と取り直しの時刻を持つ`,
   'src/services/hts_model.ts override': TEST_HOOK,
   'src/services/hts_model.ts shaOverride': TEST_HOOK,
+  'src/services/hts_model.ts slotsOverride': TEST_HOOK,
   'src/services/hts_model.ts zeibanBinOverride': TEST_HOOK,
   'src/services/hts_model.ts tmpSeq': '一時ファイルの名前の通し番号（上流の答えを持たない）',
   'src/services/social/weibo.ts WEIBO_PWA_HEADERS': CONSTANT,

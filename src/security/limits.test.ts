@@ -173,6 +173,11 @@ describe('limits', () => {
     expect(STRICT_LIMITS.convertQueuePerTenant).toBeGreaterThanOrEqual(20);
   });
 
+  test('関税分類モデル: 順番を待つ分類は 1 人 strict 20・standard 50、全体 strict 80・standard 200、待ち時間 strict 30 秒・standard 60 秒、1 人が同時に使える枠の割合は strict 50%・standard 100%', () => {
+    expect(STRICT_LIMITS).toMatchObject({ htsQueuePerTenant: 20, htsQueueTotal: 80, htsQueueWaitMs: 30_000, htsTenantSharePercent: 50 });
+    expect(STANDARD_LIMITS).toMatchObject({ htsQueuePerTenant: 50, htsQueueTotal: 200, htsQueueWaitMs: 60_000, htsTenantSharePercent: 100 });
+  });
+
   test('出口のゲートウェイで、1 人が同時に持てる接続の割合は strict 25%（全体 2,048 本のうち 512 本）・standard 100%（利用者ごとの上限なし）', () => {
     expect(STRICT_LIMITS.egressTenantSharePercent).toBe(25);
     expect(STANDARD_LIMITS.egressTenantSharePercent).toBe(100);
