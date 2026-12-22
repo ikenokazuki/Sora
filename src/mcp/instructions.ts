@@ -115,7 +115,7 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
 
   if (hasLyrics) {
     tier1Directives.push(
-      "9. Song Lyrics (opt-in, personal use at the user's own risk; lyrics are copyrighted): NEVER write lyrics from memory. Use 'lyrics' tool get_lyrics with the artist/group name and the title (the artist is required for underground idols and indie acts found via TuneCore). Show or quote only what the user asked for.",
+      "9. Song Lyrics (opt-in, personal use at the user's own risk; lyrics are copyrighted): NEVER write lyrics from memory. Use 'lyrics' tool get_lyrics with the artist/group name and the title (the artist is required for live idols and indie acts found via TuneCore). Show or quote only what the user asked for.",
     );
   }
 
