@@ -26,7 +26,7 @@ export interface RestTool {
 
 const t = (id: string, method: RestMethod, path: string, category: string): RestTool => ({ id, method, path, category });
 
-/** 一覧に載せる操作。lyrics・shazam・hts-archive の操作は、モジュールが有効なときだけ OpenAPI に出る。 */
+/** 一覧に載せる操作。lyrics・shazam の操作は、モジュールが有効なときだけ OpenAPI に出る。 */
 export const REST_TOOLS: readonly RestTool[] = [
   t('scrape', 'POST', '/scrape', 'web'),
   t('scrape_batch', 'POST', '/scrape/batch', 'web'),
@@ -85,8 +85,6 @@ export const REST_TOOLS: readonly RestTool[] = [
   t('recognize_song', 'POST', '/music/recognize', 'shazam'),
   // REST にだけある操作（MCP のツールは無い）
   t('recognize_song_signature', 'POST', '/music/recognize/signature', 'shazam'),
-  t('list_hts_releases', 'GET', '/trade/hts/releases', 'hts-archive'),
-  t('get_hts_release', 'GET', '/trade/hts/releases/{id}', 'hts-archive'),
 ];
 
 /**

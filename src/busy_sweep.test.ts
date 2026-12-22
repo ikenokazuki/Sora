@@ -200,7 +200,7 @@ const savedEnv: Record<string, string | undefined> = {};
 
 beforeEach(() => {
   for (const [key, value] of Object.entries({
-    SORA_MODULES: 'all,lyrics,shazam,hts-archive',
+    SORA_MODULES: 'all,lyrics,shazam',
     SORA_MCP_DEFER_TOOLS: 'false',
     SORA_TRACKING_PAGE_SECRET: 'a'.repeat(64),
     SORA_PUBLIC_URL: 'https://sora.example',
@@ -434,8 +434,6 @@ const REST: Record<string, Case> = {
   'POST /youtube/channel': { body: { url: `UC${'b'.repeat(22)}`, noCache: true } },
   'POST /music/recognize': { body: { url: 'https://example.com/a.mp3', noCache: true }, free: { status: 502, why: '音声の変換はブラウザで動く（総当たりはブラウザを起動しない）' } },
   'POST /music/recognize/signature': { body: { signature: sig.uri.slice(DATA_URI_PREFIX.length), sampleMs: sig.sampleMs } },
-  'GET /trade/hts/releases': { none: '保存した版の一覧を読むだけ（取得は起動時の裏の確認）' },
-  'GET /trade/hts/releases/:id': { path: '/trade/hts/releases/2026HTSA', none: '保存した版を読むだけ', free: { status: 404, why: '保存した版が無い（読むだけの経路）' } },
   'GET /tools': { none: 'ツールの一覧だけ' },
   'GET /tools/:name': { path: '/tools/scrape', none: 'ツールの説明だけ' },
 };
@@ -778,7 +776,6 @@ const UNREACHED: Array<{ kind: SourceKind; at: string; anchor: string; why: stri
   { kind: 'fetch', at: 'src/net/egress_fetch.ts installEgressFetch', anchor: 'original(...args)', why: '出口のゲートウェイの fetch の差し替えそのもの（SORA_EGRESS_GATEWAY=on のときだけ。egress_fetch.test.ts）' },
   { kind: 'fetch', at: 'src/services/address_http.ts request', anchor: 'fetch(target', why: '住所データの構築は別プロセスで動く（試験は作り物の取得元を渡す）' },
   { kind: 'fetch', at: 'src/services/cross_index.ts download', anchor: 'fetch(url', why: '判例の手元の索引の、待つ人のいない裏の用意（総当たりは索引の検索を写しに差し替える）' },
-  { kind: 'fetch', at: 'src/services/hts_archive.ts get', anchor: 'fetch(url', why: '起動時と 24 時間ごとの裏の確認（呼んだ利用者がいない）' },
   { kind: 'fetch', at: 'src/services/hts_model.ts requestFile', anchor: 'fetch(url', why: '関税分類モデルの一式は SHA-256 が固定で、作り物の上流では用意できない（取得の混み合いは busy_reaudit5.test.ts）' },
   { kind: 'fetch', at: 'src/services/health.ts probeEndpoint', anchor: 'fetch(url', why: '詳細のヘルスチェック（管理者だけ）の疎通の確認。失敗は status: error で返す' },
   { kind: 'fetch', at: 'src/enrichment.ts deliverWebhook', anchor: 'fetch(webhookUrl', why: 'Webhook の送信（結果は送る前に保存済み。失敗は webhookSent: false。busy_catch_guard の許可）' },

@@ -50,8 +50,10 @@ function repoFiles(pattern: string): string[] {
 const HISTORY_DIRS = ['docs/superpowers/', 'docs/evaluations/'];
 const README = read('README.md');
 const NOTES = read('RELEASE_NOTES.md');
-/** リリースの本文になる最初の版の節 */
-const V5 = NOTES.slice(0, NOTES.indexOf('\n# ') + 1);
+/** リリースの本文になる最初の版の節（次に出す版。数は、この節だけを今のコードと比べる） */
+const LATEST = NOTES.slice(0, NOTES.indexOf('\n# ') + 1);
+/** v5.0.0 の節（旧い環境変数の名前の表・例外の一覧・参照。数は v5.0.0 の時点の記録なので、今のコードとは比べない） */
+const V5 = ((from) => NOTES.slice(from, NOTES.indexOf('\n# ', from) + 1))(NOTES.indexOf('# Sora v5.0.0'));
 const lineAt = (text: string, index: number) => text.slice(0, index).split('\n').length;
 const num = (s: string) => Number(s.replaceAll(',', ''));
 
@@ -129,7 +131,7 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
   const SOURCES: Record<string, string> = Object.fromEntries(
     repoFiles('**/*.{md,json,yml,yaml}')
       .filter((f) => !HISTORY_DIRS.some((d) => f.startsWith(d)) && !/^(src|eval|test|vendor)\//.test(f))
-      .map((f) => [f, (f === 'RELEASE_NOTES.md' ? V5 : read(f)).normalize('NFKC')]),
+      .map((f) => [f, (f === 'RELEASE_NOTES.md' ? LATEST : read(f)).normalize('NFKC')]),
   );
   /** 前の版の値として書いた数（場所ごと。目印はファイルの中でちょうど 1 か所に合うこと） */
   const HISTORICAL: Array<{ file: string; anchor: string; reason: string }> = [
@@ -199,7 +201,8 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
     for (const h of HISTORICAL) if (!SOURCES[h.file]) wrong.push(`${h.file}: 前の版の目印のファイルが無い`);
     // 文の形が変わって拾えなくなったら落ちる（どの種類の数も、今の文書に 1 つ以上ある）
     const total = [...found.values()].reduce((a, b) => a + b, 0);
-    const missing = [...Object.values(KIND_NAME), '`all` のモジュールの数', 'OpenAPI の操作の数'].filter((what) => !found.get(what));
+    // OpenAPI の操作の数は、v5.0.0 の節（その時点の記録）にしか無いので、必須にしない（書いてあれば比べる）
+    const missing = [...Object.values(KIND_NAME), '`all` のモジュールの数'].filter((what) => !found.get(what));
     if (total < 20 || missing.length > 0) wrong.push(`数を書いた所が ${total} か所しか見つからない・拾えない種類がある（${missing.join('・')}）。文の形が変わったら、この検査の正規表現を合わせる`);
     return wrong;
   }
@@ -208,7 +211,7 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
     expect(claims()).toEqual([]);
   });
 
-  test('scripts/measure-context.ts の値（RELEASE_NOTES の冒頭・docs/code-execution.md の表・README の概数）', () => {
+  test('scripts/measure-context.ts の値（docs/code-execution.md の表・README の概数）', () => {
     const { defaultToolsList, allToolsList, instructionsChars, searchTools } = measured;
     const docs = read('docs/code-execution.md');
     const must = (text: string, re: RegExp) => {
@@ -216,11 +219,6 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
       if (!m) throw new Error(`文が見つからない: ${re}（文を変えたら、この検査も合わせる）`);
       return m.slice(1).map(num);
     };
-    expect(must(V5, /`scripts\/measure-context\.ts` の値は、既定 ([\d,]+)・全ツール ([\d,]+)・`instructions` ([\d,]+) です/)).toEqual([
-      defaultToolsList.chars,
-      allToolsList.chars,
-      instructionsChars,
-    ]);
     expect([
       ...must(docs, /^\| 既定（\d+ ツール） \| ([\d,]+) \|$/m),
       ...must(docs, /^\| 全ツール（\d+ ツール） \| ([\d,]+) \|$/m),
@@ -244,7 +242,9 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
 
 describe('(2) GitHub のリリースの本文（切ったあとに残る部分）の参照', () => {
   const URL_FULL = 'https://github.com/ikenokazuki/Sora/blob/v9.9.9/RELEASE_NOTES.md';
-  const body = releaseBody(NOTES, URL_FULL);
+  /** 参照が多く、本文が切られる v5.0.0 の節で、検査が効いていることも確かめる（次の版の節は短く、参照が無いことがある） */
+  const body = releaseBody(NOTES.slice(NOTES.indexOf(V5)), URL_FULL);
+  const latestBody = releaseBody(NOTES, URL_FULL);
   const cut = body.lastIndexOf('\n（GitHub のリリースの本文は');
   const kept = cut < 0 ? body : body.slice(0, cut);
 
@@ -315,12 +315,14 @@ describe('(2) GitHub のリリースの本文（切ったあとに残る部分�
     const links = linksOf(kept).filter((l) => l.target.startsWith('#'));
     expect(links.length).toBeGreaterThan(0);
     expect(links.filter((l) => !anchors.has(decodeURIComponent(l.target.slice(1)))).map((l) => `本文:${l.line} ${l.target}`)).toEqual([]);
+    const latestAnchors = anchorsOf(latestBody);
+    expect(linksOf(latestBody).filter((l) => l.target.startsWith('#') && !latestAnchors.has(decodeURIComponent(l.target.slice(1)))).map((l) => `次の版の本文:${l.line} ${l.target}`)).toEqual([]);
   });
 
   test('位置の参照（下・後述・以下・上記・次の項目・…）は、その向きの、残る部分の中の項目か見出しを指す', () => {
     expect(positionalRefs(kept).length).toBeGreaterThan(5);
-    // 行の番号は、本文でも RELEASE_NOTES.md でも同じ（本文はリンクの先だけを書き換える）
-    expect([...new Set([...unresolved('RELEASE_NOTES.md', kept), ...unresolved('RELEASE_NOTES.md', V5)])]).toEqual([]);
+    // 行の番号は、節の先頭からの数（本文はリンクの先だけを書き換えるので、本文と節で同じ）
+    expect([...new Set([...unresolved('v5.0.0 の節', kept), ...unresolved('v5.0.0 の節', V5), ...unresolved('次の版の節', LATEST)])]).toEqual([]);
     // 表の目印は、ちょうど 1 か所に合い、「…」の無い位置の参照を含む
     const sites = positionalRefs(V5).filter((r) => r.quote === undefined && r.code === undefined);
     expect(POSITIONAL.filter((p) => {
@@ -476,6 +478,7 @@ describe('(6) リポジトリの全部の Markdown（plugins・packages も）�
     'RELEASE_NOTES.md -> docs/rho_select_v2_llm_handover.md': { count: 2, reason: '同上' },
     'RELEASE_NOTES.md -> docs/rho_select_v2_audit_response.md': { count: 2, reason: '同上' },
     'docs/evaluations/rakuten-travel/feasibility.md -> ../../../scripts/probe-rakuten-travel.ts': { count: 1, reason: '楽天トラベルの調査の記録。調査の CLI は、ホテル検索の廃止（2b1a97da）で消した' },
+    'docs/superpowers/plans/2026-11-11-hts-release-archive.md -> ../../../README.md#-module-15-hts-release-archive-sora_modulesallhts-archive': { count: 1, reason: 'HTS の版の保存の計画の記録。機能と README の節は v5.1.0 で消した' },
   };
 
   test('リンクの先のファイルとアンカーがある（履歴の例外は、件数もちょうど同じ）', () => {

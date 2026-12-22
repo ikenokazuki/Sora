@@ -12,10 +12,10 @@ import {
 } from './rest_operations.js';
 import { generateOpenApiDocument } from './types.js';
 
-/** 名前を挙げたときだけ有効になるモジュール（lyrics・shazam・hts-archive）も含めて、全部の経路を OpenAPI に出す */
+/** 名前を挙げたときだけ有効になるモジュール（lyrics・shazam）も含めて、全部の経路を OpenAPI に出す */
 function withAllModules<T>(fn: () => T): T {
   const prev = process.env.SORA_MODULES;
-  process.env.SORA_MODULES = 'all,lyrics,shazam,hts-archive';
+  process.env.SORA_MODULES = 'all,lyrics,shazam';
   try {
     return fn();
   } finally {
@@ -143,7 +143,7 @@ describe('listRestTools / describeRestTool', () => {
   test('既定のモジュールでは、台帳の正本のうち 52 件が載り、名前を挙げたときだけのモジュールの操作は載らない', () => {
     const names = listRestTools(doc).map((tool) => tool.name);
     expect(names).toHaveLength(52);
-    for (const hidden of ['get_lyrics', 'recognize_song', 'recognize_song_signature', 'list_hts_releases', 'get_hts_release']) {
+    for (const hidden of ['get_lyrics', 'recognize_song', 'recognize_song_signature']) {
       expect(names).not.toContain(hidden);
     }
     expect(withAllModules(() => listRestTools(generateOpenApiDocument())).map((tool) => tool.name)).toContain('get_lyrics');

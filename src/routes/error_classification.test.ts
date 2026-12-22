@@ -395,7 +395,6 @@ test('時間・期限の理由を持つ誤りの種類は、どれも本物の�
  * 数えないもの: c.json(…, 500) などの formatError でない 500（今のコードに無い）、src/routes の外の関数・ストリームの中から投げる場所
  */
 const CATCH_500_ALLOWED: Array<{ at: string; anchor: string; why: string }> = [
-  { at: 'src/routes/hts_archive.ts (top)', anchor: 'could not be decompressed', why: '保存した gzip の解凍の失敗（取得・ブラウザの誤りは届かない。catch は誤りを受け取らない）' },
   { at: 'src/routes/scrape.ts (top)', anchor: 'BATCH_SCRAPE_ERROR', why: '/scrape/batch は、断った宛先だけを 403 に分ける（URL ごとの失敗は結果の errors に入り、一括の全体の失敗は入力の誤り・クォータ・混み合いだけで、時間切れは届かない）' },
 ];
 

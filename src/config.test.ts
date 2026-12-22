@@ -264,7 +264,6 @@ describe('registry', () => {
 
   test('modules.ts is the list the MCP registry uses', () => {
     expect(REGISTRY_EXPLICIT_ONLY).toBe(EXPLICIT_ONLY_MODULES);
-    expect(MODULE_NAMES).toContain('hts-archive');
     for (const m of EXPLICIT_ONLY_MODULES) expect(MODULE_NAMES).toContain(m);
   });
 });
@@ -459,7 +458,7 @@ describe('envList', () => {
     expect(envList('SORA_MODULES', {})).toEqual(['all']);
     expect(envList('SORA_MODULES', { SORA_MODULES: ' All , Lyrics ' })).toEqual(['all', 'lyrics']);
     expect(envList('SORA_MODULES', { SORA_MODULES: '*' })).toEqual(['all']);
-    expect(envList('SORA_MODULES', { SORA_MODULES: 'hts-archive' })).toEqual(['hts-archive']);
+    expect(envList('SORA_MODULES', { SORA_MODULES: 'all,lyrics,HTS-Archive' })).toEqual(['all', 'lyrics']);
     expect(envList('SORA_MODULES', { SORA_MODULES: 'web,weeb' })).toEqual(['web']);
     expect(envList('SORA_MODULES', { SORA_MODULES: 'weeb' })).toEqual(['all']);
     expect(envList('SORA_MODULES', { SORA_MODULES: ',,' })).toEqual(['all']);
@@ -756,8 +755,21 @@ describe('checkEnv', () => {
     expect(errors[0]).toContain('SORA_MODULES');
     expect(errors[0]).toContain('weeb');
     for (const m of MODULE_NAMES) expect(errors[0]).toContain(m);
-    expect(checkEnv({ SORA_MODULES: 'all,lyrics,shazam,hts-archive' }).errors).toEqual([]);
+    expect(checkEnv({ SORA_MODULES: 'all,lyrics,shazam' })).toEqual({ errors: [], warnings: [] });
     expect(checkEnv({ SORA_MODULES: '*' }).errors).toEqual([]);
+  });
+
+  test('無くしたモジュール（hts-archive）を挙げたままでも、ほかの名前があれば、警告して起動する', () => {
+    const { errors, warnings } = checkEnv({ SORA_MODULES: 'all, HTS-Archive ,lyrics' });
+    expect(errors).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('SORA_MODULES の hts-archive は無くなりました');
+    // それだけを挙げていたら、無視すると既定の all になって全部が開くので、起動しない
+    const only = checkEnv({ SORA_MODULES: 'hts-archive' });
+    expect(only.errors).toHaveLength(1);
+    expect(only.errors[0]).toContain('hts-archive');
+    // 知らない名前が混ざっていれば、今までどおり起動しない
+    expect(checkEnv({ SORA_MODULES: 'all,hts-archive,weeb' }).errors).toHaveLength(1);
   });
 
   test('secret values are never printed', () => {
