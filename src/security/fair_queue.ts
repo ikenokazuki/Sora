@@ -54,6 +54,7 @@ export const RESOURCE_WORDS: Record<BusyResource, { subject: string; waiting: st
   address: { subject: '住所データの構築の順番', waiting: '住所データの構築の順番が来るのを' },
   pdf: { subject: 'PDF の解析の順番', waiting: 'PDF の解析の順番が来るのを' },
   convert: { subject: 'ページの変換の順番', waiting: 'ページの変換の順番が来るのを' },
+  hts: { subject: '関税分類モデルの順番', waiting: '関税分類モデルの順番が来るのを' },
   egress: { subject: '外への接続', waiting: '外への接続が空くのを' },
   body: { subject: '本文の読み込み', waiting: '本文の読み込みが空くのを' },
 };

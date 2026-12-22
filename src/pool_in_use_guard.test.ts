@@ -171,6 +171,7 @@ const INSTANCES: Record<string, Row> = {
   'src/browser_engine.ts (top) :: new SimpleSemaphore': { share: 'semaphore-share' },
   'src/pdf.ts (top) :: new SimpleSemaphore': { share: 'semaphore-share' },
   'src/html_convert.ts (top) :: new SimpleSemaphore': { share: 'semaphore-share' },
+  'src/services/hts_model.ts (top) :: new SimpleSemaphore': { share: 'semaphore-share' },
   'src/services/geocoding.ts createGeocoder :: new SimpleSemaphore': { reason: '枠は 1 つ（Nominatim は 1 秒に 1 回）。割合で 1 より小さくできない。順番は利用者を回して渡し（B は A の待ちより先）、1 人が待てる数に上限がある' },
   'src/services/yahoo.ts newQueue :: new SimpleSemaphore': { reason: '同上（Yahoo の順番は 1 つ）' },
   'src/services/country_intel/provider_http.ts newQueue :: new SimpleSemaphore': { share: 'country-intel-share' },

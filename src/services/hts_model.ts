@@ -16,8 +16,11 @@ import { type ChildKilled, type ChildLimits, type ChildLineVerdict, runLimitedCh
 import { envError, envUrl } from '../config.js';
 import { errorMessage, ResourceBusyError } from '../errors.js';
 import { withExtractionUid } from '../extractor/rs_uid.js';
+import { detectMemoryLimitBytes } from '../memory_limit.js';
 import { readBodyWithLimit, writeBodyToFileWithLimit } from '../net/safe_transport.js';
 import { currentCaller } from '../security/caller.js';
+import { type QueuePolicy, SimpleSemaphore } from '../security/fair_queue.js';
+import { limits as isolationLimits } from '../security/limits.js';
 import { htsDirectory } from './hts_data.js';
 
 export const HTS_MODEL_NAME = 'zeiban';
@@ -258,6 +261,25 @@ export function setZeibanBinForTest(bin?: string | null): void {
 /** 実行ファイルの子の上限。読み込みと 1 件で、0.1 秒ほど・RSS は約 70MB（v0.9.0 のコアと米国の小包） */
 const NATIVE_LIMITS: ChildLimits = { memoryMb: 256, hardMs: 15_000, maxOutputBytes: 256 * 1024, pollMs: 50, exitGraceMs: 1_000 };
 
+/**
+ * 実行ファイルの子を同時に動かす数。子が上限（NATIVE_LIMITS.memoryMb）まで膨らんでも、子の合計が機械のメモリの 25% に収まる数（256 MB なら 1 GB ごとに 1 つ）を、1〜4 に丸める。
+ * 分からないときは 1。ふだんの子は RSS 約 70MB で、そのうち約 60MB は子どうしで共有するモデルのファイル
+ */
+export function htsChildConcurrency(memBytes: number | undefined): number {
+  if (memBytes === undefined) return 1;
+  return Math.min(4, Math.max(1, Math.floor(memBytes / 4 / (NATIVE_LIMITS.memoryMb * 1024 ** 2))));
+}
+
+function htsQueuePolicy(): QueuePolicy {
+  const current = isolationLimits();
+  return { perTenant: current.htsQueuePerTenant, total: current.htsQueueTotal, waitMs: current.htsQueueWaitMs, sharePercent: current.htsTenantSharePercent };
+}
+
+/** 分類の順番（実行ファイルなら、同時に動く子の数）。数は機械のメモリ（起動のときに 1 回だけ読む）から決め、全員で共有する */
+export const htsSlots = new SimpleSemaphore(htsChildConcurrency(detectMemoryLimitBytes()), { resource: 'hts', policy: htsQueuePolicy });
+/** 試験の差し替え口: 分類の順番 */
+let slotsOverride: SimpleSemaphore | undefined;
+
 type NativeFinal = { kind: 'answer'; response: HtsModelResponse } | { kind: 'error'; message: string };
 
 function readNativeLine(raw: string): ChildLineVerdict<NativeFinal> {
@@ -282,7 +304,7 @@ function logKilled(outcome: ChildKilled): void {
 
 /**
  * zeiban の実行ファイルで分類する。1 件ごとに、本文の抽出と同じ範囲から借りた uid に落として起動し（extractor/rs_uid.ts）、
- * 頼みを 1 行で渡して、答えの 1 行を受け取る。dir は、目録（zeiban.json）と一式（zeiban.bin）を置いたフォルダ
+ * 頼みを 1 行で渡して、答えの 1 行を受け取る。dir は、目録（zeiban.json）と一式（zeiban.bin）を置いたフォルダ。同時に動かす数は classifyHts の順番（htsSlots）で絞る
  */
 export function nativeHtsClassifier(bin: string, dir: string, limits: ChildLimits = NATIVE_LIMITS): HtsClassifier {
   return async (req) => {
@@ -549,12 +571,26 @@ export async function ensureHtsModel(tariffs: HtsTariff[]): Promise<HtsClassifie
   return (await core).classify;
 }
 
+/** 分類の順番を、呼んでいる利用者の分として取ってから run を動かす（終わったら、失敗しても返す） */
+async function inTurn<T>(run: () => T | Promise<T>): Promise<T> {
+  const lease = await (slotsOverride ?? htsSlots).acquire(currentCaller());
+  try {
+    return await run();
+  } finally {
+    lease();
+  }
+}
+
 const isEmpty = (answer: Omit<HtsModelTariffAnswer, 'tariff'> | HtsModelEmptyAnswer | undefined): answer is HtsModelEmptyAnswer | undefined => !answer?.codes.length;
 
-/** 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。頼みの国のどれかで候補が空なら HtsModelNoRowsError。 */
+/**
+ * 1 件を分類する。初めての呼び出しは、モデルの取得と読み込みを待つ。頼みの国のどれかで候補が空なら HtsModelNoRowsError。
+ * 分類の前に、順番（htsSlots）を呼んでいる利用者の分として取る（待つ数・時間の上限を超えたら ResourceBusyError）。取得と読み込みの間は、順番を握らない
+ */
 export async function classifyHts(req: HtsModelRequest): Promise<HtsModelAnswer> {
   const asked = Array.isArray(req.tariff) ? req.tariff : [req.tariff];
-  const raw = await (await ensureHtsModel(asked))(req);
+  const classify = await ensureHtsModel(asked);
+  const raw = await inTurn(() => classify(req));
   const multi = 'tariffs' in raw;
   const tariffs: HtsModelAnswer['tariffs'] = {};
   for (const tariff of asked) {
@@ -565,8 +601,9 @@ export async function classifyHts(req: HtsModelRequest): Promise<HtsModelAnswer>
   return { questions: multi ? raw.questions : [], tariffs };
 }
 
-/** テスト用: モデルを差し替える（undefined で、読み込み前の状態に戻す）。 */
-export function setHtsModelForTest(classifier?: HtsClassifier): void {
+/** テスト用: モデルを差し替える（undefined で、読み込み前の状態に戻す）。queue は分類の順番（省くと htsSlots） */
+export function setHtsModelForTest(classifier?: HtsClassifier, queue?: SimpleSemaphore): void {
   override = classifier;
   slots = new Map();
+  slotsOverride = queue;
 }

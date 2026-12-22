@@ -146,6 +146,14 @@ export interface Limits {
   convertQueueWaitMs: number;
   /** 1 つの tenant が、同時に持てる変換の枠の割合（1〜100 のパーセント。枠の数〔機械のメモリから 1 か 2〕に掛けて切り捨て、最低 1 枠）。100 は制限なし */
   convertTenantSharePercent: number;
+  /** 関税分類モデルの順番を待つ分類の数の上限。tenant ごと。超えたら、待たせずに断る（429）。同時に分類する数（実行ファイルなら子の数）は機械のメモリから（hts_model.ts の htsChildConcurrency） */
+  htsQueuePerTenant: number;
+  /** 関税分類モデルの順番を待つ分類の数の上限。全体（tenant の合計）。超えたら、待たせずに断る（429） */
+  htsQueueTotal: number;
+  /** 関税分類モデルの順番を待つ時間の上限（ミリ秒）。超えたら断る（429） */
+  htsQueueWaitMs: number;
+  /** 1 つの tenant が、同時に持てる関税分類モデルの枠の割合（1〜100 のパーセント。枠の数に掛けて切り捨て、最低 1 枠）。100 は制限なし */
+  htsTenantSharePercent: number;
   /**
    * 出口のゲートウェイ（SORA_EGRESS_GATEWAY）で、1 人の利用者が同時に持てる接続の、全体（2,048 本）に対する割合（1〜100 のパーセント）。超えたら、その利用者の新しい接続だけを断る。
    * 本体の取得とブラウザのプロセスの接続を、合わせて数える（net/egress.ts）。100 は制限なし。接続は、閉じるまで、その利用者の数に入る
@@ -252,6 +260,10 @@ export const STANDARD_LIMITS: Readonly<Limits> = Object.freeze({
   convertQueueTotal: 400,
   convertQueueWaitMs: 120_000,
   convertTenantSharePercent: 100,
+  htsQueuePerTenant: 50,
+  htsQueueTotal: 200,
+  htsQueueWaitMs: 60_000,
+  htsTenantSharePercent: 100,
   egressTenantSharePercent: 100,
   staticSessionTenantSharePercent: 100,
   mcpSessionTenantSharePercent: 100,
@@ -331,6 +343,10 @@ export const STRICT_LIMITS: Readonly<Limits> = Object.freeze({
   convertQueueTotal: 100,
   convertQueueWaitMs: 60_000,
   convertTenantSharePercent: 50,
+  htsQueuePerTenant: 20,
+  htsQueueTotal: 80,
+  htsQueueWaitMs: 30_000,
+  htsTenantSharePercent: 50,
   egressTenantSharePercent: 25,
   staticSessionTenantSharePercent: 25,
   mcpSessionTenantSharePercent: 10,
