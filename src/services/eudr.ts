@@ -132,8 +132,8 @@ export function checkEudr(options: CheckEudrOptions): CheckEudrResult {
 
   if (listed.length === 0) {
     return {
-      ...base,
       status: 'not_listed',
+      ...base,
       nextActions: ['番号が商品に合っているかを確かめてください（lookup_hs の tariff: "eu"）。番号が違えば、答えも変わります。EUDR 以外の EU の規則は、この判定に入っていません。'],
       inputCompleteness: 'complete',
       impactExplanation: `CN ${spaced(digits)} は、EUDR の附属書 I（${EUDR_ANNEX_VERSION} の版）に載っていないので、EUDR の対象ではありません。`,
@@ -143,8 +143,8 @@ export function checkEudr(options: CheckEudrOptions): CheckEudrResult {
   const scopes = [...new Set(listed.map((r) => COMMODITY_JA[r.commodity].scope))].join('、');
   if (options.usesCommodity === false || options.exclusionApplies === true) {
     return {
-      ...base,
       status: 'out_of_scope',
+      ...base,
       nextActions: ['対象外とした根拠（素材・用途が分かる資料）を残してください。'],
       inputCompleteness: 'complete',
       impactExplanation:
@@ -172,18 +172,21 @@ export function checkEudr(options: CheckEudrOptions): CheckEudrResult {
 
   if (missingInputs.length > 0) {
     return {
-      ...base,
       status: 'needs_confirmation',
-      nextActions: [`質問の答えを、check_regulations（agencies: ["eudr"]）か POST /trade/eudr-check の ${missingInputs.join('・')} に入れて、もう一度判定してください。`, ...OBLIGATIONS],
+      ...base,
+      nextActions: [
+        `質問の答えを ${missingInputs.join('・')} に入れて、check_regulations（agencies: ["eudr"]${narrowerRows.length > 0 ? '' : `、cnCode: "${digits}"`}）か POST /trade/eudr-check で、もう一度判定してください。`,
+        ...OBLIGATIONS,
+      ],
       inputCompleteness: 'partial',
       missingInputs,
       clarifyingQuestions,
-      impactExplanation: `${listed.map(label).join('、')} の行に関わりますが、${missingInputs.join('・')} が分からないので、対象かは決まっていません。対象なら、${appliesText(listed)}`,
+      impactExplanation: `附属書 I の ${listed.map(label).join('、')}に関わりますが、${missingInputs.join('・')} が分からないので、対象かは決まっていません。対象なら、${appliesText(listed)}`,
     };
   }
   return {
-    ...base,
     status: 'in_scope',
+    ...base,
     nextActions: OBLIGATIONS,
     inputCompleteness: 'complete',
     impactExplanation: `EUDR の対象です（附属書 I の ${matches.map(label).join('、')}。産品は${matches[0].commodityJa}）。${appliesText(matches)}`,

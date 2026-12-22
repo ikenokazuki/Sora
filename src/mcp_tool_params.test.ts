@@ -1628,6 +1628,22 @@ describe('check_regulations: agencies で CPSC・FDA・EUDR を選び、機関�
   });
 });
 
+describe('check_product_compliance: tariff で EU（EUDR）も判定する', () => {
+  test('tariff をそのまま渡し、省けば渡さない。使えない値は断る', async () => {
+    const spy = spyOn(scraper, 'checkProductCompliance').mockResolvedValue({ overallStatus: 'likely_exempt' } as any);
+    restore.push(() => spy.mockRestore());
+    await withClient(async (client) => {
+      const call = (args: Record<string, unknown>) => client.callTool({ name: 'check_product_compliance', arguments: { productName: 'Wooden Cutting Board', ...args } }) as Promise<any>;
+      await call({ tariff: 'eu' });
+      expect(spy.mock.calls[0][0]).toMatchObject({ productName: 'Wooden Cutting Board', tariff: 'eu' });
+      await call({});
+      expect((spy.mock.calls[1][0] as any).tariff).toBeUndefined();
+      expect((await call({ tariff: 'jp' })).isError).toBe(true);
+      expect(spy).toHaveBeenCalledTimes(2);
+    });
+  });
+});
+
 describe('get_country_context: part でレポート・根拠（旧 get_country_context_evidence）', () => {
   const CONTEXT = 'ctx_fixture';
   const PAGE = { contextId: CONTEXT, items: [], totalStored: 0, missingIds: ['evd_x'] };

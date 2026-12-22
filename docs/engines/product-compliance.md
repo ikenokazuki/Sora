@@ -9,6 +9,7 @@
 - MCP: `check_product_compliance`（モジュール `trade`。このモジュールの中で、最初から見える唯一のツールです。ほかの `trade` のツールは遅延ツールで、`search_tools` で有効化します）。
 - REST: `POST /trade/compliance`。
 - 入力は、商品ページの `url`、または `productName`・`description`・`material`・`productCategory`（英語でも日本語でもよい）です。ほかに、`htsCode`・`targetAge`・`foodContact`・`hasBattery`・`batteryType`・`fabricSurface`・`fabricWeightOzPerSqYd` を渡せます。
+- `tariff` で国を選びます。`us`（既定）は米国、`eu` は EU の番号の推測と森林破壊防止規則（EUDR）の判定だけ、`both` は米国の答えに EU を足します。
 - 一般適合証明書（GCC）は、このツールでは作りません。作るには `generate_gcc_certificate` を使います（[gcc-certificate.md](gcc-certificate.md)）。
 
 ## 手元のデータと外への問い合わせ
@@ -18,11 +19,12 @@
 - HTS コードの推測と実在確認: [hts-prediction.md](hts-prediction.md)（HTS 全件の手元のコピーと、CBP の分類判例の照会）
 - FDA の判定: [fda-regulated.md](fda-regulated.md)（コードに書いた表。外への問い合わせなし）
 - CPSC の判定: [cpsc-certificate.md](cpsc-certificate.md)（同梱の一覧と条文。外への問い合わせなし）
+- EUDR の判定（`tariff` が `eu`・`both` のとき）: [eudr.md](eudr.md)（同梱の附属書 I の表。外への問い合わせなし）
 
 外に出るのは、次の 3 つです。
 
 - `url` を渡したときの、商品ページの取得です。Sora の通常のスクレイプで、本文を 5,000 字まで読みます。静的な取得で足りなければ、ブラウザに切り替えることがあります。
-- 関税分類モデルの取得です（サーバーで初めて推測するときだけ。コアと米国の小包で約 81MB。推測は 1 件ごとに zeiban の実行ファイルの子プロセスで動き、子の常駐メモリは最大約 120MB です。[hts-prediction.md](hts-prediction.md)）。総合判定は米国だけで、EU の小包は取得しません。`htsCode` を渡しても推測するので、取得が起きます。
+- 関税分類モデルの取得です（サーバーで初めて推測するときだけ。コアと米国の小包で約 81MB。推測は 1 件ごとに zeiban の実行ファイルの子プロセスで動き、子の常駐メモリは最大約 120MB です。[hts-prediction.md](hts-prediction.md)）。EU の小包（約 6MB）は、`tariff` に `eu` か `both` を初めて渡されたときだけ取得します。`htsCode` を渡しても推測するので、取得が起きます。
 - 推測のときの、CBP の判例の照会です。`htsCode` を渡した場合も、商品情報から推測した章との食い違いを調べるために推測を試すので、照会が起きます。判例の検索が使えなくても、関税分類モデルの推測だけで進みます。
 
 ## 決め方
@@ -41,6 +43,14 @@
 8. 電池の注意を 1 行足します。`batteryType: "button_coin"` なら 16 CFR 1263 の確認、`hasBattery: true` と `batteryType: "other"` なら、DOT/PHMSA の危険物表示の確認です。状態は変えません。
 9. `htsCode` を渡していて、推測（確度が `low` でない。判例を参照できないときは `low` なので比べない）の章が、渡されたコードの章（先頭 2 桁）と違えば、`【HTSコード乖離注意】` の警告を `actionPlan` の先頭と `impactExplanation` に足します。状態は変えません。
 10. 推測（`htsCode` が無いときだけ。空白だけの `htsCode` は無いのと同じ）・CPSC・FDA・HTS の実在確認が返した不足情報と質問を、重複を除いてまとめます。
+
+### `tariff` が `eu`・`both` のとき
+
+- `eu` は、1〜3 のあと EU の番号（CN・TARIC）を推測し、確度が `low` なら `needs_more_info` で止め、そうでなければ CN の 8 桁で EUDR を判定します。HTS の実在確認・CPSC・FDA・判例の照会はしません。`htsCode` は米国のコードなので、400 `INVALID_INPUT` で断ります。
+- `both` は、上の手順をそのまま行い、同じ推測の EU の番号で EUDR の判定を足します。`htsCode` があって推測できなかったときは、EUDR を判定していないことを `warnings` で知らせます。
+- EUDR の答えが `in_scope` なら `action_required`、`needs_confirmation` なら `potential_action_required` で、`both` では米国の状態と比べて重い方にします。
+- 番号が確かでないときは、対象・対象外と言い切りません。確度が `low` のとき（`both` だけ）と、確度が `high` でなく、1 位が附属書 I に無いのにほかの候補が関わるときは、`potential_action_required` にして、分類を確かめる質問（`classificationDetail`）を足します。
+- EUDR の質問（`usesCommodity`・`exclusionApplies`）の答えは、このツールでは受け取りません。`product.cnCode` と一緒に `check_regulations`（`agencies: ["eudr"]`）か `POST /trade/eudr-check` へ渡します。推測のやり直しが要らず、いつも載るこのツールの定義も大きくしないためです。
 
 ## 決められないとき
 
@@ -68,11 +78,12 @@
 - 章の食い違いの警告は、章（先頭 2 桁）だけを比べます。同じ章の中の違いは検知しません。
 - 商品ページの題名には、宣伝文句やブランド名が入ります。推測が外れやすくなるので、一般名（英語でも日本語でもよい）を `productName` に渡すほうが確かです。
 - CPSC と FDA の限界も、そのまま引き継ぎます（[cpsc-certificate.md](cpsc-certificate.md)、[fda-regulated.md](fda-regulated.md)）。
+- EU で見るのは EUDR だけです。ほかの EU の規則・関税は見ません（[eudr.md](eudr.md)）。
 - 参考情報で、法的助言でも通関の確定情報でもありません（応答の `disclaimer`）。
 
 ## 実装とテスト
 
-- `src/services/trade.ts`（`checkProductCompliance`、`buildIntegratedActionPlan`）
+- `src/services/trade.ts`（`checkProductCompliance`、`buildIntegratedActionPlan`、`eudrOfPrediction`）
 - `src/mcp/tools_trade.ts`、`src/routes/trade.ts`、`src/types.ts`（入力のスキーマ）
 - テスト: `src/services/trade.test.ts`（統合の判定を含む）、`src/trade_tracking_watch_params.test.ts`（引数名）、`src/response_schema_contract.test.ts`（応答の形）
 

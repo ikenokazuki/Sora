@@ -36,7 +36,7 @@ const post = (path: string, body: unknown) =>
 // 消した引数: ここに無い引数は MCP のスキーマに出ない
 const expectedProps: Record<string, string[]> = {
   check_regulations: ['htsCode', 'agencies', 'targetAge', 'material', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'foodContact', 'cnCode', 'usesCommodity', 'exclusionApplies'],
-  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'hsPrefix', 'attrs', 'skip'],
+  check_product_compliance: ['url', 'productName', 'description', 'htsCode', 'targetAge', 'material', 'productCategory', 'foodContact', 'hasBattery', 'batteryType', 'fabricSurface', 'fabricWeightOzPerSqYd', 'hsPrefix', 'attrs', 'skip', 'tariff'],
   lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip', 'tariff'],
   track_package: ['trackingNumber', 'carrier', 'preferredCarriers', 'noCache'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],

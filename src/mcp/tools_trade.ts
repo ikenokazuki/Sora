@@ -186,7 +186,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'check_product_compliance',
     'trade',
-    '【必須・即時推測厳禁】商品ページURLや品名・素材から、HTS推測・実在検証・FDA実務判定・CPSC証明書・2026年7月eFiling義務を一括で判定し、通関前アクションプラン付きの総合診断を返す。HTSコードを推定したい場合はhtsCodeを必ず省略（Soraの関税分類モデルが候補を出し、公式データと判例を添える）。品名・説明は一般名で（英語でも日本語でもよい）。未確定ならneeds_more_infoで質問を返す。返却: { product, overallStatus, summary, htsVerification, htsPrediction, fda, cpsc, clarifyingQuestions, impactExplanation, actionPlan }',
+    '【必須・即時推測厳禁】商品ページURLや品名・素材から、HTS推測・実在検証・FDA実務判定・CPSC証明書・2026年7月eFiling義務を一括で判定し、通関前アクションプラン付きの総合診断を返す。HTSコードを推定したい場合はhtsCodeを必ず省略（Soraの関税分類モデルが候補を出し、公式データと判例を添える）。品名・説明は一般名で（英語でも日本語でもよい）。未確定ならneeds_more_infoで質問を返す。tariffでEUの森林破壊防止規則(EUDR)も判定。返却: { product, overallStatus, summary, htsVerification, htsPrediction, fda, cpsc, eudr, clarifyingQuestions, impactExplanation, actionPlan }',
     {
       url: z.string().trim().optional().describe('商品ページのURL（Amazon、ECサイト、メーカー公式等。指定時は自動でスクレイピングして商品情報を取得）'),
       productName: z.string().optional().describe('商品の一般名（宣伝文句やブランド名は除く。例: "Wooden Building Blocks", "自転車用ヘルメット"）。英語でも日本語でもよい'),
@@ -203,6 +203,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       hsPrefix: ProductComplianceRequestSchema.shape.hsPrefix,
       attrs: ProductComplianceRequestSchema.shape.attrs,
       skip: ProductComplianceRequestSchema.shape.skip,
+      tariff: ProductComplianceRequestSchema.shape.tariff,
     },
     async (opts) => {
       const invalid = notUrl(opts, ['url']);
@@ -220,7 +221,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
         };
       }
     },
-    { defaultEnabled: true, keywords: ['商品判定', 'コンプライアンス', 'FDA', 'CPSC', 'eFiling', 'GCC', 'CCC', 'HTS', '貿易一括判定', '輸出', '輸入'] },
+    { defaultEnabled: true, keywords: ['商品判定', 'コンプライアンス', 'EUDR', 'FDA', 'CPSC', 'eFiling', 'GCC', 'CCC', 'HTS', '貿易一括判定', '輸出', '輸入'] },
   );
 
   // Tool: generate_gcc_certificate (米国CPSC の一般適合証明書と通関の保留に出す書類) - DEFERRED

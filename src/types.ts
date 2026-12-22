@@ -751,6 +751,11 @@ export const ProductComplianceRequestSchema = z.object({
   hsPrefix: z.string().optional().describe(`${HS_PREFIX_DESCRIPTION}（HTS の推測）`),
   attrs: HtsAttrsSchema,
   skip: HtsSkipSchema,
+  tariff: z
+    .enum(['us', 'eu', 'both'])
+    .optional()
+    .describe('国: "us"（HTS・CPSC・FDA）、"eu"（EU の番号 CN を推測し、森林破壊防止規則 EUDR の対象かだけを判定。htsCode は使えない）、"both"（米国の答えに EU を足す）')
+    .meta({ default: 'us' }),
 });
 
 const GccPartyShape = {
@@ -2400,6 +2405,7 @@ export const CheckProductComplianceResultSchema = z.object({
     targetAge: z.enum(['adult', 'child', 'unknown']).describe('対象年齢層'),
     material: z.string().optional().describe('主な素材'),
     htsCode: z.string().optional().describe('判定に使用した HTS コード'),
+    cnCode: z.string().optional().describe('EUDR の判定に使った CN の 8 桁（推測。tariff: eu・both）'),
   }).describe('判定対象商品プロファイル'),
   overallStatus: z.enum(['action_required', 'potential_action_required', 'likely_exempt', 'needs_more_info']).describe('総合コンプライアンス判定: "action_required"(要手続/証明書必須), "potential_action_required"(条件付き要確認), "likely_exempt"(規制対象外の可能性高), "needs_more_info"(情報不足)'),
   summary: z.string().describe('コンプライアンス診断結果の日本語総括サマリー'),
@@ -2411,7 +2417,8 @@ export const CheckProductComplianceResultSchema = z.object({
   htsPrediction: PredictHtsCodeResultSchema.optional().describe('HTS コード推論結果'),
   fda: CheckFdaRegulatedResultSchema.optional().describe('FDA 規制フラグ・Prior Notice 判定'),
   cpsc: CpscCertificateCheckResultSchema.optional().describe('CPSC 証明書・eFiling 義務化判定'),
-  actionPlan: z.array(z.string()).describe('米国輸出・通関に向けた具体的な実務ToDoチェックリスト'),
+  eudr: CheckEudrResultSchema.optional().describe('EU の森林破壊防止規則（EUDR）の対象か（tariff: eu・both）'),
+  actionPlan: z.array(z.string()).describe('通関に向けた具体的な実務ToDoチェックリスト（米国・EU）'),
   disclaimer: z.string().describe('法的免責事項文'),
   warnings: z.array(z.string()).optional().describe('商品ページ (url) を読めず、ページの内容を判定に使っていない知らせ'),
 });
@@ -3709,7 +3716,7 @@ export function generateOpenApiDocument() {
       },
       '/trade/compliance': {
         post: {
-          summary: '商品統合コンプライアンス一括判定（HTS検証・FDA判定・CPSC証明書/eFiling義務・総合ヒアリング誘導）',
+          summary: '商品統合コンプライアンス一括判定（HTS検証・FDA判定・CPSC証明書/eFiling義務・総合ヒアリング誘導。tariff で EU の EUDR の対象かも）',
           requestBody: {
             content: {
               'application/json': {

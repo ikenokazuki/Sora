@@ -9,6 +9,7 @@ Sora のツールの多くは、取得した情報をそのまま返します。
 - [商品名から HS コード（米国の HTS・EU の CN/TARIC）を推測する](hts-prediction.md)（`lookup_hs`）
 - [米国 CPSC の証明書と eFiling を判定する](cpsc-certificate.md)（`check_regulations` の `cpsc`）
 - [HTS コードから FDA の規制を判定する](fda-regulated.md)（`check_regulations` の `fda`）
+- [EU の番号から、森林破壊防止規則（EUDR）の対象かを判定する](eudr.md)（`check_regulations` の `eudr`）
 - [商品 1 つを関税・FDA・CPSC まとめて診断する](product-compliance.md)（`check_product_compliance`）
 - [一般適合証明書（GCC）と通関の書類を作る](gcc-certificate.md)（`generate_gcc_certificate`）
 

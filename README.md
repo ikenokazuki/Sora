@@ -323,7 +323,7 @@ Anthropic の Tool Search / progressive disclosure 設計原則を参考にし�
   - `search_social_posts`: 公開 SNS 投稿検索（Weibo 新着 / Threads・Instagram・Facebook 公開投稿）
   - `fetch_social_post`: 公開 SNS 投稿（X・Weibo・Threads・Instagram・Facebook。X は `statusId` でも可）の本文・日時・反応取得
   - `search_tools`: 現在 tools/list に表示されていない追加/deferred ツールの検索・動的有効化（Tool Search Tool）
-  - `check_product_compliance`: 商品統合コンプライアンス一括診断（HTSコード/FDA/CPSC/eFiling）
+  - `check_product_compliance`: 商品統合コンプライアンス一括診断（HTSコード/FDA/CPSC/eFiling。`tariff` で EU の EUDR も）
   - `get_weather`: 気象庁 1,805 市区町村天気予報
   - `search_route`: Yahoo! 乗換案内・IC 運賃
   - `search_chiebukuro`: Yahoo! 知恵袋 Q&A 検索
@@ -340,7 +340,7 @@ Anthropic の Tool Search / progressive disclosure 設計原則を参考にし�
   - `lookup_address`: デジタル庁 ABR / 日本郵便の住所。`address` で住所正規化（街区・住居番号・地番 level 8）& 代表点座標・郵便番号・名寄せ照合、`lat`・`lon` だけで緯度経度からの最寄り住所逆引き（住居表示・地番）、`zipcode` だけで郵便番号から住所候補
   - `search_diet_minutes`: 国会会議録 衆参本会議・委員会答弁検索
   - `lookup_hs`: HS コード（米国の HTS、`tariff: "eu"` で EU の CN・TARIC）。`hsCode` があれば実在検証（米国は USITC 公式 HTS、EU は関税分類モデルの EU の表）、省けば推測（関税分類モデル zeiban がコードを決め、米国は USITC 公式 HTS の説明文・税率と CBP 分類判例を根拠に添える。英語でも日本語でもよい）・分岐点の確認質問
-  - `check_regulations`: 米国の規制判定。`agencies` で CPSC 証明書 (GCC/CCC) / eFiling 義務と FDA 規制を選ぶ（既定は両方）
+  - `check_regulations`: 規制判定。`agencies` で、米国の CPSC 証明書 (GCC/CCC) / eFiling 義務と FDA 規制（既定はこの 2 つ）、EU の森林破壊防止規則（EUDR。`eudr`）を選ぶ
   - `generate_gcc_certificate`: 米国 CPSC の一般適合証明書（GCC）と通関の保留に出す書類（呼び出し側の記録から作る。HTS は推測しない）
   - `browser_action`: ヘッドレス Chromium ブラウザ自動操作（クリック/入力/待機/スクショ）
   - `crawl_site`, `search_media`, `search_keywords`, `search_road_traffic`, `watch`, `search_music`, `research_country_context`, `get_country_context`
@@ -494,7 +494,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 
 - **応答サイズ**: 平均 81KB（24〜240KB）。内訳は本文 Markdown 49%、X 投稿 31%、ハイライト 11%。
 - **待ち時間**: 1.1〜14.4 秒、中央値 3.3 秒。遅いときは、最も遅い 1 ページ（ブラウザ描画に昇格したページなど）が全体を律速します。
-- **`tools/list`**: 全 33 ツールで約 59,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 24,000 字です（`bun scripts/measure-context.ts`、2026-12-21）。
+- **`tools/list`**: 全 33 ツールで約 60,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 24,000 字です（`bun scripts/measure-context.ts`、2026-12-22）。
 
 | 目的 | 指定するもの | 内容と注意 |
 |---|---|---|
@@ -594,8 +594,8 @@ iTunes 公式 Search API と連携した楽曲・アルバム・アーティス�
 | ツール名 | 説明 | 識別プロパティ | 主要引数 |
 |---|---|---|---|
 | `lookup_hs` | HS コードを、入力で照合と推測に分けて引きます（応答の `mode` が `verify` か `predict`）。国は `tariff` で選びます（`us`: 米国の HTS〔既定〕、`eu`: EU の CN 8 桁・TARIC 10 桁、`both`: 推測だけ。米国の答えに EU を足す）。**照合**（`hsCode` を指定）: LLM・利用者が推論したコード候補が表に実在するかを確かめます。米国は USITC 公式データ（HTS 全件のローカルコピー）と照合し、正式品目名・公式の階層での位置・一般関税率（その行に率が無ければ祖先から継承）を取得します。2026 HTS Revision 18（大統領布告 PP 11059/11055）や通商法301条に基づくChapter 99特別追加関税の適用リスク・通関士確認手順もガイダンスします。EU は関税分類モデルの EU の表（英国歳入関税庁の北アイルランド版の写し）で確かめます（税率は無い）。 **推測**（`hsCode` を省く）: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデル [zeiban](https://github.com/ikenokazuki/zeiban) が米国通関申告の10桁HTSコード（EU は CN・TARIC）の候補を出します。米国は USITC 公式 HTS 全件の説明文・一般関税率（その行に率が無ければ祖先から継承）、関連PGA規制（CPSC/FDA）、根拠の CBP 分類判例（CROSS）を添えます。候補が分かれる所を、素材などの属性・6 桁・8 桁（EU）・10 桁の選択肢つきの質問（`decisionPoints`）で返し、選んだ選択肢の `next` を引数に重ねて再実行すると、その答えで選び直します（どの選択肢も合わなければ `noneOfThese` の `next`）。1位の10桁は、そのまま申告に使える精度ではありません（3.21）。 | `mode`、照合は `tariff`・`verified`・`matchLevel`・`source`（`usitc-hts` / `zeiban-eu-pack`）、推測は `tariff`, `bestMatch`, `detectedSubheading`, `decisionPoints`, `evidence`, `eu` | - `hsCode` (string, 任意): 照合したいコード (例: "9503.00.0073"、EU は "6912.00.29.90")。ユーザーが示したコードだけを入れる（推測したいときは省く）。指定すると照合、省くと推測<br>- `tariff` (string, 任意): `"us"`（既定） \| `"eu"` \| `"both"`。照合は `"us"` か `"eu"`（`"both"` は入力の誤り）。`"eu"` は税率・CPSC/FDA・判例を返さない<br>- `description` (string, 照合では必須): 照合では商品の説明（素材・用途・機能・加工度合い等）で、応答の `productDescription` に返す（米国の照合では判定に使わない。EU の照合ではモデルに渡し、候補の並びに効く）。推測では詳細説明・用途（英語でも日本語でもよい）<br>- `productName` (string, 推測では必須): 商品の一般名（英語でも日本語でもよい。宣伝文句やブランド名は除く。例: "Stainless Steel Water Bottle"）<br>- `material` (string, 任意): 主素材 (例: cotton, wood, ceramic)<br>- `productCategory` (string, 任意): カテゴリ (例: toy, tableware, cosmetics, food)。推測のモデルには渡すが、CPSC の判定は読まない<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵/同梱の有無。HTS の推測には使わない<br>- `hsPrefix` (string, 任意): もう分かっている頭の桁（2・4・6・8・10 桁の数字。`tariff: "both"` は 6 桁まで）。ふつうは `decisionPoints` の選択肢の `next` が運ぶ<br>- `attrs` (object, 任意): 属性の質問の答え（`{ "material": "metal_steel_iron" }` の形。`null` は「分からない（飛ばす）」）。`next` が運ぶ<br>- `skip` (string[], 任意): 候補から外す頭の桁（「どれでもない」の `next` が運ぶ）<br>`productName` から `skip` までは推測（`hsCode` を省いたとき）だけの引数で、`hsCode` と一緒に指定すると入力の誤り |
-| `check_regulations` | HTSコードと製品情報から、米国の規制を判定します。`agencies`（既定は両方）で選んだ機関ごとに、節（`cpsc`・`fda`）を返します。**cpsc**: HTSコードと製品情報から、米国CPSC（消費者製品安全委員会）管轄品目の適合証明書（GCC/CCC）発行要否・CBP ACEへの電子申告（eFiling: 2026年7月8日より完全義務化、De Minimis免責除外なし）義務有無を判定します。非規制対象品に対しては通関保留エラー防止のためのACE免責申告コード（`disclaimerCodeHint`: A（規則の対象外と確かめた品）、B（16 CFR 1610.1(d) の免除の大人の衣料。Intended Use Code 130.006））を案内します。 **fda**: HTSコードおよび商品情報から、米国CBP/FDA実務で機械的に用いられるPGAフラグ（FD1: 用途により該当/食品接触物質, FD2: 食品以外必須/化粧品MoCRA・医薬品・医療機器, FD3: 用途により食品, FD4: 食品必須/事前通知Prior Notice PNC確認番号必須）を判定し、必要な通関アクションとACE免責（Disclaimer）を案内します。 | `agencies`、`cpsc` は `source: "cpsc-hts-list"`、`fda` は `fdFlag`, `priorNoticeRequired` | - `htsCode` (string, 必須): HTSコード (例: "9503.00.0073", "0902.10.10.15")<br>- `agencies` (string[], 任意, 既定 `["cpsc","fda"]`): 判定する機関（`cpsc`・`fda`）。応答は、選んだ機関ごとの節（`cpsc`・`fda`）<br>- `targetAge` (string, `cpsc` では必須): `"adult"` \| `"child"` \| `"unknown"`。12歳以下は GCC でなく CPC<br>- `material` (string, 任意): 主な素材。衣料では繊維の組成（`"100% polyester"` の形）で 16 CFR 1610.1(d)(2) の免除を決める。ほかでは確認の質問を出すか消すかだけ<br>- `hasBattery` (boolean, 任意): 電池を使う製品か。true で `batteryType` が `button_coin` なら 16 CFR 1263 を当てる<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`。`button_coin` は `hasBattery` を省いても電池ありとして扱う（`false` とは矛盾で 400）。other はリチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `foodContact` (boolean, 任意, `fda` だけ): 食品・飲料接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>`targetAge` から `fabricWeightOzPerSqYd` までは `cpsc` だけの引数。選ばなかった機関だけの引数を指定すると入力の誤り |
-| `check_product_compliance` | 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジンと連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。HTSコードの確度が低いときは、既定のコードで進めず `needs_more_info` と確認質問を返します。 | `overallStatus`, `actionPlan`, `htsPrediction` | - `url` (string, 任意): 商品ページURL (指定時は自動スクレイプ)<br>- `productName` (string, 任意): 商品の一般名（英語でも日本語でもよい）<br>- `description` (string, 任意): 商品説明・素材・用途（英語でも日本語でもよい）<br>- `htsCode` (string, 任意): ユーザー指定の既知HTSコード（【LLM推測値の入力厳禁】省略時にSoraが自動推測）<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `material` (string, 任意): 主素材。衣料は `"100% polyester"` の形（16 CFR 1610.1(d)(2)）<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `productCategory` (string, 任意): 製品カテゴリ。推測の検索語には入るが、CPSC の判定は読まない<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵の有無。HTS の推測には使わない（電池で動く品は、品名か説明に書く）。`batteryType` が `"button_coin"` なら、CPSC の判定に 16 CFR 1263 を当て、注意書きを 1 行足す。`false` では何もしない（`batteryType` が `"button_coin"` だと矛盾で 400）<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`<br>- `hsPrefix`・`attrs`・`skip` (任意): 前の応答の `decisionPoints` の選択肢の `next` の値（`lookup_hs` と同じ）。HTS の推測を、その答えで選び直す |
+| `check_regulations` | コードと製品情報から、米国の CPSC・FDA の規制と、EU の森林破壊防止規則（EUDR）の対象かを判定します。`agencies`（既定は `cpsc` と `fda`）で選んだものごとに、節（`cpsc`・`fda`・`eudr`）を返します。**cpsc**: HTSコードと製品情報から、米国CPSC（消費者製品安全委員会）管轄品目の適合証明書（GCC/CCC）発行要否・CBP ACEへの電子申告（eFiling: 2026年7月8日より完全義務化、De Minimis免責除外なし）義務有無を判定します。非規制対象品に対しては通関保留エラー防止のためのACE免責申告コード（`disclaimerCodeHint`: A（規則の対象外と確かめた品）、B（16 CFR 1610.1(d) の免除の大人の衣料。Intended Use Code 130.006））を案内します。 **fda**: HTSコードおよび商品情報から、米国CBP/FDA実務で機械的に用いられるPGAフラグ（FD1: 用途により該当/食品接触物質, FD2: 食品以外必須/化粧品MoCRA・医薬品・医療機器, FD3: 用途により食品, FD4: 食品必須/事前通知Prior Notice PNC確認番号必須）を判定し、必要な通関アクションとACE免責（Disclaimer）を案内します。 **eudr**: EU の CN・TARIC の番号が、EUDR（規則 (EU) 2023/1115）の附属書 I の対象かを判定します（3.19b と同じ）。 | `agencies`、`cpsc` は `source: "cpsc-hts-list"`、`fda` は `fdFlag`, `priorNoticeRequired`、`eudr` は `status`, `annexVersion` | - `htsCode` (string, `cpsc`・`fda` では必須): 米国の HTS コード (例: "9503.00.0073", "0902.10.10.15")<br>- `agencies` (string[], 任意, 既定 `["cpsc","fda"]`): 判定する機関・規則（`cpsc`・`fda`・`eudr`）。応答は、選んだものごとの節<br>- `cnCode` (string, `eudr` では必須): EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"）<br>- `usesCommodity`・`exclusionApplies` (boolean, 任意, `eudr` だけ): 行の産品を使っているか、除外に当たるか（省くと質問を返す）<br>- `targetAge` (string, `cpsc` では必須): `"adult"` \| `"child"` \| `"unknown"`。12歳以下は GCC でなく CPC<br>- `material` (string, 任意): 主な素材。衣料では繊維の組成（`"100% polyester"` の形）で 16 CFR 1610.1(d)(2) の免除を決める。ほかでは確認の質問を出すか消すかだけ<br>- `hasBattery` (boolean, 任意): 電池を使う製品か。true で `batteryType` が `button_coin` なら 16 CFR 1263 を当てる<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`。`button_coin` は `hasBattery` を省いても電池ありとして扱う（`false` とは矛盾で 400）。other はリチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `foodContact` (boolean, 任意, `fda` だけ): 食品・飲料接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>`targetAge` から `fabricWeightOzPerSqYd` までは `cpsc` だけの引数。選ばなかった機関だけの引数を指定すると入力の誤り |
+| `check_product_compliance` | 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジンと連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。HTSコードの確度が低いときは、既定のコードで進めず `needs_more_info` と確認質問を返します。 | `overallStatus`, `actionPlan`, `htsPrediction` | - `url` (string, 任意): 商品ページURL (指定時は自動スクレイプ)<br>- `productName` (string, 任意): 商品の一般名（英語でも日本語でもよい）<br>- `description` (string, 任意): 商品説明・素材・用途（英語でも日本語でもよい）<br>- `htsCode` (string, 任意): ユーザー指定の既知HTSコード（【LLM推測値の入力厳禁】省略時にSoraが自動推測）<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `material` (string, 任意): 主素材。衣料は `"100% polyester"` の形（16 CFR 1610.1(d)(2)）<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `productCategory` (string, 任意): 製品カテゴリ。推測の検索語には入るが、CPSC の判定は読まない<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵の有無。HTS の推測には使わない（電池で動く品は、品名か説明に書く）。`batteryType` が `"button_coin"` なら、CPSC の判定に 16 CFR 1263 を当て、注意書きを 1 行足す。`false` では何もしない（`batteryType` が `"button_coin"` だと矛盾で 400）<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`<br>- `hsPrefix`・`attrs`・`skip` (任意): 前の応答の `decisionPoints` の選択肢の `next` の値（`lookup_hs` と同じ）。HTS の推測を、その答えで選び直す<br>- `tariff` (string, 任意, 既定 `"us"`): `"us"` \| `"eu"`（EU の番号を推測し、EUDR の対象かだけを判定。`htsCode` は使えない）\| `"both"`（米国の答えに EUDR を足す） |
 | `generate_gcc_certificate` | 米国CPSCの一般適合証明書（GCC。`16 CFR 1110.11` の要素）と、通関の保留に出す一式（表紙・品ごとの GCC・免除の説明）を、呼び出し側の記録から作ります（JSON の要約と印刷用 HTML）。HTS は推測せず、判例も HTS の全件も読みません。外に出るのは、`url` を付けた品の商品ページを、番号の候補（`suggestions`）のために静的な取得で読むときだけです（候補は証明書に載せません）。足りない記録は既定でエラー（`MISSING_REQUIRED_GCC_FIELDS`。下書きは `allowDraft: true`）、見本・仮置きの値は `UNVERIFIED_PLACEHOLDER_INPUT`、12 歳以下は `cpc_required_instead`。 | `packageId`, `overallStatus`, `counts`, `items`, `packageHtml` | - `items` (array, 必須, 1〜50 件): 1 件 1 製品。`htsCode`（10 桁）・`productName`（英語）は必須。ほかは `identifier`・`identifierType`、`brand`・`description`、`targetAge`、`material`・`fabricSurface`・`fabricWeightOzPerSqYd`（衣料）、`hasBattery`・`batteryType`、`foodContact`、`citations`（試験報告書の規則。`[]` は「当てはまる規則が無いと確かめた」）、`manufacture`・`testing`、`url`（番号の候補を読む。5 件まで。証明書には載せない）<br>- `certifier` / `recordCustodian` (任意): `{ name, street, city, state, country, email, phone }`。省くと、GCC を作る品は証明書にせず `missingFields` に挙げる（サーバーの既定は無い）<br>- `orderNumber` / `awbNumber` / `carrier` / `invoiceNumber` (任意): 表紙に載せる注文・運送状の番号<br>- `allowDraft` (boolean, 任意, デフォルト: false): 足りない項目があっても下書きを返す |
 
 ---
@@ -1799,6 +1799,48 @@ HTSコードおよび商品情報から、米国CBP/FDA実務で機械的に用�
   }
   ```
 
+### 3.19b EU の森林破壊防止規則（EUDR）の対象かの判定 (`POST /trade/eudr-check`)
+EU の CN・TARIC の番号が、EUDR（規則 (EU) 2023/1115）の附属書 I に載る品（牛・カカオ・コーヒー・油ヤシ・ゴム・大豆・木材の産品）かを判定します。表は、EU 出版局の統合版（2026-09-18 の版。委任規則 (EU) 2026/2102 まで）の 93 行を同梱しています。外への問い合わせはありません。決め方と限界は [docs/engines/eudr.md](docs/engines/eudr.md) にあります。
+
+- `cnCode`（必須）は 4・6・8・10 桁です。6 桁までは米国の HTS と同じなので、HTS しか分からなければ 6 桁を渡せます。番号が分からなければ、3.21 の `tariff: "eu"` で推測するか、3.22 の `tariff: "eu"` で推測と判定を続けて行います。
+- 附属書 I の多くの行は「ex」（番号の一部だけが対象）です。産品を使っているか（`usesCommodity`）と、除外（中古品・廃棄物・包装など。`exclusionApplies`）が分からなければ、推し量らずに `needs_confirmation` と質問を返します。答えを足して呼び直すと、`in_scope`（対象）か `out_of_scope`（対象外）に決まります。
+- 附属書 I に無い番号は `not_listed` です。番号が行より粗いとき（例: `4012.90`）は、細かい番号を聞きます（`narrowerRows`）。
+- 適用日は、当たった行の `appliesFrom`（2026-12-30。2026 年の改正で足された品などは 2027-12-30）と、小さい事業者の `appliesFromSmall` です。
+
+- **リクエスト**:
+  ```json
+  {
+    "cnCode": "4419.90.00"
+  }
+  ```
+- **レスポンス例（2026-12-22 に実行した結果から抜粋）**:
+  ```json
+  {
+    "status": "needs_confirmation",
+    "cnCode": "44199000",
+    "matches": [
+      {
+        "code": "4419",
+        "ex": true,
+        "commodity": "wood",
+        "commodityJa": "木材",
+        "description": "Tableware and kitchenware, of wood",
+        "exclusions": ["中古品"],
+        "appliesFrom": "2026-12-30",
+        "appliesFromSmall": "2027-06-30"
+      }
+    ],
+    "annexVersion": "2026-09-18",
+    "sourceUrl": "https://publications.europa.eu/resource/cellar/06593f57-bc25-11f1-81de-01aa75ed71a1.0004.02/DOC_1",
+    "inputCompleteness": "partial",
+    "missingInputs": ["usesCommodity", "exclusionApplies"],
+    "clarifyingQuestions": [
+      "この商品は、Tableware and kitchenware, of wood に当たり、木材（竹・籐など、木に似た素材は除く）を含むか、使って作られていますか？",
+      "この商品は、次のどれかに当たりますか？ 中古品"
+    ]
+  }
+  ```
+
 ### 3.20 HS コードの実在確認・検証 (`POST /trade/hs-verify`)
 LLM・利用者が推論したコード候補が、表に実在するかを確かめます。`tariff` で国を選びます（`"us"` が既定、`"eu"`。`"both"` は 400）。
 
@@ -2127,10 +2169,11 @@ LLM・利用者が推論したコード候補が、表に実在するかを確�
 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジン（3.21）と連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。
 
 - `htsCode` を省略すると、3.21 の推測で決めたコードを使います。`htsCode` を渡した場合はそれを検証し、商品情報から推測した章（Chapter）と食い違えば `【HTSコード乖離注意】` を付けます。
-- 推測の確度が低い（`low`）ときは、既定のコードで進めず `overallStatus: "needs_more_info"` と確認質問（候補付きの `htsPrediction`）を返します。確認質問が分岐点の選択肢を示したときは、選んだ選択肢の `next` の `hsPrefix`・`attrs`・`skip` を付けて再実行すると、その答えで推測し直します（3.21 と同じ。総合判定は米国だけなので `tariff` は渡しません）。`htsCode` を省いていて、関税分類モデルか関税率表を用意できないときは、500（`TRADE_ERROR`）で理由を返します（利用者に聞いても直らないので、`needs_more_info` にしません）。
+- 推測の確度が低い（`low`）ときは、既定のコードで進めず `overallStatus: "needs_more_info"` と確認質問（候補付きの `htsPrediction`）を返します。確認質問が分岐点の選択肢を示したときは、選んだ選択肢の `next` の `hsPrefix`・`attrs`・`skip` を付けて再実行すると、その答えで推測し直します（3.21 と同じ）。`htsCode` を省いていて、関税分類モデルか関税率表を用意できないときは、500（`TRADE_ERROR`）で理由を返します（利用者に聞いても直らないので、`needs_more_info` にしません）。
 - 対象年齢（`targetAge`）と素材（`material`）は、文章から推定せず、呼び出し側が渡した値だけを使います（文章に書かれた事実なら、LLM が渡して構いません）。不足すれば CPSC の判定が `clarifyingQuestions` で尋ねます。
 - 衣料は `material` を繊維の組成（`"100% polyester"` の形）で渡し、`fabricSurface`・`fabricWeightOzPerSqYd`（oz/sq yd）で 16 CFR 1610.1(d) の免除を決めます（足りなければ `clarifyingQuestions` で尋ねます）。
 - 電池は `hasBattery` と `batteryType` を渡したときだけ反映します（`button_coin` は CPSC の Reese's Law（16 CFR 1263）、`other` は DOT/PHMSA の危険物表示の確認）。`button_coin` は `hasBattery` を省いても電池ありとして扱い、`hasBattery: false` と一緒だと矛盾で 400（`INVALID_INPUT`）です。
+- `tariff: "eu"` にすると、米国の判定の代わりに、EU の番号（`product.cnCode`）を推測して、EUDR の対象か（`eudr`。3.19b と同じ形）を返します。`htsCode` は米国のコードなので 400 です。`"both"` は米国の答えに `eudr` を足し、`overallStatus` は重い方にします。EUDR の質問の答えは、`product.cnCode` と一緒に 3.19b へ渡します。EU の番号の確度が高くなく、1 位は附属書 I に無いのに候補が載っているときは、対象外と言い切らず、分類を確かめる質問（`classificationDetail`）を返します。EU で見るのは EUDR だけで、ほかの EU の規則・関税は見ません。
 
 - **リクエスト**:
   ```bash
@@ -3198,6 +3241,8 @@ robots.txt の本文は 512KiB まで、crawl でたどるリンクの URL は 8
   - 米国の関税率表（HTS）の全件の公開に感謝いたします。HTS コードの照合と、推測した行の説明文・関税率に利用しています。
 - **zeiban（関税分類モデル）**: [ikenokazuki/zeiban](https://github.com/ikenokazuki/zeiban)（Apache-2.0。[Hugging Face](https://huggingface.co/ikeno-ada/zeiban)）
   - 商品の文から関税率表の番号（米国の HTS の10桁、EU の CN・TARIC）を出す小さなモデルです（CPU だけで動き、実行時に LLM を使いません。英語と日本語の文を読みます）。HS コードの推測（3.21）と EU の照合（3.20）のコードは、このモデルが決めます。初めて使われたときにリリースから取得し、zeiban の実行ファイルの子プロセス（無ければ同じプロセスの WebAssembly）で動かします。モデルの土台・学習データの出典は、同リポジトリの `NOTICE` にあります。
+- **EU 出版局（Publications Office of the European Union）**: [op.europa.eu](https://op.europa.eu/)
+  - EUDR の附属書 I の表は、規則 (EU) 2023/1115 の統合版の本文から作っています。© European Union。
 - **英国歳入関税庁（HMRC）の Trade Tariff（北アイルランド版）**: [trade-tariff.service.gov.uk](https://www.trade-tariff.service.gov.uk/)
   - zeiban の EU の小包の表（EU の CN・TARIC を北アイルランドで使う形）の出どころです。Contains public sector information licensed under the Open Government Licence v3.0.
 - **CBP（米国税関・国境警備局）の分類判例（CROSS）**: [rulings.cbp.gov](https://rulings.cbp.gov/)
