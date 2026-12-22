@@ -288,7 +288,8 @@ APIキーによる認証は任意です。必要な場合のみ `-e SORA_API_KEY
 }
 ```
 
-#### SSE 接続（レガシー SSE クライアント向け）
+#### `/sse` の URL（`/mcp` の別名）
+`/sse` と `/message` は、`/mcp` と同じ Streamable HTTP の口です（旧い HTTP+SSE 方式の口はありません）。URL の末尾が `/sse` でないと設定できないクライアント向けの別名です。セッションの無い `GET` には 405（`Allow: POST`）を返します。
 ```json
 {
   "mcpServers": {
@@ -466,7 +467,7 @@ Web 検索と本文スクレイピング、一括並行取得、深層統合検�
 > 10. **クロール時のストリーミング**: 多数のページを巡回する際は、`POST /crawl/stream`（SSE）を利用して 1 ページ取得完了ごとに逐次受信・処理することで、全体の完了を待たずに即座にユーザーや LLM へ中間応答を返せます。
 > 11. **MMR 多様性選択**:
 >     - Jaccard 類似度ペナルティにより、同一事実の言い換え重複を排除し、異なる観点の重要文を幅広く採択（多様性の重みは 0.7 固定）。
-> 12. **時間的文脈アンカー (`annotateTemporal: true`)**: 記事の公開日時（`publishedTime`）を基準日とし、「明日」「来週金曜」「3日前」などの相対日時表現を決定論的にパースして `[YYYY-MM-DD]` 注記を自動埋め込み＆`temporalAnchors` 構造体を返却。過去記事を未来の予定と誤認する時間的な取り違えを防止。
+> 12. **時間的文脈アンカー (`annotateTemporal: true`)**: 記事の公開日時（`publishedTime`）を基準日とし、「明日」「来週金曜」「3日前」などの相対日時表現を決定論的にパースして `[YYYY-MM-DD]` 注記を自動埋め込み＆`temporalAnchors` 構造体を返却（`temporalAnchors` は `verbose: true` のときだけ。巡回では返らない）。過去記事を未来の予定と誤認する時間的な取り違えを防止。
 > 13. **スマート表トークン圧縮 (常に有効)**: Web 上のスペック表・料金表・比較表から、全行空欄列、同一プレースホルダー列（`-`, `—`, `N/A`, `なし` 等）、および空行を $O(R \times C)$ で自動パージし、表のトークン消費を 30〜70% 削減。
 
 
@@ -826,12 +827,12 @@ sora_bot_retry_total 3
 | `sora_quota_exceeded_total` | 日次の上限（`SORA_AUTH_DAILY_LIMIT`）を超えて 429 にした回数（認証のミドルウェアの 429 と、一括・crawl の件数で断った分） |
 | `sora_unhandled_rejection_total` | 受け止められなかった失敗の回数。サーバーは動き続けますが、0 でなければ不具合です（内容は、ログの「受け止められなかった失敗」の行） |
 
-#### `POST /cache/clear` (キャッシュ全削除)
-メモリキャッシュと SQLite 永続キャッシュを全て破棄します。取得内容を強制的に最新化したい場合に利用します。
+#### `POST /cache/clear` (キャッシュの削除)
+メモリキャッシュと SQLite 永続キャッシュを破棄します。取得内容を強制的に最新化したい場合に利用します。管理者の鍵（`admin: true`）なら全員分を消し（`scope: "all"`）、ほかの鍵（鍵なしを含む）は、呼んだ利用者の分だけを消します（`scope: "tenant"`。共有のキャッシュを消すと、全員の命中が下がるため）。
 
 ```bash
 curl -X POST http://127.0.0.1:3016/cache/clear
-# => {"status":"ok","cleared":42}
+# => {"status":"ok","scope":"tenant","cleared":42}
 ```
 
 ---
@@ -923,13 +924,13 @@ curl -X POST http://127.0.0.1:3016/cache/clear
 > [!TIP]
 > **🇯🇵 日本語レガシーサイト自動対応**: `Shift_JIS (CP932)` や `EUC-JP` の Web サイトも文字コードを自動判定してデコードします。文字化けの心配はありません。
 > 
-> **📄 PDF 抽出強化**: 複数ページの PDF ドキュメントは `<!-- Page 1 -->\n## Page 1` のようにページ番号区切りで構造化 Markdown 出力され、`totalPages` や作成者等のメタデータも自動抽出されます。
+> **📄 PDF 抽出強化**: 複数ページの PDF ドキュメントは `<!-- Page 1 -->\n## Page 1` のようにページ番号区切りで構造化 Markdown 出力され、`totalPages` や作成者等のメタデータも自動抽出されます（`metadata` は `verbose: true` のときだけ返ります）。
 > 
-> **✂️ 構文安全トリミング & トークン見積もり**: `maxChars` で文字数制限された場合でも、開いたコードブロック（` ``` `）やテーブルを自動的に安全に補正・閉鎖します。また、レスポンスには推定 LLM トークン数 `estimatedTokens` が付与されます。
+> **✂️ 構文安全トリミング & トークン見積もり**: `maxChars` で文字数制限された場合でも、開いたコードブロック（` ``` `）やテーブルを自動的に安全に補正・閉鎖します。また、`verbose: true` のときは、推定 LLM トークン数 `estimatedTokens` が付きます。
 > 
 > **🖼️ 画像メタデータ & キャプション抽出 (`formats: ["images"]`)**: 各画像について URL に加え、`<figcaption>` の説明文（`caption`）、`width`/`height`、およびアイキャッチ判定（`isMainImage`）を自動抽出します。
 > 
-> **⏱️ 読了時間 & 文字・単語数統計**: 本文から `characterCount`、`wordCount`、および言語特性に応じた推定読了時間 `readingTimeMin`（分数）を自動算出して付与します。
+> **⏱️ 読了時間 & 文字・単語数統計**: 本文から `characterCount`、`wordCount`、および言語特性に応じた推定読了時間 `readingTimeMin`（分数）を自動算出します（応答に付くのは `verbose: true` のときだけ）。
 > 
 > **🔔 非同期 Webhook コールバック (`webhookUrl`)**: 一括取得（`/scrape/batch`、MCP の `scrape` の `urls`）やサイト巡回（`/crawl`・`/crawl/stream`）の完了時に、指定したエンドポイントへ非同期で、結果ペイロードを 1 回だけ HTTP POST 通知します（ページごとの通知はしません。`/scrape` には `webhookUrl` はありません）。`webhookUrl` は URL の形でなければ 400 です。
 > 
@@ -969,7 +970,7 @@ curl -X POST http://127.0.0.1:3016/cache/clear
 > 
 > **🎛️ MMR 多様性選択**: Jaccard 類似度を用いた反復多様性選択により、同一内容の言い換え重複を排除し、多角的な重要パッセージを採択します（多様性の重みは 0.7 固定）。
 > 
-> **⏳ 時間的文脈アンカー (`annotateTemporal: true`)**: 記事の公開日時（`publishedTime`）を基準日とし、「明日」「来週金曜」「3日前」「来月」などの相対日時表現を決定論的にパースして `[YYYY-MM-DD]` 注記を自動埋め込み＆`temporalAnchors` 配列を返却します（「来週」だけの表現には付けません。公開日時が無い記事は、今日が基準です）。
+> **⏳ 時間的文脈アンカー (`annotateTemporal: true`)**: 記事の公開日時（`publishedTime`）を基準日とし、「明日」「来週金曜」「3日前」「来月」などの相対日時表現を決定論的にパースして `[YYYY-MM-DD]` 注記を自動埋め込み＆`temporalAnchors` 配列を返却します（「来週」だけの表現には付けません。公開日時が無い記事は、今日が基準です。`temporalAnchors` は `verbose: true` のときだけ返り、`/crawl` では返りません。本文の注記は既定でも付きます）。
 > 
 > **🗜️ スマート表トークン圧縮 (常に有効)**: Web 上の表から全行空欄列、同一プレースホルダー列（`-`, `—`, `N/A`, `なし` 等）、および空行を $O(R \times C)$ で自動パージし、表のトークン消費を 30〜70% 削減します。
 > 
@@ -1013,8 +1014,7 @@ curl -X POST http://127.0.0.1:3016/cache/clear
     {
       "url": "https://example.com/page1",
       "title": "Page 1 Title",
-      "content": "...",
-      "estimatedTokens": 450
+      "content": "..."
     }
   ],
   "errors": []
@@ -1209,7 +1209,7 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
 
 ### 3.5 画像・動画・ニュース・知恵袋・サジェスト検索
 - **画像検索 (`POST /search/image`)**: `{ "query": "富士山", "limit": 10 }`
-- **動画検索 (`POST /search/video`)**: `{ "query": "簡単 レシピ", "limit": 10 }`（`"transcripts": 3` を足すと、上位 3 本の YouTube 動画に検索語に関係する字幕の部分が付きます）
+- **動画検索 (`POST /search/video`)**: `{ "query": "簡単 レシピ", "limit": 10 }`（`"transcripts": 3` を足すと、上位 3 本の YouTube 動画に検索語に関係する字幕の部分が付きます）。Yahoo の失敗は、やり直せるエラー（HTTP 502、`retryable: true`。Yahoo が待ち時間を示したときは `Retry-After`）です。
 - **ニュース検索 (`POST /search/news`)**: `{ "query": "AI ロボット", "limit": 10 }`
 - **知恵袋 Q&A (`POST /search/chiebukuro`)**: `{ "query": "プログラミング 初心者", "limit": 10, "status": "solved" }`
 - **キーワード補完 (`POST /search/suggest`)**: `{ "query": "天気", "limit": 10 }`
@@ -1344,7 +1344,7 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
   - 投稿の `like_count`・`reply_count`・`repost_count` は 0 のとき、`isOfficial` は公式のとき以外は省略します（`verbose: true` では常に返します）。
   - `page` は1始まりで `limit` 件ずつ進む (`limit: 20` の `page=2` は 21〜40 件目)。`limit` は1〜40 (デフォルト20)。
   - provider障害時は成功扱いの0件ではなくエラー (HTTP 502 / MCP `isError`) を返します。Yahoo が 429 を返したときは、それ以上の検索を止め、1 件も取れていなければ同じエラーに Yahoo の `Retry-After` を付けます。一部失敗時は `partial: true` と `providerErrors` を付けて成功分を返します。
-- **急上昇トレンド (`POST /search/trend`)**: `{ "limit": 20 }`（`limit` は 1〜50 の整数。範囲外は HTTP 400。`null` は指定なし）
+- **急上昇トレンド (`POST /search/trend`)**: `{ "limit": 20 }`（`limit` は 1〜50 の整数。範囲外は HTTP 400。`null` は指定なし）。Yahoo の失敗は、やり直せるエラー（HTTP 502、`retryable: true`。Yahoo が待ち時間を示したときは `Retry-After`）です。
 
 ---
 
@@ -2810,7 +2810,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 | `SORA_ALLOW_ANONYMOUS` | `false` | `true` で匿名の利用を認めます。キーが未設定なら、値によらず認証なしで使えます（`true` はキー無しの警告を止めるだけ）。キーを設定していて `true` のときは、キー無しの要求も誤ったキーの要求も匿名として通します（`401` で断るのは `false` のときだけ）。`SORA_AUTH_KEYS_FILE` があるときは効きません（鍵ファイルがあると、匿名は認めません） |
 | `SORA_API_KEY` | *(未設定 = 認証なし)* | サーバーの API 認証キー。設定すると `Authorization: Bearer <key>` か `X-API-Key` ヘッダーでの認証が要ります。未設定なら認証なしで使えます（Fail-Open。キー無しの警告を 1 回出します）。名前つきの複数の鍵が要るときは、代わりに `SORA_AUTH_KEYS_FILE` を使います（併用はできません） |
 | `SORA_DB_PATH` | `./data/sora.db`（`NODE_ENV=test` なら `:memory:`。公開イメージは `/data/sora.db`） | SQLite データベースファイルのパス（キャッシュ・監視対象・ドメイン別の Cookie と、オリジン〔`http`・`https` とホストとポート〕ごとの localStorage を格納。localStorage は、そのオリジンのページにだけ戻し、指定した URL と同じオリジンのページの値だけを保存します。ファイルは自動で `0600` に制限されます。ブラウザで開いたページが HTTP 400 以上を返したとき、または待っても確認の画面（ボット対策）のままだったときは、そのサイトの Cookie / localStorage を保存せず、保存していた分を消して、戻さずに 1 回だけ開き直します） |
-| `SORA_ISOLATION` | `standard` | 運用の水準です。`standard`（未設定）は、ユーザーが 1 人か、互いに信頼できる少数の運用で、今までの使い方を止めない緩い値の上限だけを置きます。`strict` は、互いに信頼できない利用者に公開する共有のサービス用で、上限を設計書の値まで締めます（サイトマップの `Sitemap:` 行 5・索引の子 20・本文 10MB・全体 30 秒、crawl のパターンとセレクタ 20 個まで、など。値は README の「4.6 複数のユーザーで使う」）。`strict` は、この上限の値を切り替え、ブラウザを利用者ごとに別のプロセス（別の uid）で動かし（README 4.5）、`/health?detailed=true` と `/metrics` を管理者の鍵だけにし、Sora 自身の上流への取得（利用者を指定しない取得）を、取得ごとの使い捨てのセッションで動かして、サイトが出した Cookie を利用者をまたいで持ち越さないようにします。さらに、起動のときに、`SORA_AUTH_KEYS_FILE`（名前つきの鍵）・`SORA_BROWSER_SANDBOX=on`・`SORA_EGRESS_GATEWAY=on` の設定と、ブラウザとの接続がパイプであること、root で起動して Chromium を別の uid に落とせること（`SORA_BROWSER_UID=off` は不可）を求め、満たさなければ起動しません。待ち受ける前に、前回の異常終了が残した Chromium のプロファイル（`/tmp/sora-chromium-*`。消せなければ起動しません）を消し、Chromium を 1 回起動して確かめます（`docs/operations/strict.md`）。書き方の誤り（知らない値）は、起動のときにエラーにして止めます |
+| `SORA_ISOLATION` | `standard` | 運用の水準です。`standard`（未設定）は、ユーザーが 1 人か、互いに信頼できる少数の運用で、今までの使い方を止めない緩い値の上限だけを置きます。`strict` は、互いに信頼できない利用者に公開する共有のサービス用で、上限を設計書の値まで締めます（サイトマップの `Sitemap:` 行 5・索引の子 20・本文 10MB・全体 30 秒、crawl のパターンとセレクタ 20 個まで、など。値は README の「4.6 複数のユーザーで使う」）。`strict` は、この上限の値を切り替え、ブラウザを利用者ごとに別のプロセス（別の uid）で動かし（README 4.5）、`/health?detailed=true` と `/metrics` を管理者の鍵だけにし、Sora 自身の上流への取得（利用者を指定しない取得）を、取得ごとの使い捨てのセッションで動かして、サイトが出した Cookie を利用者をまたいで持ち越さないようにします。さらに、起動のときに、`SORA_AUTH_KEYS_FILE`（名前つきの鍵）・`SORA_BROWSER_SANDBOX=on`・`SORA_EGRESS_GATEWAY=on` の設定と、ブラウザとの接続がパイプであること、root で起動して Chromium・PDF の解析・本文の抽出を別の uid に落とせること（`SORA_BROWSER_UID=off`・`SORA_PDF_UID=off`・`SORA_RS_TRAFILATURA_UID=off` は不可）を求め、stdio での起動と `SORA_FETCH_ALLOW_PRIVATE_NETWORK=true` も断ります。満たさなければ起動しません。待ち受ける前に、前回の異常終了が残した Chromium のプロファイル（`/tmp/sora-chromium-*`。消せなければ起動しません）を消し、Chromium と、PDF の解析・ページの変換の別プロセスを 1 回ずつ動かして確かめます（`docs/operations/strict.md`）。書き方の誤り（知らない値）は、起動のときにエラーにして止めます |
 | `SORA_MODULES` | `all` | 有効にするモジュール（カンマ区切り: `web,browser,yahoo,life,disaster,watch,music,gov,trade,media,intel,youtube` または `all`）。自己責任の `lyrics`・楽曲認識の `shazam`・HTS の版の保存の `hts-archive` は `all` に含まれず、`all,lyrics` のように名前を挙げたときだけ有効。絞ったモジュールは、MCP のツールだけでなく、REST の経路も閉じます（404・`code: MODULE_DISABLED`。`/openapi.json` と `GET /tools` にも載りません）。`media` は `media` か `web` のどちらかで有効です。システム（`/health` など）と公開の文書は、絞っても開いています。知らない名前があると起動しません |
 | `SORA_PUBLIC_URL` | *(未設定)* | 利用者がブラウザで開く Sora の公開 URL（例: `https://sora.example.com`）。荷物ごとの表示ページの `pageUrl` の組み立てに使います |
 
@@ -2999,7 +2999,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
   - **メモリ**: 1 つのプロセスが、空のページ 1 つで、約 120〜160 MB（PSS）増えます（実測。共有ブラウザに 4 つのコンテキストを開いた約 374 MB に対し、4 つのプロセスで約 854 MB）。ページを開くと、その分が増えます。メモリの小さい環境では、`strict` は向きません（上限は、使われていないものを閉じて回すので、プロセスの数そのものより、同時に開くページの数が、メモリを決めます）。
   - uid を分けられるのは、root で動き、起動用バイナリがあり、capability（`CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID`）が足りているときだけです。`strict` は、足りないとき（`runAsNonRoot` など）は**起動しません**（足りないものをログに示します）。`standard` は、これまでどおり、警告して、uid を落とさずに起動します（同じ uid のプロセスは、互いの `/proc`・プロファイルに届きえます。サンドボックスが使えれば、renderer は閉じ込められます）。PDF の解析の別プロセスも、同じ条件（起動用バイナリ・capability）で、別の uid（既定 65530・65531。`SORA_PDF_UID`）に落とします。本文の抽出（rs-trafilatura）の別プロセスも同じで、同時の抽出は 1 件ずつ別の uid（既定 64000〜64255。`SORA_RS_TRAFILATURA_UID`）にします。
   - **音声のデコード**（`recognize_song`）: 利用者（や、利用者が指した先）の作ったバイト列は、Chromium のメディアのデコーダーに入るので、そのコンテキストとページから、外へ出られないようにしてから、バイト列を渡します（`standard`・`strict` とも。デコードの結果は変わりません）。3 層です。コンテキストの通信を、行き先の無いプロキシに向ける（ブラウザ本体が出す prerender・投機的な取得・WebRTC の TCP・移動の試みの TCP 接続も止まります）。ページの要求は、ページの中で完結するもの（`blob:`・`data:`・`about:`）のほかをすべて断り、ページの移動も断る。さらに、オフラインにする（WebSocket・WebRTC の UDP も止まります）。閉じられなかったときは、デコードしません。`strict` では、呼んだ利用者のプロセスで動きます（デコード専用のプロセスは足しません）。デコーダーそのものが破られたときは、この閉じ方に拘束されないので、破られた後の封じ込めは、利用者ごとの uid（上）と、出口の制御（`SORA_EGRESS_GATEWAY`・運用者のネットワークの制限）が担います。
-- **`strict` の起動の検査**: `strict` は、必要な設定と実行環境がそろっていなければ、**起動しません**。求めるのは、`SORA_AUTH_KEYS_FILE`（名前つきの鍵。4.6）・`SORA_BROWSER_SANDBOX=on`・`SORA_EGRESS_GATEWAY=on`・ブラウザとの接続がパイプであること（`SORA_BROWSER_PIPE=false` は不可。Bun 1.4.4 未満も不可）・root での起動と、uid を落とす capability です。待ち受ける前に、前回の異常終了が残した Chromium のプロファイル（`/tmp/sora-chromium-*`。消せなければ起動しません）を消し、Chromium をサンドボックス有効・別の uid で 1 回起動して確かめます。`/health?detailed=true` と `/metrics` は、管理者の鍵だけが開けます。要件・断られたときの直し方・コンテナの外側でのネットワークの絞り方は、[`docs/operations/strict.md`](docs/operations/strict.md) にあります。`standard` では、何も変わりません。
+- **`strict` の起動の検査**: `strict` は、必要な設定と実行環境がそろっていなければ、**起動しません**。求めるのは、`SORA_AUTH_KEYS_FILE`（名前つきの鍵。4.6）・`SORA_BROWSER_SANDBOX=on`・`SORA_EGRESS_GATEWAY=on`・ブラウザとの接続がパイプであること（`SORA_BROWSER_PIPE=false` は不可。Bun 1.4.4 未満も不可）・root での起動と、uid を落とす capability です。stdio での起動・`SORA_FETCH_ALLOW_PRIVATE_NETWORK=true`・`SORA_BROWSER_UID=off`・`SORA_PDF_UID=off`・`SORA_RS_TRAFILATURA_UID=off`（ほかの uid の範囲と重なるときも）も断ります。待ち受ける前に、前回の異常終了が残した Chromium のプロファイル（`/tmp/sora-chromium-*`。消せなければ起動しません）を消し、Chromium をサンドボックス有効・別の uid で 1 回起動し、PDF の解析とページの変換も別の uid の別プロセスで 1 回ずつ動かして確かめます。`/health?detailed=true` と `/metrics` は、管理者の鍵だけが開けます。要件・断られたときの直し方・コンテナの外側でのネットワークの絞り方は、[`docs/operations/strict.md`](docs/operations/strict.md) にあります。`standard` では、何も変わりません。
 - **Chromium 自身のサンドボックス**（`SORA_BROWSER_SANDBOX`）: ユーザー名前空間と seccomp-bpf で、ページを描く renderer を閉じ込めます。ただし、Docker の既定の seccomp は、ユーザー名前空間を作る syscall を止めるので、既定のままでは使えず、`--no-sandbox` に戻ります（起動時に警告が 1 行出ます）。rootless Podman の既定では、cap を落とさないなら、そのまま使えます（`--cap-drop=ALL` と組むときは、Podman の既定の seccomp では使えません。`deploy/seccomp-sora.json` を渡してください。[`docs/operations/strict.md`](docs/operations/strict.md) の 1 章）。
 
 さらに、外向きの通信（ブラウザ・静的取得・Bun の `fetch` を使う取得（固定の提供元・webhook など）・通信する子プロセス（同梱の Yahoo 検索バイナリ・住所データの構築））を、Sora の中の**出口のゲートウェイ**に通せます（`SORA_EGRESS_GATEWAY=on`。既定は off です）。ページや取得先の応答が、DNS rebinding などで、ループバック・社内のアドレス・クラウドのメタデータの IP へ向かおうとしても、ゲートウェイが名前を 1 回だけ解決し、内部の IP が 1 つでもあれば断り、検査した IP にだけつなぎます。ブラウザ自身の名前解決と HTTP/3 も止めるので、起動の引数の上では、ブラウザがゲートウェイを通らない経路は残りません。ゲートウェイは、同時の接続を全体で 2,048 本まで受けます（広告の多いページは、ブラウザで 1 枚開くだけで約 240 本を使います）。`strict` では、1 人の利用者が持てるのは、その 4 分の 1（512 本）までで、超えた利用者の新しい接続だけを断ります（4.6 の表）。Bun の `fetch` は、`globalThis.fetch` を包んで、すべてゲートウェイに通します。Bun は、環境変数 `NO_PROXY` が挙げた宛先には、指定したプロキシも使わず直接つなぐので、ゲートウェイを使うときは、最初の通信のあとに、Sora のプロセスの環境から `NO_PROXY` を外します（運用者の `NO_PROXY` は、ゲートウェイが、上流のプロキシを使わず直接つなぐ宛先として、これまでどおり受け持ちます）。子プロセスには、`HTTP_PROXY`・`HTTPS_PROXY` でゲートウェイを指し、`ALL_PROXY`・`NO_PROXY` は渡しません。ただし、環境変数に従わない子プロセスと、乗っ取られたブラウザ・子プロセスは、起動の引数や環境変数を無視して直接つなげます。それを防ぐのは、上の別 uid・サンドボックスと、コンテナの外向きの通信を絞るネットワークの設定です。ゲートウェイを通しても、ブラウザと静的取得の TLS の ClientHello は変わりません（イメージの中で確かめています）。ゲートウェイを有効にすると、内部の宛先（プライベートな IP・許していないポート）へは、運用者が設定した宛先（`SORA_X_DETAIL_BASE_URL` に指定した、社内の自前の FxEmbed など）も、届かなくなります。届かせたい宛先は、`SORA_EGRESS_ALLOW_HOSTS` に `host:port` で 1 つずつ挙げます（挙げた宛先は、Sora を使う人が指定した URL でも届くので、必要なものだけにしてください。クラウドのメタデータなどは、挙げても通しません）。運用者のプロキシ（`SORA_PROXY_URL` など）があるときは、挙げた宛先もそのプロキシに回ります。内部のサーバーに直接つなぐには、同じ宛先を `NO_PROXY` にも挙げてください。
@@ -3210,7 +3210,7 @@ robots.txt の本文は 512KiB まで、crawl でたどるリンクの URL は 8
 
 **Sora 自身の上流への取得の Cookie。** Yahoo・YouTube・歌詞・TikTok の字幕・X・楽曲認識・画像の検査・SNS（Weibo・Meta）など、Sora 自身が出す取得（利用者のセッションを指定しない取得）は、`standard` では、共有の（`legacy` の）セッションと、その保存済みの Cookie を使います（bot 対策の通過状態を使い回せます）。サイトが出した Cookie（訪問者の ID など）は、利用者をまたいで共有されます。`strict` では、取得ごとに新しいセッション（空の Cookie のジャー）で動かし、終わったら閉じます（成功も失敗も）。受けた Cookie を保存せず、保存済みの Cookie も戻しません。1 回の取得の中のリダイレクト（Cookie を出してから飛ばすサイト）では、受けた Cookie が付きます。応答の本体は、セッションを閉じたあとも最後まで読めます。利用者を指定した取得（`scrape`・`crawl` など）は、どちらの水準でも、利用者ごとのセッションです。接続を使い回さないので、`strict` の上流への取得には、取得ごとに TCP と TLS の握手が入ります（ローカルの実測で、1 取得あたり約 1.7 ミリ秒の上乗せ。実際の上流では、握手の往復の分が加わります）。`/metrics` の `sora_fetch_throwaway_session_opened_total` と `sora_fetch_throwaway_session_closed_total` の差が、いま開いている数です（最初の取得までは、どちらも出ません。閉じ忘れの見張りに使えます）。
 
-**まだ分かれないもの。** 鍵ファイルは、隔離の入口です。互いに信頼できない利用者に公開するには、次がまだ足りません（段階的に進めています。設計: [`docs/superpowers/specs/2026-11-12-isolation-design.md`](docs/superpowers/specs/2026-11-12-isolation-design.md)）。`detailed` なしの `/health`（`cachedEntries`・`activeMcpSessions`）は、コンテナの死活確認のために鍵なしで開き、全利用者の合計の数字（キャッシュの件数・MCP のセッション数）が見えます。`/metrics` と `/health?detailed=true` は、`standard` では鍵なしで開き（`/health?detailed=true` が外部へ通信するのは、1 分に 1 回までです）、`strict` では管理者の鍵が要ります。ブラウザのメモリは全員で共有で、tenant ごとの上限がありません（同時実行枠とセッションの数は、上の「ブラウザの枠」「ブラウザセッション」のとおり、利用者ごとに分けます）。ブラウザのプロセスは、`standard` では、tenant をまたいで共有です（`strict` は、上の「tenant ごとのブラウザ」のとおり、利用者ごとに別のプロセス・別の uid です。uid を分けられる条件（root・起動用バイナリ・capability）を満たさなければ、`strict` は起動しません）。共有の外部資源の順番と予算（地名の検索・Yahoo・国の情報の提供元・住所データの構築）は、上のとおり利用者ごとに分けました。Yahoo のブレーカーは、提供元の判断なので、全員に効きます。重い処理（PDF・音声のデコード・gzip の解凍）は、上のとおり分けました（PDF の解析は 1 件ごとの別プロセスですが、Sora 本体と同じ uid で動くので、pdf.js 自体を破られたときの被害は、まだ小さくなっていません）。これらが済むまでは、信頼できる範囲の利用者に限ってください。
+**まだ分かれないもの。** 鍵ファイルは、隔離の入口です。互いに信頼できない利用者に公開するには、次がまだ足りません（段階的に進めています。設計: [`docs/superpowers/specs/2026-11-12-isolation-design.md`](docs/superpowers/specs/2026-11-12-isolation-design.md)）。`detailed` なしの `/health`（`cachedEntries`・`activeMcpSessions`）は、コンテナの死活確認のために鍵なしで開き、全利用者の合計の数字（キャッシュの件数・MCP のセッション数）が見えます。`/metrics` と `/health?detailed=true` は、`standard` では鍵なしで開き（`/health?detailed=true` が外部へ通信するのは、1 分に 1 回までです）、`strict` では管理者の鍵が要ります。ブラウザのメモリは全員で共有で、tenant ごとの上限がありません（同時実行枠とセッションの数は、上の「ブラウザの枠」「ブラウザセッション」のとおり、利用者ごとに分けます）。ブラウザのプロセスは、`standard` では、tenant をまたいで共有です（`strict` は、上の「tenant ごとのブラウザ」のとおり、利用者ごとに別のプロセス・別の uid です。uid を分けられる条件（root・起動用バイナリ・capability）を満たさなければ、`strict` は起動しません）。共有の外部資源の順番と予算（地名の検索・Yahoo・国の情報の提供元・住所データの構築）は、上のとおり利用者ごとに分けました。Yahoo のブレーカーは、提供元の判断なので、全員に効きます。重い処理（PDF・音声のデコード・gzip の解凍）は、上のとおり分けました（PDF の解析は 1 件ごとの別プロセスで、Sora 本体とは別の uid で動きます。ただし、この別プロセスの外向きの通信は、まだ止めていません。[`docs/operations/strict.md`](docs/operations/strict.md) の 6 章）。これらが済むまでは、公開する範囲を、運用者が把握できる利用者に限ってください。
 
 ---
 
