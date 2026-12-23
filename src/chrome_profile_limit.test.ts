@@ -93,8 +93,12 @@ describe('wreqAlignDisabledFeatures（ブラウザの起動で止める機能は
     }
   });
 
-  test('152 以上のプロファイルは、51764 と GREASE を止めず（ブラウザが自然に送るものが、プロファイルと同じ）、image/jxl だけ止める', () => {
-    for (const major of [152, 154, 160]) expect(wreqAlignDisabledFeatures(major)).toEqual(['JXLImageFormat']);
+  test('152〜156 のプロファイルは、51764 と GREASE を止めず（ブラウザが自然に送るものが、プロファイルと同じ）、image/jxl だけ止める', () => {
+    for (const major of [152, 154, 156]) expect(wreqAlignDisabledFeatures(major)).toEqual(['JXLImageFormat']);
+  });
+
+  test('157 以上のプロファイルは、Accept に image/jxl を送るので、何も止めない', () => {
+    for (const major of [157, 160]) expect(wreqAlignDisabledFeatures(major)).toEqual([]);
   });
 });
 
