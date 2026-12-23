@@ -39,9 +39,8 @@ describe('vendor/wreq-js の固定（上流の wreq-util の新しい Chrome プ
   const pins = JSON.parse(readFileSync(root('vendor/wreq-js/pins.json'), 'utf8')) as {
     wreqJs: { version: string; rev: string };
     wreqUtilRev: string;
-    wreqRev: string;
     wreqVersion: string;
-    btlsRev: string;
+    patches: Record<string, { repo: string; rev: string }>;
     cargoImage: string;
   };
   const patch = readFileSync(root('vendor/wreq-js/Cargo.toml.patch'), 'utf8');
@@ -52,11 +51,13 @@ describe('vendor/wreq-js の固定（上流の wreq-util の新しい Chrome プ
     expect(containerfile).toContain(`FROM ${pins.cargoImage} AS wreq-native`);
   });
 
-  test('patch が、pins.json の rev（wreq-util・wreq・btls・btls-sys）と wreq の版に向いている', () => {
+  test('patch が、pins.json の rev（wreq-util と、差し替えの全部）と wreq の版に向いている', () => {
     expect(patch).toContain(`rev = "${pins.wreqUtilRev}"`);
-    expect(patch).toContain(`wreq = { git = "https://github.com/0x676e67/wreq", rev = "${pins.wreqRev}" }`);
-    expect(patch).toContain(`btls = { git = "https://github.com/0x676e67/btls", rev = "${pins.btlsRev}" }`);
-    expect(patch).toContain(`btls-sys = { git = "https://github.com/0x676e67/btls", rev = "${pins.btlsRev}" }`);
+    expect(Object.keys(pins.patches)).toContain('wreq');
+    const section = patch.slice(patch.indexOf('+[patch.crates-io]'));
+    expect([...section.matchAll(/^\+([\w-]+) = \{ git = .*$/gm)].map((m) => m[0])).toEqual(
+      Object.entries(pins.patches).map(([name, { repo, rev }]) => `+${name} = { git = "https://github.com/0x676e67/${repo}", rev = "${rev}" }`),
+    );
     expect(patch).toContain(`wreq = { version = "=${pins.wreqVersion}"`);
   });
 
@@ -65,8 +66,7 @@ describe('vendor/wreq-js の固定（上流の wreq-util の新しい Chrome プ
     expect(sources).toEqual(
       new Set([
         `https://github.com/0x676e67/wreq-util?rev=${pins.wreqUtilRev}#${pins.wreqUtilRev}`,
-        `https://github.com/0x676e67/wreq?rev=${pins.wreqRev}#${pins.wreqRev}`,
-        `https://github.com/0x676e67/btls?rev=${pins.btlsRev}#${pins.btlsRev}`,
+        ...Object.values(pins.patches).map(({ repo, rev }) => `https://github.com/0x676e67/${repo}?rev=${rev}#${rev}`),
       ]),
     );
   });

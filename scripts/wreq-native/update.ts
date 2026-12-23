@@ -1,10 +1,10 @@
 /**
  * wreq-js の native を、上流（wreq-util の main）の新しい Chrome プロファイルでビルドするための、固定の一式を作り直す。
  * 作るもの（vendor/wreq-js/）:
- *   - Cargo.toml.patch: wreq-js の rust/Cargo.toml を、wreq-util（git の rev）・wreq・btls の固定した rev に向ける差分
+ *   - Cargo.toml.patch: wreq-js の rust/Cargo.toml を、wreq-util（git の rev）と、wreq・btls などの固定した rev に向ける差分
  *   - Cargo.lock: その依存の版の固定（Containerfile が --locked でビルドする）
  *   - pins.json: 固定した rev の一覧（見直しやすいように）
- * wreq・btls の rev は、wreq-util の Cargo.toml の [patch.crates-io] が使っているものに合わせる（wreq-util がその組み合わせでテストしているため。
+ * 差し替え（wreq・btls・http2 など）は、wreq-util の Cargo.toml の [patch.crates-io] を全部そのまま写す（wreq-util がその組み合わせでテストしているため。
  * btls を main にすると、wreq の rev と API が食い違ってビルドできなかった）。wreq-js のタグは、Containerfile の WREQ_JS_VERSION・WREQ_JS_REV から読む。
  *
  * 使い方: bun scripts/wreq-native/update.ts [--wreq-util <rev か ブランチ。既定は main>] [--max-chrome-profile <版>]
@@ -18,26 +18,35 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
 const WREQ_UTIL_REPO = 'https://github.com/0x676e67/wreq-util';
-const WREQ_REPO = 'https://github.com/0x676e67/wreq';
-const BTLS_REPO = 'https://github.com/0x676e67/btls';
+/** 差し替え先として受け付ける持ち主（wreq-util と同じ）。 */
+const UPSTREAM_OWNER = 'https://github.com/0x676e67';
+
+/** 差し替えるクレートの名前 → 上流のリポジトリの名前と rev */
+export type Patches = Record<string, { repo: string; rev: string }>;
 
 export interface Pins {
   wreqUtilRev: string;
-  wreqRev: string;
   wreqVersion: string;
-  btlsRev: string;
+  patches: Patches;
 }
 
-/** wreq-util の Cargo.toml の [patch.crates-io] から、wreq・btls・btls-sys の rev を読む。 */
-export function parseWreqUtilPatchRevs(cargoToml: string): { wreqRev: string; btlsRev: string } {
-  const rev = (name: string): string => {
-    const m = cargoToml.match(new RegExp(`^${name}\\s*=\\s*\\{[^}]*\\brev\\s*=\\s*"([0-9a-f]{40})"`, 'm'));
-    if (!m) throw new Error(`wreq-util の Cargo.toml の [patch.crates-io] に、${name} の 40 桁の rev が無い`);
-    return m[1];
-  };
-  const btls = rev('btls');
-  if (rev('btls-sys') !== btls) throw new Error('btls と btls-sys の rev が違う');
-  return { wreqRev: rev('wreq'), btlsRev: btls };
+/** wreq-util の Cargo.toml の [patch.crates-io] の差し替えを、全部読む。読めない行は、飛ばさずに落とす（写し漏れると、crates.io の版が混ざる）。 */
+export function parseWreqUtilPatches(cargoToml: string): Patches {
+  const section = cargoToml.split(/^\[patch\.crates-io\][ \t]*$/m)[1]?.split(/^\[/m)[0];
+  if (section === undefined) throw new Error('wreq-util の Cargo.toml に [patch.crates-io] が無い');
+  const patches: Patches = {};
+  const revs = new Map<string, string>();
+  for (const line of section.split('\n').map((l) => l.trim())) {
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^([\w-]+)\s*=\s*\{\s*git\s*=\s*"https:\/\/github\.com\/0x676e67\/([\w-]+)",\s*rev\s*=\s*"([0-9a-f]{40})"\s*\}$/);
+    if (!m) throw new Error(`wreq-util の Cargo.toml の [patch.crates-io] に、読めない行がある（${UPSTREAM_OWNER} の 40 桁の rev のはず）: ${line}`);
+    const [, name, repo, rev] = m;
+    if ((revs.get(repo) ?? rev) !== rev) throw new Error(`${repo} の rev が違う: ${revs.get(repo)} と ${rev}`);
+    revs.set(repo, rev);
+    patches[name] = { repo, rev };
+  }
+  if (!patches.wreq) throw new Error('wreq-util の Cargo.toml の [patch.crates-io] に、wreq が無い');
+  return patches;
 }
 
 /** Cargo.toml の version = "x.y.z" を読む（[package] の最初のもの）。 */
@@ -65,9 +74,7 @@ export function patchCargoToml(text: string, pins: Pins): string {
 
 # 上流（wreq-util の main）の新しい Chrome プロファイルを使うための固定。rev は vendor/wreq-js/pins.json（scripts/wreq-native/update.ts が作る）
 [patch.crates-io]
-wreq = { git = "${WREQ_REPO}", rev = "${pins.wreqRev}" }
-btls = { git = "${BTLS_REPO}", rev = "${pins.btlsRev}" }
-btls-sys = { git = "${BTLS_REPO}", rev = "${pins.btlsRev}" }
+${Object.entries(pins.patches).map(([name, { repo, rev }]) => `${name} = { git = "${UPSTREAM_OWNER}/${repo}", rev = "${rev}" }`).join('\n')}
 `;
 }
 
@@ -148,10 +155,10 @@ if (import.meta.main) {
   const maxChrome = option('--max-chrome-profile');
   const newContainerfile = maxChrome === undefined ? undefined : setMaxChromeProfile(containerfile, Number(maxChrome)); // 値の誤りは、長い処理の前に分かるように、先に作る
   const { version, rev, rustImage } = readContainerfilePins(containerfile);
-  const { wreqRev, btlsRev } = parseWreqUtilPatchRevs(await rawFile(WREQ_UTIL_REPO, wreqUtilRev, 'Cargo.toml'));
-  const wreqVersion = readPackageVersion(await rawFile(WREQ_REPO, wreqRev, 'Cargo.toml'));
-  const pins: Pins = { wreqUtilRev, wreqRev, wreqVersion, btlsRev };
-  console.log(`wreq-util ${wreqUtilRev}\nwreq ${wreqRev}（${wreqVersion}）\nbtls ${btlsRev}\nwreq-js v${version}（${rev}）、cargo は ${rustImage}`);
+  const patches = parseWreqUtilPatches(await rawFile(WREQ_UTIL_REPO, wreqUtilRev, 'Cargo.toml'));
+  const wreqVersion = readPackageVersion(await rawFile(`${UPSTREAM_OWNER}/${patches.wreq.repo}`, patches.wreq.rev, 'Cargo.toml'));
+  const pins: Pins = { wreqUtilRev, wreqVersion, patches };
+  console.log(`wreq-util ${wreqUtilRev}\nwreq の版 ${wreqVersion}\n${Object.entries(patches).map(([name, { rev: r }]) => `${name} ${r}`).join('\n')}\nwreq-js v${version}（${rev}）、cargo は ${rustImage}`);
 
   const work = mkdtempSync(join(tmpdir(), 'wreq-native-'));
   await run(['git', 'clone', '--quiet', '--depth', '1', '--branch', `v${version}`, 'https://github.com/sqdshguy/wreq-js', work]);
