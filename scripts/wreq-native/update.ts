@@ -13,7 +13,7 @@
  *   （key=value の行。scripts/wreq-native/trial.sh が使う）。
  * 要るもの: git・podman か docker（rust のイメージで cargo を動かす。環境変数 CONTAINER_RUNTIME で選べる）・ネットワーク。
  */
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -76,6 +76,12 @@ export function patchCargoToml(text: string, pins: Pins): string {
 [patch.crates-io]
 ${Object.entries(pins.patches).map(([name, { repo, rev }]) => `${name} = { git = "${UPSTREAM_OWNER}/${repo}", rev = "${rev}" }`).join('\n')}
 `;
+}
+
+/** Cargo.lock から、名前を挙げたクレートの固定を外す（cargo が、その分だけ解決し直す）。 */
+export function dropLockedPackages(lock: string, names: string[]): string {
+  const [head, ...packages] = lock.split(/^(?=\[\[package\]\]$)/m);
+  return [head, ...packages.filter((p) => !names.includes(p.match(/^name = "([^"]+)"$/m)?.[1] ?? ''))].join('');
 }
 
 /** Containerfile から、wreq-js のタグ・コミットと、cargo を動かす rust のイメージを読む。 */
@@ -170,8 +176,9 @@ if (import.meta.main) {
 
   // 前回の Cargo.lock（vendor/wreq-js）から出発して、変わった依存だけを解決し直す（cargo metadata が、必要な分だけ Cargo.lock を更新する）。
   // 上流のタグの Cargo.lock から出発すると、rev が同じでも、推移的な依存が、その時点の最新に動いてしまう。最初の 1 回だけ、タグの Cargo.lock から出発する
+  // 差し替えるクレートの固定は外す（前回の版に留まると、上流が差し替えを足したり、版を上げたりしたときに、解決がぶつかる）
   const vendoredLock = join(root, 'vendor', 'wreq-js', 'Cargo.lock');
-  if (existsSync(vendoredLock)) copyFileSync(vendoredLock, join(work, 'rust', 'Cargo.lock'));
+  if (existsSync(vendoredLock)) writeFileSync(join(work, 'rust', 'Cargo.lock'), dropLockedPackages(readFileSync(vendoredLock, 'utf8'), Object.keys(patches)));
   const preferred = process.env.CONTAINER_RUNTIME;
   const runtime = preferred ? Bun.which(preferred) : (Bun.which('podman') ?? Bun.which('docker'));
   if (!runtime) throw new Error(preferred ? `${preferred} が見つからない（CONTAINER_RUNTIME）` : 'podman か docker が要る');
