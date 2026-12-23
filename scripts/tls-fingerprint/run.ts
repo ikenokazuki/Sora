@@ -10,7 +10,7 @@
  */
 import { createSession } from 'wreq-js';
 import { closeSharedBrowser, getBrowser, getChromiumMajorVersion } from '../../src/browser_engine.js';
-import { EMULATION_OS, pickBrowserProfile } from '../../src/http_fetcher.js';
+import { EMULATION_OS, getWreqModule, pickBrowserProfile } from '../../src/http_fetcher.js';
 import { startCaptureServer } from './capture.js';
 import { type ClientHello, comparable, diffHellos } from './client_hello.js';
 
@@ -49,6 +49,7 @@ export async function captureWreqHello(profile = pickBrowserProfile()): Promise<
 
 if (import.meta.main) {
   const json = process.argv.includes('--json');
+  await getWreqModule(); // 名乗る版は、native が持つプロファイルで決まるので、先に読み込む
   const profile = pickBrowserProfile();
   const engine = getChromiumMajorVersion();
   const browser = await captureBrowserHello();
