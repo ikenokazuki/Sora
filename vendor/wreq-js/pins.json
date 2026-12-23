@@ -3,20 +3,32 @@
     "version": "3.2.0",
     "rev": "0d52d5fa252841aeef34d4d063b1766a59612bf7"
   },
-  "wreqUtilRev": "917d2581d6761a94db66466caa6c2eb4d4cdbd43",
+  "wreqUtilRev": "588ee8dd887999e6a13d07b587ee958682b42556",
   "wreqVersion": "0.16.1",
   "patches": {
     "wreq": {
       "repo": "wreq",
-      "rev": "cd76bcdf1307153de289d34e072528bdf0510a3b"
+      "rev": "b4114057bd7d5e0c1880ceab545bf726471de130"
     },
     "btls": {
       "repo": "btls",
-      "rev": "129887582a538b8f4dcf371d15c953335312ca37"
+      "rev": "8879c026b548c25441f83ff58b39d7e22ba1b5b1"
     },
     "btls-sys": {
       "repo": "btls",
-      "rev": "129887582a538b8f4dcf371d15c953335312ca37"
+      "rev": "8879c026b548c25441f83ff58b39d7e22ba1b5b1"
+    },
+    "tokio-btls": {
+      "repo": "btls",
+      "rev": "8879c026b548c25441f83ff58b39d7e22ba1b5b1"
+    },
+    "http2": {
+      "repo": "http2",
+      "rev": "3219d38910c22105ea7fc5464696f26589432e9c"
+    },
+    "netty": {
+      "repo": "netty",
+      "rev": "314db585d85e7ea9c15535f458e7324b800fc702"
     }
   },
   "cargoImage": "docker.io/library/rust:1.100.1-bookworm"

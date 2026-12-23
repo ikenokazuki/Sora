@@ -1,7 +1,7 @@
 # 静的取得（wreq-js）が使う Chrome プロファイルの上限。Stage 1b でビルドする native（vendor/wreq-js の固定の wreq-util）が持つ最新の版。
 # ビルドの時点で native がこのプロファイルを持つことを確かめ、最終段で SORA_FETCH_MAX_CHROME_PROFILE として渡す。
 # ブラウザも、この版までしか名乗らない（UA・TLS・ヘッダを、静的取得と同じにするため）。実行時に下げれば、その版の UA・TLS・ヘッダに戻せる。
-ARG WREQ_MAX_CHROME_PROFILE=154
+ARG WREQ_MAX_CHROME_PROFILE=157
 
 # Stage 1: 依存を入れる（Bun）。実行ファイルを作るのは、Stage 1d（wreq-js の native を置き換えたあと）
 # Bun の版は固定し、CI の bun-version とそろえる（src/containerfile_pins.test.ts が、食い違いを落とす）。浮動の oven/bun:1 だと、新しい版が出た時点で、
