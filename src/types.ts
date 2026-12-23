@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isModuleActive } from './mcp/registry.js';
 import { finalizeOpenApi } from './rest_operations.js';
+import { STANDARD_LIMITS, STRICT_LIMITS } from './security/limits.js';
 import { CountryContextReportSchema, CountryContextRequestSchema } from './services/country_intel/types.js';
 import { SocialFetchInputSchema, SocialFetchResultSchema, SocialSearchInputSchema, SocialSearchResultSchema } from './services/social/types.js';
 import { EvidencePageSchema } from './services/country_intel/detail.js';
@@ -392,7 +393,7 @@ export const BrowserActionRequestSchema = z.object({
   sessionId: z.string().optional().describe('既存の対話セッションID (前回の操作に続けて同じタブで操作する場合に指定)'),
   createSession: z.boolean().optional().describe('新しい対話セッションを作成し、次回以降も状態を維持するか (デフォルト: false)').meta({ default: false }),
   closeSession: z.boolean().optional().describe('指定したセッションを終了してブラウザリソースを解放するか (デフォルト: false)').meta({ default: false }),
-  actions: z.array(BrowserActionStepSchema).optional().describe('順次実行するブラウザアクションの配列'),
+  actions: z.array(BrowserActionStepSchema).optional().describe(`順次実行するブラウザアクションの配列。${STANDARD_LIMITS.browserActionCount} 個まで (SORA_ISOLATION=strict は ${STRICT_LIMITS.browserActionCount} 個)。1 回の全体は ${STANDARD_LIMITS.browserActionTotalMs / 1000} 秒まで (strict は ${STRICT_LIMITS.browserActionTotalMs / 1000} 秒)`),
   extract: z.object({
     markdown: z.boolean().optional().describe('操作後のページ本文を Markdown で抽出するか (デフォルト: true)').meta({ default: true }),
     html: z.boolean().optional().describe('操作後の生 HTML を抽出するか (デフォルト: false)').meta({ default: false }),
@@ -511,7 +512,7 @@ export const TRANSIT_ROUTE_INPUT_SHAPE = {
   via: z.array(z.string()).max(3).optional().describe('経由駅リスト (最大3駅, 例: ["品川"])'),
   // 形だけでなく、ありえない日付（20261332・20260230）と時刻（2575・2400）も断る
   date: z.string().regex(/^\d{8}$/).refine((v) => isRealDate(Number(v.slice(0, 4)), Number(v.slice(4, 6)), Number(v.slice(6, 8))),
-    'date は実在する日付 (YYYYMMDD) にしてください').optional().describe('検索日 (YYYYMMDD形式, 例: "20260825")'),
+    'date は実在する日付 (YYYYMMDD) にしてください').optional().describe('検索日 (YYYYMMDD形式, 例: "20260825")。実在しない日付はエラー'),
   time: z.string().regex(/^(?:[01]\d|2[0-3])[0-5]\d$/, 'time は 0000〜2359 (HHMM) にしてください').optional().describe('検索時刻 (HHMM形式, 例: "0930")'),
   timeType: z.enum(['departure', 'arrival', 'first_train', 'last_train']).optional()
     .describe('時刻指定タイプ: "departure"(出発時刻), "arrival"(到着時刻), "first_train"(始発), "last_train"(終電)'),
@@ -535,7 +536,7 @@ export const TransitRouteRequestSchema = z.object({
   ...TRANSIT_ROUTE_INPUT_SHAPE,
   year: z.number().int().min(2000).max(2100).optional().describe('年 (date より優先)'),
   month: z.number().int().min(1).max(12).optional().describe('月 (date より優先)'),
-  day: z.number().int().min(1).max(31).optional().describe('日 (date より優先)'),
+  day: z.number().int().min(1).max(31).optional().describe('日 (date より優先)。year・month・day（省いた部分は date か日本時間の今日）を合わせた日付が実在しないと 400'),
   hour: z.number().int().min(0).max(23).optional().describe('時 (time より優先)'),
   minute: z.number().int().min(0).max(59).optional().describe('分 (time より優先)'),
 }).refine((v) => {
@@ -741,10 +742,10 @@ export const ProductComplianceRequestSchema = z.object({
   url: z.string().url('有効なURLを指定してください').optional().describe('商品ページのURL（Amazon、ECサイト、メーカー公式等。指定時は自動でスクレイピングして商品情報を取得）'),
   productName: z.string().optional().describe('商品の一般名（宣伝文句やブランド名は除く。例: "Wooden Building Blocks", "自転車用ヘルメット"）。英語でも日本語でもよい'),
   description: z.string().optional().describe('商品の詳細説明・仕様・素材・用途など（英語でも日本語でもよい）。事実だけを書く（"not ceramic" のような否定の語は、読む前に外される）'),
-  htsCode: z.string().optional().describe('ユーザーから明示された既知のHTSコード（指定時は最優先で検証）。推測・候補値は入れず、分類したいときは省略する（Sora が公式データと判例から特定する）'),
+  htsCode: z.string().optional().describe('ユーザーから明示された既知のHTSコード（指定時は最優先で検証）。推測・候補値は入れず、分類したいときは省略する（Sora の関税分類モデルが候補を出し、公式データと判例を添える）'),
   targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下の子供向け, adult: 一般/大人向け, unknown: 未指定/不明）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   material: z.string().optional().describe('主な素材（例: plastic, wood, metal, cotton）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること。衣料は "100% polyester" の形（16 CFR 1610.1(d)(2)）'),
-  productCategory: z.string().optional().describe('製品カテゴリ（例: toy, apparel, cosmetics, food, electronics, helmet）。推測の検索語には入るが、CPSCの判定は読まない。【推測値の入力厳禁】不明な場合は省略すること'),
+  productCategory: z.string().optional().describe('製品カテゴリ（例: toy, apparel, cosmetics, food, electronics, helmet）。推測のモデルには渡すが、CPSCの判定は読まない。【推測値の入力厳禁】不明な場合は省略すること'),
   foodContact: z.boolean().optional().describe('食品・飲料に接触する用途か（true: 飲み物や食べ物を入れる/口をつける等の食品接触用途, false: 装飾等の非食品接触用途）。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   hasBattery: z.boolean().optional().describe('電池・バッテリーを使用する製品か（true: ボタン電池・コイン電池またはリチウムイオン電池等を内蔵/同梱, false: 電池不使用）。HTSの推測には使わない（電池で動く品は品名か説明に書く）。batteryTypeがbutton_coinなら、CPSCの判定に16 CFR 1263を当て、注意書きを1行足す。falseでは何もしない（batteryType が button_coin だと 400）。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
   batteryType: z.enum(['button_coin', 'other']).optional().describe('電池の種類（button_coin: ボタン電池・コイン電池, other: リチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など）。button_coin は hasBattery を省いても電池あり（false とは矛盾で 400）。other は true のときだけ。【推測値のでっち上げ厳禁】不明な場合は省略しユーザーに確認すること'),
@@ -1358,7 +1359,7 @@ export const MapResponseSchema = z.object({
   links: z.array(z.string()).describe('発見されたサイトマップまたは巡回 URL リスト'),
   count: z.number().describe('取得 URL 総件数'),
   source: z.enum(['sitemap', 'links']).describe('検出ソース (sitemap.xml または HTML リンク解析)'),
-  warnings: z.array(z.string()).optional().describe('上限で打ち切って、一覧に含まれていない URL がありうる知らせ'),
+  warnings: z.array(z.string()).optional().describe('頼まれた件数に足りず、一覧に含まれていない URL がありうる知らせ (上限での打ち切り、サイトマップ・起点のページの取得の失敗、ブラウザの描画の失敗)'),
   ...CACHE_META_SHAPE,
 });
 
@@ -3784,7 +3785,7 @@ export function generateOpenApiDocument() {
               },
             },
             '400': {
-              description: '入力の誤り（スキーマ、10 桁でない HTS コード、日付、url の品が 6 件以上、証明書に載る値のラテン文字以外の文字、1 つの citations の文字列に 16 CFR が複数: INVALID_INPUT）、見本・仮置きに見える値（UNVERIFIED_PLACEHOLDER_INPUT）',
+              description: '入力の誤り（スキーマ、10 桁でない HTS コード、日付、url の品が 6 件以上、証明書に載る値のラテン文字以外の文字、空の productName・citations の空の文字列、1 つの citations の文字列に 16 CFR が複数、hasBattery: false と batteryType: button_coin の矛盾: INVALID_INPUT）、見本・仮置きに見える値（UNVERIFIED_PLACEHOLDER_INPUT）',
             },
             '422': {
               description: 'GCC にする品に足りない項目がある（MISSING_REQUIRED_GCC_FIELDS。details.missingFields と details.items。allowDraft: true なら下書きを返す）',

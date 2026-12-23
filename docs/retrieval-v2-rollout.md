@@ -48,7 +48,8 @@ Adaptive scrape is a per-request option
   zero items. Empty results under throttle correctly read as weak
   retrieval (adaptive would fire), not as "no evidence".
 - Consequences kept: no always-on query union, single adaptive
-  rescue at most, PRF retrieval opt-in, per-request budgets.
+  rescue at most, per-request budgets (PRF retrieval, then opt-in, was
+  removed in v4.0.0).
 - Live eval runs must be spaced out; do not re-probe while throttled.
 - Live eval runs must be spaced out; do not re-probe while throttled.
 - Re-checked 2026-09-27 09:16 JST (00:16 UTC): single-query probe healthy

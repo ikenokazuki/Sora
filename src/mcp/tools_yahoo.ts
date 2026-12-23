@@ -99,9 +99,9 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'search_keywords',
     'yahoo',
-    '【公式サジェスト・トレンド直結】query を指定すると、Yahoo! JAPAN のキーワード補完サジェスト（入力候補・よく一緒に検索される複合検索需要・関連語）を返す。query を省くと、いま日本国内で最も話題の急上昇トレンドキーワード上位 20 件（順位・キーワード）を返す。急上昇トレンドは必ず本ツールで取得してください。返却: { query, suggestions: [...] }。query を省くと { source, type, count, items: [{ rank, keyword, url }], timestamp }',
+    '【公式サジェスト・トレンド直結】query を指定すると、Yahoo! JAPAN のキーワード補完サジェスト（入力候補・よく一緒に検索される複合検索需要・関連語）を返す。query を省くと、X（Yahoo! リアルタイム検索）でいま話題の急上昇トレンドキーワード上位 20 件（順位・キーワード）を返す（Web 検索の急上昇ではない）。急上昇トレンドは必ず本ツールで取得してください。返却: { query, suggestions: [...] }。query を省くと { source, type, count, items: [{ rank, keyword, url }], timestamp }',
     {
-      query: z.string().optional().describe('サジェストを引く検索語句プレフィックス (例: "東京 観光")。省くと急上昇トレンド'),
+      query: z.string().optional().describe('サジェストを引く検索語句プレフィックス (例: "東京 観光")。省くと X の急上昇トレンド'),
       limit: z.number().int().min(1).max(50).optional().describe(`取得件数。省略時はサジェスト 10 件・トレンド 20 件。上限はサジェスト ${SUGGEST_LIMIT_MAX}・トレンド 50（トレンドはページに載っている件数まで）`),
     },
     async ({ query, limit }) => {

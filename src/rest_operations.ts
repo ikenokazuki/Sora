@@ -89,9 +89,9 @@ export const REST_TOOLS: readonly RestTool[] = [
 
 /**
  * alias: 同じ処理の別のパス。get: 同じ処理を GET（path・query）で呼ぶ形。stream: 進行状況を SSE で返す形。
- * system・page: 一覧に載せない（サービスの情報・ヘルスチェック・操作の一覧・HTML のページなど）。
+ * system: 一覧に載せない（サービスの情報・ヘルスチェック・操作の一覧・HTML のページなど）。
  */
-export type OtherKind = 'alias' | 'get' | 'stream' | 'system' | 'page';
+export type OtherKind = 'alias' | 'get' | 'stream' | 'system';
 export interface OtherOperation { id: string; kind: OtherKind; of?: string }
 
 export const OTHER_OPERATIONS: Readonly<Record<string, OtherOperation>> = {
@@ -101,7 +101,7 @@ export const OTHER_OPERATIONS: Readonly<Record<string, OtherOperation>> = {
   'POST /cache/clear': { id: 'clear_cache', kind: 'system' },
   'GET /tools': { id: 'list_tools', kind: 'system' },
   'GET /tools/{name}': { id: 'get_tool', kind: 'system' },
-  'GET /t/{carrier}/{number}': { id: 'get_tracking_page', kind: 'page' },
+  'GET /t/{carrier}/{number}': { id: 'get_tracking_page', kind: 'system' },
   'POST /scrape/stream': { id: 'scrape_stream', kind: 'stream', of: 'scrape' },
   'POST /crawl/stream': { id: 'crawl_site_stream', kind: 'stream', of: 'crawl_site' },
   'POST /action': { id: 'browser_action_alias', kind: 'alias', of: 'browser_action' },
@@ -220,7 +220,7 @@ export function finalizeOpenApi<T extends { paths: object }>(doc: T): Omit<T, 'p
       for (const [code, response] of Object.entries<Json>(op.responses ?? {})) {
         responses[code] = code.startsWith('2') || response.content ? response : { ...response, content: ERROR_CONTENT };
       }
-      if (other?.kind !== 'page' && !responses.default) {
+      if (!responses.default) {
         responses.default = { description: 'エラー。本文は { error, code, status, retryable, details? }', content: ERROR_CONTENT };
       }
       const note = other ? describeAlternative(other, canonical) : undefined;

@@ -20,17 +20,18 @@
 | `SORA_EGRESS_GATEWAY` | `on` | 外向きの通信を、出口のゲートウェイに通して、内部のネットワークへの接続を断ちます |
 | `SORA_BROWSER_UID` | `off` 以外（未設定でよい） | tenant ごとの Chromium を、別の uid に落として分けるため |
 | `SORA_PDF_UID` | `off` 以外（未設定でよい） | PDF の解析の別プロセスを、別の uid に落として、運用者の秘密とほかの利用者のプロセスから離すため |
+| `SORA_RS_TRAFILATURA_UID` | `off` 以外（未設定でよい） | 本文の抽出（rs-trafilatura）・ページの変換・HS コードの推測の別プロセスを、別の uid に落とすため。`SORA_BROWSER_UID`・`SORA_PDF_UID` の範囲と重ねない |
 | `SORA_BROWSER_PIPE` | `false` にしない（未設定でよい） | ブラウザとの接続をパイプにするため。ポートだと、Chromium が 127.0.0.1 の TCP で待ち受け、同じコンテナの別の uid（ほかの利用者）のプロセスから操作できます。未設定の既定は、Bun 1.4.4 以上でパイプです。公開イメージの Bun は、`Containerfile` で固定した版（1.5.0）です（`docker run --rm --entrypoint /usr/local/bin/bun <イメージ> --version` で確かめます）。Bun が 1.4.4 より古いときは、`true` にします |
 | `SORA_FETCH_ALLOW_PRIVATE_NETWORK` | `true` にしない | `true` のとき、出口のゲートウェイは使われません |
 | `SORA_TRACKING_PAGE_SECRET` | 設定するなら 32 文字以上 | 荷物ごとの表示ページの署名には期限が無いので、短い秘密は、発行した URL 1 つから総当たりで見つけられます |
 
 実行環境:
 
-- **Sora を root で起動します**（公開イメージの既定です。Chromium と PDF の解析の別プロセスだけが、別の uid に落ちます）。`user:`・`runAsUser`・`USER` で root 以外を指定すると、uid を落とせず、起動しません。
-- **capability** `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID`（Docker の既定にあります。`--cap-drop=ALL` の運用は、この 5 つを足します）。Chromium と PDF の解析の別プロセスを、別の uid に落とすのに要ります。
+- **Sora を root で起動します**（公開イメージの既定です。Chromium と、PDF の解析・本文の抽出・ページの変換・HS コードの推測の別プロセスだけが、別の uid に落ちます）。`user:`・`runAsUser`・`USER` で root 以外を指定すると、uid を落とせず、起動しません。
+- **capability** `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID`（Docker の既定にあります。`--cap-drop=ALL` の運用は、この 5 つを足します）。Chromium と上の別プロセスを、別の uid に落とすのに要ります。
 - **uid 65532〜65535**（`SORA_BROWSER_UID` の基準 + 0〜`SORA_BROWSER_MAX_PROCESSES` − 1。既定の 4 なら 0〜3）は、Sora の Chromium 専用にします。利用者の入れ替えのときと、起動の確認のあとに、その uid で動いているプロセスを、Sora が終わらせます。ホストで直接動かすときは、別の用途に使わないでください（コンテナなら問題になりません）。
 - **uid 65530・65531**（`SORA_PDF_UID` の基準 + 0〜1）は、Sora の PDF の解析の別プロセス専用にします。同時に動く 2 件が別々の uid になり、解析が終わるたびに、その uid で動いているプロセスを、Sora が終わらせます。Chromium の uid と重ならないようにしてください（`SORA_BROWSER_UID` や `SORA_BROWSER_MAX_PROCESSES` を変えたとき。重なると、`strict` は PDF の解析を断ります）。rootless Podman や user namespace を使うときは、これらの uid が、コンテナの中で使えること（既定の 0〜65535 の範囲なら使えます）を確かめます。
-- **uid 64000〜64255**（`SORA_RS_TRAFILATURA_UID` の基準 + 0〜255）は、本文の抽出（rs-trafilatura）・ページの変換・HTS の推測（zeiban の実行ファイル）の別プロセス専用にします。同時に動く子は 1 件ずつ別の uid で、子が終わるたびに、その uid で動いているプロセスを、Sora が終わらせます。Chromium と PDF の解析の uid と重ならないようにしてください（重なる設定では、`strict` は起動しません）。
+- **uid 64000〜64255**（`SORA_RS_TRAFILATURA_UID` の基準 + 0〜255）は、本文の抽出（rs-trafilatura）・ページの変換・HS コードの推測（zeiban の実行ファイル）の別プロセス専用にします。同時に動く子は 1 件ずつ別の uid で、子が終わるたびに、その uid で動いているプロセスを、Sora が終わらせます。Chromium と PDF の解析の uid と重ならないようにしてください（重なる設定では、`strict` は起動しません）。
 - **ユーザー名前空間を許す seccomp。** Docker の既定は止めているので、[`deploy/seccomp-sora.json`](../../deploy/seccomp-sora.json) を渡します（README 4.5）。rootless Podman の既定は、cap を落とさないなら、渡さなくても動きました。**`--cap-drop=ALL` と組むときは、Podman の既定の seccomp ではサンドボックスを有効にできず、`strict` は起動を断ります**（Podman 5.7.0 で確かめました。`no-new-privileges` の有無は関係ありません。同じファイルを渡すと通ります）。AppArmor は、Docker の既定のままにします。
 - 起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージに入っています）と、Chromium。
 - **stdio では使えません。** `strict` は共有のサービス（HTTP）用で、stdio には、利用者を分ける鍵がありません。
@@ -95,7 +96,7 @@ Chromium が見つからない環境では、試し起動を省いて、警告�
 | `SORA_BROWSER_SANDBOX=on が必要です` | `on` にします。Docker は、あわせて `deploy/seccomp-sora.json` を渡します |
 | `SORA_EGRESS_GATEWAY=on が必要です` | `on` にします |
 | `SORA_FETCH_ALLOW_PRIVATE_NETWORK=true は使えません` | 外します。内部の特定の宛先だけを通すなら、`SORA_EGRESS_ALLOW_HOSTS` を使います |
-| `SORA_BROWSER_UID=off は使えません` | `auto`（未設定）にするか、数を指定します |
+| `SORA_BROWSER_UID=off は使えません`・`SORA_PDF_UID=off は使えません` | `auto`（未設定）にするか、数を指定します |
 | `ブラウザとの接続をパイプにする必要があります` | `SORA_BROWSER_PIPE=false` を外します。Bun が 1.4.4 未満なら、Bun を上げるか、`SORA_BROWSER_PIPE=true` にします |
 | `前回の実行が残したプロファイル … を消せませんでした` | root で起動して `DAC_OVERRIDE` を足すか、そのディレクトリを手で消します |
 | `Sora を root で起動する必要があります（いまは uid …）` | コンテナの `user:`・`runAsUser`・`USER` を外します |

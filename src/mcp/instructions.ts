@@ -1,3 +1,4 @@
+import { addressEnabled } from '../services/address_config.js';
 import { isModuleActive, type SoraModule } from './registry.js';
 
 export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[]): string {
@@ -93,8 +94,10 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
     );
   }
   if (hasDisaster) {
+    // SORA_ADDRESS_MODE=off では lookup_address を登録しない
+    const address = addressEnabled();
     tier1Directives.push(
-      "5. Japan Disaster & Emergency Information (Japan Meteorological Agency weather warnings, JMA earthquake feed, road traffic, GSI elevation, addresses): Use 'disaster' tools (get_disaster_info [CORE], search_road_traffic, get_place_info, search_poi, lookup_address).",
+      `5. Japan Disaster & Emergency Information (Japan Meteorological Agency weather warnings, JMA earthquake feed, road traffic, GSI elevation${address ? ', addresses' : ''}): Use 'disaster' tools (get_disaster_info [CORE], search_road_traffic, get_place_info, search_poi${address ? ', lookup_address' : ''}).`,
     );
   }
   if (hasYahoo) {

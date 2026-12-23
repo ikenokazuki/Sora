@@ -807,10 +807,8 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
       const searchResult = await searchTools.handler({ query: '音楽' });
       const text = searchResult.content?.[0]?.text;
 
-      expect(text).toContain('現在有効なカテゴリ: life (天気/乗換/荷物追跡)');
-      expect(text).not.toContain('music (楽曲/歌手)');
-      expect(text).not.toContain('gov (法令)');
-      expect(text).not.toContain('trade (輸出/HTS/CPSC/FDA)');
+      expect(text).toContain('現在有効なカテゴリ: life (search_route・get_weather・get_flight_status・track_package)');
+      expect(text).not.toMatch(/(music|gov|trade) \(/);
     });
   });
 

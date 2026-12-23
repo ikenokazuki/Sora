@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'bun:test';
-import { createMcpServer } from '../mcp.js';
+import { afterEach, describe, expect, test } from 'bun:test';
+import { buildSoraMcpInstructions, createMcpServer } from '../mcp.js';
 
 const search = async (server: unknown, args: Record<string, unknown>) =>
   ((server as any)._registeredTools['search_tools'].handler(args) as Promise<any>);
@@ -66,6 +66,34 @@ describe('search_tools: 見つからないときの有効なカテゴリ', () =>
     const server = createMcpServer({ deferTools: true, modules: ['intel'] });
     const text = (await search(server, { query: 'zzzz-no-such-tool' })).content[0].text as string;
     expect(text).toContain('一致する追加ツールは見つかりませんでした');
-    expect(text).toContain('現在有効なカテゴリ: intel (国・地域の情報)');
+    expect(text).toContain('現在有効なカテゴリ: intel (research_country_context・get_country_context)');
+  });
+
+  test('カテゴリごとに、いま使えるツールの名前を挙げる（登録したツールから作るので、ツールの統合とずれない）', async () => {
+    const server = createMcpServer({ deferTools: true, modules: ['disaster', 'gov'] });
+    const text = (await search(server, { query: 'zzzz-no-such-tool' })).content[0].text as string;
+    expect(text).toContain('disaster (search_road_traffic・get_disaster_info・get_place_info・search_poi・lookup_address), gov (search_laws・search_diet_minutes)');
+    expect(text).not.toContain('search_tools');
+  });
+});
+
+describe('SORA_ADDRESS_MODE=off では、登録しない lookup_address へ案内しない', () => {
+  const previous = process.env.SORA_ADDRESS_MODE;
+  afterEach(() => {
+    if (previous === undefined) delete process.env.SORA_ADDRESS_MODE;
+    else process.env.SORA_ADDRESS_MODE = previous;
+  });
+  const disasterLine = () => buildSoraMcpInstructions(['disaster']).split('\n').find((line) => line.startsWith('5. '))!;
+  const placeInfo = () => (createMcpServer({ deferTools: true, modules: ['disaster'] }) as any)._registeredTools.get_place_info.description as string;
+
+  test('off では instructions の防災の行と get_place_info の説明から消え、既定では残る', () => {
+    delete process.env.SORA_ADDRESS_MODE;
+    expect(disasterLine()).toContain('addresses): ');
+    expect(disasterLine()).toContain('search_poi, lookup_address)');
+    expect(placeInfo()).toContain('lookup_address');
+    process.env.SORA_ADDRESS_MODE = 'off';
+    expect(disasterLine()).toContain('search_poi).');
+    expect(disasterLine()).not.toContain('address');
+    expect(placeInfo()).not.toContain('lookup_address');
   });
 });
