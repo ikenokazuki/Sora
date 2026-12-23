@@ -99,6 +99,8 @@ describe('同じ DB を 2 つのプロセスが同時に開いても、移行で
   test('ほかの接続が書き込みの鍵を持っているあいだに開いても、鍵が放されるのを待って WAL に切り替える', async () => {
     const path = join(dir, 'held.db');
     const holder = new Database(path, { create: true });
+    // 子が開き直すたびに一瞬取る読み込みの鍵と COMMIT が重なると、待ち時間が無い接続は SQLITE_BUSY で落ちる（CI でまれに落ちた）
+    holder.run('PRAGMA busy_timeout = 5000');
     holder.run('CREATE TABLE held (x INTEGER)');
     holder.run('BEGIN IMMEDIATE');
     const child = Bun.spawn([process.execPath, CHILD, path], { env: { ...process.env, NODE_ENV: 'test' }, stdout: 'ignore', stderr: 'pipe' });
