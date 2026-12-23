@@ -59,6 +59,7 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/html_parser.ts turndownTableBudgets': MEMO,
   'src/http_fetcher.ts wreqModulePromise': '取得の部品（wreq-js）の読み込み（上流の答えを持たない）',
   'src/http_fetcher.ts domainLastAccess': '宛先ごとの間隔の記録（時刻だけ）',
+  'src/http_fetcher.ts nativeProfiles': '手元の部品が送れる指紋の一覧（上流の答えでない）',
   'src/http_fetcher.ts effectiveMaxChromeProfile': '手元の部品が送れる指紋の版（上流の答えでない）',
   'src/http_fetcher.ts httpSessionPool': PROCESS,
   'src/http_fetcher.ts httpSessionCreating': PROCESS,

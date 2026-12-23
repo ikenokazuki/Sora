@@ -432,6 +432,8 @@ export function slotUid(slot: number): number | undefined {
 
 /** 共有・専用のどちらの Chromium も、ここで起動する。 */
 async function launchStealthChromium(proxy: string | undefined, bypass: string | undefined, slot?: number, owner?: string): Promise<Browser> {
+  // 名乗る版は、静的取得の native が持つプロファイルで決まる。先に読み込まないと、native に無い版を名乗り、静的取得と食い違う
+  await (await import('./http_fetcher.js')).getWreqModule();
   const userAgent = await stealthUserAgent();
   const profileMajor = await alignedProfileMajor();
   const args = [
