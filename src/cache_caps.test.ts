@@ -166,7 +166,10 @@ describe('書き込みのたびの数え方', () => {
     const order = getDb().query('EXPLAIN QUERY PLAN SELECT key, size FROM cache_entries ORDER BY created_at, rowid LIMIT 200').all() as Array<{ detail: string }>;
     expect(order.map((p) => p.detail).join(' ')).toContain('idx_cache_created');
     expect(order.map((p) => p.detail).join(' ')).not.toContain('TEMP B-TREE');
-    const expired = getDb().query('EXPLAIN QUERY PLAN DELETE FROM cache_entries WHERE expires_at <= 1').all() as Array<{ detail: string }>;
+    // DELETE の EXPLAIN は、閉じないと開いたまま残り、同じプロセスの次の COMMIT が失敗する
+    const explainDelete = getDb().prepare('EXPLAIN QUERY PLAN DELETE FROM cache_entries WHERE expires_at <= 1');
+    const expired = explainDelete.all() as Array<{ detail: string }>;
+    explainDelete.finalize();
     expect(expired.map((p) => p.detail).join(' ')).toContain('INDEX'); // 期限切れの削除は、表の全体を走査しない
   });
 });

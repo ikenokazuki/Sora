@@ -74,7 +74,10 @@ describe('clearTenantCache', () => {
 
 describe('dbClearCacheByPrefix: 主キーの索引で範囲を引く（管理者でない利用者が何度呼んでも、表の全体を走査しない）', () => {
   test('文は索引で引く（SEARCH）。全体の走査（SCAN）ではない', () => {
-    const plan = getDb().query<{ detail: string }, [string, string]>(`EXPLAIN QUERY PLAN ${CLEAR_CACHE_BY_PREFIX_SQL}`).all('a', 'b').map((row) => row.detail).join('\n');
+    // DELETE の EXPLAIN は、閉じないと開いたまま残り、同じプロセスの次の COMMIT が失敗する
+    const explain = getDb().prepare<{ detail: string }, [string, string]>(`EXPLAIN QUERY PLAN ${CLEAR_CACHE_BY_PREFIX_SQL}`);
+    const plan = explain.all('a', 'b').map((row) => row.detail).join('\n');
+    explain.finalize();
     expect(plan).toMatch(/SEARCH/);
     expect(plan).not.toMatch(/SCAN/);
   });
