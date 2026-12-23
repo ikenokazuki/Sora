@@ -80,7 +80,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'get_disaster_info',
     'disaster',
-    '【気象庁公式・防災速報直結】特別警報・危険警報・警報・注意報（大雨・土砂災害・暴風・大雪・波浪等。河川の氾濫は含まない）と最新の地震（震源・マグニチュード・最大震度・津波）は推測せず本ツールで取得。includeで選ぶ（既定はcity/areaCodeがあればwarnings、無ければearthquake）。返却: { include, warnings: { areaName, warnings }, earthquake: { count, earthquakes } }',
+    '【気象庁公式・防災速報直結】特別警報・危険警報・警報・注意報（大雨・土砂災害・暴風・大雪・波浪等。河川の氾濫は含まない）と最新の地震（震源・マグニチュード・最大震度・津波）は推測せず本ツールで取得。includeで選ぶ（既定はcity/areaCodeがあればwarnings、無ければearthquake）。返却: { include, warnings: { areaName, warnings }, earthquake: { count, earthquakes }, errors? }（errors は取得に失敗した種類とその理由）',
     {
       city: z.string().optional().describe('市区町村名 (例: "新宿区", "札幌", "札幌市中央区")。都道府県名 (例: "静岡県", "石川") は県全体で、気象台が複数ある北海道・鹿児島・沖縄は気象台を挙げたエラー。予報区の名前も可 (例: "富士五湖")。複数の市町村に当たる名前は都道府県名や市・町を付ける (例: "北海道森町", "川崎市")。知らない地名はエラー。warnings のときだけ'),
       areaCode: z.string().optional().describe('気象庁エリアコード。7桁は市町村 (例: "1310400")、6桁は予報区または気象台 (例: "130010", "130000")、2桁は都道府県 (例: "27")。北海道・鹿児島・沖縄は気象台が複数あり6桁で指定。区域に分かれた市は応答の7桁をカンマでつないだもの (例: "1410011,1410012") も可。warnings のときだけ'),
@@ -151,7 +151,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'get_place_info',
     'disaster',
-    '【地点情報・標高・座標取得必須】座標や標高を推測せず、本ツールで取得してください。住所そのものは返さない（緯度経度から住所を知りたいときは lookup_address）。地点は住所・地名（address）か座標（lat/lon）のどちらか一方。住所・地名は座標化し（番地まである住所は国土地理院の住所検索、施設名・駅名・地名はNominatim。該当が無ければもう一方で補完）、未キャッシュのNominatim問い合わせは全ツール共有で1.1秒間隔となり、待機する場合があります。includeで返す情報を選びます（elevation: 国土地理院の海抜標高（m）。既定）。location.needsVerificationがtrueならlocation.matchedTitleが意図した場所か確認してください。回答・公開時はlocation.geocodingAttributionを出典として表示すること。返却: { location: { lat, lon, matchedTitle, geocodingSource, geocodingAttribution, needsVerification }, elevation: { elevationMeters, dataAccuracy, formatted }, include }',
+    `【地点情報・標高・座標取得必須】座標や標高を推測せず、本ツールで取得してください。住所そのものは返さない${addressEnabled() ? '（緯度経度から住所を知りたいときは lookup_address）' : ''}。地点は住所・地名（address）か座標（lat/lon）のどちらか一方。住所・地名は座標化し（番地まである住所は国土地理院の住所検索、施設名・駅名・地名はNominatim。該当が無ければもう一方で補完）、未キャッシュのNominatim問い合わせは全ツール共有で1.1秒間隔となり、待機する場合があります。includeで返す情報を選びます（elevation: 国土地理院の海抜標高（m）。既定）。location.needsVerificationがtrueならlocation.matchedTitleが意図した場所か確認してください。回答・公開時はlocation.geocodingAttributionを出典として表示すること。返却: { location: { lat, lon, matchedTitle, geocodingSource, geocodingAttribution, needsVerification }, elevation: { elevationMeters, dataAccuracy, formatted }, include }`,
     {
       address: z.string().optional().describe('住所・地名文字列 (例: "東京都千代田区永田町1-7-1", "富士山頂")。lat/lonとは排他'),
       lat: z.number().min(-90).max(90).optional().describe('緯度 (lon とペア。address の代わりに直接指定, 例: 35.681236)'),
@@ -193,7 +193,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'search_poi',
     'disaster',
-    '【OpenPOI直結・全国の施設】施設名・住所キーワードと位置範囲から施設を検索し、緯度経度付きで返します。複数語はORのため、場所はqueryに混ぜずcenterへ分離してください。centerはNominatimで座標化します（該当なしは国土地理院の住所検索で補完）。未キャッシュの解決は全ツール共有で1.1秒間隔となり、待機する場合があります。centerResolved.needsVerificationがtrueならaddressが意図した地域か確認し、異なる場合は地域名を補って再検索してください。候補一覧は返りません。座標既知ならlat/lon。get_place_info / search_routeと組み合わせ可能。回答・公開時は attribution・centerResolved.attribution・各 pois[].attributions（withAddress 指定時は addressAttribution も）を必ず出典として表示すること。返却: { centerResolved, count, pois: [{ name, address, lat, lng, licenses, attributions }], attribution }',
+    '【OpenPOI直結・全国の施設】施設名・住所キーワードと位置範囲から施設を検索し、緯度経度付きで返します。複数語はORのため、場所はqueryに混ぜずcenterへ分離してください。centerは座標化します（番地まである住所は国土地理院の住所検索、施設名・駅名・地名はNominatim。該当が無ければもう一方で補完）。未キャッシュのNominatim問い合わせは全ツール共有で1.1秒間隔となり、待機する場合があります。centerResolved.needsVerificationがtrueならaddressが意図した地域か確認し、異なる場合は地域名を補って再検索してください。候補一覧は返りません。座標既知ならlat/lon。get_place_info / search_routeと組み合わせ可能。回答・公開時は attribution・centerResolved.attribution・各 pois[].attributions（withAddress 指定時は addressAttribution も）を必ず出典として表示すること。返却: { centerResolved, count, pois: [{ name, address, lat, lng, licenses, attributions }], attribution }',
     {
       query: z.string().trim().max(200).optional().describe('施設・住所キーワード (例: "ラーメン", "カフェ"。地名は center へ)'),
       lat: z.number().min(-90).max(90).optional().describe('中心緯度 (lon とペア指定)'),

@@ -87,7 +87,7 @@ Sora では、**回答拒絶の完全防止（Zero-Refusal Policy）と、Google
    - MCP 初期化ハンドシェイク（`initialize`）時に注入される `instructions` において、「スケジュール専用ツール、営業時間専用ツール、発売日専用ツール等がない」という理由で回答を拒絶することを厳禁としています。
 2. **2層構造ツール決定フレームワーク (Two-Tier Architecture)**:
    - **Tier 1（公式専門データ直結ツール・強制呼び出し）**:
-     貿易（HTS/CPSC/FDA）、日本法令・国会審議録、気象庁防災・地震・道路交通、路線乗換・フライト・標高、Xリアルタイム速報、iTunes音楽メタデータの 6 大ドメインは、モデル自前の推測を厳禁とし、必ず Sora の専用ツールを実行。
+     貿易（HS コード・CPSC・FDA・EUDR）、日本の法令・国会会議録、天気・乗換・フライト、荷物追跡、防災・道路交通・標高・住所、X のリアルタイム検索・ニュース・知恵袋、音楽メタデータ、国・地域の情報、YouTube の動画の内容（と、名前を挙げて有効にしたときの歌詞・楽曲認識）は、モデル自前の推測を厳禁とし、必ず Sora の専用ツールを実行。
    - **Tier 2（万能深層Web検索ツール・全実世界データ調査）**:
      上記以外のあらゆる事実調査（ライブ・イベント・試合日程、新製品・発売日、営業時間・店舗情報、人物・企業の最新動向、時事ニュース、技術ドキュメント等）は、**`search_deep`（推奨一次ツール）** を呼び出し、ノイズ除去された Clean Markdown 本文まで深く読み込んで包括的・根拠ある回答を構築。
 3. **Web 探索・本文取得の使い分けルール**:
@@ -106,7 +106,10 @@ Sora では、**回答拒絶の完全防止（Zero-Refusal Policy）と、Google
 >    - 日本の法令・国会審議録: search_laws, search_diet_minutes
 >    - 気象・防災・地震・道路交通・標高・施設・航空運航・住所・郵便番号: get_weather, get_disaster_info, search_road_traffic, get_place_info, search_poi, get_flight_status, lookup_address
 >    - 国内交通乗換・運賃: search_route
->    - 日本のSNS速報・知恵袋・トレンド・音楽: search_realtime、公開SNS投稿: search_social_posts, fetch_social_post（REST: POST /social/search・POST /social/fetch）, search_chiebukuro, search_keywords, search_music
+>    - 荷物の配達状況: track_package
+>    - 国・地域の情勢: research_country_context, get_country_context
+>    - YouTube の動画の内容: get_youtube
+>    - 日本のSNS速報・知恵袋・トレンド・音楽: search_realtime, search_chiebukuro, search_keywords, search_music、公開SNS投稿: search_social_posts, fetch_social_post
 > 3. search_web でスニペットのみ取得して詳細が不足する場合は公式URLを scrape で精読すること（ただし search_web + formats: ["markdown"] で既に本文取得済みの場合は再度の scrape は不要）。深層Web+X調査には search_deep を使用すること。
 > ```
 
@@ -147,7 +150,7 @@ cloud（雲）も空にあり空は世界中繋がってます。
    - 先頭のメタデータ（frontmatter）・「📍 階層」「📅」の目印の行・リンクだけのナビの塊は候補にしません。本文に検索語が無ければ、検索結果のスニペットや説明文を根拠にします。
    - 評価: 日本語の公開評価集 JQaRA で、選んだ段落の正解の割合 0.53（v2.53.0 までの rho-select v2 は 0.33）。記録は `docs/evaluations/term-matching/results.md`。
 8. **📊 検索順位の保持と取得後の証拠評価**:
-   - Web検索の単一結果集合はプロバイダーの順位を保持します。複数クエリ統合は加重 RRF、Deep Search の本文・ハイライト選択は BM25 と回答値・対象との関連・日付整合性を用いて評価します。新しいページを一律に優先する設計ではありません。
+   - Web検索の単一結果集合はプロバイダーの順位を保持します。最初の結果が弱いときに足す 1 回の検索との統合は加重 RRF、Deep Search の本文・ハイライト選択は BM25 と回答値・対象との関連・日付整合性を用いて評価します。新しいページを一律に優先する設計ではありません。
 9. **🛡️ Evidence-Preserving Accessibility Hints（根拠データプレーン v2.15.0+)**:
    - **Evidence Diagnostics (客観的証拠診断量)**: Sora 自身が主観で「情報不足」と断定せず、REST の `/scrape`・`/scrape/batch`・`/search` と MCP の `search_deep` で `verbose: true` のとき（MCP の `scrape` の `verbose` では、`url`・`urls` とも付きません）`highlightDiagnostics` に、クエリ基本単語網羅率（`queryCoverage`）や候補数、客観的な証拠シグナル（`weakEvidenceSignal`）を返し、上位エージェントが追加調査要否を自律判断。
 10. **🌐 最新 IR (情報検索) & RAG 理論 (v2.16.0+)**:
@@ -524,7 +527,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 
 - **応答サイズ**: 平均 81KB（24〜240KB）。内訳は本文 Markdown 49%、X 投稿 31%、ハイライト 11%。
 - **待ち時間**: 1.1〜14.4 秒、中央値 3.3 秒。遅いときは、最も遅い 1 ページ（ブラウザ描画に昇格したページなど）が全体を律速します。
-- **`tools/list`**: 全 33 ツールで約 61,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 24,000 字です（`bun scripts/measure-context.ts`、2026-12-22）。
+- **`tools/list`**: 全 33 ツールで約 62,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 24,000 字です（`bun scripts/measure-context.ts`、2026-12-23）。
 
 | 目的 | 指定するもの | 内容と注意 |
 |---|---|---|
@@ -625,7 +628,7 @@ iTunes 公式 Search API と連携した楽曲・アルバム・アーティス�
 |---|---|---|---|
 | `lookup_hs` | HS コードを、入力で照合と推測に分けて引きます（応答の `mode` が `verify` か `predict`）。国は `tariff` で選びます（`us`: 米国の HTS〔既定〕、`eu`: EU の CN 8 桁・TARIC 10 桁、`both`: 推測だけ。米国の答えに EU を足す）。**照合**（`hsCode` を指定）: LLM・利用者が推論したコード候補が表に実在するかを確かめます。米国は USITC 公式データ（HTS 全件のローカルコピー）と照合し、正式品目名・公式の階層での位置・一般関税率（その行に率が無ければ祖先から継承）を取得します。2026 HTS Revision 18（大統領布告 PP 11059/11055）や通商法301条に基づくChapter 99特別追加関税の適用リスク・通関士確認手順もガイダンスします。EU は関税分類モデルの EU の表（英国歳入関税庁の北アイルランド版の写し）で確かめます（税率は無い）。 **推測**（`hsCode` を省く）: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデル [zeiban](https://github.com/ikenokazuki/zeiban) が米国通関申告の10桁HTSコード（EU は CN・TARIC）の候補を出します。米国は USITC 公式 HTS 全件の説明文・一般関税率（その行に率が無ければ祖先から継承）、関連PGA規制（CPSC/FDA）、根拠の CBP 分類判例（CROSS）を添えます。候補が分かれる所を、素材などの属性・6 桁・8 桁（EU）・10 桁の選択肢つきの質問（`decisionPoints`）で返し、選んだ選択肢の `next` を引数に重ねて再実行すると、その答えで選び直します（どの選択肢も合わなければ `noneOfThese` の `next`）。1位の10桁は、そのまま申告に使える精度ではありません（3.21）。 | `mode`、照合は `tariff`・`verified`・`matchLevel`・`source`（`usitc-hts` / `zeiban-eu-pack`）、推測は `tariff`, `bestMatch`, `detectedSubheading`, `decisionPoints`, `evidence`, `eu` | - `hsCode` (string, 任意): 照合したいコード (例: "9503.00.0073"、EU は "6912.00.29.90")。ユーザーが示したコードだけを入れる（推測したいときは省く）。指定すると照合、省くと推測<br>- `tariff` (string, 任意): `"us"`（既定） \| `"eu"` \| `"both"`。照合は `"us"` か `"eu"`（`"both"` は入力の誤り）。`"eu"` は税率・CPSC/FDA・判例を返さない<br>- `description` (string, 照合では必須): 照合では商品の説明（素材・用途・機能・加工度合い等）で、応答の `productDescription` に返す（米国の照合では判定に使わない。EU の照合ではモデルに渡し、候補の並びに効く）。推測では詳細説明・用途（英語でも日本語でもよい）<br>- `productName` (string, 推測では必須): 商品の一般名（英語でも日本語でもよい。宣伝文句やブランド名は除く。例: "Stainless Steel Water Bottle"）<br>- `material` (string, 任意): 主素材 (例: cotton, wood, ceramic)<br>- `productCategory` (string, 任意): カテゴリ (例: toy, tableware, cosmetics, food)。推測のモデルには渡すが、CPSC の判定は読まない<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵/同梱の有無。HTS の推測には使わない<br>- `hsPrefix` (string, 任意): もう分かっている頭の桁（2・4・6・8・10 桁の数字。`tariff: "both"` は 6 桁まで）。ふつうは `decisionPoints` の選択肢の `next` が運ぶ<br>- `attrs` (object, 任意): 属性の質問の答え（`{ "material": "metal_steel_iron" }` の形。`null` は「分からない（飛ばす）」）。`next` が運ぶ<br>- `skip` (string[], 任意): 候補から外す頭の桁（「どれでもない」の `next` が運ぶ）<br>`productName` から `skip` までは推測（`hsCode` を省いたとき）だけの引数で、`hsCode` と一緒に指定すると入力の誤り |
 | `check_regulations` | コードと製品情報から、米国の CPSC・FDA の規制と、EU の森林破壊防止規則（EUDR）の対象かを判定します。`agencies`（既定は `cpsc` と `fda`）で選んだものごとに、節（`cpsc`・`fda`・`eudr`）を返します。**cpsc**: HTSコードと製品情報から、米国CPSC（消費者製品安全委員会）管轄品目の適合証明書（GCC/CCC）発行要否・CBP ACEへの電子申告（eFiling: 2026年7月8日より完全義務化、De Minimis免責除外なし）義務有無を判定します。非規制対象品に対しては通関保留エラー防止のためのACE免責申告コード（`disclaimerCodeHint`: A（規則の対象外と確かめた品）、B（16 CFR 1610.1(d) の免除の大人の衣料。Intended Use Code 130.006））を案内します。 **fda**: HTSコードおよび商品情報から、米国CBP/FDA実務で機械的に用いられるPGAフラグ（FD1: 用途により該当/食品接触物質, FD2: 食品以外必須/化粧品MoCRA・医薬品・医療機器, FD3: 用途により食品, FD4: 食品必須/事前通知Prior Notice PNC確認番号必須）を判定し、必要な通関アクションとACE免責（Disclaimer）を案内します。 **eudr**: EU の CN・TARIC の番号が、EUDR（規則 (EU) 2023/1115）の附属書 I の対象かを判定します（3.19b と同じ）。 | `agencies`、`cpsc` は `source: "cpsc-hts-list"`、`fda` は `fdFlag`, `priorNoticeRequired`、`eudr` は `status`, `annexVersion` | - `htsCode` (string, `cpsc`・`fda` では必須): 米国の HTS コード (例: "9503.00.0073", "0902.10.10.15")<br>- `agencies` (string[], 任意, 既定 `["cpsc","fda"]`): 判定する機関・規則（`cpsc`・`fda`・`eudr`）。応答は、選んだものごとの節<br>- `cnCode` (string, `eudr` では必須): EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"）<br>- `usesCommodity` (boolean, 任意, `eudr` だけ): 行の産品を使っているか（省くと質問を返す）<br>- `exclusion` (string, 任意, `eudr` だけ): 当たる除外（`"none"`・`"used"`・`"waste"`・`"medicinal"` など。3.19b。省くと質問を返す）<br>- `targetAge` (string, `cpsc` では必須): `"adult"` \| `"child"` \| `"unknown"`。12歳以下は GCC でなく CPC<br>- `material` (string, 任意): 主な素材。衣料では繊維の組成（`"100% polyester"` の形）で 16 CFR 1610.1(d)(2) の免除を決める。ほかでは確認の質問を出すか消すかだけ<br>- `hasBattery` (boolean, 任意): 電池を使う製品か。true で `batteryType` が `button_coin` なら 16 CFR 1263 を当てる<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`。`button_coin` は `hasBattery` を省いても電池ありとして扱う（`false` とは矛盾で 400）。other はリチウムイオン電池・空気亜鉛電池（16 CFR 1263.1(d) で対象外）など<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `foodContact` (boolean, 任意, `fda` だけ): 食品・飲料接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>`targetAge` から `fabricWeightOzPerSqYd` までは `cpsc` だけの引数。選ばなかった機関だけの引数を指定すると入力の誤り |
-| `check_product_compliance` | 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジンと連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。HTSコードの確度が低いときは、既定のコードで進めず `needs_more_info` と確認質問を返します。 | `overallStatus`, `actionPlan`, `htsPrediction` | - `url` (string, 任意): 商品ページURL (指定時は自動スクレイプ)<br>- `productName` (string, 任意): 商品の一般名（英語でも日本語でもよい）<br>- `description` (string, 任意): 商品説明・素材・用途（英語でも日本語でもよい）<br>- `htsCode` (string, 任意): ユーザー指定の既知HTSコード（【LLM推測値の入力厳禁】省略時にSoraが自動推測）<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `material` (string, 任意): 主素材。衣料は `"100% polyester"` の形（16 CFR 1610.1(d)(2)）<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `productCategory` (string, 任意): 製品カテゴリ。推測の検索語には入るが、CPSC の判定は読まない<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵の有無。HTS の推測には使わない（電池で動く品は、品名か説明に書く）。`batteryType` が `"button_coin"` なら、CPSC の判定に 16 CFR 1263 を当て、注意書きを 1 行足す。`false` では何もしない（`batteryType` が `"button_coin"` だと矛盾で 400）<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`<br>- `hsPrefix`・`attrs`・`skip` (任意): 前の応答の `decisionPoints` の選択肢の `next` の値（`lookup_hs` と同じ）。HTS の推測を、その答えで選び直す<br>- `tariff` (string, 任意, 既定 `"us"`): `"us"` \| `"eu"`（EU の番号を推測し、EUDR の対象かだけを判定。`htsCode` は使えない）\| `"both"`（米国の答えに EUDR を足す） |
+| `check_product_compliance` | 商品ページのURL、または商品名・説明・素材・カテゴリ（英語でも日本語でもよい）から、HTS推測エンジンと連携し、HTS実在検証（関税率取得）、FDA実務PGAフラグ判定（食品・化粧品・食器等）、CPSC適合証明書（GCC/CCC）および2026年7月eFiling完全義務化判定を一連のパイプラインとして一括自動実行し、通関前アクションプランを含む総合診断レポートを返します。HTSコードの確度が低いときは、既定のコードで進めず `needs_more_info` と確認質問を返します。 | `overallStatus`, `actionPlan`, `htsPrediction` | - `url` (string, 任意): 商品ページURL (指定時は自動スクレイプ)<br>- `productName` (string, 任意): 商品の一般名（英語でも日本語でもよい）<br>- `description` (string, 任意): 商品説明・素材・用途（英語でも日本語でもよい）<br>- `htsCode` (string, 任意): ユーザー指定の既知HTSコード（【LLM推測値の入力厳禁】省略時にSoraが自動推測）<br>- `targetAge` (string, 任意): `"adult"` \| `"child"` \| `"unknown"`<br>- `material` (string, 任意): 主素材。衣料は `"100% polyester"` の形（16 CFR 1610.1(d)(2)）<br>- `fabricSurface` (string, 任意): `"plain"` \| `"raised"`。衣料の生地の表面（plain: 平ら, raised: 起毛・フリース・パイル）。16 CFR 1610.1(d)(1) の判定に使う<br>- `fabricWeightOzPerSqYd` (number, 任意): 衣料の生地の重さ（oz/sq yd。g/m² なら 33.906 で割る）。平らな生地で 2.6 以上なら 16 CFR 1610.1(d)(1) の免除<br>- `productCategory` (string, 任意): 製品カテゴリ。推測のモデルには渡すが、CPSC の判定は読まない<br>- `foodContact` (boolean, 任意): 飲食接触用途か。効くのは、HTSの4桁がFCSの表の品目（3924・4419・6911・6912・7013・7323）のときだけ<br>- `hasBattery` (boolean, 任意): 電池内蔵の有無。HTS の推測には使わない（電池で動く品は、品名か説明に書く）。`batteryType` が `"button_coin"` なら、CPSC の判定に 16 CFR 1263 を当て、注意書きを 1 行足す。`false` では何もしない（`batteryType` が `"button_coin"` だと矛盾で 400）<br>- `batteryType` (string, 任意): `"button_coin"` \| `"other"`<br>- `hsPrefix`・`attrs`・`skip` (任意): 前の応答の `decisionPoints` の選択肢の `next` の値（`lookup_hs` と同じ）。HTS の推測を、その答えで選び直す<br>- `tariff` (string, 任意, 既定 `"us"`): `"us"` \| `"eu"`（EU の番号を推測し、EUDR の対象かだけを判定。`htsCode` は使えない）\| `"both"`（米国の答えに EUDR を足す） |
 | `generate_gcc_certificate` | 米国CPSCの一般適合証明書（GCC。`16 CFR 1110.11` の要素）と、通関の保留に出す一式（表紙・品ごとの GCC・免除の説明）を、呼び出し側の記録から作ります（JSON の要約と印刷用 HTML）。HTS は推測せず、判例も HTS の全件も読みません。外に出るのは、`url` を付けた品の商品ページを、番号の候補（`suggestions`）のために静的な取得で読むときだけです（候補は証明書に載せません）。足りない記録は既定でエラー（`MISSING_REQUIRED_GCC_FIELDS`。下書きは `allowDraft: true`）、見本・仮置きの値は `UNVERIFIED_PLACEHOLDER_INPUT`、12 歳以下は `cpc_required_instead`。 | `packageId`, `overallStatus`, `counts`, `items`, `packageHtml` | - `items` (array, 必須, 1〜50 件): 1 件 1 製品。`htsCode`（10 桁）・`productName`（英語）は必須。ほかは `identifier`・`identifierType`、`brand`・`description`、`targetAge`、`material`・`fabricSurface`・`fabricWeightOzPerSqYd`（衣料）、`hasBattery`・`batteryType`、`foodContact`、`citations`（試験報告書の規則。`[]` は「当てはまる規則が無いと確かめた」）、`manufacture`・`testing`、`url`（番号の候補を読む。5 件まで。証明書には載せない）<br>- `certifier` / `recordCustodian` (任意): `{ name, street, city, state, country, email, phone }`。省くと、GCC を作る品は証明書にせず `missingFields` に挙げる（サーバーの既定は無い）<br>- `orderNumber` / `awbNumber` / `carrier` / `invoiceNumber` (任意): 表紙に載せる注文・運送状の番号<br>- `allowDraft` (boolean, 任意, デフォルト: false): 足りない項目があっても下書きを返す |
 
 ---
@@ -714,23 +717,26 @@ curl -X POST http://localhost:3016/music/recognize -F file=@clip.m4a -F offsetSe
 {
   "status": "ok",
   "service": "sora",
+  "version": "5.0.0",
   "cachedEntries": 0,
   "chromiumAvailable": true,
   "yahooMcpAvailable": true,
-  "timestamp": "2026-08-21T05:54:26.782Z"
+  "activeMcpSessions": 0,
+  "timestamp": "2026-12-23T05:54:26.782Z"
 }
 ```
 
 #### `GET /health?detailed=true` (外部依存関係並行ヘルスチェック & アラート)
-SQLite, Chromium, Yahoo, 気象庁 (JMA), P2P地震情報, e-Gov への並行疎通確認レポートを返します。SQLite 障害で degraded 判定時は `SORA_ALERT_WEBHOOK_URL` が設定されていれば管理者 Webhook へアラート通知を行います。
+依存先の状態を返します。SQLite は実際に問い合わせ、Chromium と Yahoo の検索バイナリは実行ファイルが見つかるかだけを見ます（起動や Yahoo への接続は確かめません）。気象庁 (JMA)・P2P地震情報・e-Gov には並行に接続して確かめます（1 分に 1 回まで。その間は前の結果を返します）。SQLite 障害で degraded 判定時は `SORA_ALERT_WEBHOOK_URL` が設定されていれば管理者 Webhook へアラート通知を行います。
 `strict` では、管理者の鍵が要り、応答に `isolation`（水準・ブラウザのサンドボックスと接続・tenant ごとのブラウザのプロセスの数・出口のゲートウェイ・鍵の表。鍵ファイルを読み直せず前の鍵で動いているか）が付きます。`standard` は今までどおりで、欄も増えません（[`docs/operations/strict.md`](docs/operations/strict.md) の 4 章）。
 ```json
 {
   "status": "ok",
   "service": "sora",
-  "version": "2.13.0",
+  "version": "5.0.0",
   "uptimeSeconds": 1420,
-  "timestamp": "2026-08-24T18:00:00.000Z",
+  "cachedEntries": 0,
+  "activeBrowserSessions": 0,
   "dependencies": {
     "sqlite": { "status": "ok", "latencyMs": 0.4 },
     "chromium": { "status": "ok" },
@@ -738,7 +744,8 @@ SQLite, Chromium, Yahoo, 気象庁 (JMA), P2P地震情報, e-Gov への並行疎
     "jma": { "status": "ok", "latencyMs": 85 },
     "p2pquake": { "status": "ok", "latencyMs": 92 },
     "egov": { "status": "ok", "latencyMs": 140 }
-  }
+  },
+  "timestamp": "2026-12-23T18:00:00.000Z"
 }
 ```
 
@@ -869,12 +876,13 @@ curl -X POST http://127.0.0.1:3016/cache/clear
   "query": "新機能 リリース"
 }
 ```
-- **REST だけの引数**: `selectors`（ピンポイント抽出。結果は `extracted`）・`clipSelector`（`formats` に `screenshot` があるとき、ページ全体の代わりに要素だけの画像を返す。`mode: "fast"`・`fastOnly` では撮れない）・`removeSelectors`（Markdown 変換前に消す要素）・`renderJs`・`fastOnly`（`mode` の `browser`・`fast` と同じ）。MCP の `scrape`（`url`・`urls` とも）には出しません（LLM はページの HTML を見ずに呼ぶので、正しいセレクタをほとんど書けないため）。`/scrape/batch` には `selectors`・`clipSelector`・`removeSelectors` があります。
+- **REST だけの引数**: `selectors`（ピンポイント抽出。結果は `extracted`）・`clipSelector`（`formats` に `screenshot` があるとき、ページ全体の代わりに要素だけの画像を返す。`mode: "fast"`・`fastOnly` では撮れない）・`removeSelectors`（Markdown 変換前に消す要素）・`renderJs`・`fastOnly`（`mode` の `browser`・`fast` と同じ）・`cookies`・`timeoutMs`・`noCache`。MCP の `scrape`（`url`・`urls` とも）には出しません（セレクタは、LLM はページの HTML を見ずに呼ぶので、正しいものをほとんど書けないためです）。`/scrape/batch` には `selectors`・`clipSelector`・`removeSelectors` があります。
+- **`formats` に `markdown` を含めないとき**: 応答に `content` は付きません（`["links"]` なら `links` だけ。省略と `[]` は `["markdown"]` と同じです）。`/scrape/batch`・`/crawl` も同じです。`/scrape`・`/scrape/batch` は、`verbose: true` なら常に付けます。
 - **`formats` の `screenshot`**: `mode` が `auto` でも、静的に取ったあとでブラウザを開いて撮ります。静的に取れたページ（JS 必須・確認画面でないページ）は、本文と HTTP の状態を静的な取得のまま返し、ブラウザからは画像だけを使います（ブラウザだけが 403 などの画面に飛ばされても、本文は替えません。ブラウザが失敗したときは画像なしで `warnings` を付けます）。本文が 50 字未満の SPA の殻でも、`screenshot` を求めていてブラウザが失敗したときは、例外にせず静的な結果に `warnings` を付けて返します（`screenshot` を求めていない SPA の失敗は、今までどおりエラー）。`warnings` の付いた結果のキャッシュは 1 分です。`search_web`・`search_deep` の `formats` で取った結果にも `warnings` が残ります。`mode: "fast"`（`fastOnly`）を明示したとき、Chromium がないとき、PDF・画像などのファイルのときは切り替えず、本文はそのままで、`warnings` に画像を取れなかった旨を付けます。
 - **`timeoutMs`**（デフォルト 15000、最大 120000）: ブラウザを使わない取得では、応答のヘッダーを待つ時間（リダイレクトは 1 回ごと）と、本文を読む時間の、それぞれの上限です。PDF の解析の順番を待つ時間は含みません。超えると失敗します（REST は 408）。大きな PDF や遅いサイトでは、延ばしてください。ブラウザを使う描画は、ページを開き始めてから、`timeoutMs` に 15 秒を足した時点で打ち切ります。
 - **ブラウザで開ける URL**: `http`・`https` だけです。`mode: "browser"` などで、ほかの種類の URL を指定すると、ブラウザを使う前に断ります（REST は 400）。
 - **ブラウザが失敗したとき**: `mode` が `auto` でブラウザに切り替えた取得が、時間切れなどで失敗すると、静的な取得の結果を返し、`warnings` で知らせます（この結果は 1 分だけキャッシュします）。`timeoutMs` は結果の中身を変えうるので、値の違う取得は、キャッシュを分けます（`crawl_site` の `listOnly`（旧 `map_site`）も同じです）。
-- **入力の誤り**: `renderJs` と `fastOnly` の同時指定や、CSS セレクタとして読めない `removeSelectors` は、取得の前に 400（`INVALID_INPUT`、`retryable: false`）で断ります（`/scrape/batch` の `removeSelectors` も同じ）。段を重ねると時間が掛け算で伸びる `removeSelectors`・`selectors`（`:has` の中の `:has`、1 つのセレクタに `~` が 2 つ以上）も、同じく 400 です。
+- **入力の誤り**: `renderJs` と `fastOnly` の同時指定、`mode` との食い違い（`mode: "fast"` と `renderJs: true`、`mode: "browser"` と `fastOnly: true`）、CSS セレクタとして読めない `removeSelectors` は、取得の前に 400（`INVALID_INPUT`、`retryable: false`）で断ります（`/scrape/batch` の `removeSelectors` も同じ）。段を重ねると時間が掛け算で伸びる `removeSelectors`・`selectors`（`:has` の中の `:has`、1 つのセレクタに `~` が 2 つ以上）も、同じく 400 です。
 - **`responseMode`**: `"full"`（デフォルト）または `"evidence"`。`"evidence"` は、`query` に合うハイライトがあれば、`content` をハイライトに置き換えます。本文に合う節が無いときは、ページの説明文を補完の証拠として返します（`/scrape/batch`・`/crawl` と MCP の `scrape`（`url`・`urls`）・`crawl_site` も同じ）。
 - **レスポンス例 (デフォルト: Compact Mode - LLMトークンを50%以上削減)**:
 ```json
@@ -1183,6 +1191,7 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
   "updated": "week"
 }
 ```
+- **検索できなかったときの見分け方 (`POST /search/web`)**: Yahoo の失敗・制限でも HTTP 200 で、`data` の印で見分けます。`failed: true` は、どの経路も答えず `items` が空のときです（本当の 0 件には付きません）。`throttled: true` は、Yahoo に制限されて（HTTP 429）検索を途中でやめたとき（`stopReason` は `provider_rate_limited`）、`stale: true` は、失敗・制限のあいだ、前に取った古い結果を返したときです。検索語の一部の失敗のあとに得た結果には `partial: true` が付きます。`throttled`・`stale` の応答はキャッシュせず、`failed`・`partial` の応答は 1 分だけキャッシュします。失敗した取得の理由は `providerErrors` に入ります。
 
 ---
 
@@ -1199,6 +1208,7 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
 - `since` / `until`: サイトマップの `lastmod` で絞ります（`lastmod` の無い URL は常に残る。サイトマップが無く、リンクをたどる切り替えのときは効かない）。日付で絞ってから `limit` 件で切ります（日付を指定したときに読むサイトマップは先頭 5,000 件まで）。サイトマップインデックスの子は、先頭の 1 つを先に取り、足りなければ残りを 3 つずつ並べて取ります。
 - `includeSubdomains`・`timeoutMs`: サイトマップが無く、ページ内のリンクをたどる切り替えのときだけ効きます（サイトマップ・robots.txt の取得は固定の 10 秒・5 秒）。
 - 範囲外の値（`limit` 0・1001、`timeoutMs` 0・120001 など）や型の違うものは 400 `INVALID_INPUT` です。`null` の項目は未指定として扱います。
+- 応答の `warnings`: 返した件数が `limit` に足りず、一覧に含まれていない URL がありうるときだけ付きます（サイトマップの取得が上限に達した、サイトマップや起点のページの取得に失敗した、ブラウザの描画に失敗した）。時間の上限か取得・描画の失敗で欠けた結果は、1 分だけキャッシュします。
 
 ---
 
@@ -1231,7 +1241,7 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
 ---
 
 ### 3.6 電車乗換案内 (`POST /transit/route`)
-引数は MCP の `search_route` と同じで、入力は検証されます（`via` は最大 3 駅。誤りは HTTP 400。値が `null` の項目は指定なし）。REST だけ、日時を `year`・`month`・`day`・`hour`・`minute` の数値でも指定できます（`date`・`time` より優先）。
+引数は MCP の `search_route` と同じで、入力は検証されます（`via` は最大 3 駅。誤りは HTTP 400 で、`20260230` のような実在しない日付も含みます。値が `null` の項目は指定なし）。REST だけ、日時を `year`・`month`・`day`・`hour`・`minute` の数値でも指定できます（`date`・`time` より優先。`year`・`month`・`day` は、省いた部分を `date` か日本時間の今日で補い、合わせた日付が実在しなければ 400）。
 
 - **リクエスト**:
 ```json
@@ -1339,12 +1349,12 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
 
 ---
 
-### 3.8 Yahoo リアルタイム検索 & トレンド (`POST /search/realtime` / `POST /realtime` / `POST /search/trend`)
+### 3.8 Yahoo リアルタイム検索・X の投稿・トレンド (`POST /search/realtime` / `POST /realtime` / `POST /realtime/post` / `POST /search/trend`)
 - **リアルタイム検索 (`POST /search/realtime` または `POST /realtime`)**: `{ "query": "イベント名", "sort": "popular", "limit": 20, "page": 1 }`
   - `sort`: `"recent"` (新着順, デフォルト) または `"popular"` (話題順 / エンゲージメント順)
   - 各ポストに `publishedTime` (ISO 8601 文字列), `author` (ユーザー名 + @アカウント名), `siteName: "X (Twitter)"` が統一フォーマットで自動付与されます。
   - **X 長文投稿 (Note Tweet) 全文補完**: クエリ要求やスニペット省略記号（`…`）を検知し、上位候補を FxTwitter v2 API（最大 2 件、1,500ms fail-soft）で自動補完。完全な本文とメディアを取得可能です。
-  - Xリアルタイム検索はYahooのJSON取得を直接呼びます (MCPバイナリ不使用)。Web・画像・動画・ニュース・知恵袋は従来どおりMCPバイナリを使用します。
+  - X のリアルタイム検索は、Yahoo の JSON を直接取得します（同梱の検索バイナリは使いません）。Web 検索も直接取得が主で、失敗か 0 件のときだけ同梱バイナリで補います。画像・ニュース・知恵袋・サジェストは同梱バイナリです。動画も同梱バイナリですが、期間（`updated`）か動画サイト（`platform`）を絞ったときは直接取得します。
   - 検索演算子はYahoo公式仕様どおりに送信します: `id:xxx` (投稿者) / `@xxx` (宛先) / `#tag` / `-除外` / `(A B)` (OR) / `URL:value` / URL直接入力。複数語と組み合わせ可能です (例: `君と見るそら ライブ 出演 id:kimisora_JPN`)。
   - 構造化 `url` オプションは `URL:` 演算子として送信します。
   - OR・URL条件・引用符を含む複雑な式は、意味を変える自動relaxを行わず原式の単発取得になります。
@@ -1358,6 +1368,9 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
   - 投稿の `like_count`・`reply_count`・`repost_count` は 0 のとき、`isOfficial` は公式のとき以外は省略します（`verbose: true` では常に返します）。
   - `page` は1始まりで `limit` 件ずつ進む (`limit: 20` の `page=2` は 21〜40 件目)。`limit` は1〜40 (デフォルト20)。
   - provider障害時は成功扱いの0件ではなくエラー (HTTP 502 / MCP `isError`) を返します。Yahoo が 429 を返したときは、それ以上の検索を止め、1 件も取れていなければ同じエラーに Yahoo の `Retry-After` を付けます。一部失敗時は `partial: true` と `providerErrors` を付けて成功分を返します。
+- **X の投稿 1 件の取得 (`POST /realtime/post`)**: `{ "url": "https://x.com/Example/status/1234567890123456789" }` か `{ "statusId": "1234567890123456789" }`（両方あれば `statusId`）。MCP は `fetch_social_post` です。
+  - 応答は `{ found: true, statusId, detail }` です。`detail` は `text`（長文の投稿も全文）・`author`（`name`・`screenName`）・`createdAt`・`media`（画像・動画の URL）・`isNoteTweet`・`provider`（`fxtwitter`）です。FxTwitter から取り、投稿の ID が合うものだけを返します。
+  - `statusId` も投稿の URL も読めなければ 400（`INVALID_INPUT`）、見つからない・見られない投稿は 404（`NOT_FOUND`）です。FxTwitter の失敗（5xx・429・時間切れ）は、やり直せる 502（`SEARCH_UPSTREAM_ERROR`、`retryable: true`。FxTwitter が待ち時間を示したときは `Retry-After`）です。
 - **急上昇トレンド (`POST /search/trend`)**: `{ "limit": 20 }`（`limit` は 1〜50 の整数。範囲外は HTTP 400。`null` は指定なし）。Yahoo の失敗は、やり直せるエラー（HTTP 502、`retryable: true`。Yahoo が待ち時間を示したときは `Retry-After`）です。
 
 ---
@@ -1471,6 +1484,7 @@ URL またはピンポイント CSS セレクタの内容を、`POST /watch/chec
   - 全ターゲット一括: `{}`
   - 差分検知時に Webhook（SSRF 保護済み）へペイロード送信。応答の `webhookSent` は、送信の結果を待って、2xx で受け取られたときだけ `true`、送れなかったとき（つながらない・2xx 以外・SSRF 保護で止めた）は `false`。Webhook の無い監視、差分の無い確認、結果を保存しなかった確認（下の `Not saved: …`。DB に書けなかったときも）では付かない。
   - ページそのものを読めなかったとき（HTTP の状態が 400 以上、TikTok の確認の画面）と、`scrape` が上流の一時的な失敗で欠けた結果（`warnings` の付いた結果。YouTube・TikTok の字幕や動画のページの失敗、X の投稿の代わりのページなど。動画の情報・字幕を読めなかった YouTube・TikTok の結果も）は、確認の失敗です。前回値を変えず、Webhook も送りません（一時的な 503 を「変化」と言わず、戻ったときも変化と言いません）。画像などのファイル（`scrape` が種類と大きさを本文にするもの）は、これまでどおり、その文を比べます（大きさの変化は変化です）。`id` を指定した確認は 502（`WATCH_PAGE_UNAVAILABLE`、`retryable: true`）、一括の確認はその対象の結果に `errorCode: "WATCH_PAGE_UNAVAILABLE"` を付けます。知らない `id`（別の利用者の `id` も）の確認は 404（`WATCH_NOT_FOUND`）です。
+  - 登録した `selector` に当たる要素がページに無いときも、確認の失敗です（前回値を変えず、Webhook も送りません）。`id` を指定した確認は 502（`WATCH_SELECTOR_NOT_FOUND`。ページかセレクタを直すまで同じなので `retryable: false`）、一括の確認はその対象の結果に `errorCode: "WATCH_SELECTOR_NOT_FOUND"` を付けます。登録のときに無ければ、登録は残し、応答の `initialError` に入ります。
   - Sora の側の混み合い（ブラウザの枠・本文の予算・外への接続の上限）で断られた確認は、`id` を指定すると 429（`Retry-After` つき）です。一括の確認は 200 のままで、その対象の結果に `errorCode`（`RESOURCE_BUSY`・`BROWSER_BUSY`）と `retryAfterSec` を付け、ほかの対象の確認を続けます。
   - 登録のとき（前回値がまだ無いとき）から読めないページ（公開前のページ・その時の誤り）は、誤りの文でなく空の前回値を置きます（登録の応答は `initialError` が `WATCH_PAGE_UNAVAILABLE`）。読めるようになった最初の確認は、変化（`changed: true`・Webhook）です。
   - 同じウォッチの確認が重なったときは、後に始めた確認（新しいページを見ている）の結果を残します。先に始めた確認は、後に始めた確認がもう結果を保存していたら、前回値を書き換えず、Webhook も送りません。応答は見た内容のまま（`changed` は、確認を始めたときの前回値との比較）で、`diffSummary` に `Not saved: …` を書き添えます。後に始めた確認は、先に終わった確認が保存した前回値と比べて保存します（変化なら Webhook）。前回値が元に戻った場合（A→B→A）も、同じ変化を 2 回知らせません。
@@ -1597,11 +1611,13 @@ iTunes 公式 Search API と連携し、曲名検索・アーティスト検索�
     "lawNum": "昭和四十五年法律第四十八号",
     "era": "Showa",
     "lawType": "Act",
+    "enforcementDate": "2026-06-24",
     "markdown": "# 著作権法\n\n**法令番号:** 昭和四十五年法律第四十八号\n\n## 第一章 総則\n\n### 第一条 (（目的）)\nこの法律は、著作物並びに実演、レコード、放送及び有線放送に関し著作権者の権利及びこれに隣接する権利を定め...\n\n### 第二条 (（定義）)\nこの法律において、次の各号に掲げる用語の意義は、当該各号に定めるところによる。\n- **一** 著作物 思想又は感情を創作的に表現したものであつて...\n- **二** 実演家 俳優、舞踊家、演奏家、歌手その他実演を行う者...",
     "articleCount": 157,
     "source": "e-gov"
   }
   ```
+  - `enforcementDate`: 返した本文の版の施行日（`YYYY-MM-DD`）です。e-Gov の応答に無ければ省きます。
 
 ### 3.15 国会会議録検索 (`POST /gov/diet-minutes` / `GET /gov/diet-minutes`)
 国立国会図書館公式 API と連携し、戦後から最新（2026年）までの衆議院・参議院の本会議および全委員会の発言記録・議員答弁を全文検索します。`keyword`・`speaker`・`nameOfMeeting` のどれか 1 つは必須で、無いと 400（`INVALID_INPUT`）を返します（MCP はエラーの応答）。
@@ -2280,7 +2296,7 @@ LLM・利用者が推論したコード候補が、表に実在するかを確�
 - **判定**（品ごと）:
   - 12 歳以下（`targetAge: "child"`）は `cpc_required_instead` です（CPC はこのツールでは作りません）。`targetAge` が無いと、年齢を聞く下書きです。HTS の見出し 6111・6209（Babies' garments and clothing accessories）で `targetAge: "adult"` のときも、大人の免除の判定をせず、年齢を聞く下書きです（`check_regulations` の `cpsc` は `unknown`）。
   - 大人の衣料で 16 CFR 1610.1(d) の試験の免除（平らな生地で 2.6 oz/sq yd 以上、または acrylic・modacrylic・nylon・olefin・polyester・wool だけの生地）に当たるもの（`citations` を省いたとき）は `exempt_disclaim_b` です。2016 年の執行裁量（81 FR 12587、2016 年 3 月 25 日から）で GCC は要らず、証明書のデータの eFiling も要らず、ACE では Disclaim B を送れます（任意。CATAIR。送るときは Intended Use Code `130.006` が要ります）。
-  - `citations: []` で、CPSC の一覧にあるコードは `exempt_no_gcc_needed` と Disclaim A（`warnings` に、規則が当てはまらないと確かめてから送る旨）です。Disclaim A の送信には Intended Use Code が要ります（Appendix R の `130.XXX`。ただし 130.001〜005 は除く）。一覧に無いコードは `exempt_no_gcc_needed` で、CPSC のデータを送らない案内です。どちらも紙には「証明者の答え」と書きます。証明者が無い（`certifier` も環境変数も無い）ときは、`Declared by: [MISSING: certifier]` と、要求した側の答え（`no certifier is identified`）として書きます（status は変わりません）。
+  - `citations: []` で、CPSC の一覧にあるコードは `exempt_no_gcc_needed` と Disclaim A（`warnings` に、規則が当てはまらないと確かめてから送る旨）です。Disclaim A の送信には Intended Use Code が要ります（Appendix R の `130.XXX`。ただし 130.001〜005 は除く）。一覧に無いコードは `exempt_no_gcc_needed` で、CPSC のデータを送らない案内です。どちらも紙には「証明者の答え」と書きます。`certifier` が無いときは、`Declared by: [MISSING: certifier]` と、要求した側の答え（`no certifier is identified`）として書きます（status は変わりません）。
   - 帽子・手袋・履物の見出し（6504〜6506、6116・6216、6401〜6405）は、16 CFR 1610.1(c) の条件に当たるかで 16 CFR 1610 が要るかが決まります。条件を質問で返し、`citations` に 1610 は求めません。
   - ボタン・コイン電池は `hasBattery: true` と `batteryType: "button_coin"`（16 CFR 1263）です。`hasBattery: true` で `batteryType` が無いとき（CPSC の一覧の `Button Cell & Coin Batteries` のコードも同じ）は、`citations: []` でも下書きにして種類を聞きます。`batteryType: "button_coin"` だけでも電池ありとして扱い、`hasBattery: false` と一緒だと 400（`INVALID_INPUT`）です。空気亜鉛電池は `other` を書きます。
   - どれにも当たらなければ GCC（`generated`）です。記録が足りなければ `draft_needs_info`（下書きの HTML は足りない項目を `[MISSING: 項目]` と書き、証明の文を付けません）。
@@ -2541,14 +2557,14 @@ Evidence-backed country context via `POST /intelligence/country` and deferred MC
 - Coverage semantics: per-area `good`/`partial`/`limited`, `missingEvidence` lists areas without evidence, `unavailableProviders` lists failed providers. One provider failure yields a partial report, never 500.
 - Provider fetches go through a per-tenant fair queue and (under `SORA_ISOLATION=strict`) a per-tenant budget (section 4.6). A fetch refused by Sora's own queue or budget marks that provider `rate_limited` with `errorCode: PROVIDER_BUSY` and a `rate_limited` limitation; the rest of the report is returned, and the request is not answered with 429. A refused provider is neither retried nor cached.
 - Providers: GDELT Events export files (in-memory yauzl unzip, no external `unzip`), GDACS API (8s) with one RSS fallback incl. timeouts (18s cap; `GDACS_API_FALLBACK_RSS`), USGS, EONET (both with ISO place-name attribution and coordinates preserved), region-matched news RSS (3 global + 10 regional: Al Jazeera/DW/France24/CBC/ABC-AU/NDTV/Yonhap/SCMP/Straits-Times/Nikkei-Asia; globals + country match, max 6 per request; live-verified 2026-09-22), official web search (Yahoo web search with region-dropping fallback disabled; curated official-domain seeds in `official_domains.ts` (37 domains, 20 countries) become verified `manual_seed` sources for pass-2 `site:` queries and `official_evidence`; Yahoo realtime never used, including Japan), Bluesky request search (public AppView `searchPosts`, latest 25, 8s cap; `includeSocial: true` to enable, `SORA_INTEL_BLUESKY_DIDS` to restrict authors; 2026-09-22 observed: searchPosts returns 403 from server networks while other public endpoints return 200, so failures surface as provider errors and authenticated access is future work), World Bank (6 indicators with series), Nager holidays (with scope details), Google News country-edition RSS (q prefers the planned request query, region-name fallback; region-derived gl/hl/ceid, max 12), Wikipedia Current Events region bullets (MediaWiki API, max 10; live-verified), GDELT media-tone metric (AvgTone avg, no new fetch). Pass1 covers up to 23 providers by default, Baidu realtime hot list (CN-only, rank + hot index + tag; JSON API first, HTML second, TopHub mirror last with per-stage 5s/5s/8s timeouts and a 12s provider cap, keyless; direct verified from alternate egress, currently both direct and mirror are bot-gated from the JP verification network so failures stay honest errors); so360 query search (CN-only, 360 Search SSR with cookie-following redirect, data-mdurl publisher URLs, max 10, 10s cap; live-verified from JP network). Google News evidence uses source publisher URLs. Yahoo web search falls back to direct fetch when the MCP binary is rate-limited (429). Dropped: Google Trends daily (endpoint retired, persistent 404). Local processing failures surface as `PROVIDER_LOCAL_*`, never as fake upstream 5xx.
-- Report v3 (`schemaVersion: "3"`, v2 still readable): first response embeds `evidenceDetails` for everything it cites plus an `enrichment` outcome. Article bodies are fetched by default with the built-in scraper (fast mode, no browser; `SORA_INTEL_SCRAPE=off` disables, falling back to an explicit `article_enrichment_unavailable` limitation). `SORA_INTEL_WEB_SEARCH=off` stops the `official_web` provider's real web search (the provider stays in the run and returns no items); tests use it to stay offline. Enrichment order is region link, then article count, then recency. Scraped headlines for title-less records land in `resolvedTitle` and lead the factor text. Headline-less GDELT rows resolve their `SOURCEURL` the same way. `actualWindows` derives from each provider's declared collection window (24h feeds / latest-15min exports never claim a full 30d). Whole-request deadline defaults to 29s (collection ≤18s worst case, enrichment bounded: 12 items, 3 concurrent, 4s each).
+- Report v3 (`schemaVersion: "3"`, v2 still readable): first response embeds `evidenceDetails` for everything it cites plus an `enrichment` outcome. Article bodies are fetched by default with the built-in scraper (fast mode, no browser; `SORA_INTEL_SCRAPE=off` disables, falling back to an explicit `article_enrichment_unavailable` limitation). `SORA_INTEL_WEB_SEARCH=off` stops the `official_web` provider's real web search (the provider stays in the run and returns no items); tests use it to stay offline. Enrichment order is region link, then article count, then recency. Scraped headlines for title-less records land in `resolvedTitle` and lead the factor text. Headline-less GDELT rows resolve their `SOURCEURL` the same way. `actualWindows` derives from each provider's declared collection window (24h feeds / latest-15min exports never claim a full 30d). Whole-request deadline is 29s, or 55s with `includeSocial: true` (collection ≤18s worst case, enrichment bounded: 12 items, 3 concurrent, 4s each).
 - MCP (`intel`, `search_tools` keyword country): `research_country_context`, `get_country_context` (`part`: `report` (default), `evidence`). Both return text JSON plus validated `structuredContent`. REST mirrors the parts: `GET /intelligence/context/:contextId` and `/evidence`. Evidence by id: REST `ids` (comma separated) is MCP `evidenceIds` (array); ids not in the report come back in `missingIds`, and more ids than `limit` continue through `nextCursor` (pass the same ids with `cursor`). A report and its evidence are readable only by the tenant that created it; to any other caller they look like an unknown `contextId` (404 / empty evidence page).
 - No sentiment, hostility, anti-Japan, safety, or risk scores by design.
 - Persistence: SQLite at `SORA_DB_PATH` (production: mount a volume and use `SORA_DB_PATH=/data/sora.db`). A report and its evidence details are kept 90 days from saving, and are no longer readable after that. Stored reports are capped (section 4.6: 512 MiB under `standard`; 128 MiB under `strict`, at most 10% per tenant); each save removes expired reports and, over the cap, the oldest reports with their evidence. Retrieval: `GET /intelligence/context/:contextId`.
 
 ### 3.27 Realtime / Web の compact 既定 (v2.27.0)
 
-`search_realtime` / `search_web` / `search_deep` はデフォルトでcompact応答（回答必須項目のみ）。検索診断（`retrievalQueries` / `contributingQueries` / `resultsMerged`等）が必要な場合のみ `verbose: true` 指定。REST `/search/realtime`・`/search/web` も同様。X の `missingTerms`（空でない時）と `aliasTerms` は回答の欠落を判断する手がかりとして compact 応答にも含めます（v2.36.0）。MCP の `search_deep` と `search_realtime` は、整形（インデント）なしの JSON で返します（v2.36.1。`verbose: true` のときだけ整形あり）。別の結果と同じハイライトのページは、2つ目以降の `highlights` を省いて `highlightsSameAs`（先の結果の URL）を付けます。 (offline parser contracts; append `--live` for bounded South Korea/Taiwan/United States/France/Indonesia reachability).
+`search_realtime` / `search_web` / `search_deep` はデフォルトでcompact応答（回答必須項目のみ）。検索診断（`retrievalQueries` / `contributingQueries` / `resultsMerged`等）が必要な場合のみ `verbose: true` 指定。REST `/search/realtime`・`/search/web` も同様。X の `missingTerms`（空でない時）と `aliasTerms` は回答の欠落を判断する手がかりとして compact 応答にも含めます（v2.36.0）。MCP の `search_deep` と `search_realtime` は、整形（インデント）なしの JSON で返します（v2.36.1。`verbose: true` のときだけ整形あり）。別の結果と同じハイライトのページは、2つ目以降の `highlights` を省いて `highlightsSameAs`（先の結果の URL）を付けます。
 
 ### 3.28 Retrieval v2 / Security
 
@@ -2576,7 +2592,7 @@ REST `POST /search`（別名 `/search/deep` / `/search/integrated` / `/deep-sear
 - 根拠の充足信号: `scrapeContent: true` の応答に `contextSufficiency: { level, reasons }` を付けます（応答内容は変えません。本文もハイライトも取得しない指定では付けません）。`level` は `no_gap_detected`（欠落を検出しなかった）/ `partial`（不足の根拠あり）/ `insufficient`（本文を取得できたページも投稿も無い）。`reasons` は `few-success`（取得成功が3件未満）、`unmentioned:語`（クエリの entity・intent 語がどの証拠にも出てこない）、`unanswered:語`（時刻・金額・日付など回答値を求める語に対して値が見つからない。「■料金」の次の行に金額が来る形は2文先まで探します）。要件語は verbose 診断の `webRequirements` と同じ `extractQueryRequirements`、証拠は各ページのハイライト（`highlights`。無ければ本文）とXの投稿本文、判定は `computeEvidenceCoverage` です。スニペット代替・取得失敗・締切超過は証拠に数えません。語彙ベースの検出なので、`partial` / `insufficient` は不足の根拠になりますが、`no_gap_detected` は十分の保証ではありません（実測: 18クエリで誤検出0件、存在しない語・年の欠落など対照5件中3件を検出）。不足が示された場合は、`responseMode: "full"` での再取得や追加調査を検討してください。
 - 診断: `verbose: true` で取得・証拠評価の診断を表示します。`verbose` は `responseMode: "evidence"` より優先し、全文も返します。
 
-回答値・対象との関連・日付整合性の評価は辞書と規則に基づきます。Eval-100の人手ラベルは未完了であり、全用途の精度改善を実証済みという意味ではありません。適応取得・複数クエリ統合の既定値は有効化していません。
+回答値・対象との関連・日付整合性の評価は辞書と規則に基づきます。Eval-100の人手ラベルは未完了であり、全用途の精度改善を実証済みという意味ではありません。適応取得（`adaptiveScrape`）は、既定では無効です。
 
 ### 3.30 コード実行環境向けの入口 (`GET /tools`, `GET /tools/<name>`)
 
@@ -2586,7 +2602,7 @@ REST `POST /search`（別名 `/search/deep` / `/search/integrated` / `/deep-sear
 - `GET /tools/<name>`: 入力のスキーマ（`request.schema`）、path・query の引数（`parameters`）、文書にあるエラー（`errors`）、別名・GET の形・SSE の形（`alternatives`）を返します。成功時の応答のスキーマは大きいことがある（最大 約 70KB）ので、`?response=true` のときだけ付きます。一覧に無い名前は 404（`NOT_FOUND`）。
 - 認証は他の REST と同じです（`Authorization: Bearer` または `X-API-Key`）。
 - REST の操作の失敗は、HTTP の 4xx / 5xx と、共通の `{ error, code, status, retryable, details? }`（401・403・413・429 も同じ形。HTML の `GET /t/…` のページも、失敗のときはこの形）。
-- `GET /openapi.json`（約 580KB）の各操作には、`operationId`・`tags`（カテゴリ）・認証・共通のエラー応答を宣言しています。LLM が読むときは、全体ではなく `GET /tools` を使ってください。
+- `GET /openapi.json`（既定のモジュールで約 780KB）の各操作には、`operationId`・`tags`（カテゴリ）・認証・共通のエラー応答を宣言しています。LLM が読むときは、全体ではなく `GET /tools` を使ってください。
 - 型付き TypeScript クライアントを配っていた `GET /client`・`GET /client/<path>`（v2.40.0 から）は、v5.0.0 で廃止し、型付きクライアント（リポジトリの `client/`）も消しました。REST を直接呼んでください（`GET /tools` → `GET /tools/<name>` → 呼ぶ）。型が要るときは、`GET /openapi.json` から標準のジェネレータで作れます。
 - 手順・例・実測は [docs/code-execution.md](docs/code-execution.md)。
 
@@ -2743,7 +2759,7 @@ YouTube のチャンネル（URL・`@ハンドル`・`UC…` のチャンネル 
   - 名前を解決できないとき（失敗か、答えが空）は、Sora の手元で名前を引いて接続する取得（プロキシも出口のゲートウェイも通さない取得と、ブラウザの副要求）は、取得を始めません。検査のときだけ DNS を失敗させ、接続のときに内部の IP を答える手口を通さないためです。運用者のプロキシ・出口のゲートウェイ越しの取得は、名前を相手が解決するので、これまでどおり通します。検査のあとに、接続のときの解決で答えを替える手口まで防ぐには、`SORA_EGRESS_GATEWAY=on` にします（4.5 節）。
   - 出口のゲートウェイを使わないときのブラウザは、ページが開いた新しいページ（ポップアップ・`target=_blank`・`window.open`）と prerender の文書の要求も、ページの要求と同じ検査に通します（ブラウザ全体の、文書の要求だけの割り込み）。Service Worker・Worker の通信と WebSocket は、ページの要求の検査を通らないので、Sora が断る範囲（ループバックのほか。Chromium が公開とみなすクラウドのメタデータの `168.63.129.16`・`100.64.0.0/10`・`198.18.0.0/15`・NAT64 なども）を、Chromium のローカルネットワークの守り（公開のページから、ローカルの宛先への要求を止める）に、ローカルの範囲として教えて止めます（`--ip-address-space-overrides`。接続した IP で止まります。Chromium 148 と、公開イメージの 156 で確かめました。それより古い Chromium では、効かないことがあります）。
 - **📸 フルページスクリーンショット & Lazy-load 自動スクロール (`fullPage: true`)**:
-  - `formats: ['screenshot']` 時（`mode: "auto"` でもブラウザで撮る。静的に取れたページの本文は静的な取得のまま。`mode: "fast"` では撮れず `warnings` が付く）にページ最下部まで 1 枚の縦長画像として丸ごと撮影。自動スクロールにより遅延読み込み画像や動的要素を確実に描画させてから撮影（最大高さ 15,000px 安全ガード付き）。
+  - `formats: ['screenshot']` 時（`mode: "auto"` でもブラウザで撮る。静的に取れたページの本文は静的な取得のまま。`mode: "fast"` では撮れず `warnings` が付く）にページ最下部まで 1 枚の縦長画像として丸ごと撮影。撮る前に、遅延読み込みの画像や動的な要素を描画させるため、先頭から最大 15,000px まで自動でスクロールします（それより下の遅延読み込みの画像は、空のことがあります）。撮る範囲はページの全体で、画素の予算（31,457,280 画素。1920 幅なら高さ 16,384）を超えるページは撮りません（静的に取れた本文があれば画像なしで `warnings` を付け、無ければ失敗にします）。
 - **🛍️ EC/Shopify DOM 剪定 & JSON-LD 在庫・価格メタデータ抽出**:
   - Shopify 等の EC サイトで隠し「売り切れ」バッジやカートモーダルを誤認して抽出するのを防止し、JSON-LD の `InStock` / `OutOfStock`、価格、ブランド、SKU を正確に抽出。
 - **⚡ Single-Flight Cache (In-flight Deduplication)**:
@@ -2772,7 +2788,7 @@ YouTube のチャンネル（URL・`@ハンドル`・`UC…` のチャンネル 
   - 鍵を設定したら、ループバックからの接続でも鍵が要ります（接続元を、認証の代わりにしません。v4 の鍵なしのループバック通過の設定は、v5 で廃止しました）。ローカルの道具には、鍵を渡してください（`/health` は鍵なしで開きます）。
   - 複数の利用者が使うときは、鍵ファイル（`SORA_AUTH_KEYS_FILE`）で、鍵ごとに別の tenant で動かせます。鍵は SHA-256 で書けます（4.6）。
 - **🩺 外部依存関係並行監視 & 管理者 Webhook アラート (`checkDetailedHealth`)**:
-  - `GET /health?detailed=true` により SQLite、Chromium、Yahoo、気象庁、P2P地震情報、e-Gov への並行疎通確認を実施。
+  - `GET /health?detailed=true` により、SQLite・気象庁・P2P地震情報・e-Gov への接続と、Chromium・Yahoo の検索バイナリの実行ファイルがあるかを確認。
   - SQLite 障害で degraded 判定時に、`SORA_ALERT_WEBHOOK_URL` が設定されていれば管理者へ障害通知 Webhook を発火（外部依存の瞬断では発火しない）。
 - **🛡️ 任意 JavaScript 実行の安全制御スイッチ (`SORA_BROWSER_ALLOW_EVALUATE`)**:
   - `evaluate`（任意 JS 実行）は既定で遮断されます。環境変数 `SORA_BROWSER_ALLOW_EVALUATE=true` を指定したときだけ、`/browser/action` と MCP `browser_action` で動きます。
@@ -3210,7 +3226,7 @@ robots.txt の本文は 512KiB まで、crawl でたどるリンクの URL は 8
 
 **共有の外部資源の順番と予算（住所データの構築）。** 住所の機能（MCP の `lookup_address`、REST の `/geo/postal-code`・`/geo/address/normalize`・`/geo/reverse`）は、使われた市区町村のデータを、子プロセスで構築して残します（取得元は国土交通省・日本郵便などの公開データ）。構築の待ち行列は全員で 1 つで、同時に動くのは `SORA_ADDRESS_BUILD_CONCURRENCY` 件（既定 1）です。以前は、頼んだ順に動かし（種類ごとの優先度だけ）、待つ数に上限が無く、利用者を区別しませんでした（A が 60 市区町村を頼んだあとの B の 1 件が約 1.9 秒待ち、2000 件を頼んでも全部待ち行列に入りました）。さらに、同じ ID の構築は全員で 1 つにまとめるので、B が頼んだ市区町村が A の列の後ろにあると、B はそこまで待ちました（A の 30 件の最後を B が頼むと約 0.9 秒）。いまは、(1) 構築を、全国の小さな構築（マスター・郵便番号・索引。ほかの前提になる）を先に、市区町村の構築は、いちばん長く順番が来ていない利用者から動かします。市区町村の中の種類（町字 → 番地・号 → 街区）は、同じ利用者の中でだけ順を決めます（他人が町字を頼み続けても、自分の番地・号や街区が後回しになりません）。同じ ID を別の利用者が頼んだら、その利用者の順番でも動けます（相手の列の末尾に並びません）。(2) 1 人が待たせられる新しい構築の数（動いているものは数えません）と、全体で待てる数に、表の上限を置きます。超えたら、待たせずに 429（`RESOURCE_BUSY`）にします。すでに待ち行列にある ID・動いている ID を頼むのは、新しい構築ではないので、断りません。(3) 1 人が 1 分に頼める新しい構築の回数に上限があります（`strict` だけ。`standard` は制限なし）。できあがっていて期限内の成果物を読む・同じ ID の 2 回目は数えません（期限切れの成果物を読むと、裏の再確認が、読んだ人の予算と待ち数を使います。断られても、読みは古い成果物を返します）。1 回の問い合わせが頼む構築は、最大で 15 件（逆ジオコーディング。全国の 3 件と、最大 4 市区町村の町字・番地・街区）で、`strict` の 1 人 30 件は、その 2 回分です。同じ利用者が最悪の問い合わせを同時に 3 つ出すと、`strict` では上限を超えます。(4) 呼んでいる利用者は、構築を頼んだ時点で決めます（構築が動く文脈は、最初に触った人のものを引き継ぐため、当てにしません）。(5) システムの事前取得（`SORA_ADDRESS_PRELOAD`）は、上限にも予算にも数えません。利用者の順番は取るので、利用者を待たせず、利用者に待たされもしません。断られた構築は、始めません。取れている範囲で答える呼び出し（市区町村までの正規化・郵便番号の候補・施設の住所・街区の補い）は、取得に失敗したデータと同じに、断られたデータの ID と理由の文を `unavailable` に記録して答えます。答えようがない呼び出し（全国マスター・郵便番号が無い）は、そのまま 429 で失敗します（MCP は、エラーの文に断った理由が入ります）。待たない呼び出し（座標解決の背景の取得）は、断られても失敗せず、ローカルでは解決しない扱いで進みます。できあがった成果物の期限切れの再確認は、断られても、古い成果物を返します。断りは、正規化の共有の世代（全員で使う、町字の覚え）に覚えさせません。覚えると、断られていない利用者にも、構築されないまま、断られた利用者の欠けた答えが返り続けるためです（その呼び出しだけが、市区町村までの答えに `unavailable` を付けます）。断った回数は、`/metrics` の `sora_address_busy_<理由>_total` で見られます（理由は `tenant_queue_full`・`queue_full`・`tenant_budget`。最初の 1 回が起きるまでは出ません）。待ち時間の上限は置きません（構築は、頼んだ人が待ちきれなくても、裏で続いて成果物として残るため）。次の経路は、断りを記録せず、その補いを黙って省きます: ローマ字の町名を日本語にする・地番の点を街区で補う（どちらも、ABR だけの答えは返ります）。郵便番号から市区町村を決めるための郵便番号データの断りは、`unavailable`（`postal`）として記録します。
 
-**重い処理（PDF・音声）。** 次の 2 つは、入力の大きさ（取得する本文と PDF は 30MB・音声 20MB）だけが上限で、1 つのスレッドの CPU とメモリを、全員で使い切れました。(1) **PDF の解析**（`scrape` が PDF を読む経路）は、全ページを一度に読み、ページ数にも同時に動かす数にも上限がありませんでした。いまは、同時に動かすのは 2 件まで（`strict` では、1 人が同時に使えるのは 1 件まで）で、待っている利用者を順番に 1 件ずつ回して公平に渡し、待つ数（利用者ごと・全体）と待ち時間に表の上限を置きます（超えたら 429。`RESOURCE_BUSY`。`crawl`・`search_deep` などの中では、その URL の失敗になります）。1 回に読むページ数と、1 回の解析の時間にも上限があります（先頭から。超えたぶんは読まず、`isTruncated: true` と `metadata.pagesRead` を返します。時間で止めたときは、警告も付きます）。さらに、必要な文字数（ハイライトの元の 20 万字）に達したら、残りのページは読みません（返す本文は変わりません。実測で、本文の多い 150 ページの PDF が 1934 ms → 426 ms）。ページの合間に、イベントループへ処理を譲るので、解析の間も、ほかの処理（タイマー・I/O）が動きます。解析そのものは、1 件ごとに別プロセス（イメージの Sora の実行ファイルを `--sora-child=pdf-parse` で起動したもの）で動かします。メモリ（表。RSS を 25ms ごとに読みます）・時間（1 回の解析の時間に 10 秒足したもの）・出力量（32MB）の上限を超えるか、約束を破るか、勝手に終わったとき（カーネルの OOM など）は、その解析のプロセスだけを止めます（止めた回数は、`/metrics` の `sora_pdf_child_killed_<理由>_total`。理由は `time`・`memory`・`output`・`crashed`・`protocol`）。以前は、Flate で膨らむ 1.6MB の PDF が、同じプロセスのメモリを 2.7 秒で使い切り、本体ごと強制終了させました（実測。別スレッドでは止められません）。1 ページでも読めていれば、そこまでの結果に警告を付けて返し、1 ページも読めていなければ失敗します（REST の `/scrape` は、時間なら 408、それ以外は 500）。別プロセスは、Sora 本体（root）とは別の uid（既定 65530・65531。同時に動く 2 件が別々。`SORA_PDF_UID`）に落として動かします（Chromium と同じ起動用バイナリ・capability を使います）。pdf.js 自体を破られても、Sora の環境変数・DB・鍵ファイル・ほかの利用者のブラウザのプロファイル・同時に動くもう 1 件の PDF には届きません。解析が終わるたびに、その uid のプロセスが残っていないことを確かめ、残っていれば終わらせてから、次に渡します（終わらせられない uid は、渡さずに隔離し、警告を出します）。同じ uid は、あとの解析（別の利用者）にも使われるので、落とした別プロセスは、作業ディレクトリ `/`・存在しない HOME（`/nonexistent`）で動かします（bun が起動のときにキャッシュを作ろうとする場所を、運用者の設定に頼らず、書けない場所にするためです）。`strict` は、落とせないとき（root でない・起動用バイナリがない・capability が足りない・Chromium の uid と重なる）、PDF の解析を断り、起動の確認で止まります。`standard` は、足りない capability を警告して、従来どおり同じ uid で動かします。外向きの通信は、まだ出口のゲートウェイを通らず、カーネルのレベルでは止めていません（`strict` の手引の 5 章。コンテナの外側の制限が要ります）。メモリの監視は RSS だけを見るので、コンテナのメモリの上限（`--memory`）と `--pids-limit` を付けてください。入口（ソースから動かすときの `src/pdf_child_main.ts`。イメージでは実行ファイルの中にある）が見つからないとき、`standard` はこのプロセスの中で解析し（警告を 1 回出します）、`strict` は起動を断ります。`/proc` を読めない環境（Linux 以外など）では、メモリの上限が効かないので、警告を 1 回出し、`strict` は起動を断ります。本体（最大 30MB）は、解析の順番が来てから読みます（待っている間は、接続と、`Content-Type` が PDF でない `.pdf` の URL で中身を確かめるために読んだ先頭の 1KB ほどだけを持ちます）。読み込みは、読み始めから `timeoutMs` で打ち切ります（本文が終わらない応答が、枠を握り続けないようにするためです）。1 回の呼び出しが並列に頼む PDF は、`search_deep`・`search_web`（`formats`）で最大 20 件、`crawl` で最大 10 件、`scrape` の `urls` で最大 5 件なので、`strict` の 1 人 20 件は、自分の 1 回の呼び出しだけでは断られない大きさです。結果のページの読み取りが断られた応答（`search_deep`・`search_web`）は、断られた利用者の欠けた結果（`scrapeError`）が別の利用者に返らないよう、共有のキャッシュに入れません（ブラウザの枠で断られた場合も、動画の検索・動画のページの読み取りが断られた場合も同じです）。`scrape` は、SPA のページの描画とスクリーンショットの撮影でブラウザの枠を断られたとき、静的な殻や画像なしの結果で救済せず、429（`BROWSER_BUSY`）を返します（救済した結果が共有のキャッシュに入ると、枠に余裕のある別の利用者にも、描画されていない殻・画像なしの結果が返るため）。同じ音を同時に頼む `recognize_song` の合流は、利用者ごとです（先に頼んだ利用者が断られても、別の利用者には返りません）。文書を開くのも 1 回になりました。以前は、解析のあとにバッファが空になるので、あとから読んでいた文書情報（`Title`・`Author`）が、黙って落ちていました。いまは、`title`・`author` と `metadata` に入ります（決まった項目 — `Title`・`Author`・`Subject`・`Keywords`・`Creator`・`Producer`・日付・`PDFFormatVersion` — だけ。`Title`・`Author` は 300 字まで、ほかは 500 字までに切り、PDF の側が決める任意のキー〔`Custom` など〕は返しません）。(2) **音声のデコード**（`recognize_song`）は、ファイルの全体を、共有の Chromium で PCM（16 kHz・32 bit 浮動小数・チャンネルごと）にします。圧縮の強い 20MB のファイルは、何時間もの音になり、数 GB を使い切れました。いまは、デコードの前に、ファイルの先頭の情報で長さを調べ、上限（表）を超えるものは、デコードせずに断ります（`reason: too-large`・長さの上限を分で示す文）。長さを持たない形式（MediaRecorder や、ストリームで書いた WebM）は、末尾へ飛んで実際の長さを測ります。それでも読めない形式で、4 MB を超えるものは、長さを確かめられないので断ります。長さの上限は、長さだけを見ます（メモリは、長さ × チャンネル数 × 元の標本化周波数に比例するので、多チャンネル・高い周波数の音は、上限の内でも、大きなメモリを使います）。同時に動かす数は、これまでどおり、ブラウザの枠（利用者ごとに公平）です。バイト列をブラウザへ送る時間が重く（16 MB で約 11 秒。5g より前からです）、断るまでにも、その送信の時間がかかります。断った回数は、`/metrics` の `sora_pdf_busy_<理由>_total` で見られます（理由は `tenant_queue_full`・`queue_full`・`queue_timeout`）。次は、この PR で分けていません: 解析の順番を待つ間の中止（クライアントの切断）は、まだ解析に伝わりません（待ちは、待ち時間の上限で終わります）。本文の大きな HTML（30MB まで）の解析。判例の索引（`cross_index.ts`）の gzip の解凍は、運用者が指定する取得元の、1 回だけの処理です。
+**重い処理（PDF・音声）。** 次の 2 つは、入力の大きさ（取得する本文と PDF は 30MB・音声 20MB）だけが上限で、1 つのスレッドの CPU とメモリを、全員で使い切れました。(1) **PDF の解析**（`scrape` が PDF を読む経路）は、全ページを一度に読み、ページ数にも同時に動かす数にも上限がありませんでした。いまは、同時に動かすのは 2 件まで（`strict` では、1 人が同時に使えるのは 1 件まで）で、待っている利用者を順番に 1 件ずつ回して公平に渡し、待つ数（利用者ごと・全体）と待ち時間に表の上限を置きます（超えたら 429。`RESOURCE_BUSY`。`crawl`・`search_deep` などの中では、その URL の失敗になります）。1 回に読むページ数と、1 回の解析の時間にも上限があります（先頭から。超えたぶんは読まず、`isTruncated: true` と `metadata.pagesRead` を返します。時間で止めたときは、警告も付きます）。さらに、必要な文字数（ハイライトの元の 20 万字）に達したら、残りのページは読みません（返す本文は変わりません。実測で、本文の多い 150 ページの PDF が 1934 ms → 426 ms）。ページの合間に、イベントループへ処理を譲るので、解析の間も、ほかの処理（タイマー・I/O）が動きます。解析そのものは、1 件ごとに別プロセス（イメージの Sora の実行ファイルを `--sora-child=pdf-parse` で起動したもの）で動かします。メモリ（表。RSS を 25ms ごとに読みます）・時間（1 回の解析の時間に 10 秒足したもの）・出力量（32MB）の上限を超えるか、約束を破るか、勝手に終わったとき（カーネルの OOM など）は、その解析のプロセスだけを止めます（止めた回数は、`/metrics` の `sora_pdf_child_killed_<理由>_total`。理由は `time`・`memory`・`output`・`crashed`・`protocol`）。以前は、Flate で膨らむ 1.6MB の PDF が、同じプロセスのメモリを 2.7 秒で使い切り、本体ごと強制終了させました（実測。別スレッドでは止められません）。1 ページでも読めていれば、そこまでの結果に警告を付けて返し、1 ページも読めていなければ失敗します（REST の `/scrape` は、時間なら 408、それ以外は 500）。別プロセスは、Sora 本体（root）とは別の uid（既定 65530・65531。同時に動く 2 件が別々。`SORA_PDF_UID`）に落として動かします（Chromium と同じ起動用バイナリ・capability を使います）。pdf.js 自体を破られても、Sora の環境変数・DB・鍵ファイル・ほかの利用者のブラウザのプロファイル・同時に動くもう 1 件の PDF には届きません。解析が終わるたびに、その uid のプロセスが残っていないことを確かめ、残っていれば終わらせてから、次に渡します（終わらせられない uid は、渡さずに隔離し、警告を出します）。同じ uid は、あとの解析（別の利用者）にも使われるので、落とした別プロセスは、作業ディレクトリ `/`・存在しない HOME（`/nonexistent`）で動かします（bun が起動のときにキャッシュを作ろうとする場所を、運用者の設定に頼らず、書けない場所にするためです）。`strict` は、落とせないとき（root でない・起動用バイナリがない・capability が足りない・Chromium の uid と重なる）、PDF の解析を断り、起動の確認で止まります。`standard` は、足りない capability を警告して、従来どおり同じ uid で動かします。外向きの通信は、まだ出口のゲートウェイを通らず、カーネルのレベルでは止めていません（`strict` の手引の 5 章。コンテナの外側の制限が要ります）。メモリの監視は RSS だけを見るので、コンテナのメモリの上限（`--memory`）と `--pids-limit` を付けてください。入口（ソースから動かすときの `src/pdf_child_main.ts`。イメージでは実行ファイルの中にある）が見つからないとき、`standard` はこのプロセスの中で解析し（警告を 1 回出します）、`strict` は起動を断ります。`/proc` を読めない環境（Linux 以外など）では、メモリの上限が効かないので、警告を 1 回出し、`strict` は起動を断ります。本体（最大 30MB）は、解析の順番が来てから読みます（待っている間は、接続と、`Content-Type` が PDF でない `.pdf` の URL で中身を確かめるために読んだ先頭の 1KB ほどだけを持ちます）。読み込みは、読み始めから `timeoutMs` で打ち切ります（本文が終わらない応答が、枠を握り続けないようにするためです）。1 回の呼び出しが並列に頼む PDF は、`search_deep`・`search_web`（`formats`）で最大 20 件、`crawl` で最大 10 件、`scrape` の `urls` で最大 5 件なので、`strict` の 1 人 20 件は、自分の 1 回の呼び出しだけでは断られない大きさです。結果のページの読み取りが断られた応答（`search_deep`・`search_web`）は、断られた利用者の欠けた結果（`scrapeError`）が別の利用者に返らないよう、共有のキャッシュに入れません（ブラウザの枠で断られた場合も、動画の検索・動画のページの読み取りが断られた場合も同じです）。`scrape` は、SPA のページの描画とスクリーンショットの撮影でブラウザの枠を断られたとき、静的な殻や画像なしの結果で救済せず、429（`BROWSER_BUSY`）を返します（救済した結果が共有のキャッシュに入ると、枠に余裕のある別の利用者にも、描画されていない殻・画像なしの結果が返るため）。同じ音を同時に頼む `recognize_song` の合流は、利用者ごとです（先に頼んだ利用者が断られても、別の利用者には返りません）。文書を開くのも 1 回になりました。以前は、解析のあとにバッファが空になるので、あとから読んでいた文書情報（`Title`・`Author`）が、黙って落ちていました。いまは、`title`・`author` と `metadata` に入ります（決まった項目 — `Title`・`Author`・`Subject`・`Keywords`・`Creator`・`Producer`・日付・`PDFFormatVersion` — だけ。`Title`・`Author` は 300 字まで、ほかは 500 字までに切り、PDF の側が決める任意のキー〔`Custom` など〕は返しません）。(2) **音声のデコード**（`recognize_song`）は、ファイルの全体を、共有の Chromium で PCM（16 kHz・32 bit 浮動小数・チャンネルごと）にします。圧縮の強い 20MB のファイルは、何時間もの音になり、数 GB を使い切れました。いまは、デコードの前に、ファイルの先頭の情報で長さを調べ、上限（表）を超えるものは、デコードせずに断ります（`reason: too-large`・長さの上限を分で示す文）。長さを持たない形式（MediaRecorder や、ストリームで書いた WebM）は、末尾へ飛んで実際の長さを測ります。それでも読めない形式で、4 MB を超えるものは、長さを確かめられないので断ります。長さの上限は、長さだけを見ます（メモリは、長さ × チャンネル数 × 元の標本化周波数に比例するので、多チャンネル・高い周波数の音は、上限の内でも、大きなメモリを使います）。同時に動かす数は、これまでどおり、ブラウザの枠（利用者ごとに公平）です。バイト列をブラウザへ送る時間が重く（16 MB で約 11 秒）、断るまでにも、その送信の時間がかかります。断った回数は、`/metrics` の `sora_pdf_busy_<理由>_total` で見られます（理由は `tenant_queue_full`・`queue_full`・`queue_timeout`）。PDF の解析の順番を待つ間にクライアントが切断しても、待ちは中止されません（待ち時間の上限で終わります）。取得したページの HTML の変換も、別プロセスで動きます（`strict` ではすべてのページ、`standard` では要素が 1 万を超えるページ。4.4）。判例の索引（`cross_index.ts`）の gzip の解凍は、本体の中で動きます（運用者が指定する取得元の、1 回だけの処理です）。
 
 **Sora 自身の上流への取得の Cookie。** Yahoo・YouTube・歌詞・TikTok の字幕・X・楽曲認識・画像の検査・SNS（Weibo・Meta）など、Sora 自身が出す取得（利用者のセッションを指定しない取得）は、`standard` では、共有の（`legacy` の）セッションと、その保存済みの Cookie を使います（bot 対策の通過状態を使い回せます）。サイトが出した Cookie（訪問者の ID など）は、利用者をまたいで共有されます。`strict` では、取得ごとに新しいセッション（空の Cookie のジャー）で動かし、終わったら閉じます（成功も失敗も）。受けた Cookie を保存せず、保存済みの Cookie も戻しません。1 回の取得の中のリダイレクト（Cookie を出してから飛ばすサイト）では、受けた Cookie が付きます。応答の本体は、セッションを閉じたあとも最後まで読めます。利用者を指定した取得（`scrape`・`crawl` など）は、どちらの水準でも、利用者ごとのセッションです。接続を使い回さないので、`strict` の上流への取得には、取得ごとに TCP と TLS の握手が入ります（ローカルの実測で、1 取得あたり約 1.7 ミリ秒の上乗せ。実際の上流では、握手の往復の分が加わります）。`/metrics` の `sora_fetch_throwaway_session_opened_total` と `sora_fetch_throwaway_session_closed_total` の差が、いま開いている数です（最初の取得までは、どちらも出ません。閉じ忘れの見張りに使えます）。
 

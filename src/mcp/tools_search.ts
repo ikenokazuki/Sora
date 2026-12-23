@@ -5,7 +5,7 @@ import { searchCatalog, withInputLimits } from './registry.js';
 import type { ToolRegistrationContext } from './registry.js';
 
 /** search_tools: 追加ツールの検索と動的有効化（メタツール）。常に登録する。 */
-export function registerToolSearch(context: ToolRegistrationContext, enabled: Record<string, boolean>): void {
+export function registerToolSearch(context: ToolRegistrationContext): void {
   const { mcpServer, toolCatalog, sessionActivated } = context;
   // =========================================================================
   // 🔍 Category 10: Tool Discovery & Dynamic Activation (メタツール) - CORE (defaultEnabled: true)
@@ -35,21 +35,8 @@ export function registerToolSearch(context: ToolRegistrationContext, enabled: Re
       });
 
       if (found.length === 0) {
-        const activeCategories: string[] = [];
-        if (enabled.web) activeCategories.push('web (一括/クロール)');
-        if (enabled.browser) activeCategories.push('browser (操作)');
-        if (enabled.yahoo) activeCategories.push('yahoo (知恵袋/画像/動画/ニュース/リアルタイム/トレンド)');
-        if (enabled.life) activeCategories.push('life (天気/乗換/荷物追跡)');
-        if (enabled.disaster) activeCategories.push('disaster (道路交通/警報/地震)');
-        if (enabled.watch) activeCategories.push('watch (Web監視)');
-        if (enabled.music) activeCategories.push('music (楽曲/歌手)');
-        if (enabled.gov) activeCategories.push('gov (法令)');
-        if (enabled.trade) activeCategories.push('trade (輸出/HTS/CPSC/FDA)');
-        if (enabled.media) activeCategories.push('media (画像検査)');
-        if (enabled.intel) activeCategories.push('intel (国・地域の情報)');
-        if (enabled.lyrics) activeCategories.push('lyrics (歌詞・自己責任)');
-        if (enabled.youtube) activeCategories.push('youtube (YouTube の字幕・説明文)');
-        if (enabled.shazam) activeCategories.push('shazam (楽曲認識・Shazam)');
+        const byCategory = Map.groupBy(toolCatalog.values(), (entry) => entry.category);
+        const activeCategories = [...byCategory].map(([category, entries]) => `${category} (${entries.map((entry) => entry.name).join('・')})`);
 
         const categoryText = activeCategories.length > 0
           ? `\n現在有効なカテゴリ: ${activeCategories.join(', ')}`

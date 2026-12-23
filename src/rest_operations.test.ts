@@ -85,8 +85,8 @@ describe('finalizeOpenApi（OpenAPI の整備）', () => {
 
   test('エラー応答は共通の形（error・code・status・retryable）で宣言され、default もある', () => {
     for (const { key, op } of operations) {
-      // 利用者に見せる HTML のページには default を付けない（誤りの応答は、宣言したものだけ）
-      if (key !== 'GET /t/{carrier}/{number}') expect(op.responses.default?.content?.['application/json']?.schema?.required).toEqual(['error', 'code', 'status', 'retryable']);
+      // HTML のページ（GET /t/…）も、失敗のときの本文は共通の JSON（400・403・408 など、個別に宣言しないものは default）
+      expect(op.responses.default?.content?.['application/json']?.schema?.required, key).toEqual(['error', 'code', 'status', 'retryable']);
       for (const [code, response] of Object.entries<any>(op.responses)) {
         if (!code.startsWith('2')) expect(response.content?.['application/json'], `${key} ${code}`).toBeDefined();
       }
@@ -95,7 +95,7 @@ describe('finalizeOpenApi（OpenAPI の整備）', () => {
 
   test('荷物ごとの表示ページは、404 のほか、strict の日次の上限・混み合いの 429 と、500 も宣言する（どれも誤りの JSON）', () => {
     const page = doc.paths['/t/{carrier}/{number}'].get;
-    expect(Object.keys(page.responses).sort()).toEqual(['200', '404', '429', '500']);
+    expect(Object.keys(page.responses).sort()).toEqual(['200', '404', '429', '500', 'default']);
     expect(page.responses['429'].description).toContain('RATE_LIMIT_EXCEEDED');
     expect(page.responses['429'].description).toContain('RESOURCE_BUSY');
   });
