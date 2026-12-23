@@ -22,7 +22,7 @@ COPY . .
 # 版を上げるときは、package.json の wreq-js の版と、WREQ_JS_VERSION・WREQ_JS_REV をそろえ、update.ts で固定を作り直す
 # （src/containerfile_pins.test.ts が、そろっていなければ落ちる）。JS（npm の wreq-js）と native の版を食い違わせないためで、
 # 食い違うと、プロファイルや引数の扱いが合わなくなる。
-FROM docker.io/library/rust:1.99.1-bookworm AS wreq-native
+FROM docker.io/library/rust:1.100.1-bookworm AS wreq-native
 ARG WREQ_JS_VERSION=3.2.0
 ARG WREQ_JS_REV=0d52d5fa252841aeef34d4d063b1766a59612bf7
 RUN apt-get update && apt-get install -y --no-install-recommends cmake clang libclang-dev perl \
@@ -30,8 +30,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends cmake clang lib
 RUN git clone --depth 1 --branch "v${WREQ_JS_VERSION}" https://github.com/sqdshguy/wreq-js /src \
     && cd /src && test "$(git rev-parse HEAD)" = "$WREQ_JS_REV"
 # body-cancel.patch は、読み込みをやめた本文の接続が閉じない不具合の直し（中身と確かめ方は、そのファイルの先頭）。上流の版を上げて当たらなくなったら、ここで落ちる
-COPY vendor/wreq-js/Cargo.toml.patch vendor/wreq-js/Cargo.lock vendor/wreq-js/body-cancel.patch /vendor/
-RUN cd /src && git apply /vendor/Cargo.toml.patch && git apply /vendor/body-cancel.patch && cp /vendor/Cargo.lock rust/Cargo.lock
+# removed-options.patch は、新しい wreq で無くなった設定の呼び出しを外すもの
+COPY vendor/wreq-js/Cargo.toml.patch vendor/wreq-js/Cargo.lock vendor/wreq-js/body-cancel.patch vendor/wreq-js/removed-options.patch /vendor/
+RUN cd /src && git apply /vendor/Cargo.toml.patch && git apply /vendor/body-cancel.patch && git apply /vendor/removed-options.patch && cp /vendor/Cargo.lock rust/Cargo.lock
 RUN cd /src/rust && cargo build --release --locked \
     && cp target/release/libwreq_js.so /wreq-js.linux-x64-gnu.node
 
@@ -143,7 +144,7 @@ RUN bun scripts/build-ca-bundle.ts /tmp/system-ca.crt /tmp/ca-bundle.pem
 # Stage 3d: Chromium を root のまま動かさないための起動用バイナリ（native/chromium-launcher）。
 # root の Sora 本体が、これを puppeteer の executablePath にして、uid 65532（distroless の nonroot）に落としてから Chromium を exec する
 # （src/browser_launch_plan.ts。SORA_BROWSER_UID=off で従来どおり root）。wreq-native と同じ Rust のイメージ（glibc が最終段と同じ）。
-FROM docker.io/library/rust:1.99.1-bookworm AS chromium-launcher
+FROM docker.io/library/rust:1.100.1-bookworm AS chromium-launcher
 COPY native/chromium-launcher/main.rs /src/main.rs
 RUN rustc -O -C panic=abort -C strip=symbols -o /sora-chromium-launch /src/main.rs
 

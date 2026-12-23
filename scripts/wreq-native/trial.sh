@@ -58,16 +58,23 @@ fi
 
 max="$(sed -n 's/^ARG WREQ_MAX_CHROME_PROFILE=//p' Containerfile)"
 echo "$max" > "$OUT/max"
-pin() { bun -e 'console.log(JSON.parse(await Bun.stdin.text())[process.argv[1]])' "$1"; }
-old_pins="$(git show HEAD:vendor/wreq-js/pins.json)"
+# 「リポジトリ rev」の行（wreq-util と、差し替えの全部。btls と btls-sys は同じリポジトリなので 1 行）
+revs() { bun -e 'const p = JSON.parse(await Bun.stdin.text()); console.log([...new Set([`wreq-util ${p.wreqUtilRev}`, ...Object.values(p.patches).map((x) => `${x.repo} ${x.rev}`)])].join("\n"))'; }
+old_revs="$(git show HEAD:vendor/wreq-js/pins.json | revs)"
+new_revs="$(revs < vendor/wreq-js/pins.json)"
+rev_of() { printf '%s\n' "$1" | sed -n "s/^$2 //p"; }
 changes=""
-for pair in wreqUtilRev:wreq-util wreqRev:wreq btlsRev:btls; do
-  key="${pair%%:*}"; repo="${pair##*:}"
-  before="$(printf '%s' "$old_pins" | pin "$key")"; after="$(pin "$key" < vendor/wreq-js/pins.json)"
-  [ "$before" = "$after" ] || changes="${changes}- ${repo}: [\`${before:0:8}\` → \`${after:0:8}\`](https://github.com/0x676e67/${repo}/compare/${before}...${after})
+while read -r repo after; do
+  before="$(rev_of "$old_revs" "$repo")"
+  if [ -z "$before" ]; then
+    changes="${changes}- ${repo}: crates.io の版 → [\`${after:0:8}\`](https://github.com/0x676e67/${repo}/tree/${after})（上流が差し替えるようになった）
 "
-done
-new_util="$(pin wreqUtilRev < vendor/wreq-js/pins.json)"
+  elif [ "$before" != "$after" ]; then
+    changes="${changes}- ${repo}: [\`${before:0:8}\` → \`${after:0:8}\`](https://github.com/0x676e67/${repo}/compare/${before}...${after})
+"
+  fi
+done <<< "$new_revs"
+new_util="$(rev_of "$new_revs" wreq-util)"
 vendor_line=""
 git diff --quiet -- vendor/wreq-js || vendor_line="- \`vendor/wreq-js/Cargo.toml.patch\`・\`Cargo.lock\`・\`pins.json\`: 上の rev に合わせた固定
 "
@@ -119,6 +126,7 @@ $(cat "$OUT/verify.log")
 
 - Accept の \`image/jxl\`: ブラウザは \`JXLImageFormat\` を止めている（\`src/browser_engine.ts\` の \`WREQ_ALIGN_FEATURES\`）。新しいプロファイルが \`image/jxl\` を送るなら、止めてはいけない
 - HTTP/2 の SETTINGS・接続の窓・疑似ヘッダの並び（\`docs/browser-alignment.md\` の手順で、手で比べる）
+- NOTICE の、固定した rev のライセンスと BoringSSL のコミット（btls の rev が変わったら、確かめて直す）
 - ClientHello を比べたのは、イメージの Chromium と、その版以下で最新のプロファイルだけ（上の出力）。上限を Chromium より新しい版にしても、その新しい版のプロファイルは、Chromium を更新したときに測る
 
 ## 戻し方

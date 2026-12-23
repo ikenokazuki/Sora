@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { parseMaxChromeProfile, parseWreqUtilPatchRevs, patchCargoToml, readContainerfilePins, readMaxChromeProfile, readPackageVersion, setMaxChromeProfile } from './update.js';
+import { dropLockedPackages, parseMaxChromeProfile, parseWreqUtilPatches, patchCargoToml, readContainerfilePins, readMaxChromeProfile, readPackageVersion, setMaxChromeProfile } from './update.js';
 
 const UPSTREAM_CARGO = `[package]
 name = "wreq-js"
@@ -20,11 +20,19 @@ wreq-util = { version = "0.2.0", features = ["emulation-serde", "tokio-rt"] }
 lto = true
 `;
 
+const WREQ_REV = 'cd76bcdf1307153de289d34e072528bdf0510a3b';
+const BTLS_REV = '129887582a538b8f4dcf371d15c953335312ca37';
+const HTTP2_REV = '3219d38910c22105ea7fc5464696f26589432e9c';
+
 const PINS = {
   wreqUtilRev: '917d2581d6761a94db66466caa6c2eb4d4cdbd43',
-  wreqRev: 'cd76bcdf1307153de289d34e072528bdf0510a3b',
   wreqVersion: '0.16.1',
-  btlsRev: '129887582a538b8f4dcf371d15c953335312ca37',
+  patches: {
+    wreq: { repo: 'wreq', rev: WREQ_REV },
+    btls: { repo: 'btls', rev: BTLS_REV },
+    'btls-sys': { repo: 'btls', rev: BTLS_REV },
+    http2: { repo: 'http2', rev: HTTP2_REV },
+  },
 };
 
 describe('patchCargoToml', () => {
@@ -34,9 +42,12 @@ describe('patchCargoToml', () => {
     expect(out.match(/wreq-util = \{ git = "https:\/\/github.com\/0x676e67\/wreq-util", rev = "917d2581d6761a94db66466caa6c2eb4d4cdbd43", features/g)).toHaveLength(2);
     expect(out).not.toContain('wreq-util = { version');
     expect(out).toContain('[patch.crates-io]');
-    expect(out).toContain(`wreq = { git = "https://github.com/0x676e67/wreq", rev = "${PINS.wreqRev}" }`);
-    expect(out).toContain(`btls = { git = "https://github.com/0x676e67/btls", rev = "${PINS.btlsRev}" }`);
-    expect(out).toContain(`btls-sys = { git = "https://github.com/0x676e67/btls", rev = "${PINS.btlsRev}" }`);
+    expect(out).toContain(`[patch.crates-io]
+wreq = { git = "https://github.com/0x676e67/wreq", rev = "${WREQ_REV}" }
+btls = { git = "https://github.com/0x676e67/btls", rev = "${BTLS_REV}" }
+btls-sys = { git = "https://github.com/0x676e67/btls", rev = "${BTLS_REV}" }
+http2 = { git = "https://github.com/0x676e67/http2", rev = "${HTTP2_REV}" }
+`);
     // ほかの行は、そのまま
     expect(out).toContain('webpki-root-certs = "1.0.9"');
     expect(out).toContain('[profile.release]\nlto = true');
@@ -49,25 +60,54 @@ describe('patchCargoToml', () => {
   });
 });
 
-describe('parseWreqUtilPatchRevs / readPackageVersion', () => {
+describe('parseWreqUtilPatches / readPackageVersion', () => {
   const WREQ_UTIL_CARGO = `[package]
 name = "wreq-util"
 version = "0.2.0"
 
+[dependencies]
+http2 = { version = "0.5.17", optional = true }
+
 [patch.crates-io]
-wreq = { git = "https://github.com/0x676e67/wreq", rev = "cd76bcdf1307153de289d34e072528bdf0510a3b" }
-btls = { git = "https://github.com/0x676e67/btls", rev = "129887582a538b8f4dcf371d15c953335312ca37" }
-btls-sys = { git = "https://github.com/0x676e67/btls", rev = "129887582a538b8f4dcf371d15c953335312ca37" }
+wreq = { git = "https://github.com/0x676e67/wreq", rev = "${WREQ_REV}" }
+btls = { git = "https://github.com/0x676e67/btls", rev = "${BTLS_REV}" }
+btls-sys = { git = "https://github.com/0x676e67/btls", rev = "${BTLS_REV}" }
+# 上流が足した差し替え
+http2 = { git = "https://github.com/0x676e67/http2", rev = "${HTTP2_REV}" }
 `;
 
-  test('wreq-util の [patch.crates-io] から、wreq と btls の rev を読む', () => {
-    expect(parseWreqUtilPatchRevs(WREQ_UTIL_CARGO)).toEqual({ wreqRev: PINS.wreqRev, btlsRev: PINS.btlsRev });
+  // 上流が netty・http2 を足したとき、決め打ちの 3 つだけを写していて、crates.io の netty（機能 http2 が無い）を選び、解決に失敗した
+  test('wreq-util の [patch.crates-io] の差し替えを、全部、並びのまま読む', () => {
+    expect(parseWreqUtilPatches(WREQ_UTIL_CARGO)).toEqual(PINS.patches);
+    expect(Object.keys(parseWreqUtilPatches(WREQ_UTIL_CARGO))).toEqual(['wreq', 'btls', 'btls-sys', 'http2']);
+    expect(parseWreqUtilPatches(`${WREQ_UTIL_CARGO}\n[profile.release]\nlto = true\n`)).toEqual(PINS.patches);
     expect(readPackageVersion(WREQ_UTIL_CARGO)).toBe('0.2.0');
   });
 
-  test('rev が無い・btls と btls-sys の rev が違うときは落とす', () => {
-    expect(() => parseWreqUtilPatchRevs(WREQ_UTIL_CARGO.replace(/^wreq = .*$/m, 'wreq = "0.16"'))).toThrow('wreq の 40 桁の rev');
-    expect(() => parseWreqUtilPatchRevs(WREQ_UTIL_CARGO.replace(/(btls-sys.*rev = ")1298/, '$1ffff'))).toThrow('rev が違う');
+  test('読めない行（rev が無い・ブランチの指定・知らない持ち主）は、飛ばさずに落とす', () => {
+    const http2 = /^http2 = \{ git.*$/m;
+    for (const bad of [
+      'http2 = "0.5"',
+      'http2 = { git = "https://github.com/0x676e67/http2", branch = "master" }',
+      `http2 = { git = "https://github.com/someone-else/http2", rev = "${HTTP2_REV}" }`,
+    ])
+      expect(() => parseWreqUtilPatches(WREQ_UTIL_CARGO.replace(http2, bad))).toThrow('読めない行');
+  });
+
+  test('[patch.crates-io] が無い・wreq が無い・同じリポジトリの rev が違うときは落とす', () => {
+    expect(() => parseWreqUtilPatches(WREQ_UTIL_CARGO.replace('[patch.crates-io]', '[other]'))).toThrow('[patch.crates-io] が無い');
+    expect(() => parseWreqUtilPatches(WREQ_UTIL_CARGO.replace(/^wreq = .*$/m, ''))).toThrow('wreq が無い');
+    expect(() => parseWreqUtilPatches(WREQ_UTIL_CARGO.replace(/(btls-sys.*rev = ")1298/, '$1ffff'))).toThrow('rev が違う');
+  });
+});
+
+describe('dropLockedPackages', () => {
+  // 上流が http2 を差し替えたとき、前回の Cargo.lock の http2 0.5.17（crates.io）に留まり、netty が求める 0.5.20 とぶつかった
+  test('差し替えるクレートの固定だけを外す（名前の前方一致では外さない。ほかの依存と、先頭の行はそのまま）', () => {
+    const pkg = (name: string, extra = '') => `[[package]]\nname = "${name}"\nversion = "0.5.17"\n${extra}`;
+    const head = '# This file is automatically @generated by Cargo.\nversion = 4\n';
+    const lock = [head, pkg('btls'), pkg('http', 'dependencies = [\n "http2",\n]\n'), pkg('http2'), pkg('http2-extra')].join('\n');
+    expect(dropLockedPackages(lock, ['btls', 'http2'])).toBe([head, pkg('http', 'dependencies = [\n "http2",\n]\n'), pkg('http2-extra')].join('\n'));
   });
 });
 

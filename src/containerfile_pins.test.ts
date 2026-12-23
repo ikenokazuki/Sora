@@ -39,9 +39,8 @@ describe('vendor/wreq-js の固定（上流の wreq-util の新しい Chrome プ
   const pins = JSON.parse(readFileSync(root('vendor/wreq-js/pins.json'), 'utf8')) as {
     wreqJs: { version: string; rev: string };
     wreqUtilRev: string;
-    wreqRev: string;
     wreqVersion: string;
-    btlsRev: string;
+    patches: Record<string, { repo: string; rev: string }>;
     cargoImage: string;
   };
   const patch = readFileSync(root('vendor/wreq-js/Cargo.toml.patch'), 'utf8');
@@ -52,11 +51,13 @@ describe('vendor/wreq-js の固定（上流の wreq-util の新しい Chrome プ
     expect(containerfile).toContain(`FROM ${pins.cargoImage} AS wreq-native`);
   });
 
-  test('patch が、pins.json の rev（wreq-util・wreq・btls・btls-sys）と wreq の版に向いている', () => {
+  test('patch が、pins.json の rev（wreq-util と、差し替えの全部）と wreq の版に向いている', () => {
     expect(patch).toContain(`rev = "${pins.wreqUtilRev}"`);
-    expect(patch).toContain(`wreq = { git = "https://github.com/0x676e67/wreq", rev = "${pins.wreqRev}" }`);
-    expect(patch).toContain(`btls = { git = "https://github.com/0x676e67/btls", rev = "${pins.btlsRev}" }`);
-    expect(patch).toContain(`btls-sys = { git = "https://github.com/0x676e67/btls", rev = "${pins.btlsRev}" }`);
+    expect(Object.keys(pins.patches)).toContain('wreq');
+    const section = patch.slice(patch.indexOf('+[patch.crates-io]'));
+    expect([...section.matchAll(/^\+([\w-]+) = \{ git = .*$/gm)].map((m) => m[0])).toEqual(
+      Object.entries(pins.patches).map(([name, { repo, rev }]) => `+${name} = { git = "https://github.com/0x676e67/${repo}", rev = "${rev}" }`),
+    );
     expect(patch).toContain(`wreq = { version = "=${pins.wreqVersion}"`);
   });
 
@@ -65,17 +66,18 @@ describe('vendor/wreq-js の固定（上流の wreq-util の新しい Chrome プ
     expect(sources).toEqual(
       new Set([
         `https://github.com/0x676e67/wreq-util?rev=${pins.wreqUtilRev}#${pins.wreqUtilRev}`,
-        `https://github.com/0x676e67/wreq?rev=${pins.wreqRev}#${pins.wreqRev}`,
-        `https://github.com/0x676e67/btls?rev=${pins.btlsRev}#${pins.btlsRev}`,
+        ...Object.values(pins.patches).map(({ repo, rev }) => `https://github.com/0x676e67/${repo}?rev=${rev}#${rev}`),
       ]),
     );
   });
 
-  test('読み込みをやめた本文の接続を閉じるパッチ（body-cancel.patch）を、Cargo.toml.patch のあとに当てる。パッチは native の client.rs だけを触る', () => {
-    expect(containerfile).toContain('COPY vendor/wreq-js/Cargo.toml.patch vendor/wreq-js/Cargo.lock vendor/wreq-js/body-cancel.patch /vendor/');
-    expect(containerfile).toContain('git apply /vendor/Cargo.toml.patch && git apply /vendor/body-cancel.patch');
+  test('native の直し（body-cancel.patch・removed-options.patch）を、Cargo.toml.patch のあとに当てる。それぞれ、決めた 1 ファイルだけを触る', () => {
+    expect(containerfile).toContain('COPY vendor/wreq-js/Cargo.toml.patch vendor/wreq-js/Cargo.lock vendor/wreq-js/body-cancel.patch vendor/wreq-js/removed-options.patch /vendor/');
+    expect(containerfile).toContain('git apply /vendor/Cargo.toml.patch && git apply /vendor/body-cancel.patch && git apply /vendor/removed-options.patch');
     const bodyCancel = readFileSync(root('vendor/wreq-js/body-cancel.patch'), 'utf8');
     expect([...bodyCancel.matchAll(/^diff --git a\/(\S+) b\//gm)].map((m) => m[1])).toEqual(['rust/src/client.rs']);
+    const removedOptions = readFileSync(root('vendor/wreq-js/removed-options.patch'), 'utf8');
+    expect([...removedOptions.matchAll(/^diff --git a\/(\S+) b\//gm)].map((m) => m[1])).toEqual(['rust/src/custom_emulation.rs']);
   });
 
   test('WREQ_MAX_CHROME_PROFILE は、3 桁の Chrome の版で、wreq の最小（136）以上', () => {

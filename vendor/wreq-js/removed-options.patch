@@ -1,0 +1,58 @@
+wreq-js 3.2.0 の native（rust/src/custom_emulation.rs）へのパッチ。Containerfile の Stage 1b が、body-cancel.patch のあとに当てる。
+
+wreq の開発版（2026-11-03 の f296f4d2・2026-11-11 の 7e9616c4）で無くなった 5 つの設定の呼び出しを外す。外さないと、新しい Chrome の
+プロファイルを持つ wreq-util（この開発版の wreq に向いている）でビルドできない。wreq-js 3.3.0 も、公開版の wreq 0.16.5 向けで、同じ呼び出しを持つ。
+Sora は使わない設定で（emulation は headers と origHeaders だけ）、指定されたら、黙って無視せずエラーにする。今の固定の wreq でもビルドできる。
+wreq-js がこの wreq に対応したら、消す。
+
+diff --git a/rust/src/custom_emulation.rs b/rust/src/custom_emulation.rs
+index 870a85e..018f537 100644
+--- a/rust/src/custom_emulation.rs
++++ b/rust/src/custom_emulation.rs
+@@ -422,8 +422,8 @@ fn build_tls_options(options: CustomTlsOptions) -> Result<TlsOptions> {
+     if let Some(value) = options.pre_shared_key {
+         builder = builder.pre_shared_key(value);
+     }
+-    if let Some(value) = options.enable_ech_grease {
+-        builder = builder.enable_ech_grease(value);
++    if options.enable_ech_grease.is_some() {
++        bail!("enable_ech_grease is not supported by the pinned wreq");
+     }
+     if let Some(value) = options.permute_extensions {
+         builder = builder.permute_extensions(Some(value));
+@@ -477,14 +477,14 @@ fn build_tls_options(options: CustomTlsOptions) -> Result<TlsOptions> {
+                 .collect::<Vec<_>>(),
+         );
+     }
+-    if let Some(value) = options.aes_hw_override {
+-        builder = builder.aes_hw_override(Some(value));
++    if options.aes_hw_override.is_some() {
++        bail!("aes_hw_override is not supported by the pinned wreq");
+     }
+-    if let Some(value) = options.preserve_tls13_cipher_list {
+-        builder = builder.preserve_tls13_cipher_list(Some(value));
++    if options.preserve_tls13_cipher_list.is_some() {
++        bail!("preserve_tls13_cipher_list is not supported by the pinned wreq");
+     }
+-    if let Some(value) = options.random_aes_hw_override {
+-        builder = builder.random_aes_hw_override(value);
++    if options.random_aes_hw_override.is_some() {
++        bail!("random_aes_hw_override is not supported by the pinned wreq");
+     }
+ 
+     Ok(builder.build())
+@@ -590,12 +590,8 @@ fn build_http2_options(options: CustomHttp2Options) -> Result<Http2Options> {
+     if let Some(pseudo_order) = options.headers_pseudo_order {
+         builder = builder.headers_pseudo_order(Some(build_pseudo_order(pseudo_order)?));
+     }
+-    if let Some(dep) = options.headers_stream_dependency {
+-        builder = builder.headers_stream_dependency(Some(StreamDependency::new(
+-            StreamId::from(dep.dependency_id),
+-            dep.weight,
+-            dep.exclusive,
+-        )));
++    if options.headers_stream_dependency.is_some() {
++        bail!("headers_stream_dependency is not supported by the pinned wreq");
+     }
+     if let Some(priorities) = options.priorities {
+         builder = builder.priorities(Some(build_priorities(priorities)?));

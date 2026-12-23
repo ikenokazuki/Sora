@@ -34,11 +34,11 @@ let wreqModulePromise: Promise<WreqModule | null> | undefined;
  * wreq-js の読み込みは 1 回だけ行い、読み込みの途中に来た呼び出しも、同じ結果を待つ。
  * 待たずに「まだ無い」と受け取ると、起動直後の同時の取得が、標準の fetch の代用のセッションを受けてプールに残る。
  */
-function getWreqModule(): Promise<WreqModule | null> {
+export function getWreqModule(): Promise<WreqModule | null> {
   wreqModulePromise ??= (async () => {
     try {
       const mod = await import('wreq-js');
-      clampChromeProfileToNative(mod.getProfiles());
+      useNativeChromeProfiles(mod.getProfiles());
       return mod;
     } catch (err) {
       console.warn(`[http_fetcher] wreq-js native module unavailable (${errorMessage(err) || err}). Gracefully falling back to native fetch.`);
@@ -119,8 +119,11 @@ export function parseMaxChromeProfile(raw: string | undefined): number {
 /** wreq-js が持つ最新の Chrome プロファイル（の設定）。実ブラウザがこれより新しい場合の上限。モジュールの読み込み時に読む。 */
 export const MAX_SUPPORTED_CHROME_PROFILE_VERSION = parseMaxChromeProfile(envRaw('SORA_FETCH_MAX_CHROME_PROFILE'));
 
-/** 実際に使う上限。設定が native の持つプロファイルより高いとき、native が持つ最大まで下がる（clampChromeProfileToNative）。 */
+/** 実際に使う上限。設定が native の持つプロファイルより高いとき、native が持つ最大まで下がる（useNativeChromeProfiles）。 */
 let effectiveMaxChromeProfile = MAX_SUPPORTED_CHROME_PROFILE_VERSION;
+
+/** native が持つプロファイルの名前。読み込むまでは undefined（上限までの版が、全部あるとみなす）。 */
+let nativeProfiles: readonly string[] | undefined;
 
 /** profiles（wreq-js の getProfiles()）のうち、max 以下で最大の Chrome の版。無ければ undefined。 */
 export function highestChromeProfileAtMost(profiles: readonly string[], max: number): number | undefined {
@@ -131,17 +134,23 @@ export function highestChromeProfileAtMost(profiles: readonly string[], max: num
   return majors.length > 0 ? Math.max(...majors) : undefined;
 }
 
-/** 上限を超える chrome_<版> は、上限にする（呼び出し側が、native の読み込み（切り詰め）の前に決めたプロファイルを直す）。 */
-export function withinMaxProfile(browser: BrowserProfile, max: number = effectiveMaxChromeProfile): BrowserProfile {
+/** major 以下で、native が持つ最大の版。上流のプロファイルには版の抜けがある（154 の次が 157 など）ので、無い版は選ばない。 */
+function existingChromeMajor(major: number, profiles: readonly string[] | undefined): number {
+  return (profiles && highestChromeProfileAtMost(profiles, major)) ?? major;
+}
+
+/** 上限を超える・native が持たない chrome_<版> を、使える版にする（呼び出し側が、native の読み込みの前に決めたプロファイルを直す）。 */
+export function withinMaxProfile(browser: BrowserProfile, max: number = effectiveMaxChromeProfile, profiles: readonly string[] | undefined = nativeProfiles): BrowserProfile {
   const m = /^chrome_(\d+)$/.exec(browser);
-  return m && Number(m[1]) > max ? (`chrome_${max}` as BrowserProfile) : browser;
+  return m ? (`chrome_${existingChromeMajor(Math.min(Number(m[1]), max), profiles)}` as BrowserProfile) : browser;
 }
 
 /**
- * 上限の設定が、native の持つプロファイルより高いと、プロファイルの作成が失敗して、静的取得が使えなくなる。
+ * native が持つプロファイルを覚える。上限の設定が、native の持つプロファイルより高いと、プロファイルの作成が失敗して、静的取得が使えなくなる。
  * そうなる前に、native が持つ最大まで下げて、警告を出す（ブラウザが名乗る版も、同じ上限に従う）。
  */
-function clampChromeProfileToNative(profiles: readonly string[]): void {
+function useNativeChromeProfiles(profiles: readonly string[]): void {
+  nativeProfiles = profiles;
   const highest = highestChromeProfileAtMost(profiles, effectiveMaxChromeProfile);
   if (highest === undefined || highest >= effectiveMaxChromeProfile) return;
   console.warn(`[http_fetcher] wreq-js has no chrome_${effectiveMaxChromeProfile} profile (SORA_FETCH_MAX_CHROME_PROFILE); using chrome_${highest}`);
@@ -192,11 +201,10 @@ export function pickBrowserProfile(): BrowserProfile {
 
 /**
  * 実際の Chromium のメジャーバージョンに最も近い、wreq のプロファイルのバージョン（136 から上限まで）。分からなければ上限。
- * 上限より新しい実ブラウザ（いまの Debian の Chromium 156 など）は、上限になる。
+ * 上限より新しい実ブラウザは上限に、native にその版が無ければ、それ以下で最大の版になる。
  */
-export function profileMajorFor(actual: number | undefined, max: number = effectiveMaxChromeProfile): number {
-  if (!actual) return max;
-  return Math.min(Math.max(actual, MIN_CHROME_PROFILE_VERSION), max);
+export function profileMajorFor(actual: number | undefined, max: number = effectiveMaxChromeProfile, profiles: readonly string[] | undefined = nativeProfiles): number {
+  return existingChromeMajor(actual ? Math.min(Math.max(actual, MIN_CHROME_PROFILE_VERSION), max) : max, profiles);
 }
 
 /**

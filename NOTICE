@@ -88,7 +88,8 @@ module of wreq-js
 (node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node) with
 one built from source: wreq-js (https://github.com/sqdshguy/wreq-js, tag
 v3.2.0; MIT License, see node_modules/wreq-js/LICENSE) with the changes in
-vendor/wreq-js (Cargo.toml.patch, body-cancel.patch). The module statically
+vendor/wreq-js (Cargo.toml.patch, body-cancel.patch, removed-options.patch).
+The module statically
 links the Rust crates pinned in vendor/wreq-js/Cargo.lock, among them
 wreq (https://github.com/0x676e67/wreq), wreq-util
 (https://github.com/0x676e67/wreq-util) and btls
