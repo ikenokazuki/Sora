@@ -295,14 +295,14 @@ async function alignedProfileMajor(): Promise<number> {
  * Chromium 156 を起動引数なしで動かした ClientHello と、全項目が同じことを確かめた。scripts/tls-fingerprint）。
  * - TLSTrustAnchorIDs / NonMtcTrustAnchorIDs: ClientHello の拡張 51764（Trust Anchor IDs）。どちらを止めても消える
  * - TlsGreaseSigalgs: 署名アルゴリズムへ足す GREASE（Chromium 150 以降）
- * - JXLImageFormat: Accept の image/jxl（Chromium 156 以降）。wreq-util の 154 までのプロファイルの Accept には無い
+ * - JXLImageFormat: Accept の image/jxl（Chromium 156 以降）。wreq-util のプロファイルの Accept は、154 までは無く、157 から送る（155・156 のプロファイルは無い）
  * 署名アルゴリズムの ML-DSA（Chromium 150 以降）と、Google 公式ビルドだけの拡張 4832 は、止める機能名が無い（前者）か、
  * Debian の Chromium には無い（後者）ので、ここには含めない。ML-DSA は、wreq のプロファイルが 150 以上なら、同じになる。
  */
 const WREQ_ALIGN_FEATURES: ReadonlyArray<{ features: readonly string[]; emulatedFrom: number | null }> = [
   { features: ['TLSTrustAnchorIDs', 'NonMtcTrustAnchorIDs'], emulatedFrom: 152 },
   { features: ['TlsGreaseSigalgs'], emulatedFrom: 152 },
-  { features: ['JXLImageFormat'], emulatedFrom: null },
+  { features: ['JXLImageFormat'], emulatedFrom: 157 },
 ];
 
 /** 静的取得が使うプロファイル（Chrome の版）に合わせるために、ブラウザの起動で止める機能名。 */

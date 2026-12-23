@@ -13,7 +13,7 @@ dir="$(cd "${1:?trial.sh の出力のディレクトリを渡す}" && pwd)"
 
 max="$(cat "$dir/max")"
 [[ "$max" =~ ^[0-9]{3}$ ]] || { echo "max が 3 桁の版ではない: $max" >&2; exit 1; }
-branch="auto/wreq-native-chrome-$max"
+branch="chore/wreq-native-chrome-$max"
 
 # patch が触ってよいのは、この 4 つのファイルだけ
 unexpected="$(git apply --numstat "$dir/bump.patch" | cut -f3 | grep -vxE 'Containerfile|vendor/wreq-js/(Cargo\.toml\.patch|Cargo\.lock|pins\.json)' || true)"

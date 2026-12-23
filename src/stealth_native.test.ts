@@ -221,7 +221,7 @@ describe.skipIf(!resolveChromiumPath())('ブラウザの偽装は Chromium 本�
     // 止める機能は、名乗る版（静的取得のプロファイルの版）で決まる。152 未満は、拡張 51764・署名の GREASE・image/jxl を止める
     const expected = wreqAlignDisabledFeatures(Number(getAlignedChromeMajorVersion()));
     for (const feature of expected) expect(disabled).toContain(feature);
-    expect(expected).toContain('JXLImageFormat');
+    if (Number(getAlignedChromeMajorVersion()) < 157) expect(expected).toContain('JXLImageFormat');
     if (Number(getAlignedChromeMajorVersion()) < 152) expect(expected).toContain('TLSTrustAnchorIDs');
   });
 

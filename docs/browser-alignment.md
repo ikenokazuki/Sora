@@ -7,7 +7,7 @@ Sora の取得は、静的取得（wreq-js のプロファイル）とブラウ�
 - **名乗る版**: 実際の Chromium の版と、上限 `SORA_FETCH_MAX_CHROME_PROFILE` の小さい方（`src/http_fetcher.ts` の `profileMajorFor`）。静的取得はその版の wreq-js のプロファイル（`chrome_<版>`）を使い、ブラウザも同じ版を名乗る（`getAlignedChromeMajorVersion`）。上限の既定は 149（npm の wreq-js の native が持つ最新）。公開イメージは、自前でビルドした native（下の「wreq-js の native」）が持つ最新の版（Containerfile の `WREQ_MAX_CHROME_PROFILE`）にしている。
 - **TLS**: ブラウザの起動引数 `--disable-features=…` で、wreq のプロファイルに無い項目を止める。止める項目は、名乗る版で決まる（`browser_engine.ts` の `WREQ_ALIGN_FEATURES` と `wreqAlignDisabledFeatures`）。プロファイルが送る項目は、止めずに、ブラウザが自然に送るままにする。
   - 拡張 51764（Trust Anchor IDs）と署名アルゴリズムの GREASE: プロファイルが 152 未満なら止める。152 以上は、プロファイルも送る。
-  - Accept の `image/jxl`（Chromium 156 以降）: wreq のプロファイル（154 まで確かめた）には無いので、止める。新しいプロファイルが送るようになったら、`emulatedFrom` にその版を入れて、止めないようにする。
+  - Accept の `image/jxl`（Chromium 156 以降）: プロファイルが 157 未満なら止める。wreq の chrome_157 は送るので、157 以上は止めない。
   - 署名アルゴリズムの ML-DSA（Chromium 150 以降）: 止める機能名が無い。プロファイルが 150 以上なら同じになり、150 未満（上限が 149 のとき）は既知の差として残る。
 - **1 つの `--disable-features`**: Chromium は最後の `--disable-features` だけを読むので、Chromium が自分から Google へ通信する機能を止める名前（`browser_engine.ts` の `QUIET_FEATURES`）も、同じ並びに入れる（puppeteer も、自分の既定とまとめる）。どちらも、ページから見える値は変えない。
 - **ヘッダ**: `sec-ch-ua` のブランドは、Chromium の規則で作り直す（Debian の Chromium は "Google Chrome" のブランドを持たない）。規則は、wreq-js の chrome_136〜154 が送るものと一致する（`stealth_native.test.ts`）。

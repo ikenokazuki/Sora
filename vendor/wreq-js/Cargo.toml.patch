@@ -1,5 +1,5 @@
 diff --git a/rust/Cargo.toml b/rust/Cargo.toml
-index f839846..4578084 100644
+index f839846..dfcb3e3 100644
 --- a/rust/Cargo.toml
 +++ b/rust/Cargo.toml
 @@ -10,8 +10,8 @@ crate-type = ["cdylib"]
@@ -9,7 +9,7 @@ index f839846..4578084 100644
 -wreq = { version = "0.16.0", default-features = false, features = ["cookies", "gzip", "brotli", "deflate", "zstd", "charset", "system-proxy", "socks", "ws", "stream", "webpki-roots", "tokio-rt"] }
 -wreq-util = { version = "0.2.0", features = ["emulation-serde", "tokio-rt", "emulation-compression"] }
 +wreq = { version = "=0.16.1", default-features = false, features = ["cookies", "gzip", "brotli", "deflate", "zstd", "charset", "system-proxy", "socks", "ws", "stream", "webpki-roots", "tokio-rt"] }
-+wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "917d2581d6761a94db66466caa6c2eb4d4cdbd43", features = ["emulation-serde", "tokio-rt", "emulation-compression"] }
++wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "588ee8dd887999e6a13d07b587ee958682b42556", features = ["emulation-serde", "tokio-rt", "emulation-compression"] }
  webpki-root-certs = "1.0.9"
  
  # WebSocket support
@@ -18,17 +18,20 @@ index f839846..4578084 100644
  serde = { version = "1.0.229", features = ["derive"] }
  serde_json = "1.0.151"
 -wreq-util = { version = "0.2.0", features = ["emulation-serde", "tokio-rt", "emulation-compression"] }
-+wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "917d2581d6761a94db66466caa6c2eb4d4cdbd43", features = ["emulation-serde", "tokio-rt", "emulation-compression"] }
++wreq-util = { git = "https://github.com/0x676e67/wreq-util", rev = "588ee8dd887999e6a13d07b587ee958682b42556", features = ["emulation-serde", "tokio-rt", "emulation-compression"] }
  
  [dev-dependencies]
  btls = "0.5.6"
-@@ -54,3 +54,9 @@ opt-level = 3
+@@ -54,3 +54,12 @@ opt-level = 3
  lto = true
  codegen-units = 1
  debug = false
 +
 +# 上流（wreq-util の main）の新しい Chrome プロファイルを使うための固定。rev は vendor/wreq-js/pins.json（scripts/wreq-native/update.ts が作る）
 +[patch.crates-io]
-+wreq = { git = "https://github.com/0x676e67/wreq", rev = "cd76bcdf1307153de289d34e072528bdf0510a3b" }
-+btls = { git = "https://github.com/0x676e67/btls", rev = "129887582a538b8f4dcf371d15c953335312ca37" }
-+btls-sys = { git = "https://github.com/0x676e67/btls", rev = "129887582a538b8f4dcf371d15c953335312ca37" }
++wreq = { git = "https://github.com/0x676e67/wreq", rev = "b4114057bd7d5e0c1880ceab545bf726471de130" }
++btls = { git = "https://github.com/0x676e67/btls", rev = "8879c026b548c25441f83ff58b39d7e22ba1b5b1" }
++btls-sys = { git = "https://github.com/0x676e67/btls", rev = "8879c026b548c25441f83ff58b39d7e22ba1b5b1" }
++tokio-btls = { git = "https://github.com/0x676e67/btls", rev = "8879c026b548c25441f83ff58b39d7e22ba1b5b1" }
++http2 = { git = "https://github.com/0x676e67/http2", rev = "3219d38910c22105ea7fc5464696f26589432e9c" }
++netty = { git = "https://github.com/0x676e67/netty", rev = "314db585d85e7ea9c15535f458e7324b800fc702" }
