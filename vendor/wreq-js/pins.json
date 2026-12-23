@@ -19,5 +19,5 @@
       "rev": "129887582a538b8f4dcf371d15c953335312ca37"
     }
   },
-  "cargoImage": "docker.io/library/rust:1.99.1-bookworm"
+  "cargoImage": "docker.io/library/rust:1.100.1-bookworm"
 }
