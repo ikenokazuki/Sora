@@ -173,3 +173,13 @@ describe('readContainerfilePins（実際の Containerfile）', () => {
     expect(pins.rev).toMatch(/^[0-9a-f]{40}$/);
   });
 });
+
+describe('open-pr.sh が作る枝', () => {
+  // 決まりに合わない名前だと、.githooks/pre-push が、その枝への人の push（直しの追加）を止める
+  test('枝の名前は、.githooks/pre-push の決まりに合う', () => {
+    const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
+    const branch = read('scripts/wreq-native/open-pr.sh').match(/^branch="([^"]+)"$/m)?.[1].replace('$max', '157');
+    const pattern = read('.githooks/pre-push').match(/^pattern='([^']+)'$/m)?.[1];
+    expect(branch).toMatch(new RegExp(pattern as string));
+  });
+});
