@@ -79,6 +79,15 @@ describe('getTiktokPage', () => {
     expect(page?.content).toContain('- 長さ: 45 秒');
   });
 
+  // ブラウザが題を読む時点で、TikTok がまだ動画の題に書き換えていないことがある（2026-12-22 に 12 回中 3 回）
+  test('uses the description when the browser read the site-wide title', async () => {
+    for (const title of ['TikTok - Make Your Day', 'TikTok']) {
+      const page = await getTiktokPage(withoutCaptions, 'https://www.tiktok.com/@test_user/video/2', { title });
+      expect(page?.title).toBe('テストの動画の説明文 #テスト');
+      expect(page?.content).toStartWith('# テストの動画の説明文 #テスト\n');
+    }
+  });
+
   test('says there are no captions and marks the page as metadata only', async () => {
     const calls = stubCaptionFetch();
     const page = await getTiktokPage(withoutCaptions, 'https://www.tiktok.com/@test_user/video/2', {});

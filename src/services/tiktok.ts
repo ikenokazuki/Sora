@@ -128,7 +128,9 @@ export async function getTiktokPage(html: string, url: string, options: { title?
     : undefined;
   const createdSec = Number(item.createTime);
   const publishedTime = createdSec > 0 ? new Date(createdSec * 1000).toISOString() : undefined;
-  const title = options.title || desc.split('\n')[0] || 'TikTok の動画';
+  // ブラウザが題を読んだ時点で、サイト共通の題のままのことがある。動画の題ではないので使わない
+  const pageTitle = /^TikTok(?: - Make Your Day)?$/.test(options.title?.trim() ?? '') ? undefined : options.title;
+  const title = pageTitle || desc.split('\n')[0] || 'TikTok の動画';
   const meta = [
     author ? `- 投稿者: ${author}` : '',
     publishedTime ? `- 投稿日: ${publishedTime}` : '',
