@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseGdacsResponse } from './providers/gdacs.js';
+import { parseGdacsApi } from './providers/gdacs.js';
 import { createWorldBankProvider } from './providers/worldbank.js';
 import { createNagerProvider } from './providers/nager.js';
 import type { ProviderInput } from './provider_registry.js';
@@ -25,7 +25,7 @@ const unresolvedInput: ProviderInput = {
 
 describe('provider scope and period correctness', () => {
   test('keeps only events belonging to requested region', () => {
-    const items = parseGdacsResponse(load('gdacs_mixed_regions.json'), koreaInput('gdacs'), now);
+    const items = parseGdacsApi(load('gdacs_mixed_regions.json'), koreaInput('gdacs'), now);
     expect(items).toHaveLength(1);
     expect(items[0].evidence?.eventCountry).toBe('KR');
   });

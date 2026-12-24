@@ -747,10 +747,6 @@ export function dbSaveTenantCookies(tenantId: string, domain: string, cookies: P
   saveSavedState('domain_cookies_v2', tenantId, domain, scope, cookies, lim);
 }
 
-export function dbSaveDomainCookies(domain: string, cookies: PersistedCookie[]): void {
-  dbSaveTenantCookies('legacy', domain, cookies);
-}
-
 /** そのサイトの保存した Cookie（ホスト名ごと）と localStorage（オリジンごと）を消す（エラーの画面から保存した札を、次に戻さないため）。 */
 export function dbDeleteTenantSession(tenantId: string, domain: string, origin: string, scope = 'default'): void {
   try {
@@ -775,19 +771,11 @@ export function dbGetTenantCookies(tenantId: string, domain: string, scope = 'de
   }
 }
 
-export function dbGetDomainCookies(domain: string): PersistedCookie[] | undefined {
-  return dbGetTenantCookies('legacy', domain);
-}
-
 // localStorage の鍵（表の domain の列）は、オリジン（例 https://example.com・http://127.0.0.1:8080）。localStorage は、オリジンごとのもの。
 // 以前のホスト名だけの鍵の行は読まない（期限が来たら、定期の掃除が消す）
 /** storage が null なら、上限を超えた値として扱う（保存せず、同じ場所の前の保存も消す） */
 export function dbSaveTenantStorage(tenantId: string, origin: string, storage: Record<string, string> | null, scope = 'default', lim: Limits = limits()): void {
   saveSavedState('domain_storage_v2', tenantId, origin, scope, storage, lim);
-}
-
-export function dbSaveDomainStorage(origin: string, storage: Record<string, string>): void {
-  dbSaveTenantStorage('legacy', origin, storage);
 }
 
 export function dbGetTenantStorage(tenantId: string, origin: string, scope = 'default', lim: Limits = limits()): Record<string, string> | undefined {
@@ -797,10 +785,6 @@ export function dbGetTenantStorage(tenantId: string, origin: string, scope = 'de
   } catch {
     return undefined;
   }
-}
-
-export function dbGetDomainStorage(origin: string): Record<string, string> | undefined {
-  return dbGetTenantStorage('legacy', origin);
 }
 
 /** サーバー終了時の SQLite データベース安全クローズ */

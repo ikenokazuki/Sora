@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { closeDb } from '../../db.js';
-import { getEvidenceDetails, getEvidencePage, saveCountryContext } from './db.js';
+import { getEvidencePage, saveCountryContext } from './db.js';
 import { minimalReport } from '../../test_fixtures/country_report.js';
 import type { EvidenceDetail } from './detail.js';
 import { createIntelligenceRoutes } from '../../routes/intelligence.js';
@@ -57,7 +57,7 @@ describe('evidence pages', () => {
     const ids = [...first.items, ...second.items].map((item) => item.evidenceId);
     expect(new Set(ids).size).toBe(61);
     expect(second.nextCursor).toBeUndefined();
-    expect(getEvidenceDetails('ctx-page-1', 'legacy', [details[0].evidenceId])).toHaveLength(1);
+    expect(getEvidencePage('ctx-page-1', 'legacy', { ids: [details[0].evidenceId] }).items).toHaveLength(1);
   });
 
   test('an empty id list reads the first page, the same as no ids (audit fork C #6)', () => {
@@ -69,7 +69,7 @@ describe('evidence pages', () => {
 
   test('foreign context ids and tampered cursors are rejected', () => {
     saveWithReport('ctx-page-1', [makeDetail(0)]);
-    expect(getEvidenceDetails('ctx-other', 'legacy', ['e-000'])).toEqual([]);
+    expect(getEvidencePage('ctx-other', 'legacy', { ids: ['e-000'] }).items).toEqual([]);
     expect(getEvidencePage('ctx-other', 'legacy', { limit: 40 }).items).toEqual([]);
     expect(() => getEvidencePage('ctx-page-1', 'legacy', { cursor: 'broken' })).toThrow(RangeError);
     const first = getEvidencePage('ctx-page-1', 'legacy', { limit: 40 });

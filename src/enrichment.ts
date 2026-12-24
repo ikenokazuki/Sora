@@ -574,11 +574,6 @@ function coverageWords(query: string): string[] {
   return [...out];
 }
 
-/** クエリ関連ハイライト抽出（本文だけが要るときの入口。中身は extractQueryHighlightDetails） */
-export function extractQueryHighlights(content: string, query: string, maxHighlights = 3): string[] {
-  return extractQueryHighlightDetails(content, query, { maxHighlights }).highlights;
-}
-
 /** ドメインフィルタリング (includeDomains / excludeDomains) */
 export function filterByDomains(
   items: any[],

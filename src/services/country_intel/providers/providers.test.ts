@@ -2,8 +2,8 @@ import { describe, expect, setSystemTime, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseGdeltEventsResponse } from './gdelt_events.js';
-import { buildGdacsUrl, parseGdacsResponse } from './gdacs.js';
-import { buildWorldBankUrl, parseWorldBankResponse } from './worldbank.js';
+import { buildGdacsUrl, parseGdacsApi } from './gdacs.js';
+import { buildWorldBankUrl, parseWorldBankIndicator, WORLD_BANK_INDICATORS } from './worldbank.js';
 import { buildNagerUrl, parseNagerResponse } from './nager.js';
 import type { ProviderInput } from '../provider_registry.js';
 import { resetProviderHttpState } from '../provider_http.js';
@@ -26,17 +26,16 @@ describe('structured providers', () => {
   });
   test('gdacs parses disaster alert with event country', () => {
     expect(buildGdacsUrl()).toContain('https://www.gdacs.org/gdacsapi/api/events/geteventlist/SEARCH');
-    const [item] = parseGdacsResponse(load('gdacs.json'), baseInput('gdacs'), now);
+    const [item] = parseGdacsApi(load('gdacs.json'), baseInput('gdacs'), now);
     expect(item.evidence?.eventCountry).toBe('KR');
     expect(item.evidence?.sourceType).toBe('structured_dataset');
     expect(item.evidence?.latencyClass).toBe('near_realtime');
   });
   test('world bank emits temporal observation, not event', () => {
     expect(buildWorldBankUrl('KOR')).toContain('https://api.worldbank.org/v2/country/KOR/indicator/NY.GDP.MKTP.CD');
-    const [item] = parseWorldBankResponse(load('worldbank.json'), baseInput('worldbank'));
-    expect(item.metric?.current).toBe(1712345678901.5);
-    expect(item.metric?.key).toBe('worldbank:NY.GDP.MKTP.CD');
-    expect(item.evidence).toBeUndefined();
+    const parsed = parseWorldBankIndicator(load('worldbank.json'), WORLD_BANK_INDICATORS[0], buildWorldBankUrl('KOR'), baseInput('worldbank'));
+    expect(parsed?.metric.current).toBe(1712345678901.5);
+    expect(parsed?.metric.key).toBe('worldbank:NY.GDP.MKTP.CD');
   });
   test('nager preserves calendar local date', () => {
     expect(buildNagerUrl(2026, 'KR')).toBe('https://date.nager.at/api/v3/publicholidays/2026/KR');

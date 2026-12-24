@@ -38,14 +38,6 @@ export interface SaveCountryContextOptions {
   limits?: StoreLimits;
 }
 
-export interface CountryIntelDbMetrics {
-  path: string;
-  mainBytes: number;
-  walBytes: number;
-  shmBytes: number;
-  totalBytes: number;
-}
-
 function epoch(value: string | number | undefined): number | null {
   if (value === undefined) return null;
   const timestamp = typeof value === 'number' ? value : Date.parse(value);
@@ -263,12 +255,6 @@ function detailsOf(contextId: string, ids: readonly string[]): EvidenceDetail[] 
     if (row) out.push(toEvidenceDetail(row));
   }
   return out;
-}
-
-/** 報告の根拠の詳細。ほかの利用者の報告と、期限の過ぎた報告の根拠は返さない */
-export function getEvidenceDetails(contextId: string, tenantId: string, ids: readonly string[], now = Date.now()): EvidenceDetail[] {
-  if (ids.length === 0 || !isLiveContext(contextId, tenantId, now)) return [];
-  return detailsOf(contextId, ids);
 }
 
 const PAGE_CURSOR_TTL_MS = 24 * 60 * 60 * 1000;
