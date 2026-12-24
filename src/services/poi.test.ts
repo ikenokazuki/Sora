@@ -8,15 +8,14 @@ const okResponse = (data: unknown) => Response.json(data);
 describe('openpoi service', () => {
   test('normalizes numbers, string coords, and empty coords', async () => {
     const fetchFn = async (url: string) => {
-      expect(url).toContain('center=139.7%2C35.69');
-      expect(url).toContain('radius=2000');
+      expect(url).toContain('limit=3');
       return okResponse({ count: 3, results: [
         { name: 'A', lat: 35.69, lng: 139.7, licenses: ['Apache-2.0'], attributions: ['x'] },
         { name: 'B', lat: '35.1', lng: '139.1', licenses: [], attributions: [] },
         { name: 'C', lat: '', lng: '', licenses: [], attributions: [] },
       ] });
     };
-    const r = await searchOpenPoi({ query: 'test', lat: 35.69, lon: 139.7, radiusMeters: 2000, limit: 3 }, fetchFn as never);
+    const r = await searchOpenPoi({ query: 'test', limit: 3 }, fetchFn as never);
     expect(r.count).toBe(3);
     expect(r.pois[0]).toMatchObject({ name: 'A', lat: 35.69, lng: 139.7 });
     expect(r.pois[1]).toMatchObject({ lat: 35.1, lng: 139.1 });
@@ -24,6 +23,46 @@ describe('openpoi service', () => {
     expect(r.source).toBe('openpoi');
     expect(r.attribution).toContain('openpoiapi.com/attribution.html');
   });
+  // 上流は、名前が検索語とちょうど同じ施設を、範囲に関係なく先頭に並べる（「図書館」で 20 件ほど）。半径も正方形で見る
+  const farFirst = [
+    ...Array.from({ length: 20 }, (_, i) => ({ name: '図書館', lat: 33 + i * 0.01, lng: 133 })),
+    { name: '角の図書館', lat: 35.7055, lng: 139.7219 }, // 正方形の中で、半径 2000m の外（約 2.6km）
+    { name: '座標のない図書館', lat: '', lng: '' },
+    ...Array.from({ length: 5 }, (_, i) => ({ name: `近くの図書館${i}`, lat: 35.69 + i * 0.001, lng: 139.7 })),
+  ];
+  const upstream = (urls: URL[]) => async (url: string) => {
+    urls.push(new URL(url));
+    const results = farFirst.slice(0, Number(new URL(url).searchParams.get('limit')));
+    return okResponse({ count: results.length, results });
+  };
+
+  test('a radius search returns only the facilities inside the radius, even when the upstream lists far exact names first', async () => {
+    const urls: URL[] = [];
+    const r = await searchOpenPoi({ query: '図書館', lat: 35.69, lon: 139.7, radiusMeters: 2000, limit: 3 }, upstream(urls) as never);
+    expect(urls[0].searchParams.get('center')).toBe('139.7,35.69');
+    expect(urls[0].searchParams.get('radius')).toBe('2000');
+    expect(r.pois.map((p) => p.name)).toEqual(['近くの図書館0', '近くの図書館1', '近くの図書館2']);
+    expect(r.count).toBe(3);
+  });
+
+  test('a bbox search returns only the facilities inside the box', async () => {
+    const r = await searchOpenPoi({ query: '図書館', bbox: '139.69,35.685,139.71,35.6925', limit: 10 }, upstream([]) as never);
+    expect(r.pois.map((p) => p.name)).toEqual(['近くの図書館0', '近くの図書館1', '近くの図書館2']);
+    expect(r.count).toBe(3);
+  });
+
+  test('a range search fails when no upstream result has readable coordinates, instead of answering that nothing is there', async () => {
+    const renamed = async () => okResponse({ count: 1, results: [{ name: '図書館', latitude: 35.69, longitude: 139.7 }] });
+    await expect(searchOpenPoi({ query: '図書館', lat: 35.69, lon: 139.7 }, renamed as never)).rejects.toThrow('no readable coordinates');
+  });
+
+  test('a search without a range keeps the upstream results and the requested limit', async () => {
+    const urls: URL[] = [];
+    const r = await searchOpenPoi({ query: '図書館', limit: 4 }, upstream(urls) as never);
+    expect(urls[0].searchParams.get('limit')).toBe('4');
+    expect(r.count).toBe(4);
+  });
+
   test('bbox takes priority over center and radius', async () => {
     const fetchFn = async (url: string) => {
       expect(url).toContain('bbox=');

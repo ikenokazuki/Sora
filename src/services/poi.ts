@@ -5,6 +5,7 @@ import { DEFAULT_MAX_BODY_BYTES, readJsonWithLimit } from '../net/safe_transport
 import { PoiSearchRequestSchema } from '../types.js';
 import { addressAttribution } from './address_attribution.js';
 import type { UnavailableItem } from './address_gaps.js';
+import { distanceMeters } from './address_geo_index.js';
 import type { PoiAddressAnnotation, PoiAddressInfo } from './address_poi.js';
 import { geocodeAddress, geocodingAttribution, type GeocodingResult } from './geocoding.js';
 
@@ -106,6 +107,22 @@ const defaultAnnotator: PoiAddressAnnotator = async (pois) => {
   return annotatePoiAddresses(getAddressContext(), pois);
 };
 
+/**
+ * 範囲を指定した検索で、上流に頼む件数。上流は、名前が検索語とちょうど同じ施設を、範囲に関係なく先頭に 20 件ほど並べ、
+ * 半径も正方形で見る（2026-12-24 に実測。東京駅から 2km の「図書館」は、先頭の 20 件が範囲の外）。多めに取り、こちらで絞る
+ */
+const RANGED_FETCH_LIMIT = 100;
+
+/** 施設が指定の範囲（bbox を優先し、無ければ中心からの半径）に入るかを見る関数。範囲の指定が無ければ undefined。座標の無い施設は入れない */
+function rangeFilter(bbox: string | undefined, lat: number | undefined, lon: number | undefined, radiusMeters: number): ((poi: PoiItem) => boolean) | undefined {
+  if (bbox) {
+    const [minLng, minLat, maxLng, maxLat] = bbox.split(',').map(Number);
+    return (poi) => poi.lat !== undefined && poi.lng !== undefined && poi.lng >= minLng && poi.lng <= maxLng && poi.lat >= minLat && poi.lat <= maxLat;
+  }
+  if (lat === undefined || lon === undefined) return undefined;
+  return (poi) => poi.lat !== undefined && poi.lng !== undefined && distanceMeters({ lat, lon }, { lat: poi.lat, lon: poi.lng }) <= radiusMeters;
+}
+
 export async function searchOpenPoi(
   rawInput: z.input<typeof PoiSearchRequestSchema>,
   fetchFn: PoiFetch = fetch,
@@ -147,7 +164,8 @@ export async function searchOpenPoi(
     params.set('center', `${lon},${lat}`);
     params.set('radius', String(input.radiusMeters ?? 5000));
   }
-  params.set('limit', String(input.limit ?? 10));
+  const inRange = rangeFilter(input.bbox, lat, lon, input.radiusMeters ?? 5000);
+  params.set('limit', String(inRange ? RANGED_FETCH_LIMIT : input.limit));
   const url = openPoiBaseUrl() + '/v1/search?' + params.toString();
   let res: Response;
   try {
@@ -169,7 +187,7 @@ export async function searchOpenPoi(
   if (!record || typeof record.count !== 'number' || !Array.isArray(record.results)) {
     throw new Error('OpenPOI envelope missing count/results');
   }
-  const pois = (record.results as unknown[])
+  const readable = (record.results as unknown[])
     .filter((r): r is Record<string, unknown> => typeof r === 'object' && r !== null)
     .flatMap((r) => {
       const item = normalizePoiItem(r);
@@ -177,8 +195,10 @@ export async function searchOpenPoi(
     });
   // 一覧はあるのに、名前の欄のある施設が 1 つも無い答えは、形の変化（件数だけの空の答えにしない）
   if ((record.results as unknown[]).length > 0 && !(record.results as Array<{ name?: unknown } | null>).some((r) => typeof r?.name === 'string')) throw new Error('OpenPOI results have no readable item');
+  if (inRange && readable.length > 0 && readable.every((poi) => poi.lat === undefined || poi.lng === undefined)) throw new Error('OpenPOI results have no readable coordinates');
+  const pois = inRange ? readable.filter(inRange).slice(0, input.limit) : readable;
   const addressNotes = input.withAddress && pois.length > 0 ? await attachAddresses(pois, annotate) : {};
-  return { ...(input.query ? { query: input.query } : {}), ...(centerResolved ? { centerResolved } : {}), count: record.count, pois, source: 'openpoi', attribution: OPENPOI_ATTRIBUTION, ...addressNotes };
+  return { ...(input.query ? { query: input.query } : {}), ...(centerResolved ? { centerResolved } : {}), count: pois.length, pois, source: 'openpoi', attribution: OPENPOI_ATTRIBUTION, ...addressNotes };
 }
 
 type AddressNotes = Pick<PoiSearchResult, 'addressAttribution' | 'addressIncomplete' | 'addressPending' | 'addressUnavailable'>;
