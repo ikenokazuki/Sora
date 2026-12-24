@@ -7,10 +7,6 @@ import { fetchProviderResponse, rethrowIfBusy } from '../provider_http.js';
 import type { ProviderFetch } from '../provider_http.js';
 export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.feed.searchPosts';
 
-export interface BlueskyRecord { text?: unknown; createdAt?: unknown; langs?: unknown; }
-export interface BlueskyCommit { operation?: unknown; collection?: unknown; did?: unknown; rkey?: unknown; time?: unknown; cursor?: unknown; record?: BlueskyRecord; }
-export interface BlueskyEnvelope { payload?: { collection?: unknown; operation?: unknown; did?: unknown; rkey?: unknown; time?: unknown; record?: BlueskyRecord } & BlueskyCommit; }
-
 export function buildBlueskySearchUrl(query: string, lang: string | undefined, limit = 25): string {
   const params = new URLSearchParams({ q: query, limit: String(limit), sort: 'latest' });
   if (lang) params.set('lang', lang);

@@ -79,16 +79,6 @@ export interface EventItem {
   };
 }
 
-export interface CookieParam {
-  name: string;
-  value: string;
-  domain?: string;
-  path?: string;
-  httpOnly?: boolean;
-  secure?: boolean;
-  sameSite?: 'Strict' | 'Lax' | 'None';
-}
-
 export interface FieldEvidence {
   value: string | number | boolean;
   source: 'jsonld' | 'dom' | 'meta';
@@ -108,22 +98,6 @@ export interface HighlightItem {
   text: string;
   score: number;
 }
-
-
-
-export interface RhoOptimizerCertificate {
-  scope: 'score_defined_objective_only';
-  valid: boolean;
-  solver: 'exact' | 'ar';
-  lowerBound: number;
-  upperBound: number;
-  relativeGap: number;
-  epsilon: number;
-  exact: boolean;
-  iterations: number;
-  postProcessed: boolean;
-}
-
 
 /** 決定論的証拠充足性観測量 (Evidence Diagnostics) - Soraは意味判定を行わず客観的観測値のみ返却 */
 export interface EvidenceDiagnostics {

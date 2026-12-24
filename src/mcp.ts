@@ -33,7 +33,7 @@ export {
   searchCatalog,
   SHARED_ACTIVATED_TOOLS,
 } from './mcp/registry.js';
-export type { GhostFetchModule, McpServerOptions, McpSessionState, SoraModule, ToolCatalogEntry } from './mcp/registry.js';
+export type { McpServerOptions, McpSessionState, SoraModule, ToolCatalogEntry } from './mcp/registry.js';
 export { buildSoraMcpInstructions, SORA_MCP_INSTRUCTIONS } from './mcp/instructions.js';
 
 /** createMcpServer が作ったサーバーのツール台帳（テストの読み取り用）。 */

@@ -126,7 +126,6 @@ import {
   fetchTweetsForUrlOrUser,
   extractOfficialXHandleFromWebResults,
   mergeRealtimeItemsWithDedup,
-  extractQueryHighlights,
   generateTextFragmentUrl,
   resolveCityId,
   executeBrowserActions,
@@ -146,10 +145,10 @@ import {
   dbDeleteCache,
   dbIncrementApiUsage,
   dbGetWatchTarget,
-  dbSaveDomainCookies,
-  dbGetDomainCookies,
-  dbSaveDomainStorage,
-  dbGetDomainStorage,
+  dbSaveTenantCookies,
+  dbGetTenantCookies,
+  dbSaveTenantStorage,
+  dbGetTenantStorage,
   isRenderStillBlockedOrBlank,
   getOrCreateHttpSession,
   closeHttpSession,
@@ -433,7 +432,7 @@ describe('web-fetcher Core Functions', () => {
     expect(excluded.map((i) => i.title)).not.toContain('Spam Blog');
   });
 
-  it('extractQueryHighlights should extract relevant sentences from long text (spaced and non-spaced Japanese)', () => {
+  it('extractQueryHighlightDetails should extract relevant sentences from long text (spaced and non-spaced Japanese)', () => {
     const content = `
       # イベント開催概要
       2026年9月15日に東京ドームで大型アイドルフェスが開催されます。
@@ -445,12 +444,12 @@ describe('web-fetcher Core Functions', () => {
     `;
 
     // 1. スペース区切りクエリ
-    const highlightsSpaced = extractQueryHighlights(content, '東京ドーム チケット 発売');
+    const highlightsSpaced = extractQueryHighlightDetails(content, '東京ドーム チケット 発売', { maxHighlights: 3 }).highlights;
     expect(highlightsSpaced.length).toBeGreaterThan(0);
     expect(highlightsSpaced[0]).toContain('東京ドーム');
 
     // 2. スペースなし日本語クエリ (Intl.Segmenter による自動分解)
-    const highlightsNoSpace = extractQueryHighlights(content, '東京ドームチケット発売日');
+    const highlightsNoSpace = extractQueryHighlightDetails(content, '東京ドームチケット発売日', { maxHighlights: 3 }).highlights;
     expect(highlightsNoSpace.length).toBeGreaterThan(0);
     expect(highlightsNoSpace[0]).toContain('東京ドーム');
 
@@ -460,7 +459,7 @@ describe('web-fetcher Core Functions', () => {
 
       東京ドームでのチケット発売日は2026年8月1日です。全席指定となります。
     `;
-    const highlightsDense = extractQueryHighlights(docWithTwoParagraphs, '東京ドーム チケット 発売');
+    const highlightsDense = extractQueryHighlightDetails(docWithTwoParagraphs, '東京ドーム チケット 発売', { maxHighlights: 3 }).highlights;
     expect(highlightsDense[0]).toContain('2026年8月1日');
 
     // 4. 見出し文脈の継承テスト (Heading Context Inheritance)
@@ -473,7 +472,7 @@ describe('web-fetcher Core Functions', () => {
       ## グッズ販売
       Tシャツやタオルなどのオフィシャルグッズを販売します。
     `;
-    const highlightsHeading = extractQueryHighlights(docWithHeadings, 'チケット 購入');
+    const highlightsHeading = extractQueryHighlightDetails(docWithHeadings, 'チケット 購入', { maxHighlights: 3 }).highlights;
     expect(highlightsHeading.length).toBeGreaterThan(0);
     expect(highlightsHeading[0]).toContain('全席指定で9,800円');
 
@@ -483,7 +482,7 @@ describe('web-fetcher Core Functions', () => {
 
       東京ドームチケット発売日は来週月曜日です。
     `;
-    const highlightsPhrase = extractQueryHighlights(docWithPhraseMatch, '東京ドームチケット発売日');
+    const highlightsPhrase = extractQueryHighlightDetails(docWithPhraseMatch, '東京ドームチケット発売日', { maxHighlights: 3 }).highlights;
     expect(highlightsPhrase.length).toBeGreaterThan(0);
     expect(highlightsPhrase[0]).toContain('来週月曜日');
 
@@ -530,7 +529,7 @@ describe('web-fetcher Core Functions', () => {
       ## ・待っていてね
       〈イントロ〉スタンダード倍速
     `;
-    const songHighlights = extractQueryHighlights(songNoteDoc, '君と見るそら　ソライロ　コール', 3);
+    const songHighlights = extractQueryHighlightDetails(songNoteDoc, '君と見るそら　ソライロ　コール', { maxHighlights: 3 }).highlights;
     // 相対スコア減衰カットオフと重要語カバレッジゲートにより、無関係な「Delight」等は排除されて1件のみ抽出される
     expect(songHighlights.length).toBe(1);
     const topHl = songHighlights[0];
@@ -551,7 +550,7 @@ describe('web-fetcher Core Functions', () => {
       'その他、辞書ベースのルールエンジンの改良も各地の研究所で続けられています。'.repeat(10), // 400文字
     ].join('\n\n');
 
-    const longHighlights = extractQueryHighlights(longArticle, '大規模言語モデル ハイブリッド');
+    const longHighlights = extractQueryHighlightDetails(longArticle, '大規模言語モデル ハイブリッド', { maxHighlights: 3 }).highlights;
     expect(longHighlights.length).toBeGreaterThan(0);
     expect(longHighlights[0]).toContain('大規模言語モデル（LLM）の台頭');
     expect(longHighlights[0]).toContain('ハイブリッド手法');
@@ -1910,7 +1909,7 @@ describe('Sora REST & MCP Endpoints', () => {
     try {
       const url = `http://127.0.0.1:${server.port}/cookie-persist`;
       const domain = '127.0.0.1';
-      dbSaveDomainCookies(domain, []); // 他テストの残留Cookieをクリア（DBはテスト間で共有）
+      dbSaveTenantCookies('legacy', domain, []); // 他テストの残留Cookieをクリア（DBはテスト間で共有）
       // 共有ブラウザのCookieJarはポートを区別しないため、127.0.0.1 の他テスト分も残る。CDPで一掃する。
       const { browser: cleanupBrowser } = await getBrowser();
       const cleanupPage = await cleanupBrowser.newPage();
@@ -1922,7 +1921,7 @@ describe('Sora REST & MCP Endpoints', () => {
       // 1回目: サーバーが Set-Cookie を返す。DBに永続化されるはず
       const first = await scrapeUrl({ tenantId: 'legacy', url, renderJs: true, noCache: true });
       expect(first.content).toContain('seen-cookie:false');
-      const saved = dbGetDomainCookies(domain);
+      const saved = dbGetTenantCookies('legacy', domain);
       expect(saved?.some((c) => c.name === 'sora_persist_test' && c.value === 'abc123')).toBe(true);
 
       // 2回目: 保存済みCookieが復元され、サーバーへ送り返されるはず
@@ -2034,12 +2033,12 @@ describe('Sora REST & MCP Endpoints', () => {
     try {
       const origin = `http://127.0.0.1:${server.port}`;
       const url = `${origin}/storage-persist`;
-      dbSaveDomainStorage(origin, {}); // 他テストの残留分をクリア
+      dbSaveTenantStorage('legacy', origin, {}); // 他テストの残留分をクリア
 
       // 1回目: localStorageは空。ページ側で値をセットする。DBに永続化されるはず
       const first = await scrapeUrl({ tenantId: 'legacy', url, renderJs: true, noCache: true });
       expect(first.content).toContain('seen-storage:none');
-      const saved = dbGetDomainStorage(origin);
+      const saved = dbGetTenantStorage('legacy', origin);
       expect(saved?.sora_storage_test).toBe('persisted_value');
 
       // 2回目: 保存済みlocalStorageがページロード前に復元されているはず
@@ -4006,19 +4005,19 @@ describe('Sora REST & MCP Endpoints', () => {
     await closeHttpSession('sora-test-b.example');
   });
 
-  it('dbSaveDomainCookies and dbGetDomainCookies should persist and retrieve cookies for a domain', () => {
+  it('dbSaveTenantCookies and dbGetTenantCookies should persist and retrieve cookies for a domain', () => {
     const cookies = [
       { name: 'session_id', value: 'abc123', domain: 'example.com', path: '/', secure: true, httpOnly: true },
     ];
-    dbSaveDomainCookies('example.com', cookies);
-    const retrieved = dbGetDomainCookies('example.com');
+    dbSaveTenantCookies('legacy', 'example.com', cookies);
+    const retrieved = dbGetTenantCookies('legacy', 'example.com');
     expect(retrieved).toBeDefined();
     expect(retrieved![0].name).toBe('session_id');
     expect(retrieved![0].value).toBe('abc123');
   });
 
-  it('dbGetDomainCookies should return undefined for a domain with no saved cookies', () => {
-    expect(dbGetDomainCookies('unknown-domain-xyz.example')).toBeUndefined();
+  it('dbGetTenantCookies should return undefined for a domain with no saved cookies', () => {
+    expect(dbGetTenantCookies('legacy', 'unknown-domain-xyz.example')).toBeUndefined();
   });
 
   it('fetchWithStealthBrowser requests should not leak cookies across each other via the shared browser context', async () => {
@@ -4051,13 +4050,13 @@ describe('Sora REST & MCP Endpoints', () => {
 
     const restoreLocalFetch = setLocalFetch('true');
     try {
-      dbSaveDomainCookies('127.0.0.1', []); // 他テストのDB永続化分をクリア
+      dbSaveTenantCookies('legacy', '127.0.0.1', []); // 他テストのDB永続化分をクリア
 
       await scrapeUrl({ tenantId: 'legacy', url: `http://127.0.0.1:${serverA.port}/set-cookie`, renderJs: true, noCache: true });
       // 今回実装したDB経由の正規の永続化(同一ドメインへの意図した引き継ぎ)ではなく、
       // ブラウザの生CookieJarが独立しているか（BrowserContext分離）だけを見たいので、
       // 1回目で書き込まれたDBの永続化分をここで明示的に消してから2回目を実行する。
-      dbSaveDomainCookies('127.0.0.1', []);
+      dbSaveTenantCookies('legacy', '127.0.0.1', []);
       const result = await scrapeUrl({ tenantId: 'legacy', url: `http://127.0.0.1:${serverB.port}/check-cookie`, renderJs: true, noCache: true });
       expect(result.content).toContain('leaked:false');
     } finally {
@@ -4139,15 +4138,15 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(grouped.get('fallback.example.com')![0].name).toBe('c');
   });
 
-  it('dbGetDomainCookies should filter out expired cookies and keep unexpired/session ones', () => {
+  it('dbGetTenantCookies should filter out expired cookies and keep unexpired/session ones', () => {
     const now = Date.now();
     const cookies = [
       { name: 'expired', value: 'old', domain: 'expiry-test.example', expiresAtMs: now - 60_000 },
       { name: 'fresh', value: 'new', domain: 'expiry-test.example', expiresAtMs: now + 60_000 },
       { name: 'session', value: 'nolimit', domain: 'expiry-test.example' }, // expiresAtMs未指定=セッションCookie
     ];
-    dbSaveDomainCookies('expiry-test.example', cookies);
-    const retrieved = dbGetDomainCookies('expiry-test.example');
+    dbSaveTenantCookies('legacy', 'expiry-test.example', cookies);
+    const retrieved = dbGetTenantCookies('legacy', 'expiry-test.example');
     const names = retrieved?.map((c) => c.name).sort();
     expect(names).toEqual(['fresh', 'session']);
   });

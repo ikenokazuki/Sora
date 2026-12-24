@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { sessionKey, getOrCreateHttpSession, closeHttpSession } from '../http_fetcher.js';
-import { dbSaveTenantCookies, dbGetTenantCookies, dbSaveDomainCookies, dbGetDomainCookies, dbSaveTenantStorage, dbGetTenantStorage } from '../db.js';
+import { dbSaveTenantCookies, dbGetTenantCookies, dbSaveTenantStorage, dbGetTenantStorage } from '../db.js';
 
 describe('tenant isolation (P1-SEC-02)', () => {
   test('sessionKey scopes by tenant and host', () => {
@@ -28,8 +28,8 @@ describe('tenant isolation (P1-SEC-02)', () => {
     dbSaveTenantCookies('tenantB', 'ck-iso.example', [{ name: 's', value: 'B' } as any]);
     expect(dbGetTenantCookies('tenantA', 'ck-iso.example')?.[0]?.value).toBe('A');
     expect(dbGetTenantCookies('tenantB', 'ck-iso.example')?.[0]?.value).toBe('B');
-    dbSaveDomainCookies('ck-legacy.example', [{ name: 's', value: 'L' } as any]);
-    expect(dbGetDomainCookies('ck-legacy.example')?.[0]?.value).toBe('L');
+    dbSaveTenantCookies('legacy', 'ck-legacy.example', [{ name: 's', value: 'L' } as any]);
+    expect(dbGetTenantCookies('legacy', 'ck-legacy.example')?.[0]?.value).toBe('L');
     expect(dbGetTenantCookies('tenantA', 'ck-legacy.example')).toBeUndefined();
     dbSaveTenantCookies('tenantA', 'ck-iso.example', []);
     dbSaveTenantCookies('tenantB', 'ck-iso.example', []);

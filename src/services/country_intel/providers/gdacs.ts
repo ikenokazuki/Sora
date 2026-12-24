@@ -157,10 +157,6 @@ export function parseGdacsApi(fixture: GdacsFixture, input: ProviderInput, now =
   });
 }
 
-export function parseGdacsResponse(fixture: GdacsFixture, input: ProviderInput, now = new Date()): AcquisitionItem[] {
-  return parseGdacsApi(fixture, input, now);
-}
-
 export interface GdacsFeedItem { title?: string; link?: string; description?: string; pubDate?: string; eventtype?: string; eventid?: string | number; episodeid?: string | number; country?: string; alertlevel?: string; }
 
 function feedField(entry: Record<string, unknown>, name: string): string | undefined {

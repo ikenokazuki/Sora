@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { matchGdacsRegion, parseGdacsApi, parseGdacsFeed, parseGdacsResponse, resolveGdacsUrl } from './gdacs.js';
+import { matchGdacsRegion, parseGdacsApi, parseGdacsFeed, resolveGdacsUrl } from './gdacs.js';
 import type { ProviderInput } from '../provider_registry.js';
 
 const fixtureDir = join(import.meta.dir, '..', 'fixtures', 'live-contracts');
@@ -13,7 +13,7 @@ describe('gdacs live contract', () => {
   test('legacy string-url fixtures keep parsing', () => {
     const korea: ProviderInput = { request: { region: 'KR' } as never, region: { id: 'KOR', name: 'South Korea', countryCode: 'KR', languages: [], aliases: [], confidence: 'high' }, queries: [] };
     const legacy = JSON.parse(readFileSync(join(import.meta.dir, '..', 'fixtures', 'gdacs.json'), 'utf8'));
-    const [item] = parseGdacsResponse(legacy, korea, now);
+    const [item] = parseGdacsApi(legacy, korea, now);
     expect(item.evidence?.eventCountry).toBe('KR');
     expect(item.detail?.providerItemId).toContain('TC');
   });

@@ -463,8 +463,6 @@ const ALLOWED: Record<string, string> = {
   'src/services/country_intel/providers/bluesky.ts#parseBlueskySearchResponse': '呼ぶ側が posts の配列を確かめてから渡す（違えば 502）',
   'src/services/country_intel/providers/usgs.ts#parseUsgsResponse': '呼ぶ側が JSON の型と features の配列を確かめてから渡す（違えば 502）',
   'src/services/country_intel/providers/gdacs.ts#parseGdacsApi': '同上（GDACS の API。型と features の配列）',
-  'src/services/country_intel/providers/gdacs.ts#parseGdacsResponse': 'src の中に呼ぶ側が無い（試験だけが使う）',
-  'src/services/country_intel/providers/worldbank.ts#parseWorldBankResponse': 'src の中に呼ぶ側が無い（試験だけが使う）',
   'src/services/country_intel/providers/baidu_hot.ts#parseBaiduHotHtml': '呼ぶ側は空なら次の段へ進み、全部の段が空なら 502（envelope unexpected）にする',
   'src/services/country_intel/providers/baidu_hot.ts#parseTopHubBaiduHtml': '同上（百度の熱搜の最後の段）',
   'src/services/country_intel/providers/so360_search.ts#parseSo360Html': '呼ぶ側は空なら 502（so360 result list envelope unexpected）にする',

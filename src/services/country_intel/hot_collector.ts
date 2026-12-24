@@ -28,11 +28,3 @@ export function toHotObservationInputs(sourceId: string, regionId: string, obser
     }];
   });
 }
-export type HotTopicChangeKind = 'new' | 'dropped' | 'rank_up' | 'rank_down' | 'steady';
-export interface HotTopicChange {
-  topicId: string;
-  kind: HotTopicChangeKind;
-  title: string;
-  previousRank?: number;
-  currentRank?: number;
-}

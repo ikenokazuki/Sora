@@ -29,11 +29,6 @@ export function buildWorldBankUrl(countryCode: string, indicator = 'NY.GDP.MKTP.
 
 export interface WorldBankSeriesPoint { date: string; value: number; }
 
-export function parseWorldBankResponse(fixture: WorldBankFixture, input: ProviderInput): AcquisitionItem[] {
-  const parsed = parseWorldBankIndicator(fixture, WORLD_BANK_INDICATORS[0], buildWorldBankUrl('XXX'), input);
-  return parsed ? [{ metric: parsed.metric }] : [];
-}
-
 export function parseWorldBankIndicator(fixture: WorldBankFixture, indicator: WorldBankIndicator, sourceUrl: string, input: ProviderInput, now = new Date()): { metric: TemporalMetric; detail: EvidenceDetail } | undefined {
   if (!Array.isArray(fixture) || !Array.isArray(fixture[1])) throw new ProviderHttpError(502, undefined, 'WorldBank envelope missing observations');
   const rows = fixture[1];

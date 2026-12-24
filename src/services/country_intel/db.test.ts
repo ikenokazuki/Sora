@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { applyMigrations, closeDb, initDatabase } from '../../db.js';
-import { getCountryContext, pruneCountryIntel, runMigrations, saveCountryContext, getEvidenceDetails } from './db.js';
+import { getCountryContext, pruneCountryIntel, runMigrations, saveCountryContext, getEvidencePage } from './db.js';
 import { makeDetail } from '../../test_fixtures/country_report.js';
 import type {
   CalendarEvent,
@@ -292,7 +292,7 @@ test('persists the report with its evidence details atomically, survives reopen,
   const reopened = initDatabase();
   expect(reopened.query('SELECT id FROM watch_targets').get()).toEqual({ id: 'watch-existing' });
   expect(getCountryContext('ctx_test', 'legacy')).toEqual(itemReport);
-  expect(getEvidenceDetails('ctx_test', 'legacy', ['e-001'])).toHaveLength(1);
+  expect(getEvidencePage('ctx_test', 'legacy', { ids: ['e-001'] }).items).toHaveLength(1);
   for (const table of UNREAD_TABLES) {
     expect([table, reopened.query<{ count: number }, []>(`SELECT count(*) AS count FROM ${table}`).get()!.count]).toEqual([table, 0]);
   }
@@ -346,8 +346,8 @@ test('persists evidence details with context links and survives reopen', () => {
   const itemEvidence = evidence('evidence-detail', now);
   saveCountryContext(report('ctx-detail-1', now, itemEvidence, event('event-detail', itemEvidence.id, now)), details);
   closeDb();
-  expect(getEvidenceDetails('ctx-detail-1', 'legacy', ['evd-test-1'])).toEqual(details);
-  expect(getEvidenceDetails('ctx-other', 'legacy', ['evd-test-1'])).toEqual([]);
+  expect(getEvidencePage('ctx-detail-1', 'legacy', { ids: ['evd-test-1'] }).items).toEqual(details);
+  expect(getEvidencePage('ctx-other', 'legacy', { ids: ['evd-test-1'] }).items).toEqual([]);
 });
 
 test('saves the report when a provider date in an evidence detail is unreadable, and leaves that date empty (audit C1)', () => {
@@ -355,7 +355,7 @@ test('saves the report when a provider date in an evidence detail is unreadable,
   const itemEvidence = evidence('evidence-bad-date', now);
   const detail = { ...makeDetail(3), publishedAt: 'Mon, 01 Dec 2026 11:00:00 IST', occurredAt: 'soon' };
   saveCountryContext(report('ctx-bad-date', now, itemEvidence, event('event-bad-date', itemEvidence.id, now)), [detail]);
-  const [saved] = getEvidenceDetails('ctx-bad-date', 'legacy', ['e-003']);
+  const [saved] = getEvidencePage('ctx-bad-date', 'legacy', { ids: ['e-003'] }).items;
   expect(saved.publishedAt).toBeUndefined();
   expect(saved.occurredAt).toBeUndefined();
   expect(saved.blocks).toEqual(detail.blocks);

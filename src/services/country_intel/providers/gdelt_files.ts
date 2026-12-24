@@ -64,13 +64,6 @@ export function filterGdeltRowsForRegion(rows: readonly GdeltEventRow[], region:
   return rows.filter((row) => normalizeProviderCountryCode('gdelt_geo', row.ActionGeo_CountryCode) === wanted);
 }
 
-export interface GdeltWindowDeps {
-  listExportUrls: () => Promise<string[]>;
-  fetchExport: (url: string, signal: AbortSignal) => Promise<string>;
-  onRows?: (rows: GdeltEventRow[], url: string) => void;
-  maxFilesPerRun?: number;
-  signal: AbortSignal;
-}
 export const GDELT_EXPORT_ZIP_BYTES_MAX = 5 * 1024 * 1024;
 export const GDELT_EXPORT_CSV_CHARS_MAX = 50 * 1024 * 1024;
 

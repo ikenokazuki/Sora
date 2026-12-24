@@ -11,7 +11,7 @@ import { closeDb } from '../../db.js';
 import { createMcpServer } from '../../mcp.js';
 import { createIntelligenceRoutes, type IntelligenceRouteDeps } from '../../routes/intelligence.js';
 import { makeDetail, minimalReport } from '../../test_fixtures/country_report.js';
-import { getCountryContext, getEvidenceDetails, getEvidencePage, saveCountryContext } from './db.js';
+import { getCountryContext, getEvidencePage, saveCountryContext } from './db.js';
 import { researchCountryContext } from './report.js';
 
 const A = 'name:alice';
@@ -39,12 +39,12 @@ describe('DB: 報告と根拠は、持ち主だけが読める', () => {
 
     expect(getCountryContext('ctx-a', A)?.contextId).toBe('ctx-a');
     expect(getEvidencePage('ctx-a', A).totalStored).toBe(1);
-    expect(getEvidenceDetails('ctx-a', A, ['e-001']).map((detail) => detail.evidenceId)).toEqual(['e-001']);
+    expect(getEvidencePage('ctx-a', A, { ids: ['e-001'] }).items.map((detail) => detail.evidenceId)).toEqual(['e-001']);
 
     expect(getCountryContext('ctx-a', B)).toBeUndefined();
     expect(getEvidencePage('ctx-a', B)).toEqual({ ...getEvidencePage('nope', B), contextId: 'ctx-a' });
     expect(getEvidencePage('ctx-a', B, { ids: ['e-001'] })).toEqual({ contextId: 'ctx-a', items: [], totalStored: 0, missingIds: ['e-001'] });
-    expect(getEvidenceDetails('ctx-a', B, ['e-001'])).toEqual([]);
+    expect(getEvidencePage('ctx-a', B, { ids: ['e-001'] }).items).toEqual([]);
   });
 
   test('前の版の報告（持ち主は legacy）は、鍵なしの利用者だけが読める', () => {

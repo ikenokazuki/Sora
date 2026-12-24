@@ -9,7 +9,6 @@ import { EXPLICIT_ONLY_MODULES, type SoraModule } from '../modules.js';
 import type { XPostDetailProvider } from '../services/x_detail.js';
 
 export { EXPLICIT_ONLY_MODULES, type SoraModule };
-export type GhostFetchModule = SoraModule; // backward-compatibility alias
 
 export interface McpServerOptions {
   modules?: (SoraModule | 'all')[];
