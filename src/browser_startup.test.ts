@@ -36,8 +36,8 @@ const profile = (name: string, withFile = true) => {
 };
 /** Chromium のふりをする別プロセス: 引数に --user-data-dir=<path> を持って、生きている */
 const liveChromium = (path: string) => {
-  // exec にしない（sh が sleep に置き換わると、引数が消える）。`; true` で、sh が子として sleep を動かし続ける
-  const child = Bun.spawn(['sh', '-c', 'sleep 60; true', 'sh', `--user-data-dir=${path}`], { stdout: 'ignore', stderr: 'ignore' });
+  // sh の組み込みの read で、標準入力を待つ。sleep などを起こすと、分かれた直後の子が同じ引数を持ち、親だけを止めたときに残ることがある
+  const child = Bun.spawn(['sh', '-c', 'read _', 'sh', `--user-data-dir=${path}`], { stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' });
   children.push({ pid: child.pid });
   return child.pid;
 };

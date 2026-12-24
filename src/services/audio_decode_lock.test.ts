@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, spyOn, test } from 'bun:test';
 import dgram from 'node:dgram';
 import net from 'node:net';
+import type { BrowserContext } from 'puppeteer-core';
 import { closeSharedBrowser, getBrowser, resolveChromiumPath } from '../browser_engine.js';
 import { isEgressGatewayEnabled, isEgressGatewayStarted, stopEgressGateway } from '../net/egress.js';
 import { wavBytes } from '../test_fixtures/audio.js';
@@ -215,17 +216,32 @@ describe.skipIf(!resolveChromiumPath())('デコード用のコンテキストと
     await closeSharedBrowser();
   });
 
-  test('対照: 閉じていないコンテキスト・ページは、ローカルのサーバーに、HTTP も TCP・UDP も届く（この試験が、届かないだけで通らないことの確認）', async () => {
-    const { browser } = await getBrowser();
+  /** Chromium への操作が、時間内に返事をしなかった */
+  class StuckStep extends Error {}
+  const step = async <T>(name: string, work: Promise<T>): Promise<T> => {
+    let timer: Timer | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new StuckStep(`Chromium の操作「${name}」が 20 秒たっても終わらない`)), 20_000);
+    });
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const reachesWhenOpen = async () => {
+    const { browser } = await step('起動', getBrowser());
     const server = hitServer();
-    const context = await browser.createBrowserContext();
+    let context: BrowserContext | undefined;
     // Sora のブラウザは、ゲートウェイを使わないとき、新しいページ・iframe・移動の文書の要求も、Sora の IP の方針で検査する（ローカルのサーバーは断る）。
     // この対照は、デコードの閉じ方だけを見るので、内部への取得を許す設定で、その検査を外す
     const allowPrivate = process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
     process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = 'true';
     try {
-      const page = await context.newPage();
-      const result = await page.evaluate(reachOut, server.target, server.port, true);
+      context = await step('コンテキストを作る', browser.createBrowserContext());
+      const page = await step('ページを開く', context.newPage());
+      const result = await step('ページの中の通信', page.evaluate(reachOut, server.target, server.port, true));
       await new Promise((resolve) => setTimeout(resolve, 1000));
       expect(result).toEqual({ main: 'reached', fromWorker: 'reached' });
       // 移動先のページが、アイコン（/favicon.ico）も取りに来ることがあるので、含まれていることを確かめる
@@ -234,19 +250,33 @@ describe.skipIf(!resolveChromiumPath())('デコード用のコンテキストと
       // 始まる前にページが移動すると取り消されるので（混んだ CI で 1 回、どちらも届かなかった）、届いていなければ、移動しないページで試し直す
       const speculated = () => server.paths.has('/link_prerender') || server.paths.has('/spec_prefetch');
       if (!speculated()) {
-        const again = await context.newPage();
-        await again.evaluate(speculateOnly, server.target);
+        const again = await step('先読みのページを開く', context.newPage());
+        await step('先読み', again.evaluate(speculateOnly, server.target));
         for (const deadline = Date.now() + 10_000; !speculated() && Date.now() < deadline; ) await new Promise((resolve) => setTimeout(resolve, 100));
       }
       expect(speculated()).toBe(true);
       expect(server.contacts()).toBeGreaterThan(9);
+      await step('コンテキストを閉じる', context.close());
+      context = undefined;
     } finally {
       if (allowPrivate === undefined) delete process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK;
       else process.env.SORA_FETCH_ALLOW_PRIVATE_NETWORK = allowPrivate;
-      await context.close();
+      context?.close().catch(() => undefined); // 失敗の途中。止まっているかもしれないので、待たない
       server.stop();
     }
-  }, 60000);
+  };
+
+  test('対照: 閉じていないコンテキスト・ページは、ローカルのサーバーに、HTTP も TCP・UDP も届く（この試験が、届かないだけで通らないことの確認）', async () => {
+    try {
+      await reachesWhenOpen();
+    } catch (error) {
+      if (!(error instanceof StuckStep)) throw error;
+      // CI で 1 回、60 秒止まった（2026-12-23。手元の 228 回では再現せず、原因は不明）。止まった操作を残し、新しいブラウザで 1 回だけやり直す
+      console.warn(`${error.message}。新しいブラウザでやり直す`);
+      await step('ブラウザを閉じる', closeSharedBrowser());
+      await reachesWhenOpen();
+    }
+  }, 120_000);
 
   test('閉じたコンテキスト・ページは、fetch・Worker・WebSocket・prerender・投機的な取得・WebRTC・ポップアップ・iframe・ページの移動のどれも、ローカルのサーバーに、つなぎだけでも届かない', async () => {
     const { browser } = await getBrowser();
