@@ -82,7 +82,7 @@ describe('(2) 旧名（LEGACY）が残っていない', () => {
 
   test('README・docs・scripts・src・packages・plugins・設定ファイル・workflow に、旧名が語として無い（RELEASE_NOTES.md は対象外）', () => {
     const targets = [
-      'README.md', 'README.en.md', 'Containerfile', 'smithery.yaml', 'package.json',
+      'README.md', 'Containerfile', 'smithery.yaml', 'package.json',
       ...docsFiles(), ...files('scripts'), ...files('src').filter((f) => !OLD_NAME_TESTS.includes(f)),
       ...files('packages'), ...files('plugins'), ...files('.github'),
     ];
@@ -101,7 +101,7 @@ describe('(3) 設定ファイル・文書・CI の名前が登録簿にある', 
   const DOCS_ONLY = new Set(['SORA_URL']);
 
   test('Containerfile・smithery.yaml・workflow・README・docs の SORA_* が登録簿にある', () => {
-    const targets = ['Containerfile', 'smithery.yaml', ...workflowFiles(), 'README.md', 'README.en.md', ...docsFiles()];
+    const targets = ['Containerfile', 'smithery.yaml', ...workflowFiles(), 'README.md', ...docsFiles()];
     // `SORA_*`・`SORA_GCC_` のような接頭辞の言及（`_` で終わる語）は、その接頭辞の名前が登録簿にあればよい
     const known = (w: string) => KNOWN.has(w) || DOCS_ONLY.has(w) || (w.endsWith('_') && [...KNOWN].some((k) => k.startsWith(w)));
     const hits = targets.flatMap((f) => lines(f).flatMap((line, i) =>

@@ -4,7 +4,7 @@
 
 - **ライセンスを、Business Source License 1.1 から [Apache License 2.0](LICENSE) に変えました。** 有料のサービスへの組み込みを含めて、自由に使えます。v5.1.0 までの版は、それぞれの版の `LICENSE` のとおりです。
 - **MCP のツールを、最初から 33 個とも見せるのを既定にしました（`SORA_MCP_DEFER_TOOLS` の既定を `true` から `false` に）。** これまでは 13 個だけを見せ、残りは `search_tools` で有効化する形でした。隠れたツール（住所・荷物の追跡・HS コードなど）に AI が気づかず、Web 検索や記憶で答えていたためです。
-  - `tools/list` は約 2 万 5 千字から約 6 万 2 千字に増えます。Claude Code のように、自前のツール検索を持つクライアントには、ほとんど影響しません。持たないクライアントで、AI が読む量を減らしたいときは、`SORA_MCP_DEFER_TOOLS=true` で今までの形に戻せます。
+  - `tools/list` は約 2 万 5 千字から約 6 万 2 千字（Claude Haiku 5.5 で約 17,000 トークンから約 40,000 トークン）に増えます。Claude Code のように、自前のツール検索を持つクライアントには、ほとんど影響しません。持たないクライアントで、AI が読む量を減らしたいときは、`SORA_MODULES` で使う分野だけに絞ってください（[設定の例と目安](README.md#使う分野だけに絞る)）。`SORA_MCP_DEFER_TOOLS=true` で今までの形に戻すこともできます。
   - `search_tools` で有効化する手順は、要らなくなりました（呼んでも、エラーにはなりません）。
 
 ## 直したこと
@@ -14,7 +14,7 @@
 
 ## そのほか
 
-- **README を短い入口に書き直し、英語版（[README.en.md](README.en.md)）を足しました。** これまでの README の内容は、[docs/reference.md](docs/reference.md) に移しました。README の節へのリンクは、このファイルに付け替えてください。
+- **README を短い入口に書き直しました。** これまでの README の内容は、[docs/reference.md](docs/reference.md) に移しました。README の節へのリンクは、このファイルに付け替えてください。
 - **エラーや警告の文の「README 4.5」などの案内を、`docs/reference.md 4.5` に直しました。**
 - **MCP の公式レジストリ（registry.modelcontextprotocol.io）に、`io.github.ikenokazuki/sora` として登録するようにしました。** 版を出すたびに自動で登録します。
 - `NOTICE` に、同梱の yahoo-search-mcp（MIT License）の表示を足しました。
