@@ -1,6 +1,39 @@
 import { addressEnabled } from '../services/address_config.js';
 import { isModuleActive, type SoraModule } from './registry.js';
 
+/**
+ * 先頭に置く、分野からツールへの対応表。Claude Code は instructions を先頭の約 2,000 字で切るので、隠れているツールの名前は、
+ * ここに無いとモデルに届かない（届かないと、search_tools があっても、Web 検索や記憶で答える。docs/evaluations/tool-discovery/）。
+ */
+function toolGuide(hasMod: (mod: SoraModule) => boolean): string[] {
+  const web = hasMod('web');
+  const rows: Array<[boolean, string]> = [
+    [hasMod('disaster') && addressEnabled(), 'Japanese address, postal code, or coordinates to address: `lookup_address`'],
+    [hasMod('disaster'), "Elevation or a place's coordinates: `get_place_info`. Shops and facilities nearby: `search_poi`"],
+    [hasMod('disaster'), 'Warnings, earthquakes: `get_disaster_info`. Road closures: `search_road_traffic`'],
+    [hasMod('life'), 'Weather: `get_weather`. Trains: `search_route`. Flights: `get_flight_status`. Parcels: `track_package`'],
+    [hasMod('gov'), 'Japanese laws: `search_laws`. Diet debates: `search_diet_minutes`'],
+    [hasMod('trade'), 'HS/HTS code: `lookup_hs`. CPSC, FDA, EUDR: `check_regulations`. Full product check: `check_product_compliance`. GCC: `generate_gcc_certificate`'],
+    [hasMod('youtube'), 'YouTube URL (video or channel): `get_youtube`'],
+    [hasMod('yahoo'), 'Images, news, video search: `search_media`. Trends, related keywords: `search_keywords`. X posts: `search_realtime`. Q&A: `search_chiebukuro`'],
+    [web, 'Other social posts: `search_social_posts`, `fetch_social_post`'],
+    [hasMod('music'), 'Songs, albums: `search_music`'],
+    [hasMod('lyrics'), 'Lyrics: `get_lyrics`'],
+    [hasMod('shazam'), 'Name the song in an audio file: `recognize_song`'],
+    [hasMod('intel'), "A country's politics, economy, safety: `research_country_context`. A saved report by contextId: `get_country_context`"],
+    [web, 'One page or PDF: `scrape`. Whole site or its URL list: `crawl_site`'],
+    [hasMod('browser'), 'Click or type on a page: `browser_action`'],
+    [hasMod('media') || web, 'Image URL: `inspect_image`'],
+    [hasMod('watch'), 'Page change alerts: `watch`'],
+    [web, 'Anything else: `search_web`, or `search_deep` for research'],
+  ];
+  return [
+    '# Sora: Japanese and official data from the original sources',
+    "For these topics, always call the tool, even if you think you know the answer: codes, addresses, heights and schedules recalled from memory are often wrong. If a tool named here is missing from your tool list, it is hidden: call `search_tools` with its name to turn it on, then call it. Your client's own tool search cannot see hidden tools.",
+    ...rows.filter(([active]) => active).map(([, text]) => `- ${text}`),
+  ];
+}
+
 export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[]): string {
   const hasMod = (mod: SoraModule) => isModuleActive(mod, activeModules);
 
@@ -21,17 +54,13 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
   const hasMedia = hasMod('media') || hasWeb;
 
   const lines: string[] = [
-    '# Sora MCP Server - AI Interaction & Tool Routing Guidelines',
+    ...toolGuide(hasMod),
     '',
     '## 1. Zero-Refusal & Active Investigation Policy',
     '- **NEVER refuse to answer or give up by claiming "a specific tool is not available"** (e.g. "I have no tool for live concert schedules, business hours, release dates.").',
   ];
 
-  if (hasWeb) {
-    lines.push(
-      '- If a query asks for factual, real-time, time-sensitive, or external information not covered by a Tier 1 specialized domain tool, **you MUST use `search_deep` or `search_web`**.',
-    );
-  } else {
+  if (!hasWeb) {
     lines.push(
       '- If a query asks for factual, real-time, time-sensitive, or external information, actively investigate using the currently available tools and modules without inventing data.',
     );
@@ -41,9 +70,8 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
     '',
     '## 2. Dynamic Tool Discovery Protocol',
     '- **Visible Tools**: If the required specialized tool is present in the current model tool definitions, call it directly without discovery or activation.',
-    '- **Catalog vs Model Context**: MCP tools/list is the server catalog; the host may expose only a subset of those definitions to the model.',
-    '- **Host Deferred Loading**: If the host provides tool discovery, use the host-provided tool search to load a missing definition; Sora search_tools is then not needed.',
-    '- **Legacy Sora Activation**: Otherwise, if the server uses deferred activation, call search_tools with relevant keywords, then wait for the host to load its input schema before calling the tool (a name in search output alone is not callable).',
+    '- **Listed but not loaded**: MCP tools/list is the server catalog; the host may expose only a subset of it to the model. Load a listed tool with the host-provided tool search.',
+    '- **Hidden by Sora**: A Sora tool missing from tools/list cannot be found by the host-provided tool search. Call search_tools with its name or keywords, then wait for the host to load its input schema before calling the tool (a name in search output alone is not callable).',
     '- **Unavailable Modules**: If discovery cannot find the tool, its module may be disabled; use a safe available fallback without inventing data.',
     '- **Code Execution (preferred)**: If you can run code that reaches this server, call its REST API (`GET /tools` lists operations, `GET /tools/<name>` gives an input schema; operation names are the pre-v5 tool names, e.g. `normalize_address` not `lookup_address`, so find them with `GET /tools?q=<word>`; MCP-only modes like `listOnly` are absent there; see skill `sora-skill://sora-client`) and print only what you need. Otherwise call the MCP tools directly.',
   );
@@ -90,7 +118,7 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
       "3. Japan Weather, Domestic Transit & Flights (Japan Meteorological Agency direct CDN, Yahoo! Transit IC fares & transfer routes, airport flight delays & cancellations): Use 'life' tools (get_weather [CORE], search_route [CORE], get_flight_status).",
     );
     tier1Directives.push(
-      "4. Package & Delivery Tracking (Yamato Transport, Sagawa Express, Japan Post domestic & international/EMS, Seino, Fukuyama Transporting, UPS, FedEx, DHL Express delivery status & event history): Use 'track_package'. Discovery keywords: '荷物追跡'. Follow section 2 only when its definition is missing.",
+      "4. Package & Delivery Tracking (Yamato Transport, Sagawa Express, Japan Post domestic & international/EMS, Seino, Fukuyama Transporting, UPS, FedEx, DHL Express delivery status & event history): Use 'track_package'. Discovery keywords: '荷物追跡'.",
     );
   }
   if (hasDisaster) {
@@ -112,7 +140,7 @@ export function buildSoraMcpInstructions(activeModules?: (SoraModule | 'all')[])
   }
   if (hasIntel) {
     tier1Directives.push(
-      "8. Country & Region Intelligence (evidence-backed country context, calendars, polls, Japan projection; no sentiment or risk scores): Use 'research_country_context'; reopen a saved report or its evidence by contextId with get_country_context (part). Discovery keywords: '国地域'. Follow section 2 only when its definition is missing.",
+      "8. Country & Region Intelligence (evidence-backed country context, calendars, polls, Japan projection; no sentiment or risk scores): Use 'research_country_context'; reopen a saved report or its evidence by contextId with get_country_context (part). Discovery keywords: '国地域'.",
     );
   }
 

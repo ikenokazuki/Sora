@@ -5051,7 +5051,7 @@ describe('Sora REST & MCP Endpoints', () => {
     });
 
     it('createMcpServer should configure SORA_MCP_INSTRUCTIONS with zero-refusal and two-tier routing principles', () => {
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Tool Routing Guidelines');
+      expect(SORA_MCP_INSTRUCTIONS).toContain('Japanese and official data from the original sources');
       expect(SORA_MCP_INSTRUCTIONS).toContain('Zero-Refusal & Active Investigation Policy');
       expect(SORA_MCP_INSTRUCTIONS).toContain('Two-Tier Tool Decision Framework');
       expect(SORA_MCP_INSTRUCTIONS).toContain('MANDATORY TOOL CALL');

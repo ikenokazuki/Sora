@@ -455,9 +455,10 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
 
       expect(initialTools.length).toBe(13);
       const totalDescChars = initialTools.reduce((acc, t) => acc + t.descLength, 0);
-      expect(totalDescChars).toBeLessThan(3500);
+      // v5.1.1 で search_tools の説明に、隠れているツールの名前を全部載せて 3,625 字になり、合計の上限を 3,500 から 3,800 に、search_tools だけ 1 つの上限を 500 に上げた
+      expect(totalDescChars).toBeLessThan(3800);
       for (const t of initialTools) {
-        expect(t.descLength).toBeLessThan(400);
+        expect(t.descLength).toBeLessThan(t.name === 'search_tools' ? 500 : 400);
       }
     });
 
@@ -486,7 +487,8 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
       expect(toolChars).toBeLessThan(30000);
       // 2026-10-25 に YouTube の指示（10 番目）を足して 8,443 → 8,706 字になり、上限を 8,500 から 8,800 に上げた
       // v4.0.0 で YouTube のチャンネルのツール（v5.0.0 からは get_youtube）の案内を 10 番目に足して 8,756 → 8,881 字になり、上限を 8,800 から 9,000 に上げた（instructions の見直しは別の PR）
-      expect(instructionChars).toBeLessThan(9000);
+      // v5.1.1 で先頭に、分野からツールへの対応表を足して 8,989 → 10,163 字になり、上限を 9,000 から 10,300 に上げた（docs/evaluations/tool-discovery/）
+      expect(instructionChars).toBeLessThan(10300);
       expect(estimatedTokens).toBeLessThan(10000);
 
       await client.close();
@@ -788,6 +790,22 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
       expect(allInstructions).toContain('get_disaster_info');
       expect(allInstructions).toContain('search_road_traffic');
       expect(allInstructions).toContain('get_place_info');
+    });
+
+    it('names every tool in the first 2,000 characters, which is all that Claude Code passes to the model', () => {
+      const modules = ['all', 'lyrics', 'shazam'] as Parameters<typeof buildSoraMcpInstructions>[0];
+      const head = buildSoraMcpInstructions(modules).slice(0, 2000);
+      const names = Object.keys((createMcpServer({ modules, deferTools: false }) as any)._registeredTools).filter((n) => !n.startsWith('default'));
+      expect(names).toContain('recognize_song');
+      expect(names.filter((n) => !head.includes(`\`${n}\``))).toEqual([]);
+    });
+
+    it('search_tools lists exactly the hidden tools, for clients that do not read instructions', () => {
+      const registered = (createMcpServer({ deferTools: true }) as any)._registeredTools;
+      const hidden = Object.keys(registered).filter((n) => !n.startsWith('default') && !registered[n].enabled);
+      expect(hidden.length).toBe(20);
+      expect(registered.search_tools.description.match(/有効化する: (.+?)。/)?.[1].split('・').sort()).toEqual(hidden.sort());
+      expect((createMcpServer({ deferTools: false }) as any)._registeredTools.search_tools.description).not.toContain('今は表示されていない');
     });
 
     it('prefers host discovery and does not require activation before visible domain tools', () => {

@@ -529,7 +529,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 
 - **応答サイズ**: 平均 81KB（24〜240KB）。内訳は本文 Markdown 49%、X 投稿 31%、ハイライト 11%。
 - **待ち時間**: 1.1〜14.4 秒、中央値 3.3 秒。遅いときは、最も遅い 1 ページ（ブラウザ描画に昇格したページなど）が全体を律速します。
-- **`tools/list`**: 全 33 ツールで約 62,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 24,000 字です（`bun scripts/measure-context.ts`、2026-12-23）。
+- **`tools/list`**: 全 33 ツールで約 62,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 25,000 字です（`bun scripts/measure-context.ts`、2026-12-25）。
 
 | 目的 | 指定するもの | 内容と注意 |
 |---|---|---|
@@ -2859,7 +2859,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 
 | 環境変数名 | デフォルト値 | 説明 |
 |---|---|---|
-| `SORA_MCP_DEFER_TOOLS` | `true` | 包括ツール初期公開ハイブリッドモード（12 コアツール＋`search_tools` 常時露出＋特殊ツール遅延発見）を有効化するか。`false` で全 33 ツール静的一括ロード。stdio では常に無効です |
+| `SORA_MCP_DEFER_TOOLS` | `true` | 包括ツール初期公開ハイブリッドモード（12 コアツール＋`search_tools` 常時露出＋特殊ツール遅延発見）を有効化するか。`false` で全 33 ツール静的一括ロード。AI のクライアントが MCP の `instructions` を読まない場合は、隠れているツールに気づきにくいので `false` を勧めます（[測定](evaluations/tool-discovery/README.md)）。stdio では常に無効です |
 | `SORA_MCP_MAX_SESSIONS` | `100` | 同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていない（要求の処理の終わりから数えます。処理中のものは閉じません）セッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません。その利用者のセッションが、すべて要求の処理の途中なら、閉じずに `429`（`Retry-After: 5`）で断ります）。セッションなしの単発の要求（1 回ごとに同じ大きさのサーバーを作ります）も、`strict` では、1 人が同時に動かせるのは同じ数までで、超えた要求は `429`（`Retry-After: 5`）で断ります。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total`・`sora_mcp_stateless_tenant_limit_total` で確認できます |
 | `SORA_MCP_OUTPUT_SCHEMA` | `false` | `true` で `tools/list` に各ツールの `outputSchema` を含めます。既定では省略してツール定義のサイズを抑えます（`tools/call` の `structuredContent` 検証は変わりません） |
 
@@ -3312,18 +3312,9 @@ robots.txt の本文は 512KiB まで、crawl でたどるリンクの URL は 8
 
 ## 7. ライセンス (License)
 
-本ソフトウェアは **[Business Source License 1.1 (BSL 1.1 / BUSL-1.1)](../LICENSE)** の下で公開されています。
+本ソフトウェアは **[Apache License 2.0](../LICENSE)** の下で公開されています（v5.1.0 までは Business Source License 1.1 でした）。商用でも無料で使え、改変・再配布・第三者へのサービスへの組み込みもできます。再配布するときは、`LICENSE` と [`NOTICE`](../NOTICE) を付けてください。
 
-- **自由・無料にご利用いただける用途**:
-  - 個人開発、学術研究、非商用利用
-  - 企業・組織内での自社システム向けセルフホスト利用（自社製品や社内ツールを支える内部バックエンドとして動作させること）
-  - ソースコードの改変・フォーク・内部共有
-- **禁止事項 (Restriction)**:
-  - 本ソフトウェア（またはその派生物）を、第三者向けの「有料クラウドサービス」「有料スクレイピング / 検索 API サービス」「マネージドサービス」として提供・再販すること。
-- **Change Date (オープンソース転換日)**:
-  - **2030年8月1日**（またはそれ以前）に、自動的に完全な **MIT License** に転換されます。
-
-詳細については [LICENSE](../LICENSE) をご確認ください。ただし `packages/audio-signature/`（npm の `audio-signature`）は、移植元に合わせて MIT License です（[packages/audio-signature/LICENSE](../packages/audio-signature/LICENSE)）。公開イメージには、`LICENSE`・[`NOTICE`](../NOTICE)・Apache License 2.0 の本文を `/usr/share/licenses/sora/` に入れています。
+ただし `packages/audio-signature/`（npm の `audio-signature`）は、移植元に合わせて MIT License です（[packages/audio-signature/LICENSE](../packages/audio-signature/LICENSE)）。公開イメージには、`LICENSE` と `NOTICE` を `/usr/share/licenses/sora/` に入れています。
 
 Copyright (c) 2026 ikeno
 
