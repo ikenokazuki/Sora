@@ -183,6 +183,27 @@ describe('X Long-form Detail Provider Tests (X1 - X12)', () => {
     expect(enriched[0].detailEnriched).toBe(true);
   });
 
+  it('全文を補う 2 件は同時に取り、答えの速さによらず、それぞれの投稿に入れる', async () => {
+    const long = '線香花火大会の開催概要についてお知らせいたします。'.padEnd(245, '。');
+    const items = ['2100871827090700001', '2100871827090700002', '2100871827090700003'].map((id) => ({ id, text: long }));
+    const calls: string[] = [];
+    let release = () => {};
+    const bothCalled = new Promise<void>((resolve) => { release = resolve; });
+    const provider: XPostDetailProvider = {
+      async fetchStatus(id) {
+        calls.push(id);
+        if (calls.length === 2) release();
+        await Promise.race([bothCalled, Bun.sleep(500).then(() => { throw new Error('2 件目を待たずに 1 件目だけを取っている'); })]);
+        if (id === items[0].id) await Bun.sleep(20); // 1 件目が後に終わる
+        return { statusId: id, text: `全文 ${id}`, provider: 'fxtwitter' };
+      },
+    };
+    const { items: enriched, fxCalls } = await enrichRealtimeItemsWithXDetail(items, '線香花火 時間', provider);
+    expect(calls).toEqual([items[0].id, items[1].id]);
+    expect(fxCalls).toBe(2);
+    expect(enriched.map((it) => it.text)).toEqual([`全文 ${items[0].id}`, `全文 ${items[1].id}`, long]);
+  });
+
   // ---------------------------------------------------------------------------
   // X8: Irrelevant long candidate is not fetched unconditionally
   // ---------------------------------------------------------------------------

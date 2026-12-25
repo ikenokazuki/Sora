@@ -1359,7 +1359,7 @@ Web ページを開き、クリック・テキスト入力・スクロール・�
 - **リアルタイム検索 (`POST /search/realtime` または `POST /realtime`)**: `{ "query": "イベント名", "sort": "popular", "limit": 20, "page": 1 }`
   - `sort`: `"recent"` (新着順, デフォルト) または `"popular"` (話題順 / エンゲージメント順)
   - 各ポストに `publishedTime` (ISO 8601 文字列), `author` (ユーザー名 + @アカウント名), `siteName: "X (Twitter)"` が統一フォーマットで自動付与されます。
-  - **X 長文投稿 (Note Tweet) 全文補完**: クエリ要求やスニペット省略記号（`…`）を検知し、上位候補を FxTwitter v2 API（最大 2 件、1,500ms fail-soft）で自動補完。完全な本文とメディアを取得可能です。
+  - **X 長文投稿 (Note Tweet) 全文補完**: クエリ要求やスニペット省略記号（`…`）を検知し、上位候補を FxTwitter v2 API（最大 2 件を同時に、5 秒まで。取れなければ元の投稿のまま）で自動補完。完全な本文とメディアを取得可能です。
   - X のリアルタイム検索は、Yahoo の JSON を直接取得します（同梱の検索バイナリは使いません）。Web 検索も直接取得が主で、失敗か 0 件のときだけ同梱バイナリで補います。画像・ニュース・知恵袋・サジェストは同梱バイナリです。動画も同梱バイナリですが、期間（`updated`）か動画サイト（`platform`）を絞ったときは直接取得します。
   - 検索演算子はYahoo公式仕様どおりに送信します: `id:xxx` (投稿者) / `@xxx` (宛先) / `#tag` / `-除外` / `(A B)` (OR) / `URL:value` / URL直接入力。複数語と組み合わせ可能です (例: `君と見るそら ライブ 出演 id:kimisora_JPN`)。
   - 構造化 `url` オプションは `URL:` 演算子として送信します。
@@ -2943,7 +2943,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 |---|---|---|
 | `SORA_X_DETAIL_BASE_URL` | `https://api.fxtwitter.com` | X の投稿の詳細を取る FxTwitter 互換の API（自前の FxEmbed など）の URL。起動のときに読みます |
 | `SORA_X_DETAIL_PROVIDER` | `true` | `off` で FxTwitter/FxEmbed による X の投稿の詳細の補完を無効化します（失敗しても検索は続きます）。起動のときに読みます |
-| `SORA_X_DETAIL_TIMEOUT_MS` | `1500` | X の投稿の詳細の取得 1 件の待ち時間の上限（ms）。起動のときに読みます |
+| `SORA_X_DETAIL_TIMEOUT_MS` | `5000` | X の投稿の詳細の取得 1 件の待ち時間の上限（ms）。起動のときに読みます |
 
 **OpenPOI**
 

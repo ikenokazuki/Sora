@@ -407,7 +407,8 @@ describe('X の投稿の詳細（FxTwitter 互換の API）', () => {
       spy.mockRestore();
     }
   }
-  const DEFAULT_CALL: [string, unknown] = ['https://api.fxtwitter.com/2/status/<id>', 1500];
+  // FxTwitter は、初めて照会する投稿に約 0.7〜2.7 秒かかり、X を 1 回につき 3.5 秒まで待ってやり直す。先に切ると、FxTwitter の側に結果が残らず、次も失敗する
+  const DEFAULT_CALL: [string, unknown] = ['https://api.fxtwitter.com/2/status/<id>', 5000];
 
   test('SORA_X_DETAIL_BASE_URL・SORA_X_DETAIL_TIMEOUT_MS は構築時に読む。URL の前後の空白と末尾の / は外す', async () => {
     expect(await detailCall({})).toEqual(DEFAULT_CALL);

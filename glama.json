@@ -2,7 +2,7 @@
   "name": "sora",
   "displayName": "Sora (All-in-One Web Scraping & Japan Infra MCP)",
   "description": "Ultra-fast web scraping, stealth browser automation, and Japanese public data and infrastructure tools for AI agents (33 MCP tools). Self-hosted in a single container.",
-  "version": "5.2.0",
+  "version": "5.2.1",
   "license": "Apache-2.0",
   "homepage": "https://github.com/ikenokazuki/Sora",
   "repository": {

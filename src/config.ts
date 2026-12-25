@@ -344,7 +344,7 @@ export const SETTINGS = {
     doc: 'X の投稿の詳細を取る FxTwitter 互換の API（自前の FxEmbed など）の URL。起動のときに読みます',
   },
   SORA_X_DETAIL_TIMEOUT_MS: {
-    area: 'x', kind: 'int', min: 1, default: 1500, legacy: ['FXTWITTER_TIMEOUT_MS'], legacyOnly: 'warn',
+    area: 'x', kind: 'int', min: 1, default: 5000, legacy: ['FXTWITTER_TIMEOUT_MS'], legacyOnly: 'warn',
     doc: 'X の投稿の詳細の取得 1 件の待ち時間の上限（ms）。起動のときに読みます',
   },
 

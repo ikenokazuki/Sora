@@ -89,7 +89,7 @@ const INTS: Record<string, [number, number | undefined, number | undefined, numb
   SORA_SEARCH_SCRAPE_DEADLINE_MS: [0, 2_147_483_647, 0],
   SORA_YAHOO_MIN_INTERVAL_MS: [0, 2_147_483_647, 500],
   SORA_YAHOO_BREAKER_COOLDOWN_MS: [0, undefined, 120_000],
-  SORA_X_DETAIL_TIMEOUT_MS: [1, undefined, 1500],
+  SORA_X_DETAIL_TIMEOUT_MS: [1, undefined, 5000],
   SORA_ADDRESS_MAX_MB: [64, 1_048_576, 2048],
   SORA_ADDRESS_WAIT_MS: [1000, 120_000, 20_000],
   SORA_ADDRESS_BUILD_CONCURRENCY: [1, 4, 1],
