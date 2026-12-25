@@ -82,7 +82,7 @@ describe('(2) 旧名（LEGACY）が残っていない', () => {
 
   test('README・docs・scripts・src・packages・plugins・設定ファイル・workflow に、旧名が語として無い（RELEASE_NOTES.md は対象外）', () => {
     const targets = [
-      'README.md', 'Containerfile', 'smithery.yaml', 'package.json',
+      'README.md', 'README.en.md', 'Containerfile', 'smithery.yaml', 'package.json',
       ...docsFiles(), ...files('scripts'), ...files('src').filter((f) => !OLD_NAME_TESTS.includes(f)),
       ...files('packages'), ...files('plugins'), ...files('.github'),
     ];
@@ -101,7 +101,7 @@ describe('(3) 設定ファイル・文書・CI の名前が登録簿にある', 
   const DOCS_ONLY = new Set(['SORA_URL']);
 
   test('Containerfile・smithery.yaml・workflow・README・docs の SORA_* が登録簿にある', () => {
-    const targets = ['Containerfile', 'smithery.yaml', ...workflowFiles(), 'README.md', ...docsFiles()];
+    const targets = ['Containerfile', 'smithery.yaml', ...workflowFiles(), 'README.md', 'README.en.md', ...docsFiles()];
     // `SORA_*`・`SORA_GCC_` のような接頭辞の言及（`_` で終わる語）は、その接頭辞の名前が登録簿にあればよい
     const known = (w: string) => KNOWN.has(w) || DOCS_ONLY.has(w) || (w.endsWith('_') && [...KNOWN].some((k) => k.startsWith(w)));
     const hits = targets.flatMap((f) => lines(f).flatMap((line, i) =>
@@ -115,6 +115,7 @@ describe('(3) 設定ファイル・文書・CI の名前が登録簿にある', 
       'WREQ_MAX_CHROME_PROFILE', 'WREQ_JS_VERSION', 'WREQ_JS_REV', 'RS_TRAFILATURA_REV', // Containerfile: ビルドの引数（イメージの環境には入らない）
       'REGISTRY', 'IMAGE_NAME', 'CANDIDATE_TAG', 'OCI_LABELS', // docker-publish.yml: イメージの名前とタグ・OCI のラベル
       'IMAGE_TAG', // live-tools.yml: 検査するイメージ（tool-health/run.ts の --image に渡す）
+      'MCP_PUBLISHER_VERSION', 'MCP_PUBLISHER_SHA256', // docker-publish.yml: MCP の公式レジストリに登録する道具の版とハッシュ
       'GH_TOKEN', // runtime-update-check.yml: gh の認証
       'WREQ_UTIL', 'FORCE', 'RUN_URL', 'CONTAINER_RUNTIME', // wreq-native-update.yml: 試しビルド（scripts/wreq-native/trial.sh）への入力
       'BUN_TMPDIR', // Containerfile: Bun の一時フォルダ（/dev/null にして、実行ファイルが一時フォルダに書き出せないようにする）

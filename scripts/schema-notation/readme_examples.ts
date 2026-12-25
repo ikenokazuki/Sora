@@ -1,6 +1,6 @@
-// README の REST の例（リクエスト・レスポンスの JSON）を、OpenAPI のスキーマと照合する。
+// docs/reference.md の REST の例（リクエスト・レスポンスの JSON）を、OpenAPI のスキーマと照合する。
 // レスポンス例はキーを入れ子までたどり、リクエスト例は最上位のキーだけを見る。
-// README の例は「書いたキーがスキーマにある」ことだけを確かめる（例はスキーマの一部でよい）。
+// docs/reference.md の例は「書いたキーがスキーマにある」ことだけを確かめる（例はスキーマの一部でよい）。
 import { readFileSync } from 'node:fs';
 import { generateOpenApiDocument } from '../../src/types.js';
 
@@ -98,11 +98,11 @@ export function checkReadmeExamples(markdown: string, doc: any = generateOpenApi
 }
 
 export function checkRepositoryReadme(): ReadmeExampleFinding[] {
-  // 名前を挙げたときだけの lyrics・shazam モジュールは既定の仕様書に出ないので、README の例はそれらを有効にした仕様書と照合する
+  // 名前を挙げたときだけの lyrics・shazam モジュールは既定の仕様書に出ないので、docs/reference.md の例はそれらを有効にした仕様書と照合する
   const saved = process.env.SORA_MODULES;
   process.env.SORA_MODULES = 'all,lyrics,shazam';
   try {
-    return checkReadmeExamples(readFileSync(new URL('../../README.md', import.meta.url), 'utf8'));
+    return checkReadmeExamples(readFileSync(new URL('../../docs/reference.md', import.meta.url), 'utf8'));
   } finally {
     if (saved === undefined) delete process.env.SORA_MODULES;
     else process.env.SORA_MODULES = saved;
@@ -111,7 +111,7 @@ export function checkRepositoryReadme(): ReadmeExampleFinding[] {
 
 if (import.meta.main) {
   const findings = checkRepositoryReadme();
-  for (const f of findings) console.log(`README.md:${f.line} [${f.kind}] ${f.detail}`);
+  for (const f of findings) console.log(`docs/reference.md:${f.line} [${f.kind}] ${f.detail}`);
   console.log(`TOTAL ${findings.length}`);
   process.exit(findings.length ? 1 : 0);
 }

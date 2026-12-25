@@ -1,5 +1,5 @@
 /**
- * README §3.12 の「v4 のウォッチの付け替え」。止めた Sora の DB を開き（開くときに、持ち主の列を足す移行も当てる）、
+ * docs/reference.md §3.12 の「v4 のウォッチの付け替え」。止めた Sora の DB を開き（開くときに、持ち主の列を足す移行も当てる）、
  * 持ち主が legacy の行を、渡した tenant に移す。イメージには bun も sqlite3 も無いので、Sora の実行ファイルの
  * `--reassign-legacy-watches <tenant>` で動かす（src/compiled_main.ts）。
  */

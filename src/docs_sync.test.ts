@@ -48,7 +48,8 @@ function repoFiles(pattern: string): string[] {
 }
 /** 過去の記録（書き換えない） */
 const HISTORY_DIRS = ['docs/superpowers/', 'docs/evaluations/'];
-const README = read('README.md');
+/** 詳しい手引き（以前の README.md。README.md は短い入口で、数・リンクだけを確かめる） */
+const REFERENCE = read('docs/reference.md');
 const NOTES = read('RELEASE_NOTES.md');
 /** リリースの本文になる最初の版の節（次に出す版。数は、この節だけを今のコードと比べる） */
 const LATEST = NOTES.slice(0, NOTES.indexOf('\n# ') + 1);
@@ -142,7 +143,7 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
   const KIND_NAME: Record<Kind, string> = { total: '全部のツールの数', default: '初期公開（CORE）のツールの数', feature: '機能の数（初期公開から search_tools を除く）', deferred: '遅延（DEFERRED）のツールの数' };
   /**
    * 数が何の数かを、数の直前の語（同じ行）と、数の後ろの語から決める。語の無い数（「Sora は N ツールです」「(N tools)」）は、全部のツールの数。
-   * 全 N・全ツール（N・N MCP tools → 全部、機能 N・N コアツール（README は「CORE 13 ツール: 機能 12 + search_tools」と書く）→ 機能、
+   * 全 N・全ツール（N・N MCP tools → 全部、機能 N・N コアツール（docs/reference.md は「CORE 13 ツール: 機能 12 + search_tools」と書く）→ 機能、
    * DEFERRED・遅延・残りの N → 遅延、CORE・初期公開・初期有効・既定（N・N コア → 初期公開。「4 つのコア設計原則」のように「つ」で数えるものは、ツールの数でない
    */
   function kindOf(before: string, word: string): Kind {
@@ -211,7 +212,7 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
     expect(claims()).toEqual([]);
   });
 
-  test('scripts/measure-context.ts の値（docs/code-execution.md の表・README の概数）', () => {
+  test('scripts/measure-context.ts の値（docs/code-execution.md の表・docs/reference.md の概数）', () => {
     const { defaultToolsList, allToolsList, instructionsChars, searchTools } = measured;
     const docs = read('docs/code-execution.md');
     const must = (text: string, re: RegExp) => {
@@ -230,13 +231,13 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
       searchTools.summary,
       searchTools.schema,
     ]);
-    // README の概数（約 N 字）は、1,000 字の中
-    const [all] = must(README, /全 \d+ ツールで約 ([\d,]+) 字/);
-    const [core] = must(README, /初期公開の \d+ ツールは約 ([\d,]+) 字/);
+    // docs/reference.md の概数（約 N 字）は、1,000 字の中
+    const [all] = must(REFERENCE, /全 \d+ ツールで約 ([\d,]+) 字/);
+    const [core] = must(REFERENCE, /初期公開の \d+ ツールは約 ([\d,]+) 字/);
     expect({ all: Math.abs(all! - allToolsList.chars) < 1000, core: Math.abs(core! - defaultToolsList.chars) < 1000 }).toEqual({ all: true, core: true });
-    // README の概数の測った日は、docs/code-execution.md の測り直した日と同じ
+    // docs/reference.md の概数の測った日は、docs/code-execution.md の測り直した日と同じ
     const date = (text: string, re: RegExp) => re.exec(text)?.[1] ?? `文が見つからない: ${re}`;
-    expect(date(README, /`bun scripts\/measure-context\.ts`、(\d{4}-\d{2}-\d{2})）/)).toBe(date(docs, /^(\d{4}-\d{2}-\d{2}) に測り直した/m));
+    expect(date(REFERENCE, /`bun scripts\/measure-context\.ts`、(\d{4}-\d{2}-\d{2})）/)).toBe(date(docs, /^(\d{4}-\d{2}-\d{2}) に測り直した/m));
   });
 });
 
@@ -248,7 +249,7 @@ describe('(2) GitHub のリリースの本文（切ったあとに残る部分�
   const cut = body.lastIndexOf('\n（GitHub のリリースの本文は');
   const kept = cut < 0 ? body : body.slice(0, cut);
 
-  /** 項目と段落の太字の書き出しと見出し（参照の先。README は「**DB の書き込みの計数。**」のように段落を太字で始める） */
+  /** 項目と段落の太字の書き出しと見出し（参照の先。docs/reference.md は「**DB の書き込みの計数。**」のように段落を太字で始める） */
   function targets(md: string): Array<{ text: string; index: number }> {
     const out: Array<{ text: string; index: number }> = [];
     for (const m of md.matchAll(/^(?:#{1,6}\s+(.+)|\s*(?:- )?(?:<a [^>]*><\/a>)?\*\*(.+?)\*\*)/gm)) out.push({ text: (m[1] ?? m[2]!).trim(), index: m.index });
@@ -331,16 +332,16 @@ describe('(2) GitHub のリリースの本文（切ったあとに残る部分�
     }).map((p) => p.anchor)).toEqual([]);
   });
 
-  test('README・docs の「RELEASE_NOTES.md の「…」」と、README の位置の参照（下の「…」・上の「…」）も、項目・段落の太字の書き出しか見出しと、字面で同じ', () => {
+  test('README・docs の「RELEASE_NOTES.md の「…」」と、docs/reference.md の位置の参照（下の「…」・上の「…」）も、項目・段落の太字の書き出しか見出しと、字面で同じ', () => {
     const files = repoFiles('**/*.md').filter((f) => f !== 'RELEASE_NOTES.md');
-    // README は位置の参照も全部（RELEASE_NOTES の行だけを見ていたので、先の無い「下の「LLM に渡る量の目安」」が漏れた）。
+    // docs/reference.md は位置の参照も全部（RELEASE_NOTES の行だけを見ていたので、先の無い「下の「LLM に渡る量の目安」」が漏れた）。
     // docs/ の位置の参照は、表の行・コード・一覧を指すもの（「上の「判例を要約した文」」「次の項目」）や、ディレクトリの「下の `hts`」で、見出しと比べられない
-    expect(files.flatMap((file) => unresolved(file, read(file)).filter((line) => file === 'README.md' || line.includes('RELEASE_NOTES')))).toEqual([]);
-    expect(positionalRefs(README).length).toBeGreaterThan(0);
+    expect(files.flatMap((file) => unresolved(file, read(file)).filter((line) => file === 'docs/reference.md' || line.includes('RELEASE_NOTES')))).toEqual([]);
+    expect(positionalRefs(REFERENCE).length).toBeGreaterThan(0);
   });
 });
 
-describe('(3) README §2 のモジュールの表は、ツールの登録と同じ', () => {
+describe('(3) docs/reference.md §2 のモジュールの表は、ツールの登録と同じ', () => {
   /** 表の行のセル（前後の | を外す） */
   const cellsOf = (line: string) => line.replace(/^\|/, '').replace(/\|\s*$/, '').split('|').map((c) => c.trim());
   /** ツールの行の 1 つ目のセル: 目印（★・☆・・・*）や太字のあとの `名前` */
@@ -349,7 +350,7 @@ describe('(3) README §2 のモジュールの表は、ツールの登録と同�
   const unreadable: string[] = [];
   const stray: string[] = [];
   /** Module の節ごとの表の行（ツール名・節のモジュール・行が名指すモジュール・状態） */
-  const rows = README.split(/\n(?=### )/)
+  const rows = REFERENCE.split(/\n(?=### )/)
     .filter((s) => /^### .*Module \d+:/.test(s))
     .flatMap((section) => {
       const module = /`SORA_MODULES=(?:all,)?([a-z-]+)`/.exec(section.split('\n')[0]!)?.[1] ?? '?';
@@ -395,7 +396,7 @@ describe('(3) README §2 のモジュールの表は、ツールの登録と同�
     const enabled = (name: string) => name === 'search_tools' || EVERY_TOOL.get(name)?.handle.enabled === true;
     expect(rows.filter((r) => r.status && (r.status === 'CORE') !== enabled(r.tool)).map((r) => `${r.tool}: ${r.status}`)).toEqual([]);
     const list = (from: string, to: string) => {
-      const block = README.slice(README.indexOf(from), README.indexOf(to, README.indexOf(from)));
+      const block = REFERENCE.slice(REFERENCE.indexOf(from), REFERENCE.indexOf(to, REFERENCE.indexOf(from)));
       return block.split('\n').flatMap((line) => (/^ {2}- `[a-z_]+`(?:, `[a-z_]+`)+$/.test(line) ? [...line.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]!) : (/^ {2}- `([a-z_]+)`/.exec(line)?.slice(1) ?? [])));
     };
     const core = list('- **初期有効 (★ CORE', '- **動的有効化');
@@ -507,9 +508,9 @@ describe('(6) リポジトリの全部の Markdown（plugins・packages も）�
   });
 });
 
-describe('(7) README の国の情報（§3.26 の英語の要約）の数は、コードの定数と同じ', () => {
+describe('(7) docs/reference.md の国の情報（§3.26 の英語の要約）の数は、コードの定数と同じ', () => {
   test('取得先の数・件数の上限・時間の上限・二段の上限', () => {
-    const section = README.slice(README.indexOf('### 3.26 '), README.indexOf('\n### ', README.indexOf('### 3.26 ') + 1));
+    const section = REFERENCE.slice(REFERENCE.indexOf('### 3.26 '), REFERENCE.indexOf('\n### ', REFERENCE.indexOf('### 3.26 ') + 1));
     const must = (re: RegExp) => {
       const m = re.exec(section);
       if (!m) throw new Error(`文が見つからない: ${re}（文を変えたら、この検査も合わせる）`);

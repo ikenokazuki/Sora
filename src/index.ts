@@ -166,7 +166,7 @@ app.onError((err, c) => {
   return formatError(c, 'Internal Server Error', 'INTERNAL_ERROR', 500, false);
 });
 
-// 運用者が止めた Sora の DB を、イメージの server.js から開くため（README §3.12 のウォッチの付け替え）。開くときに移行を当てる
+// 運用者が止めた Sora の DB を、イメージの server.js から開くため（docs/reference.md §3.12 のウォッチの付け替え）。開くときに移行を当てる
 export { getDb } from './db.js';
 
 // ==========================================

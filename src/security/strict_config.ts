@@ -24,13 +24,13 @@ export function strictConfigProblems(env: Env, transport: 'http' | 'stdio'): str
     problems.push(strict('stdio は使えません。strict は共有のサービス（HTTP）用で、stdio には、利用者を分ける鍵がありません（SORA_ISOLATION を外すか、standard にしてください）'));
   } else if (!envPath('SORA_AUTH_KEYS_FILE', env)) {
     problems.push(
-      strict('SORA_AUTH_KEYS_FILE（名前つきの複数の鍵のファイル）が必要です。単一の鍵（SORA_API_KEY）や鍵なしでは、利用者ごとに状態を分けられません（形式は README の「名前つきの複数の鍵」）'),
+      strict('SORA_AUTH_KEYS_FILE（名前つきの複数の鍵のファイル）が必要です。単一の鍵（SORA_API_KEY）や鍵なしでは、利用者ごとに状態を分けられません（形式は docs/reference.md の「名前つきの複数の鍵」）'),
     );
   }
 
   if (envRaw('SORA_BROWSER_SANDBOX', env)?.trim().toLowerCase() !== 'on') {
     problems.push(
-      strict('SORA_BROWSER_SANDBOX=on が必要です。auto（未設定を含む）は、サンドボックスを使えないと、黙って --no-sandbox に戻ります（Docker では deploy/seccomp-sora.json を渡します。README の「Chromium 自身のサンドボックス」）'),
+      strict('SORA_BROWSER_SANDBOX=on が必要です。auto（未設定を含む）は、サンドボックスを使えないと、黙って --no-sandbox に戻ります（Docker では deploy/seccomp-sora.json を渡します。docs/reference.md の「Chromium 自身のサンドボックス」）'),
     );
   }
 

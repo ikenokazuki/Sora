@@ -116,7 +116,7 @@ export function auditInspect(inspect: unknown): Finding[] {
   const securityOpt: string[] = Array.isArray(host.SecurityOpt) ? host.SecurityOpt.filter((o: unknown): o is string => typeof o === 'string') : [];
   const seccomp = securityOpt.find((o) => o.startsWith('seccomp='));
   if (seccomp !== undefined && norm(seccomp.slice('seccomp='.length)) === 'unconfined') {
-    out.push(fail('container.seccomp', 'seccomp を外している（seccomp=unconfined）', '系統呼び出しの制限が無い。deploy/seccomp-sora.json を渡す（README 4.5）'));
+    out.push(fail('container.seccomp', 'seccomp を外している（seccomp=unconfined）', '系統呼び出しの制限が無い。deploy/seccomp-sora.json を渡す（docs/reference.md 4.5）'));
   } else if (seccomp !== undefined) {
     out.push(pass('container.seccomp', 'seccomp のプロファイルを渡している'));
   } else {
@@ -128,7 +128,7 @@ export function auditInspect(inspect: unknown): Finding[] {
       : pass('container.apparmor', 'AppArmor を外していない'),
   );
   const noNewPrivs = securityOpt.some((o) => /^no-new-privileges(:true)?$/i.test(o.trim()));
-  out.push(noNewPrivs ? pass('container.no-new-privileges', 'no-new-privileges が効いている') : warn('container.no-new-privileges', 'no-new-privileges が無い', '--security-opt no-new-privileges（README 4.5）'));
+  out.push(noNewPrivs ? pass('container.no-new-privileges', 'no-new-privileges が効いている') : warn('container.no-new-privileges', 'no-new-privileges が無い', '--security-opt no-new-privileges（docs/reference.md 4.5）'));
 
   // 公開するポート
   const bindings: Array<{ HostIp?: string }> = isRecord(host.PortBindings) ? Object.values(host.PortBindings).flatMap((list) => (Array.isArray(list) ? (list as Array<{ HostIp?: string }>) : [])) : [];
@@ -154,7 +154,7 @@ export function auditInspect(inspect: unknown): Finding[] {
   if (keysFile) {
     const dir = keysFile.replace(/\/[^/]*$/, '') || '/';
     const mount = mounts.find((m) => m.Destination === dir);
-    if (!mount) out.push(skip('container.keys-mount', `鍵のディレクトリ（${dir}）は、マウントではない`, 'イメージの中か、ボリューム。書き込める人を絞る（README 4.6）'));
+    if (!mount) out.push(skip('container.keys-mount', `鍵のディレクトリ（${dir}）は、マウントではない`, 'イメージの中か、ボリューム。書き込める人を絞る（docs/reference.md 4.6）'));
     else if (mount.RW === true) out.push(warn('container.keys-mount', '鍵のディレクトリを、書き込み可でマウントしている', '読み取り専用（:ro）にする。鍵を書くのは、発行の仕組みだけ（vps.md 5 章）'));
     else out.push(pass('container.keys-mount', '鍵のディレクトリは、読み取り専用でマウントしている'));
   }
@@ -169,7 +169,7 @@ export function auditInspect(inspect: unknown): Finding[] {
   out.push(norm(env.get('SORA_ISOLATION')) === 'strict' ? pass('config.isolation', 'SORA_ISOLATION=strict') : fail('config.isolation', 'SORA_ISOLATION=strict ではない', '互いに信頼できない利用者に公開するときは strict（strict.md 1 章）'));
   out.push(norm(env.get('SORA_BROWSER_SANDBOX')) === 'on' ? pass('config.sandbox', 'SORA_BROWSER_SANDBOX=on') : fail('config.sandbox', 'SORA_BROWSER_SANDBOX=on ではない', 'auto は、使えないと黙って --no-sandbox に戻る'));
   out.push(isOn(env.get('SORA_EGRESS_GATEWAY')) ? pass('config.gateway', 'SORA_EGRESS_GATEWAY=on') : fail('config.gateway', 'SORA_EGRESS_GATEWAY=on ではない', '外向きの通信を、出口のゲートウェイに通して、内部への接続を断つ'));
-  out.push(keysFile ? pass('config.keys-file', 'SORA_AUTH_KEYS_FILE がある（名前つきの鍵）') : fail('config.keys-file', 'SORA_AUTH_KEYS_FILE が無い', '単一の鍵や鍵なしでは、利用者ごとに状態を分けられない（README 4.6）'));
+  out.push(keysFile ? pass('config.keys-file', 'SORA_AUTH_KEYS_FILE がある（名前つきの鍵）') : fail('config.keys-file', 'SORA_AUTH_KEYS_FILE が無い', '単一の鍵や鍵なしでは、利用者ごとに状態を分けられない（docs/reference.md 4.6）'));
   out.push(isOn(env.get('SORA_FETCH_ALLOW_PRIVATE_NETWORK')) ? fail('config.private-network', 'SORA_FETCH_ALLOW_PRIVATE_NETWORK=true', '内部のネットワークへの取得を許し、出口のゲートウェイも使われない') : pass('config.private-network', '内部のネットワークへの取得を許していない'));
   const uidOff = ['SORA_BROWSER_UID', 'SORA_PDF_UID', 'SORA_RS_TRAFILATURA_UID'].filter((name) => norm(env.get(name)) === 'off');
   out.push(uidOff.length > 0 ? fail('config.uid-off', `${uidOff.join('・')}=off`, 'Chromium・PDF の解析・本文の抽出を、別の uid に落として分けられない') : pass('config.uid-off', 'Chromium・PDF の解析・本文の抽出の uid を落とす設定'));
@@ -218,7 +218,7 @@ export function auditIsolation(status: number, body: unknown): Finding[] {
   else out.push(pass('strict.gateway', '出口のゲートウェイが動いている'));
   const keys = isolation.authKeys;
   if (!isRecord(keys)) out.push(warn('strict.keys-fresh', '鍵の表の状態が無い', '鍵ファイル（SORA_AUTH_KEYS_FILE）を使っているかを確かめる'));
-  else if (keys.stale === true) out.push(fail('strict.keys-fresh', '鍵ファイルを読み直せず、前の鍵で動いている', `消した鍵・管理者から外した鍵が、まだ有効。${String(keys.staleSeconds ?? '?')} 秒前から。鍵ファイルを直す（README 4.6）`));
+  else if (keys.stale === true) out.push(fail('strict.keys-fresh', '鍵ファイルを読み直せず、前の鍵で動いている', `消した鍵・管理者から外した鍵が、まだ有効。${String(keys.staleSeconds ?? '?')} 秒前から。鍵ファイルを直す（docs/reference.md 4.6）`));
   else out.push(pass('strict.keys-fresh', '鍵ファイルを読み直せている'));
   return out;
 }
@@ -469,7 +469,7 @@ async function checkHttp(base: string, port: number, keys: Keys, offline: boolea
   for (const path of ['/health?detailed=true', '/metrics']) {
     const name = path.startsWith('/metrics') ? 'metrics' : 'detailed';
     const without = await api(base, 'GET', path);
-    out.push(without.status === 401 ? pass(`http.${name}-nokey`, `${path} は、鍵なしだと 401`) : fail(`http.${name}-nokey`, `${path} を、鍵なしで読める（HTTP ${without.status}）`, 'strict は、管理者の鍵だけにする（README 4.6）'));
+    out.push(without.status === 401 ? pass(`http.${name}-nokey`, `${path} は、鍵なしだと 401`) : fail(`http.${name}-nokey`, `${path} を、鍵なしで読める（HTTP ${without.status}）`, 'strict は、管理者の鍵だけにする（docs/reference.md 4.6）'));
     if (keys.a) {
       const plain = await api(base, 'GET', path, keys.a);
       out.push(plain.status === 403 ? pass(`http.${name}-plain`, `${path} は、一般の鍵だと 403`) : fail(`http.${name}-plain`, `${path} を、一般の鍵で読める（HTTP ${plain.status}）`, '管理者の鍵（admin: true）だけにする'));

@@ -1,7 +1,7 @@
 # Sora 検索・スクレイプの仕組み
 
 本書は Sora の Web 検索から本文取得・証拠抽出までの一連の動作を説明します。
-利用者向けの操作手順は [README.md](../README.md)、監査証跡は
+利用者向けの操作手順は [reference.md](reference.md)、監査証跡は
 [retrieval-v2-dod.md](retrieval-v2-dod.md) を参照してください。
 
 ## 全体像
@@ -242,5 +242,5 @@ Yahoo 上流の 429 対策として、プロセス全体で 1 つのコントロ
 - 既定応答は compact です。`verbose: true` で取得クエリ・順位来歴・圧力・
   予算・停止理由などの診断が出ます。
 - `GET /metrics`（JSON の `counters`、Prometheus 形式）で運用カウンタを
-  出力します（`strict` では管理者の鍵が要ります）。カウンタ一覧は README のメトリクス節を参照してください。
+  出力します（`strict` では管理者の鍵が要ります）。カウンタ一覧は docs/reference.md のメトリクス節を参照してください。
 - live 評価は間隔を空けた少量実行とし、結果 JSON を `eval/results/` に残します。
