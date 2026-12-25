@@ -206,7 +206,7 @@ describe('official_web（既定の実行口）: 制限中・失敗の Web 検索
   });
 });
 
-// 以前は、国の情報の X のリアルタイム検索（yahoo_realtime）が、利用者ごとの Yahoo の予算を通らなかった（README 4.6 は、X のリアルタイム検索も予算を使うと書いていた）
+// 以前は、国の情報の X のリアルタイム検索（yahoo_realtime）が、利用者ごとの Yahoo の予算を通らなかった（docs/reference.md 4.6 は、X のリアルタイム検索も予算を使うと書いていた）
 describe('yahoo_realtime（既定の実行口）: 利用者ごとの Yahoo の予算', () => {
   const savedIsolation = process.env.SORA_ISOLATION;
   beforeEach(() => {

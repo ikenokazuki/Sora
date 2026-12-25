@@ -94,7 +94,7 @@ describe('noteKeyPaths', () => {
   });
 });
 
-describe('README examples', () => {
+describe('docs/reference.md examples', () => {
   const schema = {
     type: 'object',
     properties: {

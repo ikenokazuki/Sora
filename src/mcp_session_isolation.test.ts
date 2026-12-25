@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { McpSessionManager } from './mcp.js';
+import { hideToolsInScope } from './test_fixtures/env.js';
+
+hideToolsInScope();
 
 const rpcHeaders = {
   'Content-Type': 'application/json',

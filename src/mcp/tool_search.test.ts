@@ -83,17 +83,16 @@ describe('SORA_ADDRESS_MODE=off では、登録しない lookup_address へ案�
     if (previous === undefined) delete process.env.SORA_ADDRESS_MODE;
     else process.env.SORA_ADDRESS_MODE = previous;
   });
-  const disasterLine = () => buildSoraMcpInstructions(['disaster']).split('\n').find((line) => line.startsWith('5. '))!;
+  const instructions = () => buildSoraMcpInstructions(['disaster']);
   const placeInfo = () => (createMcpServer({ deferTools: true, modules: ['disaster'] }) as any)._registeredTools.get_place_info.description as string;
 
-  test('off では instructions の防災の行と get_place_info の説明から消え、既定では残る', () => {
+  test('off では instructions と get_place_info の説明から消え、既定では残る', () => {
     delete process.env.SORA_ADDRESS_MODE;
-    expect(disasterLine()).toContain('addresses): ');
-    expect(disasterLine()).toContain('search_poi, lookup_address)');
+    expect(instructions()).toContain('lookup_address');
     expect(placeInfo()).toContain('lookup_address');
     process.env.SORA_ADDRESS_MODE = 'off';
-    expect(disasterLine()).toContain('search_poi).');
-    expect(disasterLine()).not.toContain('address');
+    expect(instructions()).toContain('search_poi');
+    expect(instructions()).not.toContain('lookup_address');
     expect(placeInfo()).not.toContain('lookup_address');
   });
 });

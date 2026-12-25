@@ -50,12 +50,12 @@ describe('MCP tool', () => {
     expect(toolCatalogOf(createMcpServer({ modules: ['all'], deferTools: false })).has('recognize_song')).toBe(false);
     const named = toolCatalogOf(createMcpServer({ modules: ['all', 'shazam'], deferTools: false }));
     expect(named.get('recognize_song')?.category).toBe('shazam');
-    expect(toolCatalogOf(createMcpServer({ modules: ['shazam'] })).get('recognize_song')?.handle.enabled).toBe(false);
+    expect(toolCatalogOf(createMcpServer({ modules: ['shazam'], deferTools: true })).get('recognize_song')?.handle.enabled).toBe(false);
   });
 
   test('search_tools finds it by 楽曲認識, it requires url, and a bad url is an error result', async () => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer({ modules: ['shazam'] });
+    const server = createMcpServer({ modules: ['shazam'], deferTools: true });
     const client = new Client({ name: 'shazam-test', version: '1.0.0' });
     await server.connect(serverTransport);
     await client.connect(clientTransport);

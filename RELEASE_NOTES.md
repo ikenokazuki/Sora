@@ -1,3 +1,24 @@
+# Sora v5.2.0 — 全部のツールを最初から見せ、MCP の案内文を短くし、ライセンスを Apache License 2.0 に変えた
+
+## 先に気づく変更
+
+- **ライセンスを、Business Source License 1.1 から [Apache License 2.0](LICENSE) に変えました。** 有料のサービスへの組み込みを含めて、自由に使えます。v5.1.0 までの版は、それぞれの版の `LICENSE` のとおりです。
+- **MCP のツールを、最初から 33 個とも見せるのを既定にしました（`SORA_MCP_DEFER_TOOLS` の既定を `true` から `false` に）。** これまでは 13 個だけを見せ、残りは `search_tools` で有効化する形でした。隠れたツール（住所・荷物の追跡・HS コードなど）に AI が気づかず、Web 検索や記憶で答えていたためです。
+  - `tools/list` は約 2 万 5 千字から約 6 万 2 千字（Claude Haiku 5.5 で約 17,000 トークンから約 40,000 トークン）に増えます。Claude Code のように、自前のツール検索を持つクライアントには、ほとんど影響しません。持たないクライアントで、AI が読む量を減らしたいときは、`SORA_MODULES` で使う分野だけに絞ってください（[設定の例と目安](README.md#使う分野だけに絞る)）。`SORA_MCP_DEFER_TOOLS=true` で今までの形に戻すこともできます。
+  - `search_tools` で有効化する手順は、要らなくなりました（呼んでも、エラーにはなりません）。
+
+## 直したこと
+
+- **MCP の案内文（`instructions`）を、8,989 字から 1,667 字に縮めました。** Claude Code は案内文を途中で切るので（2.1.296 より前は 2,048 字、以後は 4,096 字）、大事な部分が AI に届いていませんでした。中身は、分野からツールへの対応表が中心です。`search_deep` の `schedule` と `contextSufficiency` の読み方は、`search_deep` の説明に移しました。
+  - 隠れていたツールが正解の 28 問で、正しいツールに届いた数は、Haiku 5.5 で 1 問から 26 問になりました（[測り方と結果](docs/evaluations/tool-discovery/README.md)）。
+
+## そのほか
+
+- **README を短い入口に書き直しました。** これまでの README の内容は、[docs/reference.md](docs/reference.md) に移しました。README の節へのリンクは、このファイルに付け替えてください。
+- **エラーや警告の文の「README 4.5」などの案内を、`docs/reference.md 4.5` に直しました。**
+- **MCP の公式レジストリ（registry.modelcontextprotocol.io）に、`io.github.ikenokazuki/sora` として登録するようにしました。** 版を出すたびに自動で登録します。
+- `NOTICE` に、同梱の yahoo-search-mcp（MIT License）の表示を足しました。
+
 # Sora v5.1.0 — 施設検索の範囲を直し、HTS の版の保存（モジュール hts-archive）を無くした
 
 ## 先に気づく変更
@@ -209,7 +230,7 @@ v4.2.0 から更新する運用者は、次の順に進めてください。詳�
 5. **`docker run` に `--restart unless-stopped`・`--memory`・`--pids-limit` を付けます**（[再起動](#v5-restart)・[メモリと PID の上限](#v5-pdf-child)。例は README の 1.1 と `docs/operations/strict.md` の 1 章）。
 6. **自分でイメージを作っているなら、v5.0.0 の `Containerfile` に合わせます。** イメージは、Sora の実行ファイル 1 つ（`bun build ./src/compiled_main.ts --compile --aot` で作る `/app/sora`）を入口にし、子（PDF の解析・ページの変換・住所データの構築）は、同じ実行ファイルを `--sora-child=<役割>` で起動します（子を起動できないと `strict` は起動せず、`standard` は本体の中で処理して警告します。[実行ファイル](#v5-aot)・[PDF の解析](#v5-pdf-child)・[ページの変換](#v5-html-convert)）。依存を上げたので、`bun install --frozen-lockfile` で入れ直します（[依存](#v5-deps)）。公開イメージを使うなら、要りません。
 7. **鍵を設定しているなら、同じホストの道具にも鍵を渡します。** ループバックからの鍵なしの通過（`ALLOW_LOCAL_NO_AUTH`）をやめたので、`/health` のほかは鍵が要ります（[ループバック](#v5-loopback)）。
-8. **`SORA_API_KEY` を設定しているなら、v4 のウォッチを付け替えます。** v4 で登録したウォッチは、鍵なしの利用者（`legacy`）のものになり、鍵の利用者からは一覧・確認・削除ができません（行は DB に残ります）。付け替えの手順（手順 4 のあとに、Sora を止めて、同じイメージの Sora の実行ファイルの `--reassign-legacy-watches` で流します。まだ v4 のコンテナで流すなら、DB のある `-e SORA_DB_PATH=/app/data/sora.db` を足します。DB が無い場所では、何も作らずに終わります）は、README の [3.12](README.md#watch-owner-migration) にあります（[ウォッチの持ち主](#v5-watch-owner)）。
+8. **`SORA_API_KEY` を設定しているなら、v4 のウォッチを付け替えます。** v4 で登録したウォッチは、鍵なしの利用者（`legacy`）のものになり、鍵の利用者からは一覧・確認・削除ができません（行は DB に残ります）。付け替えの手順（手順 4 のあとに、Sora を止めて、同じイメージの Sora の実行ファイルの `--reassign-legacy-watches` で流します。まだ v4 のコンテナで流すなら、DB のある `-e SORA_DB_PATH=/app/data/sora.db` を足します。DB が無い場所では、何も作らずに終わります）は、README の [3.12](docs/reference.md#watch-owner-migration) にあります（[ウォッチの持ち主](#v5-watch-owner)）。
 9. **`SORA_MODULES` を絞っているなら、REST の呼び出しを確かめます。** 絞ったモジュールの REST の経路は、404（`MODULE_DISABLED`）になりました（[REST の経路](#v5-modules-rest)）。
 10. **MCP のツール名を書いた設定を直します。** エージェントのツールの一覧など、旧いツール名（29 個）を書いた設定は、新しい名前にします（[ツール名](#v5-tools)・README の「v5.0.0 への移行」）。ほかの呼び出し側の変更は、「[先に気づく変更（呼び出し側）](#先に気づく変更呼び出し側)」です。
 11. **起動のログを読みます。** `[Sora/Config] エラー:` があれば、起動していません。`[Sora/Config] 警告:`（効かない旧名・廃止した名前・知らない `SORA_*` など）も直します。

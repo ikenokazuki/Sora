@@ -169,7 +169,7 @@ describe('本文の予算が埋まっていたら、本物の経路でも 429・
     await expectBusy('/lyrics', { title: 'テストの曲', noCache: true });
   });
 
-  // 運送会社を指定した照会は、混み合いを status: 'error' の 200 にしない（自動判別は、候補ごとの誤りにする。README のとおり）
+  // 運送会社を指定した照会は、混み合いを status: 'error' の 200 にしない（自動判別は、候補ごとの誤りにする。docs/reference.md のとおり）
   test.each([
     ['yamato', '123456789012'],
     ['sagawa', '123456789013'],

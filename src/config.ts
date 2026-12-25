@@ -4,7 +4,7 @@
  * - 読み取り（envBool など）は、呼び出しのたびに env を読む（覚えない）。空・空白だけの値は未設定とみなし、
  *   不正な値は既定値（無ければ undefined）を返す（列は正しい要素を残す）。例外は投げない。
  * - 不正な値と旧名を止めるのは、起動時の checkEnv だけ。旧名は別名として読まない。
- * - README §4.3 の表は renderEnvTable() で作る（この登録簿が正本）。
+ * - docs/reference.md §4.3 の表は renderEnvTable() で作る（この登録簿が正本）。
  */
 import { EXPLICIT_ONLY_MODULES, MODULE_NAMES, REMOVED_MODULES } from './modules.js';
 import { canonicalHost, ipLiteralVersion, parseIpv4ToUint32 } from './net/ip_policy.js';
@@ -12,7 +12,7 @@ import { normalizeHost, normalizeOrigin } from './security/host_origin.js';
 
 export type Env = Record<string, string | undefined>;
 
-/** 領域（命名の決まりの順。README の表の順と見出し）。 */
+/** 領域（命名の決まりの順。docs/reference.md の表の順と見出し）。 */
 export const AREAS = {
   core: '全体',
   auth: '認証',
@@ -38,11 +38,11 @@ export type Area = keyof typeof AREAS;
 export interface Setting {
   area: Area;
   kind: 'bool' | 'int' | 'enum' | 'list' | 'url' | 'path' | 'str';
-  /** README §4.3 の説明（1 行） */
+  /** docs/reference.md §4.3 の説明（1 行） */
   doc: string;
   /** 未設定・不正のときに読み取りが返す値（無ければ undefined。bool は false） */
   default?: boolean | number | string | readonly string[];
-  /** README の既定の欄（default を書くだけでは足りないとき） */
+  /** docs/reference.md の既定の欄（default を書くだけでは足りないとき） */
   defaultDoc?: string;
   /** int の範囲（min の既定は 0、max は無し）。範囲の外は不正。str は、数の値のときだけ max を見る（uid の設定） */
   min?: number;
@@ -144,7 +144,7 @@ export const SETTINGS = {
   },
   SORA_ISOLATION: {
     area: 'core', kind: 'enum', values: ['standard', 'strict'], default: 'standard',
-    doc: '運用の水準です。`standard`（未設定）は、ユーザーが 1 人か、互いに信頼できる少数の運用で、今までの使い方を止めない緩い値の上限だけを置きます。`strict` は、互いに信頼できない利用者に公開する共有のサービス用で、上限を設計書の値まで締めます（サイトマップの `Sitemap:` 行 5・索引の子 20・本文 10MB・全体 30 秒、crawl のパターンとセレクタ 20 個まで、など。値は README の「4.6 複数のユーザーで使う」）。`strict` は、この上限の値を切り替え、ブラウザを利用者ごとに別のプロセス（別の uid）で動かし（README 4.5）、`/health?detailed=true` と `/metrics` を管理者の鍵だけにし、Sora 自身の上流への取得（利用者を指定しない取得）を、取得ごとの使い捨てのセッションで動かして、サイトが出した Cookie を利用者をまたいで持ち越さないようにします。さらに、起動のときに、`SORA_AUTH_KEYS_FILE`（名前つきの鍵）・`SORA_BROWSER_SANDBOX=on`・`SORA_EGRESS_GATEWAY=on` の設定と、ブラウザとの接続がパイプであること、root で起動して Chromium・PDF の解析・本文の抽出を別の uid に落とせること（`SORA_BROWSER_UID=off`・`SORA_PDF_UID=off`・`SORA_RS_TRAFILATURA_UID=off` は不可）を求め、stdio での起動と `SORA_FETCH_ALLOW_PRIVATE_NETWORK=true` も断ります。満たさなければ起動しません。待ち受ける前に、前回の異常終了が残した Chromium のプロファイル（`/tmp/sora-chromium-*`。消せなければ起動しません）を消し、Chromium と、PDF の解析・ページの変換の別プロセスを 1 回ずつ動かして確かめます（`docs/operations/strict.md`）。書き方の誤り（知らない値）は、起動のときにエラーにして止めます',
+    doc: '運用の水準です。`standard`（未設定）は、ユーザーが 1 人か、互いに信頼できる少数の運用で、今までの使い方を止めない緩い値の上限だけを置きます。`strict` は、互いに信頼できない利用者に公開する共有のサービス用で、上限を設計書の値まで締めます（サイトマップの `Sitemap:` 行 5・索引の子 20・本文 10MB・全体 30 秒、crawl のパターンとセレクタ 20 個まで、など。値は docs/reference.md の「4.6 複数のユーザーで使う」）。`strict` は、この上限の値を切り替え、ブラウザを利用者ごとに別のプロセス（別の uid）で動かし（docs/reference.md 4.5）、`/health?detailed=true` と `/metrics` を管理者の鍵だけにし、Sora 自身の上流への取得（利用者を指定しない取得）を、取得ごとの使い捨てのセッションで動かして、サイトが出した Cookie を利用者をまたいで持ち越さないようにします。さらに、起動のときに、`SORA_AUTH_KEYS_FILE`（名前つきの鍵）・`SORA_BROWSER_SANDBOX=on`・`SORA_EGRESS_GATEWAY=on` の設定と、ブラウザとの接続がパイプであること、root で起動して Chromium・PDF の解析・本文の抽出を別の uid に落とせること（`SORA_BROWSER_UID=off`・`SORA_PDF_UID=off`・`SORA_RS_TRAFILATURA_UID=off` は不可）を求め、stdio での起動と `SORA_FETCH_ALLOW_PRIVATE_NETWORK=true` も断ります。満たさなければ起動しません。待ち受ける前に、前回の異常終了が残した Chromium のプロファイル（`/tmp/sora-chromium-*`。消せなければ起動しません）を消し、Chromium と、PDF の解析・ページの変換の別プロセスを 1 回ずつ動かして確かめます（`docs/operations/strict.md`）。書き方の誤り（知らない値）は、起動のときにエラーにして止めます',
   },
   SORA_DB_PATH: {
     area: 'core', kind: 'path',
@@ -171,7 +171,7 @@ export const SETTINGS = {
   // --- 認証 ---
   SORA_AUTH_KEYS_FILE: {
     area: 'auth', kind: 'path',
-    doc: '名前つきの複数の鍵のファイルのパス（JSON。`{"keys": [{"name": "alice", "key": "…"}, {"name": "bob", "keyHash": "sha256:…"}]}`）。設定すると、共有のサービスとして、鍵ごとに別の tenant（`name:<name>`）で動きます。`name` は英小文字・数字・`-`・`_` の 1〜64 字、`key` は 16〜256 字の空白を含まない ASCII、`keyHash` は `sha256:` と鍵の SHA-256（64 桁の 16 進）です。同じ `name` を複数の行に書くと、どちらの鍵も同じ tenant です（鍵の入れ替えの移行期に使います）。運用者の鍵の行には `"admin": true` を書けます（`POST /cache/clear` で全員分のキャッシュを消せる、鍵ごとの属性です。同じ `name` の別の鍵には及びません。`admin` のない鍵は、自分の tenant のキャッシュだけを消せます）。匿名は認めず（`SORA_ALLOW_ANONYMOUS` は効きません）、`SORA_API_KEY` とは併用できません。ファイルが無い・読めない・誤りがある・鍵が 1 つも無いときは、起動しません。起動のときに読み、そのあとは、ファイルが変わったかを 1 秒に 1 回まで調べて、変わっていれば読み直します(再起動なしで、鍵を足す・消せます)。読み直しに失敗したら、前の鍵を使い続けます(この間は、消した鍵も有効のままです。理由をログに出し、認証が要る要求が来たときに、1 分ごとに知らせます)。書き換えは、同じディレクトリに一時ファイルを書いてから置き換えてください。Docker では、ファイル 1 つでなく、ディレクトリをマウントしてください(置き換えると、コンテナの中のファイルが古いままになるため)。このファイルに書ける人は、管理者の鍵を足せます(だれでも書けると警告します)。平文の `key` を書いたファイルは `chmod 600` にしてください（所有者以外も読めるときは警告します）。詳しくは README の「4.6 複数のユーザーで使う」',
+    doc: '名前つきの複数の鍵のファイルのパス（JSON。`{"keys": [{"name": "alice", "key": "…"}, {"name": "bob", "keyHash": "sha256:…"}]}`）。設定すると、共有のサービスとして、鍵ごとに別の tenant（`name:<name>`）で動きます。`name` は英小文字・数字・`-`・`_` の 1〜64 字、`key` は 16〜256 字の空白を含まない ASCII、`keyHash` は `sha256:` と鍵の SHA-256（64 桁の 16 進）です。同じ `name` を複数の行に書くと、どちらの鍵も同じ tenant です（鍵の入れ替えの移行期に使います）。運用者の鍵の行には `"admin": true` を書けます（`POST /cache/clear` で全員分のキャッシュを消せる、鍵ごとの属性です。同じ `name` の別の鍵には及びません。`admin` のない鍵は、自分の tenant のキャッシュだけを消せます）。匿名は認めず（`SORA_ALLOW_ANONYMOUS` は効きません）、`SORA_API_KEY` とは併用できません。ファイルが無い・読めない・誤りがある・鍵が 1 つも無いときは、起動しません。起動のときに読み、そのあとは、ファイルが変わったかを 1 秒に 1 回まで調べて、変わっていれば読み直します(再起動なしで、鍵を足す・消せます)。読み直しに失敗したら、前の鍵を使い続けます(この間は、消した鍵も有効のままです。理由をログに出し、認証が要る要求が来たときに、1 分ごとに知らせます)。書き換えは、同じディレクトリに一時ファイルを書いてから置き換えてください。Docker では、ファイル 1 つでなく、ディレクトリをマウントしてください(置き換えると、コンテナの中のファイルが古いままになるため)。このファイルに書ける人は、管理者の鍵を足せます(だれでも書けると警告します)。平文の `key` を書いたファイルは `chmod 600` にしてください（所有者以外も読めるときは警告します）。詳しくは docs/reference.md の「4.6 複数のユーザーで使う」',
   },
   SORA_AUTH_DAILY_LIMIT: {
     area: 'auth', kind: 'int', min: 1, legacy: ['DAILY_REQUEST_LIMIT'], legacyOnly: 'error',
@@ -191,8 +191,8 @@ export const SETTINGS = {
 
   // --- MCP ---
   SORA_MCP_DEFER_TOOLS: {
-    area: 'mcp', kind: 'bool', default: true, legacy: ['SORA_DEFER_TOOLS'], legacyOnly: 'error',
-    doc: '包括ツール初期公開ハイブリッドモード（12 コアツール＋`search_tools` 常時露出＋特殊ツール遅延発見）を有効化するか。`false` で全 33 ツール静的一括ロード。stdio では常に無効です',
+    area: 'mcp', kind: 'bool', default: false, legacy: ['SORA_DEFER_TOOLS'], legacyOnly: 'error',
+    doc: '`true` で、`tools/list` に最初は 13 ツール（機能 12 + `search_tools`）だけを出し、残りの 20 ツールは `search_tools` で有効化します。自前のツール検索を持たないクライアントで、AI が読む量を減らしたいときに使います。AI が、隠れたツールに気づかないことがあります（[測定](evaluations/tool-discovery/README.md)）。stdio では常に全ツールを出します',
   },
   SORA_MCP_OUTPUT_SCHEMA: {
     area: 'mcp', kind: 'bool', default: false, legacy: ['SORA_TOOL_OUTPUT_SCHEMA'], legacyOnly: 'warn',
@@ -235,12 +235,12 @@ export const SETTINGS = {
     area: 'browser', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i, max: MAX_UID,
     form: '`auto`・`off`・1〜4294967294 の整数（uid・gid）',
     defaultDoc: '*(未設定 = auto)*',
-    doc: 'root で動く Sora 本体が、Chromium を起動するときの uid です。`auto`（未設定）は 65532（distroless の `nonroot`）に落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid・gid に落とします。落とすには、同梱の起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージにあります）が要ります。落とすには、コンテナの capability に `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID` も要ります（Docker の既定にはあります。`--cap-drop=ALL` で動かすときは、`--cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=KILL --cap-add=SETGID --cap-add=SETUID` を足します）。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で起動し、数を明示したときは起動を失敗させます。Sora 本体が root でないときは、何もしません。ページの renderer が破られても、運用者の秘密（環境変数・DB）に届きにくくなります。`SORA_ISOLATION=strict` では、`off` は使えず、root で起動して落とせることを、起動のときに求めます。プロファイルのディレクトリは、落とした uid だけが読める一時ディレクトリで、Chromium の終了後に消えます。`SORA_ISOLATION=strict` では、これを基準に、利用者ごとに別のプロセスを、1 ずつ大きい uid（基準 + 0〜`SORA_BROWSER_MAX_PROCESSES` − 1。既定は 0〜3）で起動します（README 4.5）。',
+    doc: 'root で動く Sora 本体が、Chromium を起動するときの uid です。`auto`（未設定）は 65532（distroless の `nonroot`）に落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid・gid に落とします。落とすには、同梱の起動用バイナリ（`/usr/local/bin/sora-chromium-launch`。公開イメージにあります）が要ります。落とすには、コンテナの capability に `CHOWN`・`DAC_OVERRIDE`・`KILL`・`SETGID`・`SETUID` も要ります（Docker の既定にはあります。`--cap-drop=ALL` で動かすときは、`--cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=KILL --cap-add=SETGID --cap-add=SETUID` を足します）。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で起動し、数を明示したときは起動を失敗させます。Sora 本体が root でないときは、何もしません。ページの renderer が破られても、運用者の秘密（環境変数・DB）に届きにくくなります。`SORA_ISOLATION=strict` では、`off` は使えず、root で起動して落とせることを、起動のときに求めます。プロファイルのディレクトリは、落とした uid だけが読める一時ディレクトリで、Chromium の終了後に消えます。`SORA_ISOLATION=strict` では、これを基準に、利用者ごとに別のプロセスを、1 ずつ大きい uid（基準 + 0〜`SORA_BROWSER_MAX_PROCESSES` − 1。既定は 0〜3）で起動します（docs/reference.md 4.5）。',
   },
   SORA_BROWSER_SANDBOX: {
     area: 'browser', kind: 'enum', values: ['auto', 'on', 'off'],
     defaultDoc: '*(未設定 = auto)*',
-    doc: 'Chromium 自身のサンドボックスです。`auto`（未設定）は、有効にして起動を試し、起動できなければ `--no-sandbox` に戻して警告します（Docker の既定の seccomp・AppArmor など、ユーザー名前空間を作れない環境。Docker の既定のままでは、こちらになります。README 4.5 の seccomp プロファイルを渡すと、使えます）。そのときも、uid の分離（`SORA_BROWSER_UID`）は効きます。結果は、プロセスで 1 回だけ決めます。`on` は、有効にできなければ起動を失敗させます。`off` は常に `--no-sandbox` です。root のまま（`SORA_BROWSER_UID=off` や、起動用バイナリがない）では、有効にできません。`NODE_ENV=test` の既定は `off` です。`SORA_ISOLATION=strict` では、`on` だけを受け付け、起動のときに、実際に有効で起動できることを確かめます。',
+    doc: 'Chromium 自身のサンドボックスです。`auto`（未設定）は、有効にして起動を試し、起動できなければ `--no-sandbox` に戻して警告します（Docker の既定の seccomp・AppArmor など、ユーザー名前空間を作れない環境。Docker の既定のままでは、こちらになります。docs/reference.md 4.5 の seccomp プロファイルを渡すと、使えます）。そのときも、uid の分離（`SORA_BROWSER_UID`）は効きます。結果は、プロセスで 1 回だけ決めます。`on` は、有効にできなければ起動を失敗させます。`off` は常に `--no-sandbox` です。root のまま（`SORA_BROWSER_UID=off` や、起動用バイナリがない）では、有効にできません。`NODE_ENV=test` の既定は `off` です。`SORA_ISOLATION=strict` では、`on` だけを受け付け、起動のときに、実際に有効で起動できることを確かめます。',
   },
 
   // --- 静的取得 ---
@@ -261,7 +261,7 @@ export const SETTINGS = {
     area: 'fetch', kind: 'str', default: 'auto', pattern: /^\s*(?:auto|off|0*[1-9]\d{0,9})\s*$/i, max: MAX_UID,
     form: '`auto`・`off`・1〜4294967294 の整数（uid・gid）',
     defaultDoc: '*(未設定 = auto)*',
-    doc: 'root で動く Sora 本体が、本文の抽出（rs-trafilatura）の別プロセスを起動するときの uid です。`auto`（未設定）は 64000 から落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid から落とします。同時に動く抽出は、1 件ごとに別の uid にします（基準から 256 個。既定では 64000〜64255。使い切ったら、その抽出は rs-trafilatura を使わず、Readability にします）。抽出が終わるたびに、その uid のプロセスが残っていないことを確かめて、残っていれば終わらせます。ページの変換の別プロセス（`strict` はすべてのページ、`standard` は要素が 1 万を超えるページ。README 4.4）も、同じ範囲から 1 件に 1 つ uid を借りて動きます（同時に 2 つの子が同じ uid を持つことはありません。変換の子の中の本文の抽出は、その子と同じ uid のまま動きます）。落とすには、`SORA_BROWSER_UID` と同じ起動用バイナリと capability が要ります。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で動かし、数を明示したときは rs-trafilatura を使いません。Sora 本体が root でないときは、何もしません。信頼できない HTML を読む rs-trafilatura が破られても、運用者の秘密（環境変数・DB・鍵ファイル）と、ほかの利用者の抽出・PDF・Chromium に届きにくくなります。Chromium の uid と PDF の解析の uid（`SORA_PDF_UID`）とは重ならないようにしてください（重なると、standard は警告を出して落とさずに動かし、strict は起動しません）。`SORA_ISOLATION=strict` では、`off` も起動しません。落とせないときは rs-trafilatura を使いません（root のままでは動かしません）。別の uid が使えず（落とせない・uid が空かない・起動用バイナリが起動を断った）Readability にしたときは、取得の結果の `warnings` に書きます。`SORA_RS_TRAFILATURA_PATH` のコマンドと、その親のディレクトリは、落とした uid でも実行できる権限にしてください',
+    doc: 'root で動く Sora 本体が、本文の抽出（rs-trafilatura）の別プロセスを起動するときの uid です。`auto`（未設定）は 64000 から落として起動し、`off` は従来どおり root のまま起動し、1 以上の数はその uid から落とします。同時に動く抽出は、1 件ごとに別の uid にします（基準から 256 個。既定では 64000〜64255。使い切ったら、その抽出は rs-trafilatura を使わず、Readability にします）。抽出が終わるたびに、その uid のプロセスが残っていないことを確かめて、残っていれば終わらせます。ページの変換の別プロセス（`strict` はすべてのページ、`standard` は要素が 1 万を超えるページ。docs/reference.md 4.4）も、同じ範囲から 1 件に 1 つ uid を借りて動きます（同時に 2 つの子が同じ uid を持つことはありません。変換の子の中の本文の抽出は、その子と同じ uid のまま動きます）。落とすには、`SORA_BROWSER_UID` と同じ起動用バイナリと capability が要ります。足りないときは、`auto` は警告を出して従来どおり Sora と同じ uid で動かし、数を明示したときは rs-trafilatura を使いません。Sora 本体が root でないときは、何もしません。信頼できない HTML を読む rs-trafilatura が破られても、運用者の秘密（環境変数・DB・鍵ファイル）と、ほかの利用者の抽出・PDF・Chromium に届きにくくなります。Chromium の uid と PDF の解析の uid（`SORA_PDF_UID`）とは重ならないようにしてください（重なると、standard は警告を出して落とさずに動かし、strict は起動しません）。`SORA_ISOLATION=strict` では、`off` も起動しません。落とせないときは rs-trafilatura を使いません（root のままでは動かしません）。別の uid が使えず（落とせない・uid が空かない・起動用バイナリが起動を断った）Readability にしたときは、取得の結果の `warnings` に書きます。`SORA_RS_TRAFILATURA_PATH` のコマンドと、その親のディレクトリは、落とした uid でも実行できる権限にしてください',
   },
   SORA_FETCH_TRUST_STORE: {
     area: 'fetch', kind: 'enum', values: ['combined', 'mozilla', 'defaultPaths'],
@@ -327,11 +327,11 @@ export const SETTINGS = {
   },
   SORA_YAHOO_MIN_INTERVAL_MS: {
     area: 'yahoo', kind: 'int', min: 0, max: MAX_TIMER_MS, default: 500,
-    doc: 'Yahoo への問い合わせ（同梱バイナリ・動画の直取得）の最小間隔（ms）。全体で 1 つずつ、この間隔を空けて出します。順番は利用者ごとに公平に回し、待つ数・待ち時間に上限があります（README の 4.6 の表）。0 は、順番を使いません',
+    doc: 'Yahoo への問い合わせ（同梱バイナリ・動画の直取得）の最小間隔（ms）。全体で 1 つずつ、この間隔を空けて出します。順番は利用者ごとに公平に回し、待つ数・待ち時間に上限があります（docs/reference.md の 4.6 の表）。0 は、順番を使いません',
   },
   SORA_YAHOO_BREAKER_COOLDOWN_MS: {
     area: 'yahoo', kind: 'int', min: 0, default: 120_000,
-    doc: '同梱バイナリの 429 と、動画検索の直取得の 429 で開く、ブレーカーの冷却期間（ms）。期間中は、同梱バイナリ（画像・ニュース・知恵袋・サジェスト・動画と、Web 検索の代替）と動画の直取得を、順番にも予算にも入らず、即時失敗させます。全員に効きます（`strict` では、1 人の連打が 429 に当たってこれが開く前に、利用者ごとの予算が止めます。`standard` は予算なし。README の 4.6 の表）。Web 検索の直取得（主経路）は止めません。直取得の 429 ではこれは開かず、Web 検索の混み具合の制御（問い合わせの数と間隔を絞り、続けば止める）に数えます',
+    doc: '同梱バイナリの 429 と、動画検索の直取得の 429 で開く、ブレーカーの冷却期間（ms）。期間中は、同梱バイナリ（画像・ニュース・知恵袋・サジェスト・動画と、Web 検索の代替）と動画の直取得を、順番にも予算にも入らず、即時失敗させます。全員に効きます（`strict` では、1 人の連打が 429 に当たってこれが開く前に、利用者ごとの予算が止めます。`standard` は予算なし。docs/reference.md の 4.6 の表）。Web 検索の直取得（主経路）は止めません。直取得の 429 ではこれは開かず、Web 検索の混み具合の制御（問い合わせの数と間隔を絞り、続けば止める）に数えます',
   },
 
   // --- X ---
@@ -766,7 +766,7 @@ function defaultCell(s: Setting): string {
   return `\`${Array.isArray(s.default) ? s.default.join(',') : String(s.default)}\``;
 }
 
-/** README §4.3 の表（領域ごと。名前・既定・説明）。 */
+/** docs/reference.md §4.3 の表（領域ごと。名前・既定・説明）。 */
 export function renderEnvTable(): string {
   const entries = Object.entries(TABLE);
   return Object.entries(AREAS).flatMap(([area, label]) => {

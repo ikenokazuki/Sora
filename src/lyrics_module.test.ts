@@ -61,7 +61,7 @@ describe('MCP tool', () => {
   });
 
   test('is deferred like the other music tools until search_tools activates it', () => {
-    const entry = toolCatalogOf(createMcpServer({ modules: ['lyrics'] })).get('get_lyrics');
+    const entry = toolCatalogOf(createMcpServer({ modules: ['lyrics'], deferTools: true })).get('get_lyrics');
     expect(entry?.handle.enabled).toBe(false);
   });
 
@@ -90,7 +90,7 @@ describe('MCP tool', () => {
 
   test('search_tools finds it by 歌詞 and enables it for the session', async () => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer({ modules: ['lyrics'] });
+    const server = createMcpServer({ modules: ['lyrics'], deferTools: true });
     const client = new Client({ name: 'lyrics-defer-test', version: '1.0.0' });
     await server.connect(serverTransport);
     await client.connect(clientTransport);

@@ -1,5 +1,5 @@
 /**
- * README §3.12 の「v4 のウォッチの付け替え」を、v4.2.0 の形の DB（持ち主の列 tenant_id が無い）に流す。
+ * docs/reference.md §3.12 の「v4 のウォッチの付け替え」を、v4.2.0 の形の DB（持ち主の列 tenant_id が無い）に流す。
  * v5 を一度も起動していない（移行 102 がまだ）DB でも、付け替えられることを確かめる。イメージには bun も sqlite3 も無いので、
  * Sora の実行ファイルの --reassign-legacy-watches で流す（ここでは、実行ファイルと同じ入口 src/compiled_main.ts を、ソースのまま動かす）。
  */
@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+const readme = readFileSync(new URL('../docs/reference.md', import.meta.url), 'utf8');
 const ENTRY = fileURLToPath(new URL('./compiled_main.ts', import.meta.url));
 const TENANT = 'key:0123456789abcdef';
 
@@ -25,7 +25,7 @@ function documentedRun(): string {
   const line = section()
     .split('\n')
     .find((l) => l.includes('docker run'));
-  if (!line) throw new Error('README §3.12 の付け替えの例に docker run が無い');
+  if (!line) throw new Error('docs/reference.md §3.12 の付け替えの例に docker run が無い');
   return line;
 }
 
@@ -37,7 +37,7 @@ function reassign(args: string[], dbPath: string) {
   });
 }
 
-describe('README §3.12 のウォッチの付け替え', () => {
+describe('docs/reference.md §3.12 のウォッチの付け替え', () => {
   let dir: string;
   let dbPath: string;
 
@@ -99,7 +99,7 @@ describe('README §3.12 のウォッチの付け替え', () => {
     expect(existsSync(missing)).toBe(false);
   });
 
-  test('止めたのがまだ v4 のコンテナのときの SORA_DB_PATH（/app/data/sora.db）を README に書く', () => {
+  test('止めたのがまだ v4 のコンテナのときの SORA_DB_PATH（/app/data/sora.db）を docs/reference.md に書く', () => {
     expect(section()).toContain('-e SORA_DB_PATH=/app/data/sora.db');
   });
 });

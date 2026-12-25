@@ -2,7 +2,7 @@
  * compile した実行ファイル（Containerfile の bun build --compile --aot）の入口。子（PDF の解析・ページの変換・住所データの構築）も同じ実行ファイルを起動し、
  * 先頭の引数 --sora-child=<役割>（src/child_role.ts）で、その子の入口だけを読み込む（本体は読み込まない）。引数が無ければ本体（index.ts）。
  * 運用者が使う引数: --version（Sora と Bun の版）・--check-native（中の wreq-js の native を確かめる。src/native_check.ts）・
- * --reassign-legacy-watches <持ち主>（README §3.12。イメージに bun も sqlite3 も無いため）。
+ * --reassign-legacy-watches <持ち主>（docs/reference.md §3.12。イメージに bun も sqlite3 も無いため）。
  * 入口ごとに import するので、トップレベルの await は使わず、Promise をそのまま返す
  */
 import type { ChildRole } from './child_role.js';

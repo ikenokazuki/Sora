@@ -1001,7 +1001,7 @@ describe('Sora REST & MCP Endpoints', () => {
     ]);
   });
 
-  it('POST /mcp should respond to initial tools/list with 13 core tools', async () => {
+  it('POST /mcp should respond to the first tools/list with all 33 tools', async () => {
     const req = new Request('http://localhost/mcp', {
       method: 'POST',
       headers: {
@@ -1047,10 +1047,10 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(toolNames).toContain('search_laws');
     expect(toolNames).toContain('search_social_posts');
     expect(toolNames).toContain('fetch_social_post');
-    expect(toolNames.length).toBe(13);
+    expect(toolNames.length).toBe(33);
   });
 
-  it('McpSessionManager should dynamically enable standby tools via search_tools in stateful session', async () => {
+  it('McpSessionManager should dynamically enable standby tools via search_tools in stateful session', () => withEnv({ SORA_MCP_DEFER_TOOLS: 'true' }, async () => {
     const manager = new McpSessionManager();
     const parseRes = async (res: Response) => {
       const text = await res.text();
@@ -1199,7 +1199,7 @@ describe('Sora REST & MCP Endpoints', () => {
     const searchNoneRes = await manager.handleRequest(searchNoneReq);
     const searchNoneBody: any = await parseRes(searchNoneRes);
     expect(searchNoneBody.result?.content?.[0]?.text).toContain('見つかりませんでした');
-  });
+  }));
 
   it('createMcpServer with module filtering should not allow searching or enabling tools from inactive modules', async () => {
     const webOnlyServer = createMcpServer({ modules: ['web'] });
@@ -3705,7 +3705,7 @@ describe('Sora REST & MCP Endpoints', () => {
     expect(sanitized.properties.nested.properties.subInt.minimum).toBe(6);
   });
 
-  it('All MCP tools must produce 100% Gemini-compatible inputSchemas with no exclusiveMinimum, const, or array types', async () => {
+  it('All MCP tools must produce 100% Gemini-compatible inputSchemas with no exclusiveMinimum, const, or array types', () => withEnv({ SORA_MCP_DEFER_TOOLS: 'true' }, async () => {
     const manager = new McpSessionManager();
     const initReq = new Request('http://localhost/mcp', {
       method: 'POST',
@@ -3818,7 +3818,7 @@ describe('Sora REST & MCP Endpoints', () => {
       expect(tool.inputSchema).toBeDefined();
       assertGeminiCompatible(tool.inputSchema, tool.name);
     }
-  });
+  }));
 
   it('getProxyConfig should resolve proxy server and bypass list from environment variables in correct priority order', () => {
     const originalEnv = { ...process.env };
@@ -5050,26 +5050,7 @@ describe('Sora REST & MCP Endpoints', () => {
       expect(result.highlights).toBeUndefined();
     });
 
-    it('createMcpServer should configure SORA_MCP_INSTRUCTIONS with zero-refusal and two-tier routing principles', () => {
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Tool Routing Guidelines');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Zero-Refusal & Active Investigation Policy');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Two-Tier Tool Decision Framework');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('MANDATORY TOOL CALL');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Tier 1: Official Specialized Domain Directives');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Tier 2: Universal Web & Deep Search');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('search_deep');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('search_web');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('trade');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('gov');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('disaster');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('life');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('yahoo');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('music');
-
-      expect(SORA_MCP_INSTRUCTIONS).toContain('CRITICAL HTS RULE');
-      expect(SORA_MCP_INSTRUCTIONS).toContain("NEVER supply a guessed 'htsCode'");
-      expect(SORA_MCP_INSTRUCTIONS).toContain('in English or Japanese'); // 品名・説明は英語でも日本語でもよい
-
+    it('createMcpServer should pass SORA_MCP_INSTRUCTIONS, and the HTS rules live in the tool description', () => {
       const server = createMcpServer({ deferTools: false });
       expect((server.server as any)._instructions).toBe(SORA_MCP_INSTRUCTIONS);
       const regTools: Record<string, any> = (server as any)._registeredTools || {};

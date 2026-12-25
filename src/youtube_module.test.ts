@@ -43,9 +43,9 @@ const fakeResult = {
 };
 
 describe('MCP tool get_youtube', () => {
-  test('is registered by default as a deferred youtube tool, and absent when the module is left out', () => {
+  test('is registered by default, and hidden with deferTools, and absent when the module is left out', () => {
     delete process.env.SORA_MODULES;
-    const entry = toolCatalogOf(createMcpServer()).get('get_youtube');
+    const entry = toolCatalogOf(createMcpServer({ deferTools: true })).get('get_youtube');
     expect(entry?.category).toBe('youtube');
     expect(entry?.handle.enabled).toBe(false);
     expect(toolCatalogOf(createMcpServer({ modules: ['web'], deferTools: false })).has('get_youtube')).toBe(false);
@@ -98,7 +98,7 @@ describe('MCP tool get_youtube', () => {
 
   test('search_tools finds it by YouTube 字幕 and enables it for the session', async () => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer();
+    const server = createMcpServer({ deferTools: true });
     const client = new Client({ name: 'youtube-defer-test', version: '1.0.0' });
     await server.connect(serverTransport);
     await client.connect(clientTransport);
@@ -114,15 +114,10 @@ describe('MCP tool get_youtube', () => {
   });
 
   test('the instructions mention it only when the module is active', () => {
-    expect(buildSoraMcpInstructions(['all'])).toContain('get_youtube with the URL');
-    // 動画を探すときと調べものでは、検索の側の指定（既定は 0）を使うよう案内する
-    expect(buildSoraMcpInstructions(['all'])).toContain('search_media type:video transcripts');
-    expect(buildSoraMcpInstructions(['all'])).toContain('search_deep videos');
+    expect(buildSoraMcpInstructions(['all'])).toContain('YouTube URL (video or channel): `get_youtube`');
+    expect(buildSoraMcpInstructions(['youtube'])).toContain('get_youtube');
     expect(buildSoraMcpInstructions(['youtube'])).not.toContain('search_media');
     expect(buildSoraMcpInstructions(['web'])).not.toContain('get_youtube');
-    // チャンネルの最新動画の読み方も案内する
-    expect(buildSoraMcpInstructions(['all'])).toContain("A channel's latest videos: get_youtube");
-    expect(buildSoraMcpInstructions(['youtube'])).toContain("A channel's latest videos: get_youtube");
   });
 });
 
@@ -236,7 +231,7 @@ describe('MCP tool get_youtube with a channel', () => {
 
   test('search_tools finds it by YouTube チャンネル and enables it for the session', async () => {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    const server = createMcpServer();
+    const server = createMcpServer({ deferTools: true });
     const client = new Client({ name: 'youtube-channel-defer-test', version: '1.0.0' });
     await server.connect(serverTransport);
     await client.connect(clientTransport);

@@ -170,7 +170,7 @@ describe('verifyStrictBrowser（Chromium の試し起動）', () => {
   });
 
   test('サンドボックスで起動できなかったときは、包んだ文（auto にするか、という助言を含む）でなく、元の原因を出す（strict は auto に戻せない）', async () => {
-    const wrapped = new Error('SORA_BROWSER_SANDBOX=on だが、サンドボックスを有効にして Chromium を起動できなかった（ユーザー名前空間を作れない環境では、auto にするか、README 4.5 の seccomp プロファイルを渡す）:Protocol error (Target.setDiscoverTargets): Target closed', {
+    const wrapped = new Error('SORA_BROWSER_SANDBOX=on だが、サンドボックスを有効にして Chromium を起動できなかった（ユーザー名前空間を作れない環境では、auto にするか、docs/reference.md 4.5 の seccomp プロファイルを渡す）:Protocol error (Target.setDiscoverTargets): Target closed', {
       cause: new Error('Protocol error (Target.setDiscoverTargets): Target closed'),
     });
     const result = await verifyStrictBrowser({

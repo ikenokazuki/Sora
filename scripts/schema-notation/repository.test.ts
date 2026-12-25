@@ -35,7 +35,7 @@ describe('API input notation (MCP + OpenAPI)', () => {
     expect((await scanReturnNotes()).map((f) => `${f.key} :: ${f.detail}`)).toEqual([]);
   }, 30_000);
 
-  test('README の REST の例（リクエスト・レスポンス）が OpenAPI のスキーマと一致する', () => {
-    expect(checkRepositoryReadme().map((f) => `README.md:${f.line} [${f.kind}] ${f.detail}`)).toEqual([]);
+  test('docs/reference.md の REST の例（リクエスト・レスポンス）が OpenAPI のスキーマと一致する', () => {
+    expect(checkRepositoryReadme().map((f) => `docs/reference.md:${f.line} [${f.kind}] ${f.detail}`)).toEqual([]);
   }, 30_000);
 });

@@ -87,7 +87,7 @@ docker run --rm --cap-drop=ALL --cap-add=CHOWN --cap-add=DAC_OVERRIDE --cap-add=
   --entrypoint /usr/local/bin/bun "$verify" /app/scripts/browser-isolation-check.ts
 
 # 6. Docker の既定の seccomp は、ユーザー名前空間を作る syscall を止めるので、Chromium のサンドボックスが使えない（3 の既定では、使えなければ off に戻る）。
-#    それを許す版（deploy/seccomp-sora.json。README 4.5）を渡すと、有効になる。SORA_BROWSER_SANDBOX=on なので、有効にできなければ、起動に失敗する
+#    それを許す版（deploy/seccomp-sora.json。docs/reference.md 4.5）を渡すと、有効になる。SORA_BROWSER_SANDBOX=on なので、有効にできなければ、起動に失敗する
 docker run --rm --security-opt "seccomp=$PWD/deploy/seccomp-sora.json" \
   -e NODE_ENV=test -e SORA_DB_PATH=':memory:' -e SORA_API_KEY=sk-verify-image-fake-secret -e SORA_BROWSER_SANDBOX=on \
   -v "$PWD/src:/app/src:ro" -v "$PWD/scripts:/app/scripts:ro" \

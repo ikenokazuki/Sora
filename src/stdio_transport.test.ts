@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { slimToolsListMessage, SORA_MCP_INSTRUCTIONS } from './mcp.js';
+import { createMcpServer, slimToolsListMessage } from './mcp.js';
 
 describe('slimToolsListMessage', () => {
   const tools = [{ name: 'a', inputSchema: { type: 'object' }, outputSchema: { type: 'object', big: 'x'.repeat(50) } }];
@@ -89,9 +89,10 @@ describe('stdio と日次クォータ', () => {
   }, 40000);
 });
 
-describe('instructions', () => {
-  test('explains how to read contextSufficiency for search_deep', () => {
-    expect(SORA_MCP_INSTRUCTIONS).toContain('contextSufficiency');
-    expect(SORA_MCP_INSTRUCTIONS).toContain('no_gap_detected');
+describe('search_deep の説明', () => {
+  test('contextSufficiency と schedule の読み方を、search_deep 自身の説明に書く', () => {
+    const tool = (createMcpServer({ deferTools: false }) as any)._registeredTools.search_deep;
+    expect(tool.description).toContain('schedule を先に読む');
+    for (const word of ['contextSufficiency', 'unmentioned', 'unanswered', 'few-success', 'no_gap_detected']) expect(tool.inputSchema.shape.responseMode.description).toContain(word);
   });
 });

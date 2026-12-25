@@ -18,7 +18,7 @@ description: >
 
 ## つなぎ方
 
-- 基点: 環境変数 `SORA_URL`。無ければ `http://127.0.0.1:3016`（README の Docker の例でホストに出すポート。Sora を直接動かしたときの既定は `http://127.0.0.1:8000`）。
+- 基点: 環境変数 `SORA_URL`。無ければ `http://127.0.0.1:3016`（docs/reference.md の Docker の例でホストに出すポート。Sora を直接動かしたときの既定は `http://127.0.0.1:8000`）。
 - 認証: 環境変数 `SORA_API_KEY` があれば `Authorization: Bearer $SORA_API_KEY`（`X-API-Key: $SORA_API_KEY` でもよい）。キーを設定していないサーバーは、認証なしで使える。
 - 本文は JSON（POST には `Content-Type: application/json`）。応答も JSON。
 

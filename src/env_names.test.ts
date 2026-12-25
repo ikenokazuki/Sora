@@ -86,14 +86,14 @@ describe('SORA_MCP_DEFER_TOOLS', () => {
     withEnv({ SORA_MCP_DEFER_TOOLS: undefined, SORA_DEFER_TOOLS: undefined, SORA_MODULES: undefined, ...vars }, () =>
       [...toolCatalogOf(createMcpServer(deferTools === undefined ? undefined : { deferTools })).values()].some((entry) => entry.handle.enabled === false));
 
-  test('既定は遅延。false・0・off・no（大文字小文字は問わない）で全部を最初から有効にする', async () => {
-    expect(await deferred({})).toBe(true);
-    for (const value of ['false', '0', 'off', 'no', 'OFF']) expect(await deferred({ SORA_MCP_DEFER_TOOLS: value }), value).toBe(false);
-    for (const value of ['true', '1', 'on', 'abc']) expect(await deferred({ SORA_MCP_DEFER_TOOLS: value }), value).toBe(true);
+  test('既定は全部を最初から有効にする。true・1・on（大文字小文字は問わない）で遅延', async () => {
+    expect(await deferred({})).toBe(false);
+    for (const value of ['false', '0', 'off', 'no', 'abc']) expect(await deferred({ SORA_MCP_DEFER_TOOLS: value }), value).toBe(false);
+    for (const value of ['true', '1', 'on', 'ON']) expect(await deferred({ SORA_MCP_DEFER_TOOLS: value }), value).toBe(true);
   });
 
   test('旧名 SORA_DEFER_TOOLS は読まない。引数の deferTools は環境変数より優先する', async () => {
-    expect(await deferred({ SORA_DEFER_TOOLS: 'false' })).toBe(true);
+    expect(await deferred({ SORA_DEFER_TOOLS: 'true' })).toBe(false);
     expect(await deferred({ SORA_MCP_DEFER_TOOLS: 'off' }, true)).toBe(true);
   });
 });

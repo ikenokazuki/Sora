@@ -6,7 +6,7 @@
 
 ## 使うツール
 
-- MCP `get_lyrics`（モジュール `lyrics`。遅延ツールなので `search_tools` で有効化します）。引数は `title`（必須）、`artist`、`noCache` です。
+- MCP `get_lyrics`（モジュール `lyrics`）。引数は `title`（必須）、`artist`、`noCache` です。
 - REST `POST /lyrics`。モジュールが無効なら 404 `MODULE_DISABLED` で、OpenAPI の仕様書にも現れません。
 - `artist` は省けますが、LRCLIB に無い曲を AWA や LinkCore で探すには必要です。
 

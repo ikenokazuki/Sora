@@ -115,6 +115,7 @@ describe('(3) 設定ファイル・文書・CI の名前が登録簿にある', 
       'WREQ_MAX_CHROME_PROFILE', 'WREQ_JS_VERSION', 'WREQ_JS_REV', 'RS_TRAFILATURA_REV', // Containerfile: ビルドの引数（イメージの環境には入らない）
       'REGISTRY', 'IMAGE_NAME', 'CANDIDATE_TAG', 'OCI_LABELS', // docker-publish.yml: イメージの名前とタグ・OCI のラベル
       'IMAGE_TAG', // live-tools.yml: 検査するイメージ（tool-health/run.ts の --image に渡す）
+      'MCP_PUBLISHER_VERSION', 'MCP_PUBLISHER_SHA256', // docker-publish.yml: MCP の公式レジストリに登録する道具の版とハッシュ
       'GH_TOKEN', // runtime-update-check.yml: gh の認証
       'WREQ_UTIL', 'FORCE', 'RUN_URL', 'CONTAINER_RUNTIME', // wreq-native-update.yml: 試しビルド（scripts/wreq-native/trial.sh）への入力
       'BUN_TMPDIR', // Containerfile: Bun の一時フォルダ（/dev/null にして、実行ファイルが一時フォルダに書き出せないようにする）

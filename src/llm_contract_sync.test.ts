@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'bun:test';
+import { hideToolsInScope } from './test_fixtures/env.js';
 import type { z } from 'zod';
 import {
   createMcpServer,
@@ -393,27 +394,11 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
   });
 
   describe('E. SORA_MCP_INSTRUCTIONS and tool descriptions', () => {
-    it('instructions contain dynamic tool discovery protocol', () => {
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Dynamic Tool Discovery');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('search_tools');
-    });
-
-    it('instructions clarify visible tools should be called directly', () => {
-      expect(SORA_MCP_INSTRUCTIONS).toMatch(/visible.*directly|表示されている.*直接/i);
-    });
-
     it('instructions name generate_gcc_certificate in the trade line but keep the GCC rules in the tool description', () => {
       const trade = buildSoraMcpInstructions(['trade']);
       expect(trade).toContain('generate_gcc_certificate');
       expect(trade).not.toContain('GCC RULE');
       expect(SORA_MCP_INSTRUCTIONS).not.toContain('GCC RULE');
-    });
-
-    it('instructions document search_web formats and search_deep responseMode', () => {
-      expect(SORA_MCP_INSTRUCTIONS).toContain('formats');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('responseMode');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('evidence');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('full');
     });
 
     it('search_tools description does not instruct to search already visible core tools', () => {
@@ -431,18 +416,11 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
       expect(searchDeepDesc).toContain('responseMode');
     });
 
-    it('instructions contain tool overlap boundaries and token efficiency guidelines', () => {
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Web Tool Overlap & Primary Boundaries');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('search_web');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('search_deep');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('scrape');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('crawl_site');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('browser_action');
-      expect(SORA_MCP_INSTRUCTIONS).toContain('Token Efficiency');
-    });
   });
 
   describe('F. Progressive disclosure & E2E tool-list refresh', () => {
+    hideToolsInScope();
+
     it('initial tools/list budget is bounded to exactly 13 core tools and measured character limits', () => {
       const server = createMcpServer({ deferTools: true });
       const registered = (server as any)._registeredTools;
@@ -455,9 +433,10 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
 
       expect(initialTools.length).toBe(13);
       const totalDescChars = initialTools.reduce((acc, t) => acc + t.descLength, 0);
-      expect(totalDescChars).toBeLessThan(3500);
+      // v5.2.0 で search_tools の説明に、隠れているツールの名前を全部載せて 3,625 字になり、合計の上限を 3,500 から 3,800 に、search_tools だけ 1 つの上限を 500 に上げた
+      expect(totalDescChars).toBeLessThan(3800);
       for (const t of initialTools) {
-        expect(t.descLength).toBeLessThan(400);
+        expect(t.descLength).toBeLessThan(t.name === 'search_tools' ? 500 : 400);
       }
     });
 
@@ -484,9 +463,8 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
 
       // Regression guards with healthy safety margin
       expect(toolChars).toBeLessThan(30000);
-      // 2026-10-25 に YouTube の指示（10 番目）を足して 8,443 → 8,706 字になり、上限を 8,500 から 8,800 に上げた
-      // v4.0.0 で YouTube のチャンネルのツール（v5.0.0 からは get_youtube）の案内を 10 番目に足して 8,756 → 8,881 字になり、上限を 8,800 から 9,000 に上げた（instructions の見直しは別の PR）
-      expect(instructionChars).toBeLessThan(9000);
+      // 上限と中身の決まりは、下の「instructions」の検査
+      expect(instructionChars).toBeLessThanOrEqual(2048);
       expect(estimatedTokens).toBeLessThan(10000);
 
       await client.close();
@@ -747,7 +725,6 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
       expect(lifeInstructions).toContain('search_route');
       expect(lifeInstructions).toContain('get_flight_status');
       expect(lifeInstructions).toContain('track_package');
-      expect(lifeInstructions).toContain("Discovery keywords: '荷物追跡'");
       // Excluded tools:
       expect(lifeInstructions).not.toContain('get_disaster_info');
       expect(lifeInstructions).not.toContain('search_road_traffic');
@@ -790,14 +767,43 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
       expect(allInstructions).toContain('get_place_info');
     });
 
-    it('prefers host discovery and does not require activation before visible domain tools', () => {
-      const instructions = buildSoraMcpInstructions(['all']);
-      expect(instructions).toContain('host-provided tool search');
-      expect(instructions).toContain('current model tool definitions');
-      expect(instructions).toContain('MCP tools/list is the server catalog');
-      expect(instructions).toContain('wait for the host to load its input schema');
-      expect(instructions).not.toContain("You MUST first call 'search_tools'");
-      expect(instructions).not.toContain('then invoke the activated tool');
+    it('instructions name every tool within the 2,048 characters that Claude Code passed to the model before 2.1.296', () => {
+      const modules = ['all', 'lyrics', 'shazam'] as Parameters<typeof buildSoraMcpInstructions>[0];
+      const names = Object.keys((createMcpServer({ modules, deferTools: false }) as any)._registeredTools).filter((n) => !n.startsWith('default') && n !== 'search_tools');
+      expect(names).toContain('recognize_song');
+      for (const deferTools of [false, true]) {
+        const text = buildSoraMcpInstructions(modules, deferTools);
+        expect(text.length).toBeLessThanOrEqual(2048);
+        expect(names.filter((n) => !text.includes(`\`${n}\``))).toEqual([]);
+        // 隠れているツールの案内は、隠すときだけ
+        expect(text.includes('search_tools')).toBe(deferTools);
+      }
+    });
+
+    it('all tools are listed by default; hiding is opt-in, and the server passes the matching instructions', () => {
+      const enabled = (server: any) => Object.entries<any>(server._registeredTools).filter(([, t]) => t.enabled).length;
+      const previous = process.env.SORA_MCP_DEFER_TOOLS;
+      try {
+        delete process.env.SORA_MCP_DEFER_TOOLS;
+        const server: any = createMcpServer();
+        expect(enabled(server)).toBe(33);
+        expect(server.server._instructions).toBe(SORA_MCP_INSTRUCTIONS);
+        process.env.SORA_MCP_DEFER_TOOLS = 'true';
+        const hiding: any = createMcpServer();
+        expect(enabled(hiding)).toBe(13);
+        expect(hiding.server._instructions).toContain('it is hidden: call `search_tools`');
+      } finally {
+        if (previous === undefined) delete process.env.SORA_MCP_DEFER_TOOLS;
+        else process.env.SORA_MCP_DEFER_TOOLS = previous;
+      }
+    });
+
+    it('search_tools lists exactly the hidden tools, for clients that do not read instructions', () => {
+      const registered = (createMcpServer({ deferTools: true }) as any)._registeredTools;
+      const hidden = Object.keys(registered).filter((n) => !n.startsWith('default') && !registered[n].enabled);
+      expect(hidden.length).toBe(20);
+      expect(registered.search_tools.description.match(/有効化する: (.+?)。/)?.[1].split('・').sort()).toEqual(hidden.sort());
+      expect((createMcpServer({ deferTools: false }) as any)._registeredTools.search_tools.description).not.toContain('今は表示されていない');
     });
 
     it('disabled module discovery output reflects only active modules in available categories', async () => {
@@ -878,6 +884,8 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
   });
 
   describe('J. Dynamic tool activation after client re-initialization', () => {
+    hideToolsInScope();
+
     it('starts a new HTTP session with core tools and requires rediscovery of deferred tools', async () => {
       const manager = new McpSessionManager();
       let id = 0;
@@ -949,6 +957,8 @@ describe('Sora v2.23.0 LLM Contract Synchronization', () => {
   });
 
   describe('J2. Tenant activation isolation (P1-SEC-06)', () => {
+    hideToolsInScope();
+
     it('isolates activation across sessions even when they belong to the same tenant', async () => {
       const { McpSessionManager } = await import('./mcp.js');
       const manager = new McpSessionManager();

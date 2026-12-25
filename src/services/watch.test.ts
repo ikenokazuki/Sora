@@ -431,7 +431,7 @@ describe('読めないページ（HTTP の誤り・中身の無いページ）�
   });
 });
 
-describe('README のとおりの誤りの形', () => {
+describe('docs/reference.md のとおりの誤りの形', () => {
   test('重いセレクタの登録は ScrapeInputError で断り、保存しない', async () => {
     let error: unknown;
     try {

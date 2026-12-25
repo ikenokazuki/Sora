@@ -6,7 +6,7 @@
 
 ## 使うツール
 
-- MCP: `check_product_compliance`（モジュール `trade`。このモジュールの中で、最初から見える唯一のツールです。ほかの `trade` のツールは遅延ツールで、`search_tools` で有効化します）。
+- MCP: `check_product_compliance`（モジュール `trade`）。
 - REST: `POST /trade/compliance`。
 - 入力は、商品ページの `url`、または `productName`・`description`・`material`・`productCategory`（英語でも日本語でもよい）です。ほかに、`htsCode`・`targetAge`・`foodContact`・`hasBattery`・`batteryType`・`fabricSurface`・`fabricWeightOzPerSqYd` を渡せます。
 - `tariff` で国を選びます。`us`（既定）は米国、`eu` は EU の番号の推測と森林破壊防止規則（EUDR）の判定だけ、`both` は米国の答えに EU を足します。

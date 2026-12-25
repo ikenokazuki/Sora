@@ -204,6 +204,9 @@ ENV BUN_TMPDIR=/dev/null
 ARG WREQ_MAX_CHROME_PROFILE
 ENV SORA_FETCH_MAX_CHROME_PROFILE=$WREQ_MAX_CHROME_PROFILE
 
+# MCP の公式レジストリが、イメージの持ち主を確かめる名前（レジストリに登録するファイルの name と同じ）
+LABEL io.modelcontextprotocol.server.name="io.github.ikenokazuki/sora"
+
 EXPOSE 8000
 ENTRYPOINT ["/usr/bin/tini", "--", "/app/sora"]
 

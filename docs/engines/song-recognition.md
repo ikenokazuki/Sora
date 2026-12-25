@@ -6,7 +6,7 @@
 
 ## 使うツール
 
-- MCP `recognize_song`（モジュール `shazam`。遅延ツールなので `search_tools` で有効化します）。引数は `url`（音声・動画ファイルの URL）、`offsetSec`、`country`（既定 `jp`）、`noCache` です。
+- MCP `recognize_song`（モジュール `shazam`）。引数は `url`（音声・動画ファイルの URL）、`offsetSec`、`country`（既定 `jp`）、`noCache` です。
 - REST `POST /music/recognize`。JSON の `url`、または multipart/form-data の `file`（アップロード）を受け取ります。
 - REST `POST /music/recognize/signature`。端末で作った指紋を受け取ります。MCP のツールはありません。
 - モジュールが無効なら、MCP のツールは登録されず、REST は 404 `MODULE_DISABLED` です。

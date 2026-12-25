@@ -8,7 +8,7 @@ FD フラグは、FD1 が用途により該当（食品に触れる物質）、F
 
 ## 使うツール
 
-- MCP: `check_regulations`（モジュール `trade` の遅延ツールです。`search_tools` で有効化します）。`agencies` に `fda` を含むと（既定は `cpsc` と `fda` の両方）、応答の `fda` の節がこの判定です。FDA だけなら `agencies: ["fda"]` です。
+- MCP: `check_regulations`（モジュール `trade`）。`agencies` に `fda` を含むと（既定は `cpsc` と `fda` の両方）、応答の `fda` の節がこの判定です。FDA だけなら `agencies: ["fda"]` です。
 - REST: `POST /trade/fda-check`。
 - 内部では、HTS の推測（`lookup_hs`。[hts-prediction.md](hts-prediction.md)）、`check_product_compliance`（[product-compliance.md](product-compliance.md)）、`generate_gcc_certificate` の FDA の注記（[gcc-certificate.md](gcc-certificate.md)）が同じ判定を使います。
 
