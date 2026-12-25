@@ -16,7 +16,7 @@ AI は、日本の細かい情報を思い込みで答えがちです。Sora を
 
 ```bash
 docker run -d --name sora -p 127.0.0.1:3016:8000 \
-  -v sora-data:/data -e SORA_MCP_DEFER_TOOLS=false \
+  -v sora-data:/data \
   ghcr.io/ikenokazuki/sora:latest
 ```
 
@@ -43,8 +43,6 @@ Cursor など、設定ファイルに書くもの:
 
 > [!NOTE]
 > 上の起動の例は、このパソコンの中からだけ使えます。ほかの機械から使うときは、API キー（`SORA_API_KEY`）を設定してから公開してください。手順は[詳しい手引き](docs/reference.md#1-クイックスタート)にあります。
->
-> `SORA_MCP_DEFER_TOOLS=false` は、33 個のツールを最初から全部見せる設定です。外すと最初に見えるのは 13 個だけになり、AI が読む量は減りますが、使うクライアントによっては、住所などの専用のツールに気づかず、Web 検索で答えることがあります（[測定](docs/evaluations/tool-discovery/README.md)）。
 >
 > ツールを使うかどうかは AI が決めます。記憶で答えているようなら、「Sora で調べて」と添えてください。
 

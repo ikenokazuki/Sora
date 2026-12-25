@@ -10,7 +10,7 @@ Sora の `lookup_hs` は、`hsCode` を省くと、商品名・説明（英語�
 
 ## 使うツール
 
-- MCP: `lookup_hs`（モジュール `trade` の遅延ツールです。`search_tools` で有効化します）。`hsCode` を省くと推測、渡すと照合で、応答の `mode` が `predict`・`verify` です。照合の `description` は、REST の `productDescription` に当たります。推測だけの引数（`productName`・`material`・`hsPrefix`・`attrs`・`skip` など）を `hsCode` と一緒に渡すと、入力の誤りです。照合の `tariff` は `us` か `eu` です（`both` は入力の誤り）。
+- MCP: `lookup_hs`（モジュール `trade`）。`hsCode` を省くと推測、渡すと照合で、応答の `mode` が `predict`・`verify` です。照合の `description` は、REST の `productDescription` に当たります。推測だけの引数（`productName`・`material`・`hsPrefix`・`attrs`・`skip` など）を `hsCode` と一緒に渡すと、入力の誤りです。照合の `tariff` は `us` か `eu` です（`both` は入力の誤り）。
 - REST: `POST /trade/hs-predict`、`POST /trade/hs-verify`。
 - `check_product_compliance`（`POST /trade/compliance`）も、内部でこの二つを使います（既定は米国だけ。`tariff` で EU の推測も。[product-compliance.md](product-compliance.md)）。
 

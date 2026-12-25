@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { mcpCall, mcpClose, mcpInitialize, mcpPost, parseJsonRpcPayload, type McpHttpSession } from '../scripts/tool-health/mcp_http.js';
+import { hideToolsInScope } from './test_fixtures/env.js';
 
 let directory = '';
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -44,6 +45,8 @@ afterAll(async () => {
 });
 
 describe('tool transport over real HTTP', () => {
+  hideToolsInScope();
+
   test('initialize -> tools/list -> search_tools activation -> call -> session delete', async () => {
     const session: McpHttpSession = { baseUrl, extraHeaders: { Origin: origin } };
     await mcpInitialize(session, 15000);

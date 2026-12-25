@@ -1,3 +1,4 @@
+import { afterAll, beforeAll } from 'bun:test';
 import { LEGACY } from '../config.js';
 
 /** 環境変数を書き換えて fn を回し、元に戻す（undefined は消す。失敗しても戻す）。 */
@@ -23,4 +24,18 @@ export async function withEnv<T>(vars: Record<string, string | undefined>, fn: (
  */
 export function removedSettings(value = 'true'): Record<string, string> {
   return Object.fromEntries(Object.entries(LEGACY).filter(([, entry]) => !entry.to).map(([name]) => [name, value]));
+}
+
+/** この describe（ファイルの先頭で呼べばファイル）の間だけ、13 個のツールだけを見せる設定にする。 */
+export function hideToolsInScope(): void {
+  const name = 'SORA_MCP_DEFER_TOOLS';
+  let previous: string | undefined;
+  beforeAll(() => {
+    previous = process.env[name];
+    process.env[name] = 'true';
+  });
+  afterAll(() => {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  });
 }

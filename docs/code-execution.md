@@ -6,7 +6,7 @@ Anthropic の記事「[Code execution with MCP](https://www.anthropic.com/engine
 
 | 記事の考え | Sora の対応 |
 |---|---|
-| ツール定義を全部読み込まず、必要なときに探す（段階的開示） | 既定で 13 ツールだけを公開し、残りは `search_tools` で探す。`detail`（`names` / `summary` / `schema`）と `activate:false` で、有効化せずに名前や入力スキーマだけを調べられる。REST では `GET /tools`（一覧）と `GET /tools/<name>`（1 つの定義）が同じ役目をする。 |
+| ツール定義を全部読み込まず、必要なときに探す（段階的開示） | どの定義を読むかは、クライアントのツール検索に任せる（全 33 ツールを一覧に出す）。自前のツール検索が無いクライアントでは、`SORA_MCP_DEFER_TOOLS=true` で最初に 13 ツールだけを見せ、残りは `search_tools` で探せる。`detail`（`names` / `summary` / `schema`）と `activate:false` で、有効化せずに名前や入力スキーマだけを調べられる。REST では `GET /tools`（一覧）と `GET /tools/<name>`（1 つの定義）が同じ役目をする。 |
 | ツールをコードの API として扱い、結果をコードで絞る | REST を直接呼ぶ。言語は問わない（curl・Python・Node など、HTTP が話せればよい）。結果の絞り込み・集計・連鎖をコード側で行い、モデルには必要な分だけ返す。 |
 | コードの実行環境はクライアント側に置く | Sora はコードを実行しない。サンドボックスは利用者側で用意する。 |
 
@@ -14,7 +14,7 @@ Sora の MCP サーバーは、これまでどおり MCP だけで使える。�
 
 ## LLM が REST の入口を見つける経路
 
-- **instructions**: 「コードを実行できるなら REST を直接呼ぶ（`GET /tools` で一覧、`GET /tools/<name>` で入力のスキーマ。手順はスキル `sora-client`、リソース `sora-skill://sora-client`）。できなければ MCP のツールを直接呼ぶ」という一行を載せている。
+- **instructions**: 「コードを実行できるなら、REST（`GET /tools`）で必要な分だけを返せる。手順は `sora-skill://sora-client`」という一行を載せている。
 - **スキル `sora-client`**: つなぎ方、`GET /tools` → `GET /tools/<name>` → 呼ぶ、の 3 手、curl と Python の例、絞り方の原則、エラーの扱い。次の 2 か所に同じ内容で置いてある。
   - プラグイン `plugins/sora-deep-research/skills/sora-client/`（Skills 対応環境に自動で認識される）
   - MCP リソース `sora-skill://sora-client`（`resources/list` に出る）
@@ -36,7 +36,7 @@ curl -s "${auth[@]}" -H 'Content-Type: application/json' \
   -d '{"zipcode":"100-0014"}' "$base/geo/postal-code"                    # 3. 呼ぶ
 ```
 
-- `GET /tools` は `{ count, tools: [{ name, method, path, category, summary }] }`（既定のモジュールで約 10KB）。`name` は OpenAPI の `operationId` と同じ。v5.0.0 で MCP のツールをまとめたが、`name` は v4 までのツール名のまま（例: MCP の `lookup_address` は `normalize_address`・`reverse_geocode`・`search_postal_code`）。instructions・`search_tools` の案内・スキルにも、この違いと `GET /tools?q=<語>` で探すことを書いている。`SORA_MODULES` で無効なモジュールの操作は出ない。
+- `GET /tools` は `{ count, tools: [{ name, method, path, category, summary }] }`（既定のモジュールで約 10KB）。`name` は OpenAPI の `operationId` と同じ。v5.0.0 で MCP のツールをまとめたが、`name` は v4 までのツール名のまま（例: MCP の `lookup_address` は `normalize_address`・`reverse_geocode`・`search_postal_code`）。`search_tools` の案内・スキルにも、この違いと `GET /tools?q=<語>` で探すことを書いている。`SORA_MODULES` で無効なモジュールの操作は出ない。
 - `GET /tools/<name>` は、本文のスキーマ（`request.schema`）、path・query の引数（`parameters`）、文書にあるエラー（`errors`）、別名や GET の形（`alternatives`）を返す。応答のスキーマは大きいことがある（中央値 約 1.9KB、最大 約 70KB）ので、`?response=true` のときだけ付く。
 - 失敗は HTTP の 4xx / 5xx と、`{ error, code, status, retryable, details? }` の JSON（認証の 401、日次上限の 429、Origin の検査の 403、本文が 10MB を超える 413 も同じ形）。`retryable` が true のときだけ再試行する。
 - OpenAPI（`GET /openapi.json`、既定のモジュールで約 780KB）の各操作には、`operationId`・`tags`（カテゴリ）・共通のエラー応答・認証（Bearer と `X-API-Key`、キー未設定のサーバーは認証なし）を宣言している。スキーマは各操作の中に直接あり（`$ref` なし）、1 つの操作の定義だけで完結する。
@@ -83,13 +83,13 @@ v2.40.0 から型付き TypeScript クライアントを配っていた `GET /cl
 
 **固定で文脈に載る量（`tools/list`、`bun scripts/measure-context.ts`）**
 
-2026-12-25 に測り直した（instructions の先頭に、分野からツールへの対応表を足し、`search_tools` の説明に、隠れているツールの名前を載せた後。2026-12-23 の値〔`browser_action`・`watch`・国の情報のツールなどの説明に、上限と返却の欄を足した後〕は既定 24,319・全ツール 61,624・`instructions` 8,989。2026-12-22 の値〔`check_regulations` に EUDR の引数、`check_product_compliance` に `tariff` を足し、文書・定義の点検の直しで、instructions・`search_tools` の案内・いくつかのツールの説明を直した後〕は既定 24,262・全ツール 60,917・`instructions` 8,989。2026-12-21 の値〔`lookup_hts` を `lookup_hs` にし、EU の `tariff` と質問の答えの引数〔`attrs`・`skip`〕を足した後〕は既定 24,035・全ツール 59,510・`instructions` 8,922。2026-12-20 の値〔`check_product_compliance` に `htsPrefix` を足した後〕は既定 23,468・全ツール 57,821・`instructions` 8,923。2026-12-17 の値〔REST の操作名が v4 までのツール名のままであることを、instructions と `search_tools` の案内に足した後〕は既定 23,326・全ツール 57,679・`instructions` 8,923。2026-12-06 の値〔4 回目の再監査の直しの後〕は既定 23,326・全ツール 57,681・`instructions` 8,792。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
+2026-12-25 に測り直した（全ツールを見せるのを既定にし、instructions を、分野からツールへの対応表だけに縮めた後。ここから後ろの前の値の「既定」は、最初に 13 ツールだけを見せる、今の `SORA_MCP_DEFER_TOOLS=true` のこと。2026-12-23 の値〔`browser_action`・`watch`・国の情報のツールなどの説明に、上限と返却の欄を足した後〕は既定 24,319・全ツール 61,624・`instructions` 8,989。2026-12-22 の値〔`check_regulations` に EUDR の引数、`check_product_compliance` に `tariff` を足し、文書・定義の点検の直しで、instructions・`search_tools` の案内・いくつかのツールの説明を直した後〕は既定 24,262・全ツール 60,917・`instructions` 8,989。2026-12-21 の値〔`lookup_hts` を `lookup_hs` にし、EU の `tariff` と質問の答えの引数〔`attrs`・`skip`〕を足した後〕は既定 24,035・全ツール 59,510・`instructions` 8,922。2026-12-20 の値〔`check_product_compliance` に `htsPrefix` を足した後〕は既定 23,468・全ツール 57,821・`instructions` 8,923。2026-12-17 の値〔REST の操作名が v4 までのツール名のままであることを、instructions と `search_tools` の案内に足した後〕は既定 23,326・全ツール 57,679・`instructions` 8,923。2026-12-06 の値〔4 回目の再監査の直しの後〕は既定 23,326・全ツール 57,681・`instructions` 8,792。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
 
 | | 文字数 |
 |---|---|
-| 既定（13 ツール） | 24,583 |
-| 全ツール（33 ツール） | 61,547 |
-| `instructions` | 10,163 |
+| 既定（全 33 ツール） | 61,713 |
+| `SORA_MCP_DEFER_TOOLS=true`（初期公開の 13 ツール） | 24,779 |
+| `instructions` | 1,667 |
 
 `search_tools` の応答（クエリ「住所」）: 既定 880、`names` 578、`summary` 825、`schema` 3,856 文字（末尾の案内に、REST の同じ名前の操作が MCP のモードを持たないことの一文を足した。前の値は既定 776、`names` 474、`summary` 721、`schema` 3,744〔REST の操作名の一文を足した後〕。その前は既定 681、`names` 377、`summary` 626、`schema` 3,649。その前は既定 649、`names` 390、`summary` 594、`schema` 2,624。当たるのは `get_place_info`・`search_poi`・`lookup_address`）。
 

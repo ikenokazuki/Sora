@@ -96,7 +96,7 @@ const INTS: Record<string, [number, number | undefined, number | undefined, numb
 };
 
 /** 既定で有効な真偽値（ほかの真偽値は既定で無効）。 */
-const BOOLS_ON_BY_DEFAULT = ['SORA_MCP_DEFER_TOOLS', 'SORA_FETCH_DEFAULT_REFERER', 'SORA_X_DETAIL_PROVIDER', 'SORA_INTEL_SCRAPE', 'SORA_INTEL_WEB_SEARCH'];
+const BOOLS_ON_BY_DEFAULT = ['SORA_FETCH_DEFAULT_REFERER', 'SORA_X_DETAIL_PROVIDER', 'SORA_INTEL_SCRAPE', 'SORA_INTEL_WEB_SEARCH'];
 
 /** 組で設定する名前と、その相手の正しい値（片方だけだと checkEnv が組の検査で知らせる）。ほかのことを確かめるテストは、相手も入れる。 */
 const PARTNER: Record<string, [string, string]> = {
@@ -255,10 +255,10 @@ describe('registry', () => {
   });
 
   test('odd environment objects (non-string values) are read as unset and never throw', () => {
-    const odd = { PORT: 8080, SORA_MODULES: null, SORA_MCP_DEFER_TOOLS: false, SORA_TYPO: 1, LOG_FORMAT: ['json'] } as unknown as Record<string, string>;
+    const odd = { PORT: 8080, SORA_MODULES: null, SORA_FETCH_DEFAULT_REFERER: false, SORA_TYPO: 1, LOG_FORMAT: ['json'] } as unknown as Record<string, string>;
     expect(envInt('PORT', odd)).toBe(8000);
     expect(envList('SORA_MODULES', odd)).toEqual(['all']);
-    expect(envBool('SORA_MCP_DEFER_TOOLS', odd)).toBe(true);
+    expect(envBool('SORA_FETCH_DEFAULT_REFERER', odd)).toBe(true);
     expect(checkEnv(odd)).toEqual({ errors: [], warnings: [] });
   });
 
@@ -280,12 +280,12 @@ describe('envBool', () => {
   test('unset, empty, whitespace-only and invalid values give the default without throwing', () => {
     for (const raw of [undefined, '', '   ', 'enabled', 'tru', '2', 'y']) {
       expect(envBool(name, { [name]: raw })).toBe(false);
-      expect(envBool('SORA_MCP_DEFER_TOOLS', { SORA_MCP_DEFER_TOOLS: raw })).toBe(true);
+      expect(envBool('SORA_FETCH_DEFAULT_REFERER', { SORA_FETCH_DEFAULT_REFERER: raw })).toBe(true);
     }
   });
 
   test('a default-true setting is turned off by any false spelling', () => {
-    for (const raw of ['false', '0', 'off', 'no']) expect(envBool('SORA_MCP_DEFER_TOOLS', { SORA_MCP_DEFER_TOOLS: raw })).toBe(false);
+    for (const raw of ['false', '0', 'off', 'no']) expect(envBool('SORA_FETCH_DEFAULT_REFERER', { SORA_FETCH_DEFAULT_REFERER: raw })).toBe(false);
   });
 
   test('reads the environment on every call (process.env by default)', () => {
@@ -904,7 +904,7 @@ describe('renderEnvTable', () => {
 
   test('defaults are shown', () => {
     expect(table).toContain('| `PORT` | `8000` |');
-    expect(table).toContain('| `SORA_MCP_DEFER_TOOLS` | `true` |');
+    expect(table).toContain('| `SORA_MCP_DEFER_TOOLS` | `false` |');
     expect(table).toContain('| `SORA_MODULES` | `all` |');
     expect(table).toContain('| `SORA_PUBLIC_URL` | *(未設定)* |');
   });

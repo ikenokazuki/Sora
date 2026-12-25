@@ -43,7 +43,8 @@ export function toolCatalogOf(server: McpServer): ReadonlyMap<string, ToolCatalo
 }
 
 export function createMcpServer(options?: McpServerOptions): McpServer {
-  const instructions = buildSoraMcpInstructions(options?.modules);
+  const isDeferEnabled = options?.deferTools ?? envBool('SORA_MCP_DEFER_TOOLS');
+  const instructions = buildSoraMcpInstructions(options?.modules, isDeferEnabled);
   const mcpServer = new McpServer(
     {
       name: 'Sora',
@@ -64,7 +65,6 @@ export function createMcpServer(options?: McpServerOptions): McpServer {
   }
   const serverTenantId = options?.sessionState?.tenantId ?? 'legacy';
   bindServerTenant(mcpServer, serverTenantId);
-  const isDeferEnabled = options?.deferTools ?? envBool('SORA_MCP_DEFER_TOOLS');
   const deferredDefault = !isDeferEnabled;
 
   const shouldEnableWeb = isModuleActive('web', options?.modules);

@@ -6,7 +6,7 @@
 
 ## 使うツール
 
-- MCP: `check_regulations`（モジュール `trade` の遅延ツールです。`search_tools` で有効化します）。`agencies` に `cpsc` を含むと（既定は `cpsc` と `fda` の両方）、応答の `cpsc` の節がこの判定です。`cpsc` を含むときは `targetAge` が必須です（不明なら `"unknown"`）。
+- MCP: `check_regulations`（モジュール `trade`）。`agencies` に `cpsc` を含むと（既定は `cpsc` と `fda` の両方）、応答の `cpsc` の節がこの判定です。`cpsc` を含むときは `targetAge` が必須です（不明なら `"unknown"`）。
 - REST: `POST /trade/cpsc-check`。
 - 内部では、HTS の推測（`lookup_hs`。[hts-prediction.md](hts-prediction.md)）、`check_product_compliance`（[product-compliance.md](product-compliance.md)）、`generate_gcc_certificate`（[gcc-certificate.md](gcc-certificate.md)）が同じ判定を使います。
 

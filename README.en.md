@@ -16,7 +16,7 @@ AI models tend to guess at the details of life in Japan. With Sora connected, th
 
 ```bash
 docker run -d --name sora -p 127.0.0.1:3016:8000 \
-  -v sora-data:/data -e SORA_MCP_DEFER_TOOLS=false \
+  -v sora-data:/data \
   ghcr.io/ikenokazuki/sora:latest
 ```
 
@@ -43,8 +43,6 @@ Cursor and other clients with a config file:
 
 > [!NOTE]
 > The command above only accepts connections from your own machine. Before opening it to others, set an API key (`SORA_API_KEY`). See the [reference](docs/reference.md#1-クイックスタート) (Japanese).
->
-> `SORA_MCP_DEFER_TOOLS=false` shows all 33 tools from the start. Without it, only 13 are visible at first. That saves context, but with some clients the AI may miss a dedicated tool, such as address lookup, and fall back to web search ([measurements](docs/evaluations/tool-discovery/README.md), Japanese).
 >
 > The AI decides when to use a tool. If it seems to answer from memory, add "use Sora" to your question.
 

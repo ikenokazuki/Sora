@@ -1,7 +1,7 @@
 // 隠れているツールを、AI が自分で見つけて使えるかの評価。Claude Code に日本語の依頼を渡し、search_tools を除いて最初に呼んだ Sora のツールを見る。
 // 使い方（claude コマンドにログインしておく。費用は 1 問 1 回の対話ぶん）:
 //   NODE_ENV=test SORA_DB_PATH=:memory: bun --no-env-file docs/evaluations/tool-discovery/run.ts --set hidden-test
-//        [--model claude-haiku-5-5] [--concurrency 5] [--all-visible] [--instructions none|<差し替える本文のファイル>]
+//        [--model claude-haiku-5-5] [--concurrency 5] [--hide] [--instructions none|<差し替える本文のファイル>]
 // ツールの中身は決まった応答に差し替えるので、外のサイトには問い合わせない。
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { readFileSync } from 'node:fs';
@@ -14,7 +14,7 @@ const arg = (name: string, fallback: string) => {
   return i >= 0 ? (process.argv[i + 1] ?? fallback) : fallback;
 };
 const model = arg('model', 'claude-haiku-5-5');
-const deferTools = !process.argv.includes('--all-visible');
+const deferTools = process.argv.includes('--hide');
 const instructions = arg('instructions', '');
 
 function stubServer(defer: boolean): any {
@@ -117,7 +117,7 @@ console.log(
     {
       model,
       set: arg('set', 'hidden-test'),
-      allVisible: !deferTools,
+      hide: deferTools,
       instructions: instructions || 'current',
       correct: `${results.filter(ok).length}/${results.length}`,
       usedSearchTools: results.filter((r) => r.searched).length,

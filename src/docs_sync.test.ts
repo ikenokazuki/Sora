@@ -144,22 +144,22 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
   /**
    * 数が何の数かを、数の直前の語（同じ行）と、数の後ろの語から決める。語の無い数（「Sora は N ツールです」「(N tools)」）は、全部のツールの数。
    * 全 N・全ツール（N・N MCP tools → 全部、機能 N・N コアツール（docs/reference.md は「CORE 13 ツール: 機能 12 + search_tools」と書く）→ 機能、
-   * DEFERRED・遅延・残りの N → 遅延、CORE・初期公開・初期有効・既定（N・N コア → 初期公開。「4 つのコア設計原則」のように「つ」で数えるものは、ツールの数でない
+   * DEFERRED・遅延・残りの N → 遅延、CORE・初期公開・初期有効・最初に（N・N コア → 初期公開。「4 つのコア設計原則」のように「つ」で数えるものは、ツールの数でない
    */
   function kindOf(before: string, word: string): Kind {
     if (word === 'コアツール' || /機能\s*$/.test(before)) return 'feature';
     if (/(?:DEFERRED|遅延|残りの?)[\s(:]*$/i.test(before)) return 'deferred';
     if (/(?:全|全ツール\s*\()\s*$/.test(before) || /^MCP/i.test(word)) return 'total';
-    if (word === 'コア' || /(?:CORE|初期公開[のはを]?|初期有効|既定[でのは]?)[\s(:★]*$/i.test(before)) return 'default';
+    if (word === 'コア' || /(?:CORE|初期公開[のはを]?|初期有効|最初[はに]?)[\s(:★]*$/i.test(before)) return 'default';
     return 'total';
   }
 
   function claims(): string[] {
     const expected: Record<Kind, number> = {
       total: measured.allToolsList.tools,
-      default: measured.defaultToolsList.tools,
-      feature: measured.defaultToolsList.tools - 1,
-      deferred: measured.allToolsList.tools - measured.defaultToolsList.tools,
+      default: measured.coreToolsList.tools,
+      feature: measured.coreToolsList.tools - 1,
+      deferred: measured.allToolsList.tools - measured.coreToolsList.tools,
     };
     const modules = new Set([...ALL_TOOLS.values()].map((e) => e.category)).size;
     const wrong: string[] = [];
@@ -213,7 +213,7 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
   });
 
   test('scripts/measure-context.ts の値（docs/code-execution.md の表・docs/reference.md の概数）', () => {
-    const { defaultToolsList, allToolsList, instructionsChars, searchTools } = measured;
+    const { coreToolsList, allToolsList, instructionsChars, searchTools } = measured;
     const docs = read('docs/code-execution.md');
     const must = (text: string, re: RegExp) => {
       const m = re.exec(text);
@@ -221,10 +221,10 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
       return m.slice(1).map(num);
     };
     expect([
-      ...must(docs, /^\| 既定（\d+ ツール） \| ([\d,]+) \|$/m),
-      ...must(docs, /^\| 全ツール（\d+ ツール） \| ([\d,]+) \|$/m),
+      ...must(docs, /^\| 既定（全 \d+ ツール） \| ([\d,]+) \|$/m),
+      ...must(docs, /^\| `SORA_MCP_DEFER_TOOLS=true`（初期公開の \d+ ツール） \| ([\d,]+) \|$/m),
       ...must(docs, /^\| `instructions` \| ([\d,]+) \|$/m),
-    ]).toEqual([defaultToolsList.chars, allToolsList.chars, instructionsChars]);
+    ]).toEqual([allToolsList.chars, coreToolsList.chars, instructionsChars]);
     expect(must(docs, /`search_tools` の応答（クエリ「住所」）: 既定 ([\d,]+)、`names` ([\d,]+)、`summary` ([\d,]+)、`schema` ([\d,]+) 文字/)).toEqual([
       searchTools.default,
       searchTools.names,
@@ -234,7 +234,7 @@ describe('(1) 文書に書いた数（文脈の大きさ・ツールの数・Ope
     // docs/reference.md の概数（約 N 字）は、1,000 字の中
     const [all] = must(REFERENCE, /全 \d+ ツールで約 ([\d,]+) 字/);
     const [core] = must(REFERENCE, /初期公開の \d+ ツールは約 ([\d,]+) 字/);
-    expect({ all: Math.abs(all! - allToolsList.chars) < 1000, core: Math.abs(core! - defaultToolsList.chars) < 1000 }).toEqual({ all: true, core: true });
+    expect({ all: Math.abs(all! - allToolsList.chars) < 1000, core: Math.abs(core! - coreToolsList.chars) < 1000 }).toEqual({ all: true, core: true });
     // docs/reference.md の概数の測った日は、docs/code-execution.md の測り直した日と同じ
     const date = (text: string, re: RegExp) => re.exec(text)?.[1] ?? `文が見つからない: ${re}`;
     expect(date(REFERENCE, /`bun scripts\/measure-context\.ts`、(\d{4}-\d{2}-\d{2})）/)).toBe(date(docs, /^(\d{4}-\d{2}-\d{2}) に測り直した/m));

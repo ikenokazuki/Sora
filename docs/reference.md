@@ -60,7 +60,7 @@ docker run -d -p 3016:8000 --name sora --restart unless-stopped -v sora-data:/da
 
 ### ② MCP 接続 (Claude Desktop / Cursor / Cline / Antigravity)
 AI エージェントの設定ファイル（`claude_desktop_config.json` 等）に以下を追加するだけで接続できます。
-Sora は Anthropic の Tool Search / progressive disclosure 設計原則を参考にしつつ、client-neutral MCP として独自の **CORE (13ツール: 機能 12 + `search_tools`) + DEFERRED (20ツール)** 方式を実装しており、初期状態では 12 のコアツール（`scrape`, `search_web`, `search_deep`, `get_weather`, `search_route` 等）と `search_tools` のみを露出し、残りの 20 ツールは `search_tools` により動的にオンデマンド有効化されるため、ツール定義によるコンテキスト消費を最小限に抑えられます（全 33 ツール）。
+既定では、全 33 ツールを `tools/list` に出します。どのツールの定義を AI に読ませるかは、クライアントの側のツール検索（Claude Code など）に任せます。自前のツール検索を持たないクライアントで、読む量を減らしたいときは、`SORA_MCP_DEFER_TOOLS=true` で初期公開の 13 ツールだけに絞れます（[ツールを隠す設定](#-ツールを隠す設定-sora_mcp_defer_toolstrue)）。
 
 ```json
 {
@@ -348,8 +348,10 @@ Sora は、目的に応じて **12 個の論理モジュール（全 33 ツー�
 
 v4 までのツール名（`scrape_batch`・`normalize_address`・`watch_register` など）から移るときは、[v5.0.0 への移行（旧ツール名 → 新ツール名）](#v500-への移行旧ツール名--新ツール名)の表を見てください。
 
-### 🔍 動的ツール発見 (Tool Search Tool: `search_tools`)
-Anthropic の Tool Search / progressive disclosure 設計原則を参考にしつつ、Sora では client-neutral MCP として独自の **CORE (13ツール: 機能 12 + `search_tools`) + DEFERRED (20ツール)** 方式を実装しています。AI エージェントが日常的・頻繁に使う代表的な 12 個のコアツールを初期有効（★ CORE）とし、残りの 20 ツールは `search_tools` によるオンデマンド動的有効化（・ DEFERRED）とすることで、1-hop の即時自律実行とコンテキストトークン消費の極小化を両立しています。
+### 🔍 ツールを隠す設定 (`SORA_MCP_DEFER_TOOLS=true`)
+既定では、全 33 ツールを `tools/list` に出します（v5.1.0 までは、下の CORE だけでした）。`SORA_MCP_DEFER_TOOLS=true` にすると、最初は **CORE (13ツール: 機能 12 + `search_tools`)** だけを出し、残りの **DEFERRED (20ツール)** は、AI が `search_tools` で有効化してから使います。この文書の「★ CORE」「・ DEFERRED」は、この設定のときの区別です。
+
+隠すと、AI が最初に読むツールの定義は約 62,000 字から約 25,000 字に減りますが、AI が、隠れたツールに気づかず、Web 検索や記憶で答えることがあります（[測定](evaluations/tool-discovery/README.md)）。使うのは、自前のツール検索を持たないクライアントで、読む量を減らしたいときだけにしてください。この隠し方は、MCP の 2025-11-25 版までの、接続ごとのセッションを前提にしています（2026-07-28 版の仕様は、ツールの一覧を接続ごとに変えることを禁じています）。
 
 - **初期有効 (★ CORE 13 ツール: 機能 12 + search_tools)**:
   - `scrape`: Web ページ Markdown 抽出（`urls` で最大 20 件を一括並行取得）・フルページスクリーンショット（`fullPage: true`）・Shopify 等の DOM 剪定 & 在庫/価格/ブランド メタデータ抽出
@@ -357,7 +359,7 @@ Anthropic の Tool Search / progressive disclosure 設計原則を参考にし�
   - `search_deep`: 深層統合検索・本文一括スクレイピング & リアルタイム速報（responseMode: evidence（既定）/ full）
   - `search_social_posts`: 公開 SNS 投稿検索（Weibo 新着 / Threads・Instagram・Facebook 公開投稿）
   - `fetch_social_post`: 公開 SNS 投稿（X・Weibo・Threads・Instagram・Facebook。X は `statusId` でも可）の本文・日時・反応取得
-  - `search_tools`: 現在 tools/list に表示されていない追加/deferred ツールの検索・動的有効化（Tool Search Tool）
+  - `search_tools`: ツールの検索と、隠れているツールの有効化
   - `check_product_compliance`: 商品統合コンプライアンス一括診断（HTSコード/FDA/CPSC/eFiling。`tariff` で EU の EUDR も）
   - `get_weather`: 気象庁 1,805 市区町村天気予報
   - `search_route`: Yahoo! 乗換案内・IC 運賃
@@ -404,7 +406,7 @@ Anthropic の Tool Search / progressive disclosure 設計原則を参考にし�
 │                 │                   │                  │                 │・search_poi │               │              │           │
 │                 │                   │                  │                 │ (施設)      │               │              │           │
 └─────────────────┴───────────────────┴──────────────────┴─────────────────┴─────────────┴───────────────┴──────────────┴───────────┘
-★ = 初期常時有効 (CORE: 13ツール: 機能 12 + search_tools) / ・ = search_tools により動的オンデマンド有効化 (DEFERRED: 20ツール)
+★ = CORE (13ツール: 機能 12 + search_tools) / ・ = DEFERRED (20ツール)。SORA_MCP_DEFER_TOOLS=true のとき、・ は search_tools で有効化してから使う
 図は 8 列の簡略表示です。貿易の `generate_gcc_certificate`・Media（`inspect_image`）・YouTube（`get_youtube`）・Music・Intel（`research_country_context` / `get_country_context`）・公開 SNS（`search_social_posts` / `fetch_social_post`）の扱いは本文の一覧が正です。
 `browser_action` の JS 実行（`evaluate`）は、環境変数 `SORA_BROWSER_ALLOW_EVALUATE=true` のときだけ動きます（既定は拒否）。
 ```
@@ -464,17 +466,19 @@ Web 検索と本文スクレイピング、一括並行取得、深層統合検�
 | `search_web` | **★ CORE** | **【万能Web検索・候補探索】** Web 検索を実行し、タイトル・概要スニペット・URL を高速取得します（省略時は高速軽量検索）。`formats: ["markdown"]` などを指定した場合は上位ヒット記事をインライン取得・スクレイプし、1回の呼び出しで本文まで返却可能です。検索元（Yahoo! JAPAN）の順位のまま返します。ドメイン絞り込み・除外・期間指定に対応。検索語のどれかが失敗したあとの答え（緩めた検索語の答えと、主の検索語の答えが弱いときの追加の検索だけが失敗した答え）には `partial: true` と `providerErrors` を付けます（1 分だけキャッシュ）。 MCP は `count`・`items` を最上位で返し、REST（`POST /search/web`）は `data` で包みます（`data.partial`）。 | `source: "web"` | - `query` (string, 必須): 検索キーワード<br>- `limit` (number, 任意): 取得件数 (最大: 20。formats指定時に省略した場合は5。formats未指定かつlimit省略時は軽量provider searchの既定結果件数を維持)<br>- `includeDomains` (string[], 任意): 絞り込むドメイン<br>- `excludeDomains` (string[], 任意): 除外するドメイン<br>- `updated` (string, 任意): 期間指定 (`"all"`, `"day"`, `"week"`, `"year"`)<br>- `formats` (string[], 任意): 出力形式 (例: `["markdown"]` 指定で上位ページを自動スクレイプして本文インライン返却)<br>- `maxChars` (number, 任意): formats 指定時の最大文字数<br>- `onlyMainContent` (boolean, 任意): 本文のみ抽出 (デフォルト: true) |
 | `search_deep` | **★ CORE** | **【万能深層Web検索・最新事実/スケジュール/イベント調査】** Web 検索＋上位サイト本文自動スクレイプ（Clean Markdown）＋X/Twitterリアルタイム速報を一度にまとめて取得（Firecrawl/Tavily互換）。MMR 多様性選択、Temporal Context Anchor、Smart Table Minimizer、深層エビデンス駆動リランキング（`rerankByDeepEvidence`）対応。返却量は `responseMode` で選択可能。既定は `evidence`（ハイライト中心。局所的事実の確認はこれで足りる）。全文要約・網羅的調査・複数観点の比較・ページ全体の文脈が必要な場合は `full` を指定（MCP・REST 共通）。`evidence` で根拠が不足・曖昧な場合は `full` または `formats: ["markdown"]` で再取得できます。根拠が足りているかは、応答の `contextSufficiency` で確認できます。 | Web: `source: "web"`<br>X: `source: "x"`<br>YouTube: `source: "youtube"` | - `query` (string, 必須): 検索キーワード。http(s) の URL を入れると、検索せずにその URL（最大 `limit` 件）を `scrape` と同じ方法で読んで返す（Web・X・動画の検索はしない。URL 以外の語はハイライトの選択に使う。v2.48.0）<br>- `limit` (number, 任意): 本文取得件数 (デフォルト: 5, 最大: 20)<br>- `responseMode` (string, 任意): `"evidence"` (デフォルト: 局所事実・ハイライト優先) または `"full"` (全文・網羅調査重視)<br>- `formats` (string[], 任意): 出力フォーマット（responseMode と直交して指定可能）<br>- `scrapeContent` (boolean, 任意): 本文を含めるか (デフォルト: true)<br>- `includeRealtime` (boolean, 任意): リアルタイム検索も含めるか (デフォルト: true)<br>- `realtimeFocus` (string, 任意): X 投稿で優先する発信者。`"official"`=本人・公式（予定・告知・事実確認）、`"public"`=本人以外（評判・感想・炎上・現地の様子）。省略時はクエリの語から判定（評判・炎上・口コミなどがあれば public）<br>- `realtimeAnchor` (string, 任意, 100字まで): X 検索で守る固有名詞（クエリ中の人名・グループ名・作品名・会場名など）。クエリの語に対応すれば推定より優先し、緩和検索でこの語を落とさない。対応する語が無ければ無視して推定する<br>- `realtimeLimit` (number, 任意, 1〜100, デフォルト: 20): 返す X 投稿の上限（公式の投稿は別枠）。省いた件数は `realtime.omittedCount`。20 より大きくすると取得も増やす（Yahoo の1回の取得は最大40件）<br>- `officialAccountId` (string, 任意): 公式XアカウントID<br>- `updated` (string, 任意): 期間指定 (`"all"`, `"day"`, `"week"`, `"year"`。`videos` の動画検索にも使う)<br>- `noCache` (boolean, 任意): キャッシュ迂回・強制最新取得<br>- `maxChars` (number, 任意): 各ページの markdown とハイライトの最大文字数 (デフォルト: 30000。`html` には効かない)<br>- `includeMedia` (boolean, 任意, デフォルト: true): `false` で画像・動画の URL（X 投稿の `media`、各ページの `ogImage` と `media`、本文（Markdown）中の画像）を省く（`formats` の `rawHtml` の `<img>` は消さない。`html` は、記事以外のページでは画像が入らない）。ページを取るときにも false を渡すので、rs-trafilatura が画像を戻す 2 回目の取り出しは走らせない。画像の内容が必要な質問では省かない<br>- `annotateTemporal` (boolean, 任意): 相対日時の絶対解決注記 [YYYY-MM-DD]<br>- `adaptiveScrape` (boolean, 任意, デフォルト: false): 証拠不足時の追加取得を許可<br>- `scrapeBudget` (number, 任意, デフォルト: 8, 最大: 20): adaptive時の取得上限<br>- `scrapeDeadlineMs` (number, 任意, 0〜120,000, デフォルト: 運用者の既定（`SORA_SEARCH_SCRAPE_DEADLINE_MS`。未設定なら 0=無効）): 本文取得の打ち切り上限（opt-in。遅いが本文のあるページも落ちるため、待ち時間を優先する場合のみ指定）。半数のページが揃ってから5秒待っても終わらないページ、または上限に達したページは打ち切り、`deadlineExceeded: true` とスニペット代替で返す（打ち切りを発動した応答はキャッシュせず、補充取得も `adaptiveScrape` の追加取得も行わない。打ち切った取得自体は継続しキャッシュに残る）<br>- `videos` (number, 任意, 0〜5, デフォルト: 0): 動画の中身が要るとき、Yahoo! 動画検索の上位の YouTube 動画の字幕を何本読んで `results` に足すか（`source: "youtube"`。動画検索は YouTube に絞る。Web 検索と並行して取得し、検索語に関係する部分が選ばれる。0 なら動画は検索しない。検索語に URL があるときは使わない）<br>- `maxTotalChars` (number, 任意, 1,000〜500,000): 全結果の本文 Markdown 合計の上限。上位ほど多く配分し、超過分は段落境界で切り詰めて `markdownTruncated: {totalChars, keptChars}` を付与（`highlights` は削らない。切り詰めのとき本文の塊を先に残し、ナビの塊（短いラベルのリンクだけの塊）を先に落とす。未指定なら制限なし） |
 | `search_social_posts` | **★ CORE** | 公開 SNS の投稿を検索します。Weibo はキーワードの新着検索、Threads・Instagram・Facebook は公開投稿を見つけて本文を取得します（追加費用・ログイン不要）。X は対象外です（`search_realtime` を使う）。検索は最大 55 秒で打ち切ります。REST: `POST /social/search`（3.25） | `status`（`ok` / `partial` / `empty` / `unavailable`）, `items`, `matchedInWindow` | - `platform` (string, 必須): `"weibo"` \| `"threads"` \| `"instagram"` \| `"facebook"`<br>- `query` (string, 必須): 検索語（現地語推奨）<br>- `limit` (number, 任意): 取得件数 (デフォルト: 10, 最大: 30)<br>- `lookbackHours` (number, 任意): 遡る時間 (デフォルト: 24, 最大: 2160) |
-| `search_tools` | **★ CORE** | **【追加ツール検索・動的有効化】** 現在 tools/list に表示されていない Sora の追加/deferred ツール（荷物追跡・音楽メタデータ・国会会議録・フライト運航状況・米国輸出通関詳細等）をキーワード検索し、現在の MCP セッション内で即座に有効化します。すでに tools/list に表示されているツール（天気・乗換・知恵袋・X速報等）は直接呼び出してください。サーバー設定で無効化されたモジュールのツールは search_tools では復活しません。 | - | - `query` (string, 必須): 検索キーワードまたはカテゴリ名 (例: `"荷物追跡"`, `"ヤマト"`, `"音楽"`, `"国会"`, `"trade"`, `"life"`) 任意引数 `detail`（`names` / `summary` / `schema`）で返す詳しさを、`activate:false` で有効化せずに調べるだけにできます。 |
+| `search_tools` | **★ CORE** | **【ツール検索】** ツールを用途のキーワードか旧い名前で探します。`SORA_MCP_DEFER_TOOLS=true` のときは、見つけたツールをその MCP セッションの中で有効化します。サーバー設定で無効化されたモジュールのツールは、見つかりません。 | - | - `query` (string, 必須): 検索キーワードまたはカテゴリ名 (例: `"荷物追跡"`, `"ヤマト"`, `"音楽"`, `"国会"`, `"trade"`, `"life"`) 任意引数 `detail`（`names` / `summary` / `schema`）で返す詳しさを、`activate:false` で有効化せずに調べるだけにできます。 |
 | `crawl_site` | ・ DEFERRED | 指定した URL 配下のページを再帰的にクロールし、複数ページの本文を一括収集します。`listOnly: true` のときは本文を取らず、sitemap.xml や内部リンクからサイト内の URL 一覧（サイトマップ）だけを高速抽出し、`{ url, links, count, source }` で返します。 | `source: "web"` | - `url` (string, 必須): クロール開始 URL（`listOnly` のときは対象のベース URL）<br>- `listOnly` (boolean, 任意, デフォルト: false): `true` で URL 一覧だけ。`limit`・`since`・`until` は `listOnly` のときだけ、下の巡回の引数は `listOnly` でないときだけ指定できる<br>- `limit` (number, 任意): URL 一覧の取得件数 (デフォルト: 200, 最大: 1000)。`since`・`until` で絞ってから件数で切る<br>- `since` / `until` (string, 任意): サイトマップの `lastmod` で絞る日付・日時。`lastmod` の無い URL は常に残り、サイトマップが無くリンクをたどる切り替えのときは効かない<br>- `maxPages` (number, 任意): 最大取得ページ数 (デフォルト: 10, 最大: 50)<br>- `maxChars` (number, 任意): 1 ページあたりの最大文字数 (デフォルト: 15000, 最大: 50000)<br>- `includePatterns` / `excludePatterns` (string[], 任意): たどる URL のパスを絞る・除くワイルドカード (例: `["/docs/**"]`・`["/tag/**", "*.pdf"]`。起点の URL は常に取る)<br>- `formats` (string[], 任意): 取得する形式 (デフォルト: `["markdown"]`)。`screenshot` を指定すると各ページ（最大 50）に全画面の画像が付き、応答が大きくなります<br>- `query` (string, 任意): ハイライトの検索語<br>- `responseMode` (string, 任意): `"full"` (デフォルト) または `"evidence"`<br>- `annotateTemporal` (boolean, 任意): 相対日時の絶対解決注記 [YYYY-MM-DD]<br>- `highlightMaxCount` (number, 任意, 1〜10): ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し (8 件まで)、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで<br>- `includeMedia` (boolean, 任意, デフォルト: true): `false` で本文（Markdown）の画像を `[画像: alt]` にし、`ogImage` と `media` を省く（`formats` の `images` は残す。`rawHtml` の `<img>` は消さない。`html` は、記事以外のページ（rs-trafilatura の本文を使うページ）では `false` のとき画像を戻さないので画像が入らず、記事（Readability の本文）では残る） |
 ---
 
 ### 💡 LLM / Agent 連携時のベストプラクティス & `limit` 調整ガイド
 
+以下の 3 段落は、`SORA_MCP_DEFER_TOOLS=true` のときの動作です。
+
 遅延ツールは `search_tools` で有効化すると、正式名（例: `search_keywords`）と `default.` を付けた互換名（`default.search_keywords`）が公開されます。初期公開は13ツールで、有効化した遅延ツールごとに2定義が追加されます。通常は正式名を使用してください。カテゴリ名を指定した検索は、そのカテゴリの全ツールを対象にします。
 
 有効化状態はMCPセッションごとに分離されます。`initialize` の応答で受け取った `Mcp-Session-Id` を後続の要求に付けると、そのセッション内で追加ツールを利用できます。同じAPIキーを使う別接続や、別の匿名接続には引き継がれません。切断・セッション期限切れ・再接続後は `search_tools` で再度有効化してください。セッションIDを持つ要求は、作成時と同じAPIキー（匿名の場合は匿名接続）で送信してください。
 
-セッションIDを付けない単発要求では有効化状態を保存せず、`tools/list` は初期公開の13ツールを返します。既知の遅延ツール名と入力スキーマを使った `tools/call` は、その要求内だけで実行できます（`default.` 互換名も対応）。`search_tools` の呼び出しは後続の別要求の一覧を変更しません。どちらの接続方式でも無効モジュールのツールは利用できません。`SORA_MCP_DEFER_TOOLS=false` は従来どおり正式名の全33ツールを公開します。
+セッションIDを付けない単発要求では有効化状態を保存せず、`tools/list` は初期公開の13ツールを返します。既知の遅延ツール名と入力スキーマを使った `tools/call` は、その要求内だけで実行できます（`default.` 互換名も対応）。`search_tools` の呼び出しは後続の別要求の一覧を変更しません。どちらの接続方式でも無効モジュールのツールは利用できません。既定（`false`）では、正式名の全33ツールを公開します。
 
 エージェントや RAG アプリケーションで Web 検索・スクレイピング・クロールを活用する際、取得件数（`limit`）の設定によってレイテンシや回答品質が大きく変化します。
 
@@ -529,7 +533,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 
 - **応答サイズ**: 平均 81KB（24〜240KB）。内訳は本文 Markdown 49%、X 投稿 31%、ハイライト 11%。
 - **待ち時間**: 1.1〜14.4 秒、中央値 3.3 秒。遅いときは、最も遅い 1 ページ（ブラウザ描画に昇格したページなど）が全体を律速します。
-- **`tools/list`**: 全 33 ツールで約 62,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。初期公開の 13 ツールは約 25,000 字です（`bun scripts/measure-context.ts`、2026-12-25）。
+- **`tools/list`**: 全 33 ツールで約 62,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。`SORA_MCP_DEFER_TOOLS=true` のとき、初期公開の 13 ツールは約 25,000 字です（`bun scripts/measure-context.ts`、2026-12-25）。
 
 | 目的 | 指定するもの | 内容と注意 |
 |---|---|---|
@@ -642,7 +646,7 @@ iTunes 公式 Search API と連携した楽曲・アルバム・アーティス�
 
 | ツール名 | 説明 |
 |---|---|
-| `inspect_image` ・ DEFERRED | 画像URLから視覚情報を抽出します。`search_tools` で有効化してください。REST: `POST /media/inspect-image` |
+| `inspect_image` ・ DEFERRED | 画像URLから視覚情報を抽出します。REST: `POST /media/inspect-image` |
 
 ### 🌍 Module 11: Country & Region Intelligence (`SORA_MODULES=intel`)
 証拠基盤の国・地域コンテキスト調査。評価・推奨は含みません。詳細は「🌍 Country Intelligence」章を参照ください。
@@ -684,7 +688,7 @@ YouTube の動画 URL から、題名・投稿者・公開日・長さ・説明�
 
 | ツール名 | 説明 | 主要引数 |
 |---|---|---|
-| `get_youtube` ・ DEFERRED | `url` が動画なら字幕・説明文・チャプター、チャンネルなら最新の動画（題名・公開日・説明文の先頭・視聴回数）を新しい順に取得します。応答の `mode`（`video` / `channel`）でどちらかを示します。どちらでもない `url` は、使い方を示すエラーです。`search_tools` で有効化してください。REST: `POST /youtube/transcript`（動画）・`POST /youtube/channel`（チャンネル） | - `url` (string, 必須。動画の URL か 11 文字の動画 ID、またはチャンネルの URL・@ハンドル・UC… の ID)<br>- `lang` (string, 任意。既定 `ja`。動画のときだけ)<br>- `fromSec` (integer, 任意。読み始める秒。動画のときだけ)<br>- `maxChars` (integer, 任意。動画のときだけ)<br>- `limit` (integer, 任意。1〜15、既定 10。チャンネルのときだけ)<br>- `noCache` (boolean, 任意) |
+| `get_youtube` ・ DEFERRED | `url` が動画なら字幕・説明文・チャプター、チャンネルなら最新の動画（題名・公開日・説明文の先頭・視聴回数）を新しい順に取得します。応答の `mode`（`video` / `channel`）でどちらかを示します。どちらでもない `url` は、使い方を示すエラーです。REST: `POST /youtube/transcript`（動画）・`POST /youtube/channel`（チャンネル） | - `url` (string, 必須。動画の URL か 11 文字の動画 ID、またはチャンネルの URL・@ハンドル・UC… の ID)<br>- `lang` (string, 任意。既定 `ja`。動画のときだけ)<br>- `fromSec` (integer, 任意。読み始める秒。動画のときだけ)<br>- `maxChars` (integer, 任意。動画のときだけ)<br>- `limit` (integer, 任意。1〜15、既定 10。チャンネルのときだけ)<br>- `noCache` (boolean, 任意) |
 
 ### 🎧 Module 14: Song Recognition (`SORA_MODULES=all,shazam`)
 音声・動画ファイルの音から、流れている曲を Shazam で特定し、iTunes の曲（`search_music` の `items` と同じ形。trackId・ジャケット・30 秒試聴 URL・Apple Music のリンク）とつないで返します。**`all` には含まれません。** 公開された API ではなく、Shazam の iPhone アプリと同じ窓口を使うため、`SORA_MODULES` に `shazam` を名前で挙げたときだけ、MCP ツールと REST の `/music/recognize` が有効になり、OpenAPI 仕様書にも現れます。挙げなければ、ツールは登録されず、REST は 404（`MODULE_DISABLED`）を返します。
@@ -697,7 +701,7 @@ YouTube の動画 URL から、題名・投稿者・公開日・長さ・説明�
 
 | ツール名 | 説明 | 主要引数 |
 |---|---|---|
-| `recognize_song` ・ DEFERRED | 音から曲を特定し、iTunes の曲とつなぎます。特定できないときは `reason`（`no-match` / `not-audio` / `too-short` / `too-large` / `download-failed`）を返します。`search_tools` で有効化してください。REST: `POST /music/recognize` | - `url` (string, 必須。音声・動画ファイルの URL)<br>- `offsetSec` (integer, 任意。聞き始める秒)<br>- `country` (string, 任意。既定 `jp`)<br>- `noCache` (boolean, 任意) |
+| `recognize_song` ・ DEFERRED | 音から曲を特定し、iTunes の曲とつなぎます。特定できないときは `reason`（`no-match` / `not-audio` / `too-short` / `too-large` / `download-failed`）を返します。REST: `POST /music/recognize` | - `url` (string, 必須。音声・動画ファイルの URL)<br>- `offsetSec` (integer, 任意。聞き始める秒)<br>- `country` (string, 任意。既定 `jp`)<br>- `noCache` (boolean, 任意) |
 
 ```bash
 docker run -d -p 3016:8000 -e SORA_MODULES="all,shazam" ghcr.io/ikenokazuki/sora:latest
@@ -2550,7 +2554,7 @@ Weibo新着検索とThreads/Instagram/Facebook公開投稿の発見＋本文取�
 
 ### 3.26 国・地域インテリジェンス (`POST /intelligence/country`, v2.27.0)
 
-Evidence-backed country context via `POST /intelligence/country` and deferred MCP tool `research_country_context` (module `intel`, activate with `search_tools` query `国地域`).
+Evidence-backed country context via `POST /intelligence/country` and MCP tool `research_country_context` (module `intel`).
 
 - Request: `{ region, query?, topics?, period?: "7d"|"30d"|"90d", includeSocial?, social?, noCache?, verbose? }`. Omitting `topics` queries every enabled provider within bounded two-pass caps (24 + 8). `region` takes English or Japanese country names and ISO codes (Japanese names come from the ICU region names, e.g. `台湾`, `日本`, `韓国`, `アメリカ合衆国`); the start of a Japanese name of 4+ characters (e.g. `アメリカ`) resolves only when exactly one country starts with it (`confidence: "medium"`), otherwise the region stays unresolved. `topics` only picks the five news-search facets (economy, politics, tourism, health, disasters) and never filters evidence or sections; `period` only sets the time window of key events and situation (the news search is fixed to 7 days). `social: { platforms?, queries?, urls?, lookbackHours? }` turns `includeSocial` on by itself; `platforms` limits the SNS searched, including those named in `queries`. These conditions apply only to the `social_posts` search of `weibo`/`threads`/`instagram`/`facebook`; the Bluesky, Fediverse and Yahoo realtime providers that `includeSocial` also runs ignore them and take their own latest posts (no `lookbackHours` bound).
 - Report separates article/evidence count, event cluster count, and independent source counts. Publisher geography never becomes event geography. Ambiguous regions (e.g. `Georgia`) stay low-confidence.
@@ -2560,7 +2564,7 @@ Evidence-backed country context via `POST /intelligence/country` and deferred MC
 - Provider fetches go through a per-tenant fair queue and (under `SORA_ISOLATION=strict`) a per-tenant budget (section 4.6). A fetch refused by Sora's own queue or budget marks that provider `rate_limited` with `errorCode: PROVIDER_BUSY` and a `rate_limited` limitation; the rest of the report is returned, and the request is not answered with 429. A refused provider is neither retried nor cached.
 - Providers: GDELT Events export files (in-memory yauzl unzip, no external `unzip`), GDACS API (8s) with one RSS fallback incl. timeouts (18s cap; `GDACS_API_FALLBACK_RSS`), USGS, EONET (both with ISO place-name attribution and coordinates preserved), region-matched news RSS (3 global + 10 regional: Al Jazeera/DW/France24/CBC/ABC-AU/NDTV/Yonhap/SCMP/Straits-Times/Nikkei-Asia; globals + country match, max 6 per request; live-verified 2026-09-22), official web search (Yahoo web search with region-dropping fallback disabled; curated official-domain seeds in `official_domains.ts` (37 domains, 20 countries) become verified `manual_seed` sources for pass-2 `site:` queries and `official_evidence`; Yahoo realtime never used, including Japan), Bluesky request search (public AppView `searchPosts`, latest 25, 8s cap; `includeSocial: true` to enable, `SORA_INTEL_BLUESKY_DIDS` to restrict authors; 2026-09-22 observed: searchPosts returns 403 from server networks while other public endpoints return 200, so failures surface as provider errors and authenticated access is future work), World Bank (6 indicators with series), Nager holidays (with scope details), Google News country-edition RSS (q prefers the planned request query, region-name fallback; region-derived gl/hl/ceid, max 12), Wikipedia Current Events region bullets (MediaWiki API, max 10; live-verified), GDELT media-tone metric (AvgTone avg, no new fetch). Pass1 covers up to 23 providers by default, Baidu realtime hot list (CN-only, rank + hot index + tag; JSON API first, HTML second, TopHub mirror last with per-stage 5s/5s/8s timeouts and a 12s provider cap, keyless; direct verified from alternate egress, currently both direct and mirror are bot-gated from the JP verification network so failures stay honest errors); so360 query search (CN-only, 360 Search SSR with cookie-following redirect, data-mdurl publisher URLs, max 10, 10s cap; live-verified from JP network). Google News evidence uses source publisher URLs. Yahoo web search falls back to direct fetch when the MCP binary is rate-limited (429). Dropped: Google Trends daily (endpoint retired, persistent 404). Local processing failures surface as `PROVIDER_LOCAL_*`, never as fake upstream 5xx.
 - Report v3 (`schemaVersion: "3"`, v2 still readable): first response embeds `evidenceDetails` for everything it cites plus an `enrichment` outcome. Article bodies are fetched by default with the built-in scraper (fast mode, no browser; `SORA_INTEL_SCRAPE=off` disables, falling back to an explicit `article_enrichment_unavailable` limitation). `SORA_INTEL_WEB_SEARCH=off` stops the `official_web` provider's real web search (the provider stays in the run and returns no items); tests use it to stay offline. Enrichment order is region link, then article count, then recency. Scraped headlines for title-less records land in `resolvedTitle` and lead the factor text. Headline-less GDELT rows resolve their `SOURCEURL` the same way. `actualWindows` derives from each provider's declared collection window (24h feeds / latest-15min exports never claim a full 30d). Whole-request deadline is 29s, or 55s with `includeSocial: true` (collection ≤18s worst case, enrichment bounded: 12 items, 3 concurrent, 4s each).
-- MCP (`intel`, `search_tools` keyword country): `research_country_context`, `get_country_context` (`part`: `report` (default), `evidence`). Both return text JSON plus validated `structuredContent`. REST mirrors the parts: `GET /intelligence/context/:contextId` and `/evidence`. Evidence by id: REST `ids` (comma separated) is MCP `evidenceIds` (array); ids not in the report come back in `missingIds`, and more ids than `limit` continue through `nextCursor` (pass the same ids with `cursor`). A report and its evidence are readable only by the tenant that created it; to any other caller they look like an unknown `contextId` (404 / empty evidence page).
+- MCP (`intel`): `research_country_context`, `get_country_context` (`part`: `report` (default), `evidence`). Both return text JSON plus validated `structuredContent`. REST mirrors the parts: `GET /intelligence/context/:contextId` and `/evidence`. Evidence by id: REST `ids` (comma separated) is MCP `evidenceIds` (array); ids not in the report come back in `missingIds`, and more ids than `limit` continue through `nextCursor` (pass the same ids with `cursor`). A report and its evidence are readable only by the tenant that created it; to any other caller they look like an unknown `contextId` (404 / empty evidence page).
 - No sentiment, hostility, anti-Japan, safety, or risk scores by design.
 - Persistence: SQLite at `SORA_DB_PATH` (production: mount a volume and use `SORA_DB_PATH=/data/sora.db`). A report and its evidence details are kept 90 days from saving, and are no longer readable after that. Stored reports are capped (section 4.6: 512 MiB under `standard`; 128 MiB under `strict`, at most 10% per tenant); each save removes expired reports and, over the cap, the oldest reports with their evidence. Retrieval: `GET /intelligence/context/:contextId`.
 
@@ -2859,7 +2863,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 
 | 環境変数名 | デフォルト値 | 説明 |
 |---|---|---|
-| `SORA_MCP_DEFER_TOOLS` | `true` | 包括ツール初期公開ハイブリッドモード（12 コアツール＋`search_tools` 常時露出＋特殊ツール遅延発見）を有効化するか。`false` で全 33 ツール静的一括ロード。AI のクライアントが MCP の `instructions` を読まない場合は、隠れているツールに気づきにくいので `false` を勧めます（[測定](evaluations/tool-discovery/README.md)）。stdio では常に無効です |
+| `SORA_MCP_DEFER_TOOLS` | `false` | `true` で、`tools/list` に最初は 13 ツール（機能 12 + `search_tools`）だけを出し、残りの 20 ツールは `search_tools` で有効化します。自前のツール検索を持たないクライアントで、AI が読む量を減らしたいときに使います。AI が、隠れたツールに気づかないことがあります（[測定](evaluations/tool-discovery/README.md)）。stdio では常に全ツールを出します |
 | `SORA_MCP_MAX_SESSIONS` | `100` | 同時に保持する MCP セッション数の上限（正の整数）。1 セッションは JS ヒープを約 3〜4MB 使います（v4 の見積もり）。上限に達すると、30 秒以上使われていない（要求の処理の終わりから数えます。処理中のものは閉じません）セッションのうち最も古いものを閉じて新しい接続を受け入れ、すべてが直近まで使われている場合は `503`（`Retry-After: 5`）で断ります。`SORA_ISOLATION=strict` では、1 人の利用者が持てるのは、この上限の 10%（既定なら 10 個）までで、超える `initialize` は、その利用者の、最も長く使われていないセッションを閉じて受け入れます（ほかの利用者のセッションは閉じません。その利用者のセッションが、すべて要求の処理の途中なら、閉じずに `429`（`Retry-After: 5`）で断ります）。セッションなしの単発の要求（1 回ごとに同じ大きさのサーバーを作ります）も、`strict` では、1 人が同時に動かせるのは同じ数までで、超えた要求は `429`（`Retry-After: 5`）で断ります。小さな VPS では小さく設定してください。発生は `/metrics` の `sora_mcp_session_evicted_total`・`sora_mcp_session_rejected_total`・`sora_mcp_session_tenant_limit_total`・`sora_mcp_stateless_tenant_limit_total` で確認できます |
 | `SORA_MCP_OUTPUT_SCHEMA` | `false` | `true` で `tools/list` に各ツールの `outputSchema` を含めます。既定では省略してツール定義のサイズを抑えます（`tools/call` の `structuredContent` 検証は変わりません） |
 
@@ -3007,7 +3011,7 @@ Sora は 12-Factor App 原則に基づき、環境変数によってすべての
 - **読み込み中の本文（ページ・PDF・サイトマップなど）の合計は、機械のメモリの 25%（256MB〜1GB）までです**（`standard` も）。止まる大きな本文を同時に何本も取ると、1 本ごとに本文の大きさだけメモリを使い続けるためです（29MB の本文で 1 本 約 34MB）。超えた取得は、その読み込みだけを止めて 429（`RESOURCE_BUSY`）にします。ふつうのページ（数 MB 以下）を同時に何十本か読むぶんには届きません。
 - **ブラウザ描画中のピークを下げたい**ときは `SORA_BROWSER_LOW_MEMORY=true`（既定は無効）。Chromium を低メモリ端末のモードで起動し、ページを 1 つずつ開いたときのピークが約 18%、3 ページ同時で約 14% 下がります。副作用は `navigator.deviceMemory` が 8 から 2 になることだけです（詳細は §4.3 の表）。
 - **ブラウザを使わせたくないリクエスト**には `scrape` の `mode: "fast"`（静的取得のみ）を指定します。
-- **ツール定義を軽くする**には、`tools/list` から `outputSchema` を省いたまま使います（既定。`SORA_MCP_OUTPUT_SCHEMA=true` で含める）。MCP クライアント側にツール検索がある場合はそちらを使い、ない場合は `SORA_MCP_DEFER_TOOLS=true`（既定）で初期公開を 13 ツールに絞れます。
+- **ツール定義を軽くする**には、`tools/list` から `outputSchema` を省いたまま使います（既定。`SORA_MCP_OUTPUT_SCHEMA=true` で含める）。MCP クライアント側にツール検索がある場合はそちらを使い、ない場合は `SORA_MCP_DEFER_TOOLS=true` で初期公開を 13 ツールに絞れます（AI が、隠れたツールに気づかないことがあります）。
 
 ### 4.5 ブラウザの隔離を強める（Docker・Podman）
 

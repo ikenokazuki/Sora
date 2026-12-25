@@ -16,8 +16,8 @@ export function registerToolSearch(context: ToolRegistrationContext): void {
     'search_tools',
     (hidden.length > 0
       ? `【一覧に無い専用ツールを使えるようにする】次の専用ツールは、今は表示されていない。その用事では、search_web・scrape や記憶で答えず、先にこのツールへ名前を渡して有効化する: ${hidden.join('・')}。`
-      : '【追加ツール検索・動的有効化】tools/list に表示されていないSoraの追加ツールを名前かキーワードで検索し、有効化する。') +
-      '表示済みのツールは直接実行してください。見つからなければ該当モジュールが無効か利用不可。返却: 有効化したツールの一覧（テキスト）',
+      : '【ツール検索】Sora のツールを、用途のキーワードか旧い名前で探す。') +
+      '表示済みのツールは直接実行してください。見つからなければ該当モジュールが無効か利用不可。返却: 見つかったツールの一覧（テキスト）',
     {
       query: z.string().describe('検索キーワードまたはカテゴリ名（例: "荷物追跡", "ヤマト", "佐川", "郵便", "UPS", "音楽", "国会", "trade", "life"）'),
       detail: z.enum(['names', 'summary', 'schema']).optional().describe('names=名前とカテゴリのみ / summary=説明の要約（既定） / schema=入力スキーマ付き（最大8件）。activate:false を付けないと、見つけたツールを有効にもする'),

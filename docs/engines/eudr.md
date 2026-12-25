@@ -6,7 +6,7 @@ EU へ品を出す・EU から輸出するとき、牛・カカオ・コーヒ�
 
 ## 使うツール
 
-- MCP: `check_regulations`（モジュール `trade` の遅延ツールです。`search_tools` で有効化します）。`agencies: ["eudr"]` と `cnCode` を渡します。既定（`cpsc` と `fda`）には入りません。
+- MCP: `check_regulations`（モジュール `trade`）。`agencies: ["eudr"]` と `cnCode` を渡します。既定（`cpsc` と `fda`）には入りません。
 - REST: `POST /trade/eudr-check`。
 - 番号が分からないときは、`check_product_compliance`（REST は `/trade/compliance`）に `tariff: "eu"` を付けると、番号の推測と判定を続けて行います（[product-compliance.md](product-compliance.md)）。番号だけなら `lookup_hs` の `tariff: "eu"` です（[hts-prediction.md](hts-prediction.md)）。
 

@@ -191,8 +191,8 @@ export const SETTINGS = {
 
   // --- MCP ---
   SORA_MCP_DEFER_TOOLS: {
-    area: 'mcp', kind: 'bool', default: true, legacy: ['SORA_DEFER_TOOLS'], legacyOnly: 'error',
-    doc: '包括ツール初期公開ハイブリッドモード（12 コアツール＋`search_tools` 常時露出＋特殊ツール遅延発見）を有効化するか。`false` で全 33 ツール静的一括ロード。AI のクライアントが MCP の `instructions` を読まない場合は、隠れているツールに気づきにくいので `false` を勧めます（[測定](evaluations/tool-discovery/README.md)）。stdio では常に無効です',
+    area: 'mcp', kind: 'bool', default: false, legacy: ['SORA_DEFER_TOOLS'], legacyOnly: 'error',
+    doc: '`true` で、`tools/list` に最初は 13 ツール（機能 12 + `search_tools`）だけを出し、残りの 20 ツールは `search_tools` で有効化します。自前のツール検索を持たないクライアントで、AI が読む量を減らしたいときに使います。AI が、隠れたツールに気づかないことがあります（[測定](evaluations/tool-discovery/README.md)）。stdio では常に全ツールを出します',
   },
   SORA_MCP_OUTPUT_SCHEMA: {
     area: 'mcp', kind: 'bool', default: false, legacy: ['SORA_TOOL_OUTPUT_SCHEMA'], legacyOnly: 'warn',

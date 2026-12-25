@@ -3,7 +3,7 @@
   "name": "io.github.ikenokazuki/sora",
   "title": "Sora",
   "description": "Look up Japanese addresses, weather, laws and web pages from original sources. Self-hosted.",
-  "version": "5.1.1",
+  "version": "5.2.0",
   "websiteUrl": "https://github.com/ikenokazuki/Sora",
   "repository": {
     "url": "https://github.com/ikenokazuki/Sora",
@@ -12,14 +12,11 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/ikenokazuki/sora:5.1.1",
+      "identifier": "ghcr.io/ikenokazuki/sora:5.2.0",
       "runtimeHint": "docker",
       "runtimeArguments": [
         { "type": "named", "name": "-p", "value": "127.0.0.1:3016:8000", "description": "Local port for the MCP endpoint" },
         { "type": "named", "name": "-v", "value": "sora-data:/data", "description": "Cache and downloaded address data" }
-      ],
-      "environmentVariables": [
-        { "name": "SORA_MCP_DEFER_TOOLS", "value": "false", "description": "Show all tools from the start" }
       ],
       "transport": { "type": "streamable-http", "url": "http://localhost:3016/mcp" }
     }

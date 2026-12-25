@@ -8,7 +8,7 @@ Sora は ACE（米国税関の通関システム）にも CPSC にも、何も�
 
 ## 使うツール
 
-- MCP: `generate_gcc_certificate`（モジュール `trade` の遅延ツールです。`search_tools` で有効化します）。
+- MCP: `generate_gcc_certificate`（モジュール `trade`）。
 - REST: `POST /trade/gcc-generate`。入力も応答も MCP と同じです。
 - 入力は `items`（1〜50 件、1 件 1 製品）と、全品に共通の `certifier`（証明者）・`recordCustodian`（試験の記録を持つ人）・`orderNumber`・`awbNumber`・`carrier`・`invoiceNumber`・`allowDraft` です。品ごとに、`htsCode`（10 桁）と `productName`（英語）が必須です。
 - 出力は、JSON の要約と、印刷用の HTML（`packageHtml`）です。Markdown は返しません。

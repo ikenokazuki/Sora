@@ -6,7 +6,7 @@
 
 ## 使うツール
 
-- MCP（モジュール `intel`。遅延ツールなので、`search_tools` で「国地域」と探して有効化します）: `research_country_context`（調べる）、`get_country_context`（保存した報告を取り直す。`part: "evidence"` で根拠を ID やページで取る）。
+- MCP（モジュール `intel`）: `research_country_context`（調べる）、`get_country_context`（保存した報告を取り直す。`part: "evidence"` で根拠を ID やページで取る）。
 - REST: `POST /intelligence/country`、`GET /intelligence/context/:contextId`、`GET /intelligence/context/:contextId/evidence`。
 - 主な引数は `region`（必須）、`query`、`topics`、`period`（`7d`・`30d`・`90d`。既定 `30d`）、`includeSocial`、`social`、`noCache`、`verbose` です。
 
