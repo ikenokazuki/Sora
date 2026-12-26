@@ -4,7 +4,9 @@
  * Provides bounded, fail-soft detail enrichment for selected X posts.
  * - Single status ID only (^\d+$)
  * - Cached (5-min TTL) & Single-flight deduplication
- * - 1500ms timeout (SORA_X_DETAIL_TIMEOUT_MS), zero retries. Upstream failures throw XDetailUpstreamError
+ * - 5000ms timeout (SORA_X_DETAIL_TIMEOUT_MS), zero retries. FxTwitter waits up to 3.5s for X per attempt and
+ *   stores a post only after it has sent the whole answer, so giving up earlier makes every retry start over.
+ *   Upstream failures throw XDetailUpstreamError
  *   (the realtime enrichment stays fail-soft; the direct fetch reports them as upstream errors)
  * - Disabled if SORA_X_DETAIL_PROVIDER=off
  */
@@ -282,6 +284,10 @@ export function observeRequirements(
   return { requirements: terms, observed, missing };
 }
 
+function realtimeStatusId(item: Record<string, any>): string {
+  return String(item.id || item.statusId || item.status_id || item.tweetId || '').trim();
+}
+
 /**
  * Determines whether a Yahoo Realtime item is suspected of being truncated.
  * Gate: text.length >= YAHOO_REALTIME_TRUNCATION_SUSPECT_MIN_CHARS (240).
@@ -291,8 +297,7 @@ export function isLikelyYahooRealtimeTruncated(item: Record<string, any>): boole
   if (!item || typeof item !== 'object') return false;
   if (item.detailEnriched === true) return false;
 
-  const statusId = String(item.id || item.statusId || item.status_id || item.tweetId || '').trim();
-  if (!/^\d+$/.test(statusId)) return false;
+  if (!/^\d+$/.test(realtimeStatusId(item))) return false;
 
   const text = typeof item.text === 'string' ? item.text.trim() : '';
   if (!text) return false;
@@ -390,7 +395,7 @@ export function cleanRealtimeItem(
  * - Gate: text.length >= 240 (isLikelyYahooRealtimeTruncated).
  * - Selector: query relevance (observed.length > 0 against author_name + author_handle + text).
  * - Provider-order suspect selection (no generic lexical rerank in X).
- * - Cap external FxTwitter calls at 2 (X_DETAIL_MAX_CALLS = 2).
+ * - Cap external FxTwitter calls at 2 (X_DETAIL_MAX_CALLS = 2), fetched in parallel so the search waits for one timeout at most.
  * - Canonical response: text is single source of truth; snippet/markdown/originalText/author stripped.
  * - Fail-soft on all errors.
  */
@@ -410,7 +415,6 @@ export async function enrichRealtimeItemsWithXDetail(
   }
 
   const resultItems = items.map((it) => ({ ...it }));
-  let fxCalls = 0;
 
   const inspectItems = resultItems.slice(0, X_DETAIL_INSPECT_LIMIT);
   const contextTexts = inspectItems.map((it) => String(it.text || ''));
@@ -425,23 +429,17 @@ export async function enrichRealtimeItemsWithXDetail(
     return obs.observed.length > 0;
   });
 
-  // 3. Ordering: keep provider order among relevant suspects (no lexical rerank in X).
-  const ranked = relevantSuspects;
-
-  // 4. Bounded FxTwitter fetch (capped at X_DETAIL_MAX_CALLS = 2)
-  for (const item of ranked) {
-    if (fxCalls >= X_DETAIL_MAX_CALLS) break;
-
-    const statusId = String(item.id || item.statusId || item.status_id || item.tweetId || '').trim();
-    if (!/^\d+$/.test(statusId)) continue;
-
-    fxCalls++;
+  // 3. Bounded FxTwitter fetch: provider order among relevant suspects (no lexical rerank in X), capped at X_DETAIL_MAX_CALLS = 2
+  const targets = relevantSuspects.slice(0, X_DETAIL_MAX_CALLS);
+  const details = await Promise.all(targets.map((item) =>
     // fail-soft: 提供元の失敗でも、元の投稿のまま返す。Sora の側の混み合いは投げる（補わない結果を、欠けていない結果としてキャッシュしない）
-    const detail = await provider.fetchStatus(statusId, { noCache: options?.noCache }).catch((error: unknown) => {
+    provider.fetchStatus(realtimeStatusId(item), { noCache: options?.noCache }).catch((error: unknown) => {
       if (error instanceof ResourceBusyError) throw error;
       return null;
-    });
+    })));
 
+  for (const [index, item] of targets.entries()) {
+    const detail = details[index];
     if (detail?.text) {
       const originalText = item.text;
       item.text = detail.text;
@@ -471,5 +469,5 @@ export async function enrichRealtimeItemsWithXDetail(
   }
 
   const cleanedItems = resultItems.map((it) => cleanRealtimeItem(it, options?.verbose === true));
-  return { items: cleanedItems, fxCalls };
+  return { items: cleanedItems, fxCalls: targets.length };
 }
