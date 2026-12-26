@@ -18,10 +18,10 @@ export function registerMusicTools(context: ToolRegistrationContext): void {
     '【iTunes公式直結】楽曲・アルバム・アーティストをiTunes公式メタデータから検索し、正確な曲名、高解像度ジャケット画像、30秒試聴音源URL、アーティスト名、リリース日、Apple Musicリンクを返します。曲名で探すときは attribute: "songTerm"。アーティストの代表曲・アルバムは attribute: "artistTerm" と entity: "song" / "album"、アーティスト基本情報は entity: "musicArtist"（attribute なし）。※公式カタログのメタデータです。ライブ・公演日程や最新の出演スケジュール・最新活動情報は search_deep または search_realtime を使用してください。返却: { query, country, entity, attribute?, count, items: [{ title, artist, previewUrl, artwork }], source }',
     {
       query: z.string().min(1).describe('検索キーワード (曲名、アーティスト名、アルバム名の自由入力)'),
-      country: z.string().optional().describe('国コード (デフォルト: "jp")').meta({ default: 'jp' }),
-      entity: z.enum(['song', 'album', 'musicArtist']).optional().describe('検索エンティティ: "song", "album", "musicArtist" (デフォルト: "song")').meta({ default: 'song' }),
+      country: z.string().optional().describe('国コード').meta({ default: 'jp' }),
+      entity: z.enum(['song', 'album', 'musicArtist']).optional().describe('検索エンティティ: "song", "album", "musicArtist"').meta({ default: 'song' }),
       attribute: z.enum(['songTerm', 'artistTerm', 'albumTerm']).optional().describe('属性絞り込み: "songTerm" (曲名), "artistTerm" (アーティスト名), "albumTerm" (アルバム名)'),
-      limit: z.number().int().min(1).max(50).optional().describe('取得件数 (1〜50, デフォルト: 20)').meta({ default: 20 }),
+      limit: z.number().int().min(1).max(50).optional().describe('取得件数').meta({ default: 20 }),
     },
     async (opts) => {
       try {

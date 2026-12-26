@@ -206,6 +206,7 @@ publicDataRoutes.post('/gov/law-text', async (c) => {
     const result = await getLawData(parsed.data);
     return c.json(result);
   } catch (err) {
+    if (err instanceof GovInputError) return formatError(c, err.message, 'INVALID_INPUT', 400, false);
     return failureResponse(c, err) ?? formatError(c, errorMessage(err) || 'Law text retrieval failed', 'GOV_ERROR', 500);
   }
 });

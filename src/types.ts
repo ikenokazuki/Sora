@@ -11,7 +11,7 @@ import { EUDR_EXCLUSIONS, EUDR_GENERAL_EXCLUSIONS } from './services/eudr_annex.
  * サービスのバージョン。GET / のレスポンスと OpenAPI ドキュメントで共有する。
  * package.json の version と同じ値を保つこと（以前 OpenAPI 側だけ 2.0.0 のまま取り残されていた）。
  */
-export const SORA_VERSION = '5.2.1';
+export const SORA_VERSION = '5.3.0';
 export const DEFAULT_MAX_CHARS = 30_000;
 /** 一括スクレイプ（REST の /scrape/batch と、MCP の scrape の urls）の、1 ページあたりの maxChars の上限 */
 export const SCRAPE_BATCH_MAX_CHARS = 50_000;
@@ -265,22 +265,22 @@ export type IntegratedSearchResponseMode = z.infer<
 >;
 
 /** scrape・crawl_site 共通の responseMode（search_deep は説明が違うので別に持つ） */
-export const SCRAPE_RESPONSE_MODE_FIELD = IntegratedSearchResponseModeSchema.optional().describe('返却モード (デフォルト: "full")。"evidence": query に合うハイライトがあれば、content をハイライトに置き換える。本文に合う節が無いときは、ページの説明文を補完の証拠として返す').meta({ default: 'full' });
+export const SCRAPE_RESPONSE_MODE_FIELD = IntegratedSearchResponseModeSchema.optional().describe('"evidence": query に合うハイライトがあれば、content をハイライトに置き換える（合う節が無ければ、ページの説明文を返す）').meta({ default: 'full' });
 
 /** scrape・crawl_site 共通の includeMedia（search_deep は説明が違うので別に持つ） */
-export const SCRAPE_INCLUDE_MEDIA_FIELD = z.boolean().optional().describe('画像・動画の URL（本文中の画像、ogImage と media）を応答に含めるか (デフォルト: true)。false で省き、本文の画像は [画像: alt] にする。formats に images を指定したときの images は省かない。formats の rawHtml の <img> は消さない。html は、記事以外のページ（rs-trafilatura の本文を使うページ）では false のとき画像が入らず、記事（Readability の本文）では残る').meta({ default: true });
+export const SCRAPE_INCLUDE_MEDIA_FIELD = z.boolean().optional().describe('画像・動画の URL（本文中の画像、ogImage と media）を応答に含めるか。false で省き、本文の画像は [画像: alt] にする。formats で頼んだ images・rawHtml は変わらない').meta({ default: true });
 
 /** scrape（url・urls）共通の mode */
-export const SCRAPE_MODE_FIELD = z.enum(['auto', 'fast', 'browser']).optional().describe('動作モード: "auto" (デフォルト。JS 必須・確認画面・取得拒否のページと、formats に screenshot があるときだけブラウザ), "fast" (静的取得のみ。screenshot は撮れず warnings が付く), "browser" (常にブラウザ)').meta({ default: 'auto' });
+export const SCRAPE_MODE_FIELD = z.enum(['auto', 'fast', 'browser']).optional().describe('"auto": JS 必須・確認画面・取得拒否のページと、formats に screenshot があるときだけブラウザ。"fast": 静的取得だけ (screenshot は撮れず warnings が付く)。"browser": 常にブラウザ').meta({ default: 'auto' });
 
 /** scrape（url・urls）共通の headers */
-export const SCRAPE_HEADERS_FIELD = z.record(z.string(), z.string()).optional().describe('リクエスト時に送信するカスタム HTTP ヘッダー連想配列 (例: {"Accept-Language": "ja", "User-Agent": "..."})。ブラウザでは、User-Agent と、ブラウザが送れないもの（Host など。warnings で知らせる）は送らない');
+export const SCRAPE_HEADERS_FIELD = z.record(z.string(), z.string()).optional().describe('送る HTTP ヘッダー (例: {"Accept-Language": "ja"})。ブラウザでは、User-Agent と、ブラウザが送れないもの（Host など。warnings で知らせる）は送らない');
 
 /** scrape（url・urls）共通の maskPii */
-export const SCRAPE_MASK_PII_FIELD = z.boolean().optional().describe('メール・電話番号・クレジットカード番号等の個人情報・機密情報を自動マスキングするか (デフォルト: false)').meta({ default: false });
+export const SCRAPE_MASK_PII_FIELD = z.boolean().optional().describe('メール・電話番号・クレジットカード番号などの個人情報を伏せるか').meta({ default: false });
 
 /** scrape・crawl_site・search_deep 共通の annotateTemporal */
-export const ANNOTATE_TEMPORAL_FIELD = z.boolean().optional().describe('相対日付（明日・N 日後・来週金曜・来月など。「来週」だけは対象外）に絶対日付 [YYYY-MM-DD] を注記するか。基準は公開日時、無ければ今日 (デフォルト: false)').meta({ default: false });
+export const ANNOTATE_TEMPORAL_FIELD = z.boolean().optional().describe('相対日付（明日・N 日後・来週金曜・来月など。「来週」だけは対象外）に絶対日付 [YYYY-MM-DD] を注記するか。基準は公開日時、無ければ今日').meta({ default: false });
 
 export const ScrapeRequestSchema = z.object({
   url: z.string().min(1, 'url は必須です').describe('スクレイピング対象の完全な URL (http/https) または PDF URL'),
@@ -298,7 +298,7 @@ export const ScrapeRequestSchema = z.object({
   removeSelectors: z.array(z.string()).optional().describe('Markdown 変換前に徹底パージする不要要素の CSS セレクタ配列 (例: [".ad", ".comments"])'),
   query: z.string().optional().describe('ハイライト抽出用キーワード'),
   responseMode: SCRAPE_RESPONSE_MODE_FIELD,
-  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し（8 件まで）、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで'),
+  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
   annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
   stripLinks: z.boolean().optional().describe('Markdown 内のリンク [テキスト](url) から URL を除去してプレーンテキスト化し、LLM トークンを削減するか (デフォルト: false)').meta({ default: false }),
   maskPii: SCRAPE_MASK_PII_FIELD,
@@ -329,7 +329,7 @@ export const SCRAPE_BATCH_INPUT_SHAPE = {
       .min(1)
       .max(10)
       .optional()
-      .describe('ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し（8 件まで）、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで'),
+      .describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
     includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
     verbose: z.boolean().optional().describe('デバッグ用: quality スコアや evidence 等の内部詳細メタデータを含めるか (デフォルト: false)').meta({ default: false }),
 };
@@ -341,7 +341,7 @@ export const BatchScrapeRequestSchema = z.object({
   clipSelector: z.string().optional().describe('formats に screenshot があるとき、ページ全体の代わりにこの要素だけの画像を返す CSS セレクタ。ブラウザで撮るので、mode "fast" では撮れない'),
   removeSelectors: z.array(z.string()).optional().describe('除去したいノイズ要素の CSS セレクタ配列'),
   verbose: z.boolean().optional().describe('デバッグ用: quality スコアや evidence 等の内部詳細メタデータを含めるか (デフォルト: false)').meta({ default: false }),
-  noCache: z.boolean().optional().describe('キャッシュをバイパスするか (デフォルト: false)').meta({ default: false }),
+  noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
 export const BrowserActionTypeSchema = z.enum(['click', 'fill', 'type', 'press', 'select', 'scroll', 'wait', 'evaluate', 'navigate', 'screenshot']);
@@ -357,31 +357,31 @@ export const BrowserActionStepSchema = z.object({
   script: z.string().optional().describe('evaluate で実行する JavaScript コード文字列'),
   url: z.string().optional().describe('navigate 時に遷移する URL'),
   delay: z.number().optional().describe('click は操作の後の待ち、fill・type は 1 文字ごとの間隔 (ミリ秒)。press・scroll・wait などでは読まれない'),
-  clear: z.boolean().optional().describe('fill・type 時に既存の入力をクリアするか (デフォルト: true)').meta({ default: true }),
-  distance: z.number().optional().describe('スクロール移動量 (px, デフォルト: 800)').meta({ default: 800 }),
-  direction: z.enum(['down', 'up']).optional().describe('スクロール方向 (デフォルト: "down")').meta({ default: 'down' }),
+  clear: z.boolean().optional().describe('fill・type 時に既存の入力をクリアするか').meta({ default: true }),
+  distance: z.number().optional().describe('スクロール移動量 (px)').meta({ default: 800 }),
+  direction: z.enum(['down', 'up']).optional().describe('スクロール方向').meta({ default: 'down' }),
 });
 
 export const BrowserActionRequestSchema = z.object({
   url: z.string().optional().describe('操作対象の Web ページ URL (新規開始時に指定、既存セッション継続時は省略可能)'),
   sessionId: z.string().optional().describe('既存の対話セッションID (前回の操作に続けて同じタブで操作する場合に指定)'),
-  createSession: z.boolean().optional().describe('新しい対話セッションを作成し、次回以降も状態を維持するか (デフォルト: false)').meta({ default: false }),
-  closeSession: z.boolean().optional().describe('指定したセッションを終了してブラウザリソースを解放するか (デフォルト: false)').meta({ default: false }),
+  createSession: z.boolean().optional().describe('新しい対話セッションを作成し、次回以降も状態を維持するか').meta({ default: false }),
+  closeSession: z.boolean().optional().describe('指定したセッションを終了してブラウザリソースを解放するか').meta({ default: false }),
   actions: z.array(BrowserActionStepSchema).optional().describe(`順次実行するブラウザアクションの配列。${STANDARD_LIMITS.browserActionCount} 個まで (SORA_ISOLATION=strict は ${STRICT_LIMITS.browserActionCount} 個)。1 回の全体は ${STANDARD_LIMITS.browserActionTotalMs / 1000} 秒まで (strict は ${STRICT_LIMITS.browserActionTotalMs / 1000} 秒)`),
   extract: z.object({
-    markdown: z.boolean().optional().describe('操作後のページ本文を Markdown で抽出するか (デフォルト: true)').meta({ default: true }),
-    html: z.boolean().optional().describe('操作後の生 HTML を抽出するか (デフォルト: false)').meta({ default: false }),
-    screenshot: z.boolean().optional().describe('操作後の画面スクリーンショット（Base64 PNG）を取得するか (デフォルト: false)。セッションで撮影の指定なしに開いたページの CSS の背景画像と Web フォントは、次の遷移から出る').meta({ default: false }),
-    screenshotFullPage: z.boolean().optional().describe('フルページスクリーンショットにするか (デフォルト: true)').meta({ default: true }),
+    markdown: z.boolean().optional().describe('操作後のページ本文を Markdown で抽出するか').meta({ default: true }),
+    html: z.boolean().optional().describe('操作後の生 HTML を抽出するか').meta({ default: false }),
+    screenshot: z.boolean().optional().describe('操作後の画面スクリーンショット（Base64 PNG）を取得するか。セッションで撮影の指定なしに開いたページの CSS の背景画像と Web フォントは、次の遷移から出る').meta({ default: false }),
+    screenshotFullPage: z.boolean().optional().describe('フルページスクリーンショットにするか').meta({ default: true }),
     clipSelector: z.string().optional().describe('特定要素のみを切り抜く CSS セレクタ。セッションで撮影の指定なしに開いたページの CSS の背景画像と Web フォントは、次の遷移から出る'),
-    maxChars: z.number().optional().describe('最大抽出文字数 (デフォルト: 30000)').meta({ default: 30000 }),
+    maxChars: z.number().optional().describe('最大抽出文字数').meta({ default: 30000 }),
   }).optional().describe('操作完了後に抽出するデータ指定'),
-  timeout: z.number().min(1).optional().describe('ページ遷移 (最初の URL・navigate) の待ち時間 (ミリ秒, デフォルト: 30000)。全体の制限時間ではない').meta({ default: 30000 }),
+  timeout: z.number().min(1).optional().describe('ページ遷移 (最初の URL・navigate) の待ち時間 (ミリ秒)。全体の制限時間ではない').meta({ default: 30000 }),
 });
 
 export const CrawlRequestSchema = z.object({
   url: z.string().min(1, 'url は必須です').describe('クロール開始のベース URL (例: "https://example.com/docs")'),
-  maxPages: z.number().int().min(1).max(50).optional().describe('巡回する最大ページ数 (デフォルト: 10, 最大: 50)').meta({ default: 10 }),
+  maxPages: z.number().int().min(1).max(50).optional().describe('巡回する最大ページ数').meta({ default: 10 }),
   maxDepth: z.number().int().min(1).max(5).optional().describe('リンク探索の最大深度 (デフォルト: 2, 上限: 5)').meta({ default: 2 }),
   includePatterns: z.array(z.string()).optional().describe('対象を絞り込むワイルドカードパターン (例: ["/docs/**", "/guide/*"])'),
   excludePatterns: z.array(z.string()).optional().describe('クロールから除外するワイルドカードパターン (例: ["/tag/**", "*.pdf"])'),
@@ -389,7 +389,7 @@ export const CrawlRequestSchema = z.object({
   onlyMainContent: z.boolean().optional().describe('記事本文のみ抽出するか (デフォルト: true)').meta({ default: true }),
   query: z.string().optional().describe('巡回ページからハイライトを抽出するキーワード'),
   responseMode: SCRAPE_RESPONSE_MODE_FIELD,
-  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し（8 件まで）、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで'),
+  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
   annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
   maxChars: z.number().int().min(1).max(50_000).optional().describe('各ページの最大文字数 (デフォルト: 15000, 上限: 50000)').meta({ default: 15000 }),
   timeoutMs: z.number().int().min(1).max(120_000).optional().describe('タイムアウト時間 (ミリ秒, デフォルト: 15000)').meta({ default: 15000 }),
@@ -405,7 +405,7 @@ export const MAP_UNTIL_DESCRIPTION = 'サイトマップの lastmod がこの日
 
 export const MapRequestSchema = z.object({
   url: z.string().min(1, 'url は必須です').describe('サイトマップ探索対象のベース URL (例: "https://example.com")'),
-  limit: z.number().int().min(1).max(1000).optional().describe('取得する最大 URL 件数 (デフォルト: 200, 最大: 1000)').meta({ default: 200 }),
+  limit: z.number().int().min(1).max(1000).optional().describe('取得する最大 URL 件数').meta({ default: 200 }),
   includeSubdomains: z.boolean().optional().describe('サブドメインも含めるか (デフォルト: false)。サイトマップが無く、ページ内のリンクをたどる切り替えのときだけ効く').meta({ default: false }),
   since: z.string().optional().describe(MAP_SINCE_DESCRIPTION),
   until: z.string().optional().describe(MAP_UNTIL_DESCRIPTION),
@@ -427,10 +427,10 @@ export const VideoSearchRequestSchema = z.object({
   query: z.string().min(1, 'query は必須です').describe('動画検索キーワード'),
   limit: z.number().int().min(1).max(50).optional().describe('取得件数 (デフォルト: 20, 最大 20 件。大きい値を指定しても 20 件)').meta({ default: 20 }),
   page: z.number().int().min(1).max(100).optional().describe('ページ番号 (1-based, 上限: 100)。limit によらず 20 件ずつ進む。漏れなく続けるには limit を省く'),
-  updated: VideoSearchUpdatedSchema.optional().describe('投稿日の期間 (デフォルト: "all")').meta({ default: 'all' }),
-  platform: VideoPlatformSchema.optional().describe('動画サイト (デフォルト: "all")').meta({ default: 'all' }),
+  updated: VideoSearchUpdatedSchema.optional().describe('投稿日の期間').meta({ default: 'all' }),
+  platform: VideoPlatformSchema.optional().describe('動画サイト').meta({ default: 'all' }),
   transcripts: z.number().int().min(0).max(5).optional().describe('上位の YouTube 動画の何本に、検索語に関係する字幕の部分を付けるか (デフォルト: 0, 最大: 5)。youtube モジュールが無効なら付かない').meta({ default: 0 }),
-  transcriptChars: z.number().int().min(500).max(10_000).optional().describe('字幕を付ける動画 1 本あたりの最大文字数 (デフォルト: 2000)').meta({ default: 2000 }),
+  transcriptChars: z.number().int().min(500).max(10_000).optional().describe('字幕を付ける動画 1 本あたりの最大文字数').meta({ default: 2000 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
@@ -444,10 +444,10 @@ export const ChiebukuroStatusSchema = z.enum(['all', 'open', 'vote', 'solved']);
 
 export const ChiebukuroSearchRequestSchema = z.object({
   query: z.string().min(1, 'query は必須です').describe('知恵袋 Q&A 検索キーワード'),
-  limit: z.number().int().min(1).max(50).optional().describe('取得件数 (デフォルト: 10, 最大 10 件。大きい値を指定しても 10 件)').meta({ default: 10 }),
+  limit: z.number().int().min(1).max(50).optional().describe('取得件数 (大きい値を指定しても 10 件)').meta({ default: 10 }),
   page: z.number().int().min(1).max(100).optional().describe('ページ番号 (1-based, 上限: 100)。limit によらず 10 件ずつ進む。漏れなく続けるには limit を省く'),
   status: ChiebukuroStatusSchema.optional()
-    .describe('回答状況: "all"(すべて, デフォルト), "open"(回答受付中), "vote"(投票受付中), "solved"(解決済み)')
+    .describe('回答状況: "all"(すべて), "open"(回答受付中), "vote"(投票受付中), "solved"(解決済み)')
     .meta({ default: 'all' }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
@@ -467,7 +467,7 @@ export const RealtimeSearchRequestSchema = z.object({
   url: z.string().optional().describe('【URL/ドメイン絞り込み】含まれるURLまたはドメイン名 (URL:演算子として送信)'),
   sort: z.enum(['recent', 'popular']).optional().describe('並び順: "recent"(新着順, デフォルト) または "popular"(話題順)').meta({ default: 'recent' }),
   limit: z.number().int().min(1).max(40).optional().describe('返す投稿の上限 (デフォルト: 20, 最大: 40)。省いた件数は応答の omittedCount に入る').meta({ default: 20 }),
-  page: z.number().int().min(1).max(100).optional().describe('ページ番号 (1-based, デフォルト: 1, 上限: 100。limit 件ずつ進む)').meta({ default: 1 }),
+  page: z.number().int().min(1).max(100).optional().describe('ページ番号 (1-based。limit 件ずつ進む)').meta({ default: 1 }),
   focus: z.enum(['official', 'public']).optional().describe('優先する発信者。official: 本人・公式（予定・告知・事実確認）、public: 本人以外（評判・感想・炎上・現地の様子）。省略時はクエリの語から判定（評判・炎上・口コミ などがあれば public）'),
   anchor: z.string().max(100).optional().describe('守る固有名詞（人名・グループ名・作品名・会場名など、クエリ中の語）。分かる場合は渡すと、緩和検索でこの語を落とさない。クエリの語に無ければ無視して推定する'),
   verbose: z.boolean().optional().describe('検索診断（retrievalQueries など）を含めるか').meta({ default: false }),
@@ -497,12 +497,12 @@ export const TRANSIT_ROUTE_INPUT_SHAPE = {
     .describe('歩く速度: "fast", "slightly_fast", "slightly_slow", "slow"'),
   sortBy: z.enum(['time', 'transfer', 'fare']).optional()
     .describe('並び順: "time"(早い順), "transfer"(乗り換え少ない順), "fare"(安い順)'),
-  useAirline: z.boolean().optional().describe('空路を使う (デフォルト: true)').meta({ default: true }),
-  useShinkansen: z.boolean().optional().describe('新幹線を使う (デフォルト: true)').meta({ default: true }),
-  useExpress: z.boolean().optional().describe('有料特急を使う (デフォルト: true)').meta({ default: true }),
-  useHighwayBus: z.boolean().optional().describe('高速バスを使う (デフォルト: true)').meta({ default: true }),
-  useLocalBus: z.boolean().optional().describe('路線バスを使う (デフォルト: true)').meta({ default: true }),
-  useFerry: z.boolean().optional().describe('フェリーを使う (デフォルト: true)').meta({ default: true }),
+  useAirline: z.boolean().optional().describe('空路を使う').meta({ default: true }),
+  useShinkansen: z.boolean().optional().describe('新幹線を使う').meta({ default: true }),
+  useExpress: z.boolean().optional().describe('有料特急を使う').meta({ default: true }),
+  useHighwayBus: z.boolean().optional().describe('高速バスを使う').meta({ default: true }),
+  useLocalBus: z.boolean().optional().describe('路線バスを使う').meta({ default: true }),
+  useFerry: z.boolean().optional().describe('フェリーを使う').meta({ default: true }),
 };
 
 // REST だけが受ける日時の指定。date・time より優先される
@@ -522,7 +522,7 @@ export const TransitRouteRequestSchema = z.object({
 
 export const WeatherRequestSchema = z.object({
   city: z.string().trim().min(1, 'city は必須です').describe('市区町村名・地名または都道府県名（例: "天童市", "軽井沢", "箱根", "浦安", "東京", "大阪", "福岡", "那覇"）、もしくは6桁の予報区の番号（例: "130010"）。都道府県名は県の代表の予報区。気象台が複数ある北海道・鹿児島・沖縄は予報区か市町村の名前で（"北海道" だけはエラー）。見つからない地名と、複数の市町村に当たる名前（例: "府中"）はエラー'),
-  days: z.number().int().min(1).max(8).optional().describe('取得する予報日数 (1〜8日, デフォルト: 7)').meta({ default: 7 }),
+  days: z.number().int().min(1).max(8).optional().describe('取得する予報日数').meta({ default: 7 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
@@ -533,10 +533,10 @@ export const SEARCH_WEB_INPUT_SHAPE = {
   updated: z.enum(['all', 'day', 'week', 'year']).optional().describe('期間指定: "all"(全期間), "day"(24h以内), "week"(1週間以内), "year"(1年以内)'),
   formats: z.array(ScrapeFormatSchema).optional().describe('指定時のみ上位検索結果をスクレイプし、要求形式を付与する'),
   limit: z.number().int().min(1).max(20).optional().describe('取得件数 (最大: 20。formats指定時に省略した場合は5。formats未指定かつlimit省略時は軽量provider searchの既定結果件数を維持)'),
-  maxChars: z.number().int().min(1).max(50_000).optional().describe('formats指定時の各ページ最大文字数 (デフォルト: 30000)').meta({ default: 30000 }),
-  onlyMainContent: z.boolean().optional().describe('formats指定時に本文領域のみ抽出するか (デフォルト: true)').meta({ default: true }),
-  noCache: z.boolean().optional().describe('キャッシュをバイパスするか (デフォルト: false)').meta({ default: false }),
-  verbose: z.boolean().optional().describe('デバッグ用: retrievalQueries 等の検索診断を含めるか (デフォルト: false)').meta({ default: false }),
+  maxChars: z.number().int().min(1).max(50_000).optional().describe('formats指定時の各ページ最大文字数').meta({ default: 30000 }),
+  onlyMainContent: z.boolean().optional().describe('formats指定時に本文領域のみ抽出するか').meta({ default: true }),
+  noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
+  verbose: z.boolean().optional().describe('デバッグ用: retrievalQueries 等の検索診断を含めるか').meta({ default: false }),
 };
 export const SearchWebQuerySchema = z.object(SEARCH_WEB_INPUT_SHAPE);
 export const SearchWebRequestSchema = SearchWebQuerySchema;
@@ -544,33 +544,33 @@ export type SearchWebRequest = z.infer<typeof SearchWebRequestSchema>;
 
 export const INTEGRATED_SEARCH_INPUT_SHAPE = {
   query: z.string().min(1, 'query は必須です').describe('検索キーワード (例: "TypeScript 5.5 新機能", "最新AI動向")'),
-  limit: z.number().int().min(1).max(20).optional().describe('本文取得する上位結果件数 (デフォルト: 5, 最大: 20)。取得に失敗したページは次の候補で補うため results が limit を超えることがあり、adaptiveScrape:true では証拠不足の間 scrapeBudget まで増える。X 投稿は別枠 (realtimeLimit)').meta({ default: 5 }),
-  scrapeContent: z.boolean().optional().describe('上位結果のページ本文を取得するか (デフォルト: true)').meta({ default: true }),
-  adaptiveScrape: z.boolean().optional().describe('回答根拠が不足する場合に候補ページを追加取得するか (デフォルト: false、scrapeContent: true の場合のみ有効)').meta({ default: false }),
-  scrapeBudget: z.number().int().min(1).max(20).optional().describe('adaptiveScrape 有効時の取得上限 (デフォルト: 8、最大: 20)。limit 未満を指定した場合は limit まで引き上げます').meta({ default: 8 }),
-  includeRealtime: z.boolean().optional().describe('リアルタイム最新速報 (X) も併せて取得するか (デフォルト: true)').meta({ default: true }),
-  realtimeSort: z.enum(['recent', 'popular']).optional().describe('リアルタイム速報のソート順: "recent"(新着順, デフォルト), "popular"(人気順)').meta({ default: 'recent' }),
-  realtimeFocus: z.enum(['official', 'public']).optional().describe('X 投稿で優先する発信者。official: 本人・公式（予定・告知・事実確認）、public: 本人以外（評判・感想・炎上・現地の様子）。省略時はクエリの語から判定（評判・炎上・口コミ などがあれば public）'),
-  realtimeAnchor: z.string().max(100).optional().describe('X 検索で守る固有名詞（人名・グループ名・作品名・会場名など、クエリ中の語）。分かる場合は渡すと、緩和検索でこの語を落とさない。クエリの語に無ければ無視して推定する'),
-  realtimeLimit: z.number().int().min(1).max(100).optional().describe('返す X 投稿の上限（公式の投稿は別枠）。省いた件数は realtime.omittedCount に入る。20 より大きくすると取得も増やす（1 回の取得は 40 件まで）。公式アカウントの投稿は別枠で追加されるため realtime.items は上限に公式枠（official は5件まで、public は2件まで）を足した数になる (デフォルト: 20)').meta({ default: 20 }),
-  officialAccountId: z.string().optional().describe('公式XアカウントID (例: "kimisora_JPN")。指定時は公式アカウントの最新告知を優先取得して先頭に配置します（realtimeFocus が public の時は後ろに最大2件）'),
-  includeMedia: z.boolean().optional().describe('画像・動画の URL（X 投稿の media、各ページの ogImage と media、本文中の画像）を応答に含めるか (デフォルト: true)。false で省く。画像の内容が必要な質問では省かない。formats に images を指定したときの images は省かない').meta({ default: true }),
-  maxChars: z.number().int().min(1).max(50_000).optional().describe('各ページの markdown とハイライトの最大文字数 (デフォルト: 30000。html には効かない)').meta({ default: 30000 }),
-  noCache: z.boolean().optional().describe('キャッシュをバイパスするか (デフォルト: false)').meta({ default: false }),
-  includeDomains: z.array(z.string()).optional().describe('結果を絞り込むドメイン配列'),
-  excludeDomains: z.array(z.string()).optional().describe('結果から除外するドメイン配列'),
-  updated: z.enum(['all', 'day', 'week', 'year']).optional().describe('期間指定: "all"(全期間), "day"(24h以内), "week"(1週間以内), "year"(1年以内)'),
-  onlyMainContent: z.boolean().optional().describe('記事本文のみを抽出するか (デフォルト: true)').meta({ default: true }),
-  formats: z.array(ScrapeFormatSchema).optional().describe('指定フォーマット配列 (例: ["markdown", "tables"])。指定時は要求形式のみを抽出し、evidenceモードでも明示要求された形式を保持します。X の投稿の結果は指定しなくても本文を残す。タイムラインのページは、realtime に同じアカウントの投稿があるときは本文を省く'),
+  limit: z.number().int().min(1).max(20).optional().describe('本文を取得する上位結果の件数。読めないページは次の候補で補うため results が limit を超えることがあり、adaptiveScrape:true では証拠不足の間 scrapeBudget まで増える。X 投稿は別枠 (realtimeLimit)').meta({ default: 5 }),
+  scrapeContent: z.boolean().optional().describe('上位結果のページ本文を取得するか').meta({ default: true }),
+  adaptiveScrape: z.boolean().optional().describe('回答の根拠が足りないとき、候補ページを追加で取得するか (scrapeContent: true のときだけ)').meta({ default: false }),
+  scrapeBudget: z.number().int().min(1).max(20).optional().describe('adaptiveScrape の取得上限。limit より小さければ limit まで引き上げる').meta({ default: 8 }),
+  includeRealtime: z.boolean().optional().describe('X の最新の投稿も取得するか').meta({ default: true }),
+  realtimeSort: z.enum(['recent', 'popular']).optional().describe('X 投稿の並び: "recent"(新着順), "popular"(人気順)').meta({ default: 'recent' }),
+  realtimeFocus: z.enum(['official', 'public']).optional().describe('X 投稿で優先する発信者。official: 本人・公式（予定・告知・事実確認）、public: 本人以外（評判・感想・炎上・現地の様子）。省略時はクエリの語から判定'),
+  realtimeAnchor: z.string().max(100).optional().describe('X 検索で落とさない固有名詞（人名・グループ名・作品名・会場名など、クエリ中の語）。分かる場合は渡す。クエリの語に無ければ無視して推定する'),
+  realtimeLimit: z.number().int().min(1).max(100).optional().describe('返す X 投稿の上限。公式アカウントの投稿は別枠で加わる（official は 5 件、public は 2 件まで）。省いた件数は realtime.omittedCount。20 より大きくすると取得も増やす（1 回の取得は 40 件まで）').meta({ default: 20 }),
+  officialAccountId: z.string().optional().describe('公式XアカウントID (例: "kimisora_JPN")。その最新の投稿を優先して取得し、先頭に置く（realtimeFocus が public のときは後ろに最大 2 件）'),
+  includeMedia: z.boolean().optional().describe('画像・動画の URL（X 投稿の media、各ページの ogImage と media、本文中の画像）を応答に含めるか。画像の内容が必要な質問では省かない。formats で頼んだ images は false でも残る').meta({ default: true }),
+  maxChars: z.number().int().min(1).max(50_000).optional().describe('各ページの markdown とハイライトの最大文字数 (html には効かない)').meta({ default: 30000 }),
+  noCache: z.boolean().optional().describe('キャッシュを使わずに取り直すか').meta({ default: false }),
+  includeDomains: z.array(z.string()).optional().describe('結果をこのドメインだけに絞る'),
+  excludeDomains: z.array(z.string()).optional().describe('結果から除くドメイン'),
+  updated: z.enum(['all', 'day', 'week', 'year']).optional().describe('期間: day(24時間以内), week(1週間以内), year(1年以内)'),
+  onlyMainContent: z.boolean().optional().describe('記事の本文だけを抽出するか').meta({ default: true }),
+  formats: z.array(ScrapeFormatSchema).optional().describe('返す形式 (例: ["markdown", "tables"])。指定した形式だけを返し、evidence でも残す。X の投稿の結果は指定しなくても本文を残す。タイムラインのページは、realtime に同じアカウントの投稿があるときは本文を省く'),
   annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
-  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し（8 件まで）、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで'),
-  verbose: z.boolean().optional().describe('デバッグ用: 内部詳細メタデータを含めるか (デフォルト: false)。true なら responseMode は "full" になる').meta({ default: false }),
-  scrapeDeadlineMs: z.number().int().min(0).max(120_000).optional().describe('遅いページの打ち切り上限 (ms。省略時は運用者の既定、未設定なら0=無効)。半数が揃って5秒後または上限到達で打ち切り、deadlineExceeded:true とスニペットで返す。本文のある遅いページも落ちる'),
-  videos: z.number().int().min(0).max(5).optional().describe('動画の中身が要るとき、上位の YouTube 動画の字幕を何本読むか (デフォルト: 0, 最大: 5)。youtube モジュールが無効・scrapeContent: false・query に URL があるときは 0').meta({ default: 0 }),
-  maxTotalChars: z.number().int().min(1000).max(500_000).optional().describe('本文 Markdown 合計の文字数上限。上位ほど多く配分し、超過は段落境界で切り詰める (markdownTruncated 付与、highlights は残す。切り詰めのとき本文の塊を先に残し、短いリンクだけのナビの塊を先に落とす)。未指定なら無制限'),
+  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
+  verbose: z.boolean().optional().describe('デバッグ用の内部メタデータを含めるか。true なら responseMode は "full" になる').meta({ default: false }),
+  scrapeDeadlineMs: z.number().int().min(0).max(120_000).optional().describe('遅いページを待つ上限 (ミリ秒。0 は無効、省略時は運用者の既定)。半数が揃って5秒後か上限で打ち切り、deadlineExceeded:true とスニペットで返す。本文のある遅いページも落ちる'),
+  videos: z.number().int().min(0).max(5).optional().describe('動画の中身が要るとき、上位の YouTube 動画の字幕を何本読むか。youtube モジュールが無効・scrapeContent: false・query に URL があるときは 0').meta({ default: 0 }),
+  maxTotalChars: z.number().int().min(1000).max(500_000).optional().describe('本文 Markdown の合計の文字数上限（省略時は無制限）。上位ほど多く配分し、超過は段落境界で切り詰める (markdownTruncated 付与、highlights は残す)'),
   // 既定は evidence（ハイライト中心）。測定は docs/evaluations/response-compression/results.md。
   // 全文が要る呼び出し側は responseMode: 'full' を渡す。
-  responseMode: IntegratedSearchResponseModeSchema.optional().default('evidence').describe('返却モード (デフォルト: "evidence"。verbose: true なら "full")。"evidence": 検索語に合う highlights を返し、安全条件を満たす結果だけ全文 Markdown を省く（highlights が本文とほぼ同じ長さの結果は highlights の代わりに全文を返す。ただし本文が maxChars で切れた結果は、highlights を切る前の全文から選ぶので、入れ替えずに highlights を返す）。日時・作詞者など局所的な事実の確認はこのままでよい。"full": 全文と周辺文脈を返す。全文要約、網羅的な列挙・調査、複数観点の比較、ページ全体の文脈が必要な場合は full を指定する。evidence で必要項目が欠ける・根拠が曖昧・ソース間で矛盾する場合は full または formats:["markdown"] で再取得する。足りない項目は応答の contextSufficiency の reasons に出る（unmentioned: 語が見つからない、unanswered: 時刻・価格・日付が見つからない、few-success: 読めたページが 3 未満）。no_gap_detected は語の照合で欠けが無かっただけで、正しさの確認ではない。formats:["markdown"] を明示した場合は evidence でも全文 Markdown を保持する。'),
+  responseMode: IntegratedSearchResponseModeSchema.optional().default('evidence').describe('"evidence": 検索語に合う highlights を返し、安全条件を満たす結果だけ全文 Markdown を省く。日時・作詞者など局所的な事実の確認はこれでよい。"full": 全文を返す。全文要約、網羅的な列挙・調査、複数観点の比較、ページ全体の文脈が必要なときに指定する。evidence で必要項目が欠ける・根拠が曖昧・ソース間で矛盾するときは、full か formats:["markdown"]（evidence でも全文を残す）で取り直す。足りない項目は応答の contextSufficiency の reasons に出る（unmentioned: 語が無い、unanswered: 時刻・価格・日付が無い、few-success: 読めたページが 3 未満）。no_gap_detected は語の照合で欠けが無かっただけで、正しさの確認ではない。verbose: true なら "full"'),
 };
 export const IntegratedSearchRequestSchema = z.object(INTEGRATED_SEARCH_INPUT_SHAPE);
 export const SuggestRequestSchema = z.object({
@@ -590,9 +590,9 @@ export const EARTHQUAKE_SCALE_CODES = [10, 20, 30, 40, 45, 50, 55, 60, 70] as co
 export const EarthquakeScaleSchema = z.literal(EARTHQUAKE_SCALE_CODES);
 
 export const EarthquakeRequestSchema = z.object({
-  limit: z.number().int().min(1).max(20).optional().describe('取得件数 (1〜20, デフォルト: 5)').meta({ default: 5 }),
+  limit: z.number().int().min(1).max(20).optional().describe('取得件数').meta({ default: 5 }),
   minIntensity: EarthquakeScaleSchema.optional()
-    .describe('最小震度コード (10=震度1, 20=震度2, 30=震度3, 40=震度4, 45=震度5弱, 50=震度5強, 55=震度6弱, 60=震度6強, 70=震度7, デフォルト: 10)')
+    .describe('最小震度コード (10=震度1, 20=震度2, 30=震度3, 40=震度4, 45=震度5弱, 50=震度5強, 55=震度6弱, 60=震度6強, 70=震度7)')
     .meta({ default: 10 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
@@ -616,36 +616,37 @@ export const WatchCheckRequestSchema = z.object({
 
 export const SongSearchRequestSchema = z.object({
   query: z.string().min(1, 'query は必須です').describe('検索曲名・楽曲タイトル'),
-  country: z.string().optional().describe('国コード (デフォルト: "jp")').meta({ default: 'jp' }),
-  limit: z.number().int().min(1).max(50).optional().describe('取得件数 (1〜50, デフォルト: 20)').meta({ default: 20 }),
+  country: z.string().optional().describe('国コード').meta({ default: 'jp' }),
+  limit: z.number().int().min(1).max(50).optional().describe('取得件数').meta({ default: 20 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
 export const ArtistSearchRequestSchema = z.object({
   query: z.string().min(1, 'query は必須です').describe('アーティスト名'),
-  country: z.string().optional().describe('国コード (デフォルト: "jp")').meta({ default: 'jp' }),
+  country: z.string().optional().describe('国コード').meta({ default: 'jp' }),
   entity: z.enum(['song', 'album', 'musicArtist']).optional().describe('検索エンティティ: "song" (楽曲一覧), "album" (アルバム一覧), "musicArtist" (アーティスト情報) (デフォルト: "song")').meta({ default: 'song' }),
-  limit: z.number().int().min(1).max(50).optional().describe('取得件数 (1〜50, デフォルト: 20)').meta({ default: 20 }),
+  limit: z.number().int().min(1).max(50).optional().describe('取得件数').meta({ default: 20 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
 export const MusicSearchRequestSchema = z.object({
   query: z.string().min(1, 'query は必須です').describe('検索キーワード (曲名、アーティスト名、アルバム名)'),
-  country: z.string().optional().describe('国コード (デフォルト: "jp")').meta({ default: 'jp' }),
-  entity: z.enum(['song', 'album', 'musicArtist']).optional().describe('検索エンティティ: "song", "album", "musicArtist" (デフォルト: "song")').meta({ default: 'song' }),
+  country: z.string().optional().describe('国コード').meta({ default: 'jp' }),
+  entity: z.enum(['song', 'album', 'musicArtist']).optional().describe('検索エンティティ: "song", "album", "musicArtist"').meta({ default: 'song' }),
   attribute: z.enum(['songTerm', 'artistTerm', 'albumTerm']).optional().describe('属性絞り込み: "songTerm" (曲名), "artistTerm" (アーティスト名), "albumTerm" (アルバム名)'),
-  limit: z.number().int().min(1).max(50).optional().describe('取得件数 (1〜50, デフォルト: 20)').meta({ default: 20 }),
+  limit: z.number().int().min(1).max(50).optional().describe('取得件数').meta({ default: 20 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
 export const LawSearchRequestSchema = z.object({
   keyword: z.string().min(1, 'keyword は必須です').describe('法令検索キーワード (法令名、単語)'),
-  limit: z.number().int().min(1).max(50).optional().describe('取得件数 (1〜50, デフォルト: 20)').meta({ default: 20 }),
+  limit: z.number().int().min(1).max(50).optional().describe('取得件数').meta({ default: 20 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
 export const LawDataRequestSchema = z.object({
   lawId: z.string().min(1, 'lawId は必須です').describe('e-Gov 法令 ID (例: "129AC0000000089")'),
+  article: z.string().optional().describe('本則の条の番号 1 つ (例: "709", "30条の2", "第三十条の二")。省くと全文 (民法で約 25 万字)'),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 
@@ -659,7 +660,7 @@ export const DietMinutesSearchRequestSchema = z.object({
   nameOfMeeting: z.string().optional().describe(`委員会名・本会議名 (例: "予算委員会", "本会議", "内閣委員会")。${DIET_MINUTES_INPUT_RULE}`),
   from: z.string().optional().describe('開会日付範囲 開始 (YYYY-MM-DD)'),
   until: z.string().optional().describe('開会日付範囲 終了 (YYYY-MM-DD)'),
-  limit: z.number().int().min(1).max(30).optional().describe('取得件数 (1〜30, デフォルト: 10)').meta({ default: 10 }),
+  limit: z.number().int().min(1).max(30).optional().describe('取得件数').meta({ default: 10 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 const TradeFabricFieldsShape = {
@@ -761,14 +762,14 @@ export const GccItemInputSchema = z.object({
   url: z.string().url().optional().describe('商品ページ。番号・名前の候補を返すだけで、証明書には載せない（1 回に 5 件まで）'),
 });
 export const GenerateGccCertificateRequestSchema = z.object({
-  items: z.array(GccItemInputSchema).min(1).max(50).describe('1 件 1 製品（最大 50 件）'),
+  items: z.array(GccItemInputSchema).min(1).max(50).describe('1 件 1 製品'),
   certifier: GccPartySchema.optional().describe('証明者（輸入品は輸入者。16 CFR 1110.7）。省くと証明書にしない（サーバーの既定は無い）'),
-  recordCustodian: GccPartySchema.optional().describe('試験の記録を持つ人（役職でよい。16 CFR 1110.11(a)(4)）。省くと証明書にしない（サーバーの既定は無い）'),
+  recordCustodian: GccPartySchema.optional().describe('試験の記録を持つ人（役職でよい。16 CFR 1110.11(a)(4)）。省くと証明書にしない'),
   orderNumber: z.string().optional(),
   awbNumber: z.string().optional(),
   carrier: z.string().optional(),
   invoiceNumber: z.string().optional(),
-  allowDraft: z.boolean().optional().describe('足りない項目があっても下書きを返す（false ではエラー）').meta({ default: false }),
+  allowDraft: z.boolean().optional().describe('足りない項目があっても下書きを返す').meta({ default: false }),
 });
 
 export const PredictHtsCodeRequestSchema = z.object({
@@ -911,7 +912,7 @@ export const PoiSearchRequestSchema = z.object({
   query: z.string().trim().min(1).max(200).optional().describe('施設・住所キーワード (例: "ラーメン", "カフェ"。地名は center へ)'),
   lat: z.number().min(-90).max(90).optional().describe('中心緯度 (lon とペア指定)'),
   lon: z.number().min(-180).max(180).optional().describe('中心経度、経度が先 (lat とペア指定)'),
-  radiusMeters: z.number().int().min(1).max(100000).optional().describe('中心からの半径m (デフォルト: 5000、bbox 指定時は無視)').meta({ default: 5000 }),
+  radiusMeters: z.number().int().min(1).max(100000).optional().describe('中心からの半径m (bbox 指定時は無視)').meta({ default: 5000 }),
   center: z.string().trim().min(1).max(200).optional().describe('中心地名 (例: "渋谷", "原宿")。番地まである住所は国土地理院、それ以外はNominatimで座標化する。lat/lonとは排他。Nominatimの未キャッシュ問い合わせは共有キューで1.1秒間隔を守って取得'),
   bbox: z.string().regex(/^(-?\d+(\.\d+)?,){3}-?\d+(\.\d+)?$/, 'bbox は "minLng,minLat,maxLng,maxLat"（4 つの数をカンマでつなぐ）です').optional().describe('矩形範囲 "minLng,minLat,maxLng,maxLat" (center/radius より優先)'),
   limit: z.number().int().min(1).max(50).default(10).describe('最大件数 (1-50)'),
@@ -1854,7 +1855,8 @@ export const LawDataResultSchema = z.object({
   era: z.string().optional().describe('制定元号 (明治、大正、昭和、平成、令和)'),
   lawType: z.string().optional().describe('法令種別'),
   enforcementDate: z.string().optional().describe('返した本文の版の施行日（YYYY-MM-DD。e-Gov の revision_info.amendment_enforcement_date。無ければ省く）'),
-  markdown: z.string().describe('法令条文全文 Markdown (章・条・項・号階層化)'),
+  article: z.string().optional().describe('article を指定したときの、返した条の番号 (例: "30_2" は第三十条の二)'),
+  markdown: z.string().describe('法令条文全文 Markdown (章・条・項・号階層化)。article を指定したときは、その条だけ'),
   articleCount: z.number().optional().describe('収録条文数'),
   source: z.literal('e-gov').describe('ソース ("e-gov")'),
   ...CACHE_META_SHAPE,
@@ -2023,8 +2025,8 @@ export const SongRecognitionResultSchema = z.object({
 
 export const YoutubeTranscriptRequestSchema = z.object({
   url: z.string().min(1, 'url は必須です').describe('YouTube の動画 URL (watch・youtu.be・shorts・live・embed) か 11 文字の動画 ID。URL の t= は requestedStartSec として返す'),
-  lang: z.string().optional().describe('字幕の言語 (デフォルト: "ja")。この言語の手動字幕、自動字幕の順に選び、無ければ他の言語').meta({ default: 'ja' }),
-  fromSec: z.number().int().min(0).max(86_400).optional().describe('この秒から返す (デフォルト: 0。続きは nextFromSec を渡す)').meta({ default: 0 }),
+  lang: z.string().optional().describe('字幕の言語。この言語の手動字幕、自動字幕の順に選び、無ければ他の言語').meta({ default: 'ja' }),
+  fromSec: z.number().int().min(0).max(86_400).optional().describe('この秒から返す (続きは nextFromSec を渡す)').meta({ default: 0 }),
   maxChars: z.number().int().min(1).max(50_000).optional().describe(`返す字幕の最大文字数 (デフォルト: ${DEFAULT_MAX_CHARS})`).meta({ default: DEFAULT_MAX_CHARS }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
@@ -2078,7 +2080,7 @@ export const YoutubeTranscriptResultSchema = z.object({
 
 export const YoutubeChannelRequestSchema = z.object({
   url: z.string().min(1, 'url は必須です').describe('YouTube のチャンネルの URL (/@ハンドル・/channel/UC…・/c/名前・/user/名前)、@ハンドル、UC で始まる 24 文字のチャンネル ID'),
-  limit: z.number().int().min(1).max(15).optional().describe('返す動画の最大数 (デフォルト: 10, 最大: 15)').meta({ default: 10 }),
+  limit: z.number().int().min(1).max(15).optional().describe('返す動画の最大数').meta({ default: 10 }),
   noCache: z.boolean().optional().describe('キャッシュをバイパスするか').meta({ default: false }),
 });
 

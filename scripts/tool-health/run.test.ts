@@ -2,13 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import {
   checkTrackingNegative,
   checkTrackingNoCreds,
-  checkProviderItems, checkTrackingResult, classifyProviderError, classifySocialFetch, mcpJson, mustContain, mustHaveItems, secretOrUnverified,
+  checkProviderItems, checkTrackingResult, checkYoutubeTranscript, classifyProviderError, classifySocialFetch, mcpJson, mustContain, mustHaveItems, secretOrUnverified,
 } from './catalog.js';
 import {
   collectKnownCaseIds, gateExit, isGatePass, nonPassLines, redact, registerSecrets, summarize, toJUnit, toMarkdown, validateCasesJson,
 } from './report.js';
 import { ProviderHttpError, ProviderNetworkError } from '../../src/services/country_intel/provider_registry.js';
-import { LiveBlocked, LiveEmpty, LiveFail, LiveUnavailable, LiveUnverified } from './types.js';
+import { LiveBlocked, LiveRetryFail, LiveFail, LiveUnavailable, LiveUnverified } from './types.js';
 import { classifyRestStatus, parseArgs, providerRetryDelay } from './run.js';
 
 describe('runner arg contract', () => {
@@ -148,12 +148,25 @@ describe('always-populated providers', () => {
 });
 
 describe('flaky external sources are told apart from real breakage', () => {
-  test('an empty always-populated source is a LiveEmpty (a LiveFail) that the runner may retry', () => {
-    expect(() => checkProviderItems([], 'bing_news', undefined, { alwaysPopulated: true })).toThrow(LiveEmpty);
+  test('an empty always-populated source is a LiveRetryFail (a LiveFail) that the runner may retry', () => {
+    expect(() => checkProviderItems([], 'bing_news', undefined, { alwaysPopulated: true })).toThrow(LiveRetryFail);
     expect(() => checkProviderItems([], 'bing_news', undefined, { alwaysPopulated: true })).toThrow(LiveFail);
-    expect(providerRetryDelay(new LiveEmpty('x'), 1)).toBe(5000);
-    expect(providerRetryDelay(new LiveEmpty('x'), 2)).toBe(15000);
-    expect(providerRetryDelay(new LiveEmpty('x'), 3)).toBeUndefined();
+    expect([1, 2, 3, 4].map((attempts) => providerRetryDelay(new LiveRetryFail('x'), attempts))).toEqual([5000, 30_000, 120_000, undefined]);
+  });
+  test('a 404 is a failure the runner retries first: GDELT and RSS hosts answer it for a minute or two and recover', () => {
+    expect(() => classifyProviderError(new ProviderHttpError(404), 'gdelt_export')).toThrow(LiveRetryFail);
+    expect(() => classifyProviderError(new ProviderHttpError(410), 'gdelt_export')).not.toThrow(LiveRetryFail);
+  });
+  test('YouTube refusing an always-public video is a block, an answer without captions is a failure', () => {
+    const refused = { mode: 'video', found: false, reason: 'video-unavailable', message: '動画を再生できません' };
+    expect(() => checkYoutubeTranscript(refused)).toThrow(LiveBlocked);
+    expect(() => checkYoutubeTranscript(refused)).toThrow('動画を再生できません');
+    expect(() => checkYoutubeTranscript({ mode: 'video', found: false })).toThrow(LiveFail);
+    expect(() => checkYoutubeTranscript({ mode: 'video', found: true, transcript: { status: 'ok', text: '' } })).toThrow(LiveFail);
+    expect(() => checkYoutubeTranscript({ mode: 'channel', found: true })).toThrow(LiveFail);
+    expect(() => checkYoutubeTranscript({ mode: 'video', found: true, transcript: { status: 'unavailable', reason: 'blocked' } })).toThrow(LiveBlocked);
+    expect(() => checkYoutubeTranscript({ mode: 'video', found: true, transcript: { status: 'unavailable', reason: 'request-failed' } })).toThrow(LiveUnavailable);
+    expect(checkYoutubeTranscript({ mode: 'video', found: true, title: 'Me at the zoo', transcript: { status: 'ok', text: 'elephants' } }).sources[0]!.count).toBe(9);
   });
   test('an unavailable provider is retried once, real failures and blocks never', () => {
     expect(providerRetryDelay(new LiveUnavailable('x'), 1)).toBe(2000);

@@ -1,7 +1,7 @@
 // Canonical tool + dependency ledger with live case definitions (Task 8).
 // Live cases use real service paths through the public MCP/REST server.
 import {
-  LiveBlocked, LiveEmpty, LiveFail, LiveUnavailable, LiveUnverified,
+  LiveBlocked, LiveRetryFail, LiveFail, LiveUnavailable, LiveUnverified,
   type CaseContext, type CaseObservation, type HealthCase,
 } from './types.js';
 import { getAllCarrierAdapters } from '../../src/services/tracking/registry.js';
@@ -968,6 +968,8 @@ export const TOOL_CASES: HealthCase[] = [
     if (!text.includes('第一条') && !text.includes('第1条') && !text.includes('articleCount')) {
       throw new LiveFail('search_laws (lawId) missing article evidence');
     }
+    const { text: articleText } = await mcpJson(ctx, 'search_laws', { lawId: '129AC0000000089', article: '第709条' }, 60000);
+    mustContain(toolPayload(articleText, 'search_laws (article)'), ['第七百九条', '損害を賠償する責任'], 'egov-lawtext');
     return { sources: [{ source: 'egov-lawtext', format: 'json', upstreamStatus: 'unknown' }] };
   }),
   toolCase('gov.diet', ['search_diet_minutes'], ['kokkai'], true, 90000, async (ctx) => {
@@ -1044,16 +1046,7 @@ export const TOOL_CASES: HealthCase[] = [
     await ensureEnabled(ctx, 'YouTube 字幕', 30000);
     // YouTube 最初の動画（2005 年、手動の字幕あり）。消えにくい
     const { text: rawJsonText } = await mcpJson(ctx, 'get_youtube', { url: 'https://www.youtube.com/watch?v=jNQXAC9IVRw', maxChars: 2000 }, 60000);
-    const raw = toolPayload(rawJsonText, 'get_youtube (video)') as { mode?: string; found?: boolean; transcript?: { status?: string; reason?: string; message?: string; text?: string } };
-    if (raw.mode !== 'video') throw new LiveFail('get_youtube did not read the video URL as a video: ' + textOf(raw).slice(0, 200));
-    const t = raw.transcript;
-    if (t?.status === 'unavailable') {
-      const detail = `get_youtube (video) ${t.reason}: ${t.message ?? ''}`;
-      throw t.reason === 'blocked' ? new LiveBlocked(detail) : new LiveUnavailable(detail);
-    }
-    if (raw.found !== true || t?.status !== 'ok' || !t.text) throw new LiveFail('get_youtube (video) returned no transcript: ' + textOf(raw).slice(0, 200));
-    mustContain(raw, ['Me at the zoo'], 'youtube-player');
-    return { sources: [{ source: 'youtube-timedtext', count: t.text.length, format: 'json3', upstreamStatus: 'unknown' }] };
+    return checkYoutubeTranscript(toolPayload(rawJsonText, 'get_youtube (video)'));
   }),
   toolCase('youtube.channel', ['get_youtube'], ['youtube'], true, 90000, async (ctx) => {
     await ensureEnabled(ctx, 'YouTube チャンネル', 30000);
@@ -1144,6 +1137,24 @@ function providerInput(region: RegionLike, providerId: string, query: string, in
   } as unknown as ProviderInput;
 }
 
+/**
+ * 公開され続けている動画（jNQXAC9IVRw）の字幕の答えを見る。video-unavailable は、YouTube が再生を断った答え（読めない応答は別のエラーになる）。
+ * この動画では、CI の接続元が断られたこと（bot の確認と同じ）なので blocked。
+ */
+export function checkYoutubeTranscript(payload: unknown): CaseObservation {
+  const raw = payload as { mode?: string; found?: boolean; reason?: string; message?: string; transcript?: { status?: string; reason?: string; message?: string; text?: string } };
+  if (raw.mode !== 'video') throw new LiveFail('get_youtube did not read the video URL as a video: ' + textOf(raw).slice(0, 200));
+  if (raw.found === false && raw.reason === 'video-unavailable') throw new LiveBlocked(`get_youtube (video) refused: ${raw.message ?? ''}`);
+  const t = raw.transcript;
+  if (t?.status === 'unavailable') {
+    const detail = `get_youtube (video) ${t.reason}: ${t.message ?? ''}`;
+    throw t.reason === 'blocked' ? new LiveBlocked(detail) : new LiveUnavailable(detail);
+  }
+  if (raw.found !== true || t?.status !== 'ok' || !t.text) throw new LiveFail('get_youtube (video) returned no transcript: ' + textOf(raw).slice(0, 200));
+  mustContain(raw, ['Me at the zoo'], 'youtube-player');
+  return { sources: [{ source: 'youtube-timedtext', count: t.text.length, format: 'json3', upstreamStatus: 'unknown' }] };
+}
+
 export function classifyProviderError(e: unknown, source: string): never {
   if (e instanceof DOMException && (e.name === 'AbortError' || e.name === 'TimeoutError')) {
     throw new LiveUnavailable(source + ' timed out');
@@ -1152,7 +1163,7 @@ export function classifyProviderError(e: unknown, source: string): never {
     if (e.status === 429) throw new LiveUnavailable(source + ' rate limited (429)');
     if (e.status === 403) throw new LiveBlocked(source + ' forbidden (403)');
     if (e.status >= 500) throw new LiveUnavailable(source + ` HTTP ${e.status}`);
-    throw new LiveFail(source + ` HTTP ${e.status}: ` + String(e.message).slice(0, 160));
+    throw new (e.status === 404 ? LiveRetryFail : LiveFail)(source + ` HTTP ${e.status}: ` + String(e.message).slice(0, 160));
   }
   if (e instanceof ProviderNetworkError || e instanceof TypeError) {
     throw new LiveUnavailable(source + ' network failed: ' + String((e as Error)?.message ?? e).slice(0, 160));
@@ -1163,7 +1174,7 @@ export function classifyProviderError(e: unknown, source: string): never {
 
 /** alwaysPopulated: 急上昇一覧・大手のニュースや RSS・数値データなど、普段は必ず中身がある取得元。0件は構造変化として fail にする。 */
 export function checkProviderItems(items: AcquisitionItem[], source: string, regions?: string, opts: { alwaysPopulated?: boolean } = {}): CaseObservation {
-  if (items.length === 0 && opts.alwaysPopulated) throw new LiveEmpty(source + ' returned zero items from an always-populated source (likely structure or endpoint change)');
+  if (items.length === 0 && opts.alwaysPopulated) throw new LiveRetryFail(source + ' returned zero items from an always-populated source (likely structure or endpoint change)');
   if (items.length === 0) throw new LiveUnverified(source + ' returned zero items (needs triage: quiet upstream or broken parse)');
   const withUrl = items.filter((i) => (typeof i.evidence?.url === 'string' && i.evidence.url.startsWith('http')) || i.calendar !== undefined || typeof i.metric?.current === 'number');
   if (withUrl.length === 0) throw new LiveFail(source + ' items carry no evidence URLs');

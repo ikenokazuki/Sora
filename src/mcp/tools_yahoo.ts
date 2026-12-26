@@ -27,7 +27,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     {
       type: z.enum(['image', 'video', 'news']).describe('検索の種類。image の items: [{ title, original: { url, width, height }, thumbnail, source_url, source_site }]。video: [{ title, url, duration, thumbnail, upload_date, uploader, platform, transcript }]。news: [{ title, url, publisher, publishedTime, snippet }]（応答に source も付く）'),
       query: z.string().min(1).describe('検索キーワード (例: "富士山", "料理 レシピ 動画", "経済動向")'),
-      limit: z.number().int().min(1).max(50).optional().describe('取得件数 (デフォルト: 20, 最大: 50。image・video は大きい値を指定しても 20 件)').meta({ default: 20 }),
+      limit: z.number().int().min(1).max(50).optional().describe('取得件数 (image・video は大きい値を指定しても 20 件)').meta({ default: 20 }),
       page: ImageSearchRequestSchema.shape.page.describe('ページ番号 (1-based, 上限: 100)。limit によらず 20 件ずつ進む。漏れなく続けるには limit を省く。image・video のときだけ'),
       transcripts: VideoSearchRequestSchema.shape.transcripts.describe('上位の YouTube 動画の何本に、検索語に関係する字幕の部分を付けるか (デフォルト: 0, 最大: 5)。video のときだけ。youtube モジュールが無効なら付かない'),
       transcriptChars: VideoSearchRequestSchema.shape.transcriptChars.describe('字幕を付ける動画 1 本あたりの最大文字数 (デフォルト: 2000)。video のときだけ'),
@@ -70,7 +70,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
       limit: ChiebukuroSearchRequestSchema.shape.limit,
       page: ChiebukuroSearchRequestSchema.shape.page,
       status: ChiebukuroStatusSchema.optional()
-        .describe('回答状況: "all"(すべて, デフォルト), "open"(回答受付中), "vote"(投票受付中), "solved"(解決済み)')
+        .describe('回答状況: "all"(すべて), "open"(回答受付中), "vote"(投票受付中), "solved"(解決済み)')
         .meta({ default: 'all' }),
     },
     async ({ query, limit, page, status }) => {
@@ -154,21 +154,21 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
       sort: z
         .enum(['recent', 'popular'])
         .optional()
-        .describe('並び順: "recent" (新着順, デフォルト) または "popular" (話題・エンゲージメント順)').meta({ default: 'recent' }),
+        .describe('並び順: "recent" (新着順) または "popular" (話題・エンゲージメント順)').meta({ default: 'recent' }),
       limit: z
         .number()
         .int()
         .min(1)
         .max(40)
         .optional()
-        .describe('取得件数 (デフォルト: 20, 最大: 40)').meta({ default: 20 }),
+        .describe('取得件数').meta({ default: 20 }),
       page: z
         .number()
         .int()
         .min(1)
         .max(100)
         .optional()
-        .describe('ページ番号 (1-based, デフォルト: 1, 上限: 100。limit 件ずつ進む)').meta({ default: 1 }),
+        .describe('ページ番号 (1-based。limit 件ずつ進む)').meta({ default: 1 }),
       focus: z
         .enum(['official', 'public'])
         .optional()
@@ -177,7 +177,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
       verbose: z
         .boolean()
         .optional()
-        .describe('デバッグ用: retrievalQueries 等の検索診断を含めるか (デフォルト: false)').meta({ default: false }),
+        .describe('デバッグ用: retrievalQueries 等の検索診断を含めるか').meta({ default: false }),
     },
     async ({ query, accountId, fromUser, toAccount, hashtags, excludeWords, orWords, url, sort, limit, page, focus, anchor, verbose }) => {
       // REST（400）と同じく、検索語も条件も無い呼び出しは検索しない

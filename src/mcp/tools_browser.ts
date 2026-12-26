@@ -25,21 +25,21 @@ export function registerBrowserTools(context: ToolRegistrationContext): void {
       url: z.string().trim().optional().describe('操作対象の Web ページ URL (新規開始時に指定、既存セッション継続時は省略可能)'),
       sessionId: z.string().optional().describe('既存の対話セッションID (前回の操作に続けて同じタブで操作する場合に指定)'),
       ownerToken: z.string().optional().describe('対話セッションの持ち主の印（任意の文字列）。createSession で渡すと、続けるとき・閉じるときも同じ値が要る。鍵が 1 つのサーバーの REST で作ったセッションを続けるときは、その鍵の値'),
-      createSession: z.boolean().optional().describe('新しい対話セッションを作成し、次回以降も状態を維持するか (デフォルト: false)').meta({ default: false }),
-      closeSession: z.boolean().optional().describe('指定したセッションを終了してブラウザリソースを解放するか (デフォルト: false)').meta({ default: false }),
+      createSession: z.boolean().optional().describe('新しい対話セッションを作成し、次回以降も状態を維持するか').meta({ default: false }),
+      closeSession: z.boolean().optional().describe('指定したセッションを終了してブラウザリソースを解放するか').meta({ default: false }),
       actions: z.array(BrowserActionStepSchema).optional().describe(`順次実行するブラウザアクションの配列（${lim.browserActionCount} 個まで）。ms は ${sec(lim.browserActionWaitMs)} 秒、delay は ${sec(lim.browserActionDelayMs)} 秒、text・script は ${lim.browserActionTextLength} 文字まで。決まっている待ち時間の合計が全体の ${sec(lim.browserActionTotalMs)} 秒を超えるとエラー`),
       extract: z
         .object({
-          markdown: z.boolean().optional().describe('操作後のページ本文を Markdown で抽出するか (デフォルト: true)').meta({ default: true }),
-          html: z.boolean().optional().describe('操作後の生 HTML を抽出するか (デフォルト: false)').meta({ default: false }),
-          screenshot: z.boolean().optional().describe('操作後の画面スクリーンショット（Base64 PNG）を取得するか (デフォルト: false)。セッションで撮影の指定なしに開いたページの CSS の背景画像と Web フォントは、次の遷移から出る').meta({ default: false }),
-          screenshotFullPage: z.boolean().optional().describe('フルページスクリーンショットにするか (デフォルト: true)').meta({ default: true }),
+          markdown: z.boolean().optional().describe('操作後のページ本文を Markdown で抽出するか').meta({ default: true }),
+          html: z.boolean().optional().describe('操作後の生 HTML を抽出するか').meta({ default: false }),
+          screenshot: z.boolean().optional().describe('操作後の画面スクリーンショット（Base64 PNG）を取得するか。セッションで撮影の指定なしに開いたページの CSS の背景画像と Web フォントは、次の遷移から出る').meta({ default: false }),
+          screenshotFullPage: z.boolean().optional().describe('フルページスクリーンショットにするか').meta({ default: true }),
           clipSelector: z.string().optional().describe('特定要素のみを切り抜く CSS セレクタ。セッションで撮影の指定なしに開いたページの CSS の背景画像と Web フォントは、次の遷移から出る'),
-          maxChars: z.number().optional().describe('最大抽出文字数 (デフォルト: 30000)').meta({ default: 30000 }),
+          maxChars: z.number().optional().describe('最大抽出文字数').meta({ default: 30000 }),
         })
         .optional()
         .describe('操作完了後に抽出するデータ指定'),
-      timeout: z.number().min(1).optional().describe('ページ遷移 (最初の URL・navigate) の待ち時間 (ミリ秒, デフォルト: 30000)。全体の制限時間ではない').meta({ default: 30000 }),
+      timeout: z.number().min(1).optional().describe('ページ遷移 (最初の URL・navigate) の待ち時間 (ミリ秒)。全体の制限時間ではない').meta({ default: 30000 }),
     },
     async (opts) => {
       // url はセッションの続きでは省く（"" も指定なし）。指定したときだけ、URL として読めるかを確かめる
@@ -59,6 +59,6 @@ export function registerBrowserTools(context: ToolRegistrationContext): void {
         };
       }
     },
-    { defaultEnabled: deferredDefault, keywords: ['ブラウザ操作', 'クリック', '入力', 'スクリーンショット', 'Stealth Chromium', 'セッション'] },
+    { defaultEnabled: deferredDefault, annotations: { readOnlyHint: false, destructiveHint: true }, keywords: ['ブラウザ操作', 'クリック', '入力', 'スクリーンショット', 'Stealth Chromium', 'セッション'] },
   );
 }
