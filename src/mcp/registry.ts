@@ -1,5 +1,6 @@
 import type { McpServer, RegisteredTool, ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { AnySchema, ZodRawShapeCompat } from '@modelcontextprotocol/sdk/server/zod-compat.js';
+import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { envList } from '../config.js';
 import { usageError } from './args.js';
 import { runAsCaller } from '../security/caller.js';
@@ -78,6 +79,7 @@ export function clearSharedActivatedTools(): void {
  * ツール登録用ヘルパー。
  * defaultEnabled が false で、かつ過去に search_tools で動的有効化されていない場合は
  * handle.disable() を呼び出して初期 tools/list に露出しないようにし、カタログにメタ情報を保管します。
+ * annotations の既定は読み取りだけ。何かを変える・外へ送るツールは、opts.annotations で示す（MCP は、印の無いツールを「壊すことがある」とみなす）。
  */
 export function registerTool<Args extends ZodRawShapeCompat>(
   mcpServer: McpServer,
@@ -88,10 +90,11 @@ export function registerTool<Args extends ZodRawShapeCompat>(
   description: string,
   schema: Args,
   handler: ToolCallback<Args>,
-  opts: { defaultEnabled: boolean; keywords?: string[] },
+  opts: { defaultEnabled: boolean; keywords?: string[]; annotations?: ToolAnnotations },
 ): RegisteredTool {
+  const annotations = opts.annotations ?? { readOnlyHint: true };
   const scoped = withInputLimits(inCallerScope(mcpServer, handler));
-  const handle = mcpServer.tool(name, description, schema, scoped);
+  const handle = mcpServer.tool(name, description, schema, annotations, scoped);
   const isEnabled = opts.defaultEnabled || sessionActivated.has(name);
   if (!isEnabled) {
     handle.disable();
@@ -100,7 +103,7 @@ export function registerTool<Args extends ZodRawShapeCompat>(
   // Some MCP clients look up the model-emitted `default.` name verbatim before dispatch.
   // Publish that alias only alongside an activated deferred tool, keeping startup lean.
   const compatibilityHandle = !opts.defaultEnabled
-    ? mcpServer.tool(`default.${name}`, description, schema, scoped)
+    ? mcpServer.tool(`default.${name}`, description, schema, annotations, scoped)
     : undefined;
   if (!isEnabled) compatibilityHandle?.disable();
 

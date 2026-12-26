@@ -174,7 +174,7 @@ export function createGdeltExportProvider(deps: GdeltExportProviderDeps = {}): C
             candidate = previousGdeltExportUrl(candidate);
             if (candidate) continue;
           }
-          if (e instanceof ProviderHttpError) throw e;
+          if (e instanceof ProviderHttpError) throw new ProviderHttpError(e.status, e.retryAfter, `Provider HTTP ${e.status} (GDELT export ${latest.split('/').at(-1)}, ${back} earlier files tried)`);
           throw new ProviderNetworkError(String(e));
         }
       }

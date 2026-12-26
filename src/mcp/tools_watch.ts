@@ -51,6 +51,6 @@ export function registerWatchTools(context: ToolRegistrationContext): void {
         return { isError: true, content: [{ type: 'text', text: `Watch ${action} error: ${errorMessage(err) || err}` }] };
       }
     },
-    { defaultEnabled: deferredDefault, keywords: ['Web監視登録', '差分監視', '更新通知', 'URL監視', 'Web監視チェック', '更新確認', '差分取得', 'Web監視一覧', '登録確認', 'ターゲット一覧', 'Web監視削除', 'ターゲット削除', '監視解除', 'watch_register', 'watch_check', 'watch_list', 'watch_delete'] },
+    { defaultEnabled: deferredDefault, annotations: { readOnlyHint: false, destructiveHint: true }, keywords: ['Web監視登録', '差分監視', '更新通知', 'URL監視', 'Web監視チェック', '更新確認', '差分取得', 'Web監視一覧', '登録確認', 'ターゲット一覧', 'Web監視削除', 'ターゲット削除', '監視解除', 'watch_register', 'watch_check', 'watch_list', 'watch_delete'] },
   );
 }

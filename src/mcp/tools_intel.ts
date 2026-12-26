@@ -69,7 +69,7 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
       part: z.enum(['report', 'evidence']).optional().describe('取得するもの: "report" (保存したレポート), "evidence" (根拠のページ)').meta({ default: 'report' }),
       evidenceIds: z.array(z.string()).optional().describe('根拠ID一覧 (REST の ids に当たる。省略時はページ走査)。evidence のときだけ'),
       cursor: z.string().optional().describe('前回の nextCursor (次ページ)。evidence のときだけ'),
-      limit: z.number().int().min(1).max(100).optional().describe('取得件数 (1〜100, デフォルト: 40)。evidence のときだけ').meta({ default: 40 }),
+      limit: z.number().int().min(1).max(100).optional().describe('取得件数。evidence のときだけ').meta({ default: 40 }),
     },
     z.looseObject({ contextId: z.string() }),
     async (args) => {

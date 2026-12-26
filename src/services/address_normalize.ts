@@ -155,12 +155,15 @@ export function shapeResult(input: string, postalCode: string | undefined, resul
 
 const KANJI_DIGITS: Record<string, number> = { 〇: 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
-/** 漢数字（〇一二…九十百）をアラビア数字にする。百・十の位取りを読む。 */
-function kanjiToNumber(text: string): number {
+/** 漢数字（〇一二…九十百千）をアラビア数字にする。千・百・十の位取りを読む。 */
+export function kanjiToNumber(text: string): number {
   let total = 0;
   let current = 0;
   for (const ch of text) {
-    if (ch === '百') {
+    if (ch === '千') {
+      total += (current || 1) * 1000;
+      current = 0;
+    } else if (ch === '百') {
       total += (current || 1) * 100;
       current = 0;
     } else if (ch === '十') {

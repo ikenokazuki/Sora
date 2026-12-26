@@ -27,50 +27,50 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'scrape',
     'web',
-    '【URL・PDF本文抽出】Webページ・PDFの本文をクリーンなMarkdownで取得（既知URLの精読・本文抽出）。urls で最大20件を並行取得。動的・SPAサイトの描画待機、イベント構造化、テーブル2D正規化に対応。候補URL探索は search_web / search_deep、サイト巡回は crawl_site、対話操作は browser_action。返却: { url, title, content, highlights?, tables?, events? }',
+    '【URL・PDF本文抽出】Webページ・PDFの本文をMarkdownで取得（既知URLの精読・本文抽出）。urls で最大20件を並行取得。動的・SPAサイト、イベント、表にも対応。候補URL探索は search_web / search_deep、サイト巡回は crawl_site、対話操作は browser_action。返却: { url, title, content, highlights?, tables?, events? }',
     {
-      url: z.string().trim().optional().describe('スクレイピング対象の完全な URL (http/https) (例: "https://example.com/article")。url か urls のどちらか 1 つ'),
-      urls: z.array(z.string().url()).max(20).optional().describe('複数ページを一括取得するときの URL 配列 (最大 20 件)。ドメインごとの間隔を守りながら並行取得する。応答は { total, successful, failed, results, errors } で、results は入力の順ではなく、取得が終わった順'),
-      concurrency: z.number().int().min(1).max(5).optional().describe('urls の並行フェッチワーカー数 (デフォルト: 3, 最大: 5)').meta({ default: 3 }),
-      webhookUrl: z.string().trim().optional().describe('urls の取得完了時に、応答と同じ整形後の結果を 1 回だけ通知する Webhook URL (非同期)'),
+      url: z.string().trim().optional().describe('取得する URL (http/https。PDF も可)。url か urls のどちらか 1 つ'),
+      urls: z.array(z.string().url()).max(20).optional().describe('一括で取得する URL (最大 20 件)。応答は { total, successful, failed, results, errors } で、results は入力の順ではなく、取得が終わった順'),
+      concurrency: z.number().int().min(1).max(5).optional().describe('urls の並行数').meta({ default: 3 }),
+      webhookUrl: z.string().trim().optional().describe('urls の取得が終わったとき、応答と同じ結果を 1 回だけ送る Webhook URL'),
       maxChars: z
         .number()
         .int()
         .min(1)
         .max(100_000)
         .optional()
-        .describe(`抽出する最大文字数 (デフォルト: 30000)。urls のときは 1 ページあたりで、${SCRAPE_BATCH_MAX_CHARS} まで`).meta({ default: 30000 }),
+        .describe(`抽出する最大文字数。urls のときは 1 ページあたりで、${SCRAPE_BATCH_MAX_CHARS} まで`).meta({ default: 30000 }),
       mode: SCRAPE_MODE_FIELD,
       formats: z.array(ScrapeFormatSchema)
         .optional()
-        .describe('取得するコンテンツ形式: "markdown", "html", "rawHtml", "links", "screenshot", "jsonLd", "images", "tables" (デフォルト: ["markdown"])。markdown を含めなければ content を省く').meta({ default: ['markdown'] }),
+        .describe('取得する形式。markdown を含めなければ content を省く').meta({ default: ['markdown'] }),
       fullPage: z
         .boolean()
         .optional()
-        .describe('スクリーンショット撮影時にページ最下部までフルページ撮影するか (デフォルト: true)。url のときだけ').meta({ default: true }),
+        .describe('スクリーンショットをページの最下部まで撮るか。url のときだけ').meta({ default: true }),
       responseMode: SCRAPE_RESPONSE_MODE_FIELD,
       stripLinks: z
         .boolean()
         .optional()
-        .describe('Markdown 内のリンク [テキスト](url) から URL を除去してプレーンテキスト化し、LLM トークンを削減するか (デフォルト: false)').meta({ default: false }),
+        .describe('Markdown のリンク [テキスト](url) から URL を除いて短くするか').meta({ default: false }),
       maskPii: SCRAPE_MASK_PII_FIELD,
       query: z
         .string()
         .optional()
-        .describe('ハイライト抽出に使用するキーワード・検索文'),
+        .describe('ハイライトを選ぶための検索文'),
       onlyMainContent: z
         .boolean()
         .optional()
-        .describe('記事本文のみを抽出するか (デフォルト: true)。false にするとナビゲーションやヘッダー/フッターも含めて抽出').meta({ default: true }),
+        .describe('記事の本文だけを抽出するか。false ならナビゲーションやヘッダー/フッターも含める').meta({ default: true }),
       headers: SCRAPE_HEADERS_FIELD,
       verbose: z
         .boolean()
         .optional()
-        .describe('デバッグ用: quality スコアや evidence 等の内部詳細メタデータを含めるか (デフォルト: false)').meta({ default: false }),
+        .describe('デバッグ用の内部メタデータ（quality など）を含めるか').meta({ default: false }),
       keepDataImages: z
         .boolean()
         .optional()
-        .describe('base64 インライン画像を Markdown 内で置換せず保持するか (デフォルト: false, [画像: alt] に軽量化)。url のときだけ').meta({ default: false }),
+        .describe('base64 の画像を [画像: alt] に置き換えず残すか。url のときだけ').meta({ default: false }),
       includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
       annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
       highlightMaxCount: z
@@ -79,7 +79,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
         .min(1)
         .max(10)
         .optional()
-        .describe('ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し（8 件まで）、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで'),
+        .describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
     },
     async (args) => {
       // 引数の mode（auto・fast・browser）とは別。url か urls かで決まる（空の urls は指定なし）
@@ -113,7 +113,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
         return { isError: true, content: [{ type: 'text', text: `Scrape error: ${errorMessage(err) || err}` }] };
       }
     },
-    { defaultEnabled: true, keywords: ['スクレイプ', 'Web抽出', 'URL', 'Markdown', 'PDF', '記事本文', 'scrape_batch', '一括スクレイプ', '一括取得', '複数URL', '並行取得', 'バッチ'] },
+    { defaultEnabled: true, annotations: { readOnlyHint: false, destructiveHint: false }, keywords: ['スクレイプ', 'Web抽出', 'URL', 'Markdown', 'PDF', '記事本文', 'scrape_batch', '一括スクレイプ', '一括取得', '複数URL', '並行取得', 'バッチ'] },
   );
 
   // Tool 2: search_deep (超高精度 統合検索・本文一括取得) - CORE (defaultEnabled: true)
@@ -123,7 +123,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     sessionActivated,
     'search_deep',
     'web',
-    '【万能深層Web検索・包括調査】Web検索＋上位サイト本文の自動スクレイピング＋Xリアルタイム速報を一括取得し、深層エビデンス駆動リランキングで根拠のあるソースを上位にする（Web+X統合深層調査）。最新事実、ライブ・公演日程、新製品・発売日、営業時間、人物動向等の包括調査に。日程の質問では、日程をまとめた schedule を先に読む。返却量は responseMode（既定 evidence / full）。候補URL探索は search_web、既知URLの精読は scrape。返却: { query, count, schedule?, results: [{ url, title, markdown?, highlights? }], realtime?, contextSufficiency?, degraded? }',
+    '【万能深層Web検索・包括調査】Web検索＋上位サイトの本文＋Xの速報を一括取得し、根拠のあるソースを上位にする（Web+X統合深層調査）。最新事実、ライブ・公演日程、新製品・発売日、営業時間、人物動向等の包括調査に。日程の質問では、日程をまとめた schedule を先に読む。返却量は responseMode（既定 evidence / full）。候補URL探索は search_web、既知URLの精読は scrape。返却: { query, count, schedule?, results: [{ url, title, markdown?, highlights? }], realtime?, contextSufficiency?, degraded? }',
     INTEGRATED_SEARCH_INPUT_SHAPE,
     async ({ query, limit, scrapeContent, adaptiveScrape, scrapeBudget, includeRealtime, realtimeSort, realtimeFocus, realtimeAnchor, realtimeLimit, officialAccountId, maxChars, includeMedia, noCache, includeDomains, excludeDomains, updated, formats, onlyMainContent, verbose, annotateTemporal, highlightMaxCount, responseMode, maxTotalChars, scrapeDeadlineMs, videos }) => {
       try {
@@ -190,15 +190,15 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     '【同一サイト内再帰巡回・URL一覧】指定 URL を起点として同一ドメイン配下の Web ページを再帰的に巡回（クロール）し、複数ページの Markdown 本文を一括収集します（同一サイトの複数ページ巡回）。ドキュメントサイト等のまとめ読みに最適です。listOnly: true なら本文を取らず、サイトマップ (sitemap.xml) またはページ内リンクからサイト内の URL 一覧だけを高速抽出します。単一ページの取得は scrape、動的対話操作は browser_action を使用してください。返却: { url, baseUrl, count, totalPages, pages: [{ url, title, content }] }。listOnly は { url, links, count, source }',
     {
       url: z.string().url().describe('クロール開始 URL、または URL 一覧を探索するサイトの URL (例: "https://example.com/docs")'),
-      listOnly: z.boolean().optional().describe('true なら本文を取らず、サイトマップ (sitemap.xml) かページ内リンクから URL 一覧だけを返す (デフォルト: false)').meta({ default: false }),
-      limit: z.number().int().min(1).max(1000).optional().describe('listOnly のとき、取得する最大 URL 件数 (デフォルト: 200, 最大: 1000)。since・until で絞ってから件数で切る').meta({ default: 200 }),
+      listOnly: z.boolean().optional().describe('true なら本文を取らず、サイトマップ (sitemap.xml) かページ内リンクから URL 一覧だけを返す').meta({ default: false }),
+      limit: z.number().int().min(1).max(1000).optional().describe('listOnly のとき、取得する最大 URL 件数。since・until で絞ってから件数で切る').meta({ default: 200 }),
       since: z.string().optional().describe(`listOnly のとき: ${MAP_SINCE_DESCRIPTION}`),
       until: z.string().optional().describe(`listOnly のとき: ${MAP_UNTIL_DESCRIPTION}`),
-      maxPages: z.number().int().min(1).max(50).optional().describe('巡回する最大ページ数 (デフォルト: 10, 最大: 50)').meta({ default: 10 }),
-      maxChars: z.number().int().min(1).max(50_000).optional().describe('1ページあたりの最大文字数 (デフォルト: 15000)').meta({ default: 15000 }),
+      maxPages: z.number().int().min(1).max(50).optional().describe('巡回する最大ページ数').meta({ default: 10 }),
+      maxChars: z.number().int().min(1).max(50_000).optional().describe('1ページあたりの最大文字数').meta({ default: 15000 }),
       includePatterns: z.array(z.string()).optional().describe('クロール対象を絞り込むワイルドカードパターン一覧 (例: ["/docs/**", "/guide/*"])'),
       excludePatterns: z.array(z.string()).optional().describe('クロールから除外するワイルドカードパターン一覧 (例: ["/tag/**", "*.pdf"])'),
-      formats: z.array(ScrapeFormatSchema).optional().describe('取得するコンテンツ形式 (デフォルト: ["markdown"])。markdown を含めなければ content を省く').meta({ default: ['markdown'] }),
+      formats: z.array(ScrapeFormatSchema).optional().describe('取得するコンテンツ形式。markdown を含めなければ content を省く').meta({ default: ['markdown'] }),
       query: z.string().optional().describe('巡回ページからハイライトを抽出するキーワード'),
       responseMode: SCRAPE_RESPONSE_MODE_FIELD,
       annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
@@ -208,7 +208,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
         .min(1)
         .max(10)
         .optional()
-        .describe('ハイライトの件数。省略時は上位 3 件に、合計約 1,600 字に収まる節を足し（8 件まで）、拾えていない検索語を含む節も 1 つ足す。指定するとその件数まで'),
+        .describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
       includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
     },
     async (args) => {
@@ -305,7 +305,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     {
       url: z.string().optional().describe('公開投稿URL（X・Weibo・Threads・Instagram・Facebook）。X は search_realtime で見つけた 1 件の全文・投稿日時・メディアを FxTwitter 経由で取得（ID 突合検証済みのみ返し、未検証の推測は返さない）。url か statusId のどちらかは必須'),
       statusId: z.string().optional().describe('X 投稿の数値ステータスID (例: "2100871827090501852")。url の代わりに指定可。X だけ'),
-      commentLimit: z.number().int().min(0).max(20).optional().describe(`Weiboコメント取得件数 (デフォルト: ${COMMENT_LIMIT_DEFAULT}, Metaでは無視)。X 以外のときだけ`).meta({ default: COMMENT_LIMIT_DEFAULT }),
+      commentLimit: z.number().int().min(0).max(20).optional().describe('Weiboコメント取得件数 (Metaでは無視)。X 以外のときだけ').meta({ default: COMMENT_LIMIT_DEFAULT }),
     },
     async (args) => {
       if (!args.url && !args.statusId) return usageError(`url・statusId のどちらかを指定してください。${SOCIAL_FETCH_USAGE}`);

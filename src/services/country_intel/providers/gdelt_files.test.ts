@@ -80,7 +80,8 @@ describe('gdelt export: the newest file is not always on the CDN yet', () => {
 
   test('it gives up with the 404 after three earlier slots', async () => {
     const { tried, result } = await run(['20260921181500', '20260921180000', '20260921174500', '20260921173000']);
-    await expect(result).rejects.toMatchObject({ status: 404 });
+    // どのファイルを探したかを残す（一覧 lastupdate.txt の 404 と見分けるため）
+    await expect(result).rejects.toMatchObject({ status: 404, message: expect.stringContaining('20260921181500.export.CSV.zip') });
     expect(tried).toHaveLength(4);
   });
 

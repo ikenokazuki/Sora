@@ -351,7 +351,7 @@ v4 までのツール名（`scrape_batch`・`normalize_address`・`watch_registe
 ### 🔍 ツールを隠す設定 (`SORA_MCP_DEFER_TOOLS=true`)
 既定では、全 33 ツールを `tools/list` に出します（v5.1.0 までは、下の CORE だけでした）。`SORA_MCP_DEFER_TOOLS=true` にすると、最初は **CORE (13ツール: 機能 12 + `search_tools`)** だけを出し、残りの **DEFERRED (20ツール)** は、AI が `search_tools` で有効化してから使います。この文書の「★ CORE」「・ DEFERRED」は、この設定のときの区別です。
 
-隠すと、AI が最初に読むツールの定義は約 62,000 字から約 25,000 字に減りますが、AI が、隠れたツールに気づかず、Web 検索や記憶で答えることがあります（[測定](evaluations/tool-discovery/README.md)）。使うのは、自前のツール検索を持たないクライアントで、読む量を減らしたいときだけにしてください。使わない分野があるなら、先に `SORA_MODULES` で外すほうをお勧めします（[設定の例と目安](../README.md#使う分野だけに絞る)）。この隠し方は、MCP の 2025-11-25 版までの、接続ごとのセッションを前提にしています（2026-07-28 版の仕様は、ツールの一覧を接続ごとに変えることを禁じています）。
+隠すと、AI が最初に読むツールの定義は約 59,000 字から約 23,000 字に減りますが、AI が、隠れたツールに気づかず、Web 検索や記憶で答えることがあります（[測定](evaluations/tool-discovery/README.md)）。使うのは、自前のツール検索を持たないクライアントで、読む量を減らしたいときだけにしてください。使わない分野があるなら、先に `SORA_MODULES` で外すほうをお勧めします（[設定の例と目安](../README.md#使う分野だけに絞る)）。この隠し方は、MCP の 2025-11-25 版までの、接続ごとのセッションを前提にしています（2026-07-28 版の仕様は、ツールの一覧を接続ごとに変えることを禁じています）。
 
 - **初期有効 (★ CORE 13 ツール: 機能 12 + search_tools)**:
   - `scrape`: Web ページ Markdown 抽出（`urls` で最大 20 件を一括並行取得）・フルページスクリーンショット（`fullPage: true`）・Shopify 等の DOM 剪定 & 在庫/価格/ブランド メタデータ抽出
@@ -366,7 +366,7 @@ v4 までのツール名（`scrape_batch`・`normalize_address`・`watch_registe
   - `search_chiebukuro`: Yahoo! 知恵袋 Q&A 検索
   - `search_realtime`: Yahoo! リアルタイム検索（X/Twitter 最新投稿・画像 URL 抽出）
   - `get_disaster_info`: 気象庁 警報・注意報（`include: ["warnings"]`）・地震情報（`include: ["earthquake"]`）
-  - `search_laws`: e-Gov 法令キーワード検索（`keyword`）・条文の全文（`lawId`）
+  - `search_laws`: e-Gov 法令キーワード検索（`keyword`）・条文の全文（`lawId`）・1 つの条（`lawId` + `article`）
 - **動的有効化 (・ DEFERRED 20 ツール)**:
   - `track_package`: 日米主要8社（ヤマト・佐川・郵便・西濃・福山・UPS・FedEx・DHL）荷物追跡・自動キャリア判別。米3社も含め資格情報なしで動作（米3社はステルスブラウザ取得、資格情報があれば公式API優先）
   - `inspect_image`: 画像 URL 取得 & MCP マルチモーダル視覚入力（Base64 / `ImageContent`）
@@ -533,7 +533,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 
 - **応答サイズ**: 平均 81KB（24〜240KB）。内訳は本文 Markdown 49%、X 投稿 31%、ハイライト 11%。
 - **待ち時間**: 1.1〜14.4 秒、中央値 3.3 秒。遅いときは、最も遅い 1 ページ（ブラウザ描画に昇格したページなど）が全体を律速します。
-- **`tools/list`**: 全 33 ツールで約 62,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。`SORA_MCP_DEFER_TOOLS=true` のとき、初期公開の 13 ツールは約 25,000 字です（`bun scripts/measure-context.ts`、2026-12-25）。
+- **`tools/list`**: 全 33 ツールで約 59,000 字（`outputSchema` を除外した後。除外前は約 131,000 字）。`SORA_MCP_DEFER_TOOLS=true` のとき、初期公開の 13 ツールは約 23,000 字です（`bun scripts/measure-context.ts`、2026-12-26）。
 
 | 目的 | 指定するもの | 内容と注意 |
 |---|---|---|
@@ -622,7 +622,7 @@ iTunes 公式 Search API と連携した楽曲・アルバム・アーティス�
 
 | ツール名 | 説明 | 識別プロパティ | 主要引数 |
 |---|---|---|---|
-| `search_laws` | e-Gov 法令 API v2 による法令検索と条文取得。`keyword` を指定すると、キーワード法令検索を実行し、法令名、法令番号、公布年月日、法令種別の一覧を取得します。BM25+ 多信号リランキングにより完全一致法令を最上位表示（REST は `POST /gov/laws`）。`lawId` を指定すると、法令条文・本文詳細を、章・節・条・項・号が正確に構造化された Markdown 形式で返却します（REST は `POST /gov/law-text`）。`keyword`・`lawId` はどちらか 1 つ（両方・どちらも無い・`lawId` に `limit` は、正しい使い方を示すエラー）。 | `source: "e-gov"` | - `keyword` (string, 任意): 検索キーワード (例: "著作権法", "民法")<br>- `lawId` (string, 任意): e-Gov 法令ID (例: "129AC0000000089"。検索結果の `id`)<br>- `limit` (number, 任意): 取得件数 (1〜50, デフォルト: 20。`keyword` のときだけ) |
+| `search_laws` | e-Gov 法令 API v2 による法令検索と条文取得。`keyword` を指定すると、キーワード法令検索を実行し、法令名、法令番号、公布年月日、法令種別の一覧を取得します。BM25+ 多信号リランキングにより完全一致法令を最上位表示（REST は `POST /gov/laws`）。`lawId` を指定すると、法令条文・本文詳細を、章・節・条・項・号が正確に構造化された Markdown 形式で返却します（REST は `POST /gov/law-text`）。`article` も指定すると、その条だけを返します（民法の全文は約 25 万字、第 709 条だけなら 100 字ほど）。`keyword`・`lawId` はどちらか 1 つ（両方・どちらも無い・`lawId` に `limit`・`keyword` に `article` は、正しい使い方を示すエラー）。 | `source: "e-gov"` | - `keyword` (string, 任意): 検索キーワード (例: "著作権法", "民法")<br>- `lawId` (string, 任意): e-Gov 法令ID (例: "129AC0000000089"。検索結果の `id`)<br>- `article` (string, 任意): 本則の条の番号 1 つ (例: "709", "30条の2", "第三十条の二"。`lawId` のときだけ)<br>- `limit` (number, 任意): 取得件数 (1〜50, デフォルト: 20。`keyword` のときだけ) |
 | `search_diet_minutes` | 国立国会図書館公式 API による戦後〜最新（2026年）の衆議院・参議院本会議および全委員会の発言記録・議員答弁全文検索。立法趣旨・政治政策ファクトチェックに活用可能。`keyword`・`speaker`・`nameOfMeeting` のどれか 1 つは必須（無いと REST は 400）。 | `source: "kokkai-ndl"` | - `keyword` (string, 任意): 検索キーワード<br>- `speaker` (string, 任意): 発言者名 (例: "総理大臣")<br>- `nameOfHouse` (string, 任意): `"衆議院"` または `"参議院"`<br>- `nameOfMeeting` (string, 任意): 委員会名<br>- `from` / `until` (string, 任意): 期間 (YYYY-MM-DD)<br>- `limit` (number, 任意): 取得件数 (1〜30, デフォルト: 10) |
 
 ---
@@ -1621,6 +1621,13 @@ iTunes 公式 Search API と連携し、曲名検索・アーティスト検索�
     "markdown": "# 著作権法\n\n**法令番号:** 昭和四十五年法律第四十八号\n\n## 第一章 総則\n\n### 第一条 (（目的）)\nこの法律は、著作物並びに実演、レコード、放送及び有線放送に関し著作権者の権利及びこれに隣接する権利を定め...\n\n### 第二条 (（定義）)\nこの法律において、次の各号に掲げる用語の意義は、当該各号に定めるところによる。\n- **一** 著作物 思想又は感情を創作的に表現したものであつて...\n- **二** 実演家 俳優、舞踊家、演奏家、歌手その他実演を行う者...",
     "articleCount": 157,
     "source": "e-gov"
+  }
+  ```
+  - `article` を付けると、本則のその条だけを返します（応答の `article` に、返した条の番号が入ります）。番号は `709`・`第709条`・`30条の2`・`第三十条の二` のどれでもかまいません。附則の条・条の範囲・項や号の指定はできません（全文を取ってください）。条が無い・番号として読めないときは 400（`INVALID_INPUT`）です。
+  ```json
+  {
+    "lawId": "129AC0000000089",
+    "article": "709"
   }
   ```
   - `enforcementDate`: 返した本文の版の施行日（`YYYY-MM-DD`）です。e-Gov の応答に無ければ省きます。

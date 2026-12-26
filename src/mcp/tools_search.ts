@@ -23,6 +23,7 @@ export function registerToolSearch(context: ToolRegistrationContext): void {
       detail: z.enum(['names', 'summary', 'schema']).optional().describe('names=名前とカテゴリのみ / summary=説明の要約（既定） / schema=入力スキーマ付き（最大8件）。activate:false を付けないと、見つけたツールを有効にもする'),
       activate: z.boolean().optional().describe('false なら有効化せずに調べるだけ（既定 true）'),
     },
+    { readOnlyHint: true },
     withInputLimits(async ({ query, detail, activate }) => {
       const matches = searchCatalog(toolCatalog, query);
       const found: ToolMatch[] = matches.map((entry) => {

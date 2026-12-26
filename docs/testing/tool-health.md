@@ -22,7 +22,9 @@ npm run test:tools:live
 
 `pass` / `pass_empty`（正常0件の証明あり）/ `fail` / `unavailable` / `blocked` / `unverified`（資格情報・test data不足）/ `not_applicable`（外部処理なし）。`fail`・未登録が1件でもある、または `unavailable` が全体の 25% を超えれば exit 1。`unavailable`・`blocked`・`unverified` だけなら exit 3（soft hold。下の「公開gate」を参照）。
 
-再試行: ツールの `unavailable`・`unverified` と provider の `unavailable` は2秒空けて1回取り直し、復旧時は `recovered=true` を記録する。普段は必ず中身がある取得元の0件（`LiveEmpty`。`fail` の一種）は、5秒・15秒空けて最大2回取り直す。空振りが続けば構造変化として `fail` のまま。一時的な空振りで公開を止めないための取り直しで、基準は緩めない。
+再試行: ツールの `unavailable`・`unverified` と provider の `unavailable` は2秒空けて1回取り直し、復旧時は `recovered=true` を記録する。普段は必ず中身がある取得元の0件と 404（`LiveRetryFail`。`fail` の一種）は、5秒・30秒・2分空けて最大3回取り直す。続けば構造変化として `fail` のまま。一時的な空振り（GDELT の 15 分ごとの新しいファイルが、出た直後だけ 404 になるなど）で公開を止めないための取り直しで、基準は緩めない。
+
+YouTube の字幕の確認は、いつも公開されている動画で行う。その動画に「再生できない」（`video-unavailable`）と返るのは、CI の実行機の IP を YouTube が断ったときなので、`fail` ではなく `blocked` にする。
 
 ## 新tool追加時
 
