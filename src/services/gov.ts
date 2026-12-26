@@ -2,6 +2,7 @@ import { CACHE_TTL_EMPTY, getFromCache, setToCache } from '../cache.js';
 import { rerankSearchResults } from '../enrichment.js';
 import { ResourceBusyError } from '../errors.js';
 import { DEFAULT_MAX_BODY_BYTES, readTextWithLimit } from '../net/safe_transport.js';
+import { kanjiToNumber } from './address_normalize.js';
 
 export const CACHE_TTL_LAW = 24 * 60 * 60 * 1000; // 法令データは24時間キャッシュ
 
@@ -20,6 +21,8 @@ export interface LawDataResult {
   era?: string;
   lawType?: string;
   enforcementDate?: string;
+  /** 条を指定したときの、その条の番号（e-Gov の形。例: "398_2"） */
+  article?: string;
   markdown: string;
   articleCount?: number;
   source: 'e-gov';
@@ -387,9 +390,26 @@ export function convertLawJsonAstToMarkdown(lawRoot: any): { markdown: string; t
  */
 const LAW_DATA_MAX_BYTES = 64 * 1024 * 1024;
 
-/** e-Gov 法令 API v2 法令本文・条文詳細取得 */
+const ARTICLE_NUMBER = '(?:\\d{1,4}|[一二三四五六七八九十百千]+)';
+const ARTICLE = new RegExp(`^第?(${ARTICLE_NUMBER})条?((?:[のノ_-]${ARTICLE_NUMBER})*)条?$`);
+
+/** 条の指定（709・第709条・第三十条の二・398-2 など）を、e-Gov の番号（398_2）にする。読めなければ入力の誤り */
+export function lawArticleNum(input: string): string {
+  const [, main, branches] = ARTICLE.exec(input.normalize('NFKC').replace(/\s+/g, '')) ?? [];
+  const numbers = main ? [main, ...branches!.split(/[のノ_-]/).slice(1)].map((n) => (/^\d/.test(n) ? Number(n) : kanjiToNumber(n))) : [];
+  if (numbers.length === 0 || numbers.includes(0)) {
+    throw new GovInputError(`article は、本則の条の番号を 1 つだけ指定してください（例: "709"、"30条の2"、"第三十条の二"。項・号・範囲・附則は指定できません）: ${input}`);
+  }
+  return numbers.join('_');
+}
+
+/**
+ * e-Gov 法令 API v2 法令本文・条文詳細取得。article があれば、本則のその条だけを取る
+ * （全文は長い。2026-12-26 の実測: 民法は約 25 万字、所得税法は約 142 万字）
+ */
 export async function getLawData(options: {
   lawId: string;
+  article?: string;
   noCache?: boolean;
 }): Promise<LawDataResult> {
   const rawId = options.lawId?.trim();
@@ -397,13 +417,15 @@ export async function getLawData(options: {
     throw new Error('lawId is required for law data');
   }
 
-  const cacheKey = `gov:law_data:${rawId}`;
+  const article = options.article?.trim() ? lawArticleNum(options.article) : undefined;
+  // 法令 ID は自由な文字列なので、条つきのキーは JSON の配列にする（全文のキーと重ならない）
+  const cacheKey = article ? `gov:law_article:v1:${JSON.stringify([rawId, article])}` : `gov:law_data:${rawId}`;
   if (!options.noCache) {
     const cached = getFromCache<LawDataResult>(cacheKey);
     if (cached) return cached;
   }
 
-  const url = `https://laws.e-gov.go.jp/api/2/law_data/${encodeURIComponent(rawId)}`;
+  const url = `https://laws.e-gov.go.jp/api/2/law_data/${encodeURIComponent(rawId)}${article ? `?elm=MainProvision-Article_${article}` : ''}`;
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'Sora-Gov-Law-Fetcher/1.0',
@@ -411,6 +433,12 @@ export async function getLawData(options: {
     },
     signal: AbortSignal.timeout(15000),
   });
+
+  // 400021: 法令はあるが、elm の要素（条）が無い
+  if (article && res.status === 400 && (await readTextWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: 15000 })).includes('"400021"')) {
+    const [main, ...branches] = article.split('_');
+    throw new GovInputError(`第${main}条${branches.map((n) => `の${n}`).join('')} は、この法令（${rawId}）の本則にありません。削除された条は「第三十八条から第八十四条まで」のようにまとめて載ることがあり、附則の条は指定できません。article を省くと全文を返します`);
+  }
 
   if (res.status === 404 || res.status === 400) {
     throw new Error(`指定された法令が見つかりません (HTTP ${res.status}): ${rawId}`);
@@ -432,16 +460,18 @@ export async function getLawData(options: {
     throw new Error(`e-Gov 法令本文の応答が想定の形ではありません（law_full_text がありません）: ${rawId}`);
   }
   const parsed = convertLawJsonAstToMarkdown(root);
-  const lawTitle = parsed.title || rawId;
+  // 条だけの応答には、法令の題名・番号の要素が無い
+  const lawTitle = parsed.title || jsonAst.revision_info?.law_title || rawId;
   const enforcementDate = jsonAst.revision_info?.amendment_enforcement_date;
 
   const result: LawDataResult = {
     id: rawId,
     title: lawTitle,
-    lawNum: parsed.lawNum || '',
-    era: root.attr?.Era,
-    lawType: root.attr?.LawType,
+    lawNum: parsed.lawNum || jsonAst.law_info?.law_num || '',
+    era: root.attr?.Era ?? jsonAst.law_info?.law_num_era,
+    lawType: root.attr?.LawType ?? jsonAst.law_info?.law_type,
     ...(typeof enforcementDate === 'string' && enforcementDate ? { enforcementDate } : {}),
+    ...(article ? { article } : {}),
     markdown: parsed.markdown || `${lawTitle} (法令条文テキスト)`,
     articleCount: parsed.articleCount,
     source: 'e-gov',

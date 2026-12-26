@@ -37,7 +37,7 @@ const expected: Record<string, string[]> = {
   lookup_address: ['address', 'zipcode', 'lat', 'lon', 'level', 'compareAddress', 'maxDistanceMeters'],
   get_place_info: ['address', 'lat', 'lon', 'noCache', 'include'],
   get_disaster_info: ['city', 'areaCode', 'limit', 'minIntensity', 'include'],
-  search_laws: ['keyword', 'lawId', 'limit'],
+  search_laws: ['keyword', 'lawId', 'article', 'limit'],
   search_music: ['query', 'country', 'entity', 'attribute', 'limit'],
   watch: ['action', 'url', 'title', 'selector', 'webhookUrl', 'id'],
   lookup_hs: ['hsCode', 'description', 'productName', 'material', 'productCategory', 'targetAge', 'foodContact', 'hasBattery', 'hsPrefix', 'attrs', 'skip', 'tariff'],
@@ -1085,6 +1085,28 @@ describe('get_disaster_info: 警報・注意報（city・areaCode）と地震（
   });
 });
 
+describe('MCP の annotations（クライアントが、確認なしで呼んでよいかの目安にする）', () => {
+  // 読み取りだけでないツール。足すツールが何かを変える・送るなら、registerTool の opts.annotations を付けて、ここにも足す
+  const NOT_READ_ONLY = {
+    browser_action: { readOnlyHint: false, destructiveHint: true }, // フォームの送信・クリック
+    watch: { readOnlyHint: false, destructiveHint: true }, // 監視の登録と削除
+    scrape: { readOnlyHint: false, destructiveHint: false }, // webhookUrl へ結果を送れる
+  };
+
+  test('全ツールに付き、読み取りだけでないツールは一覧と一致する', () => withClient(async (client) => {
+    const { tools } = await client.listTools();
+    expect(Object.fromEntries(tools.map((t) => [t.name, t.annotations]))).toEqual(
+      Object.fromEntries(tools.map((t) => [t.name, NOT_READ_ONLY[t.name as keyof typeof NOT_READ_ONLY] ?? { readOnlyHint: true }])),
+    );
+  }));
+
+  test('webhookUrl・action を受けるツールは、読み取りだけと名乗らない', () => withClient(async (client) => {
+    const { tools } = await client.listTools();
+    const writes = tools.filter((t) => ['webhookUrl', 'action', 'actions'].some((key) => key in (t.inputSchema.properties ?? {}))).map((t) => t.name);
+    expect(writes.sort()).toEqual(Object.keys(NOT_READ_ONLY).sort());
+  }));
+});
+
 describe('search_laws: keyword は法令の検索、lawId は条文の全文（旧 get_law_text）', () => {
   const LIST = { count: 1, items: [{ id: '129AC0000000089', title: '民法', lawNum: '明治二十九年法律第八十九号', promulgationDate: '1896-04-27' }], source: 'e-gov' };
   const TEXT = { id: '129AC0000000089', title: '民法', lawNum: '明治二十九年法律第八十九号', markdown: '# 民法\n\n第一条 私権は、公共の福祉に適合しなければならない。', articleCount: 1, source: 'e-gov' };
@@ -1118,6 +1140,15 @@ describe('search_laws: keyword は法令の検索、lawId は条文の全文（�
     expect(search).not.toHaveBeenCalled();
   });
 
+  test('lawId と article: 条の番号をそのまま渡す。article: "" は指定なし', async () => {
+    const { text } = mockBoth();
+    const res = await call({ lawId: '129AC0000000089', article: '第709条' });
+    expect(res.isError, textOf(res)).toBeFalsy();
+    expect(text.mock.calls[0][0]).toEqual({ lawId: '129AC0000000089', article: '第709条' });
+    await call({ lawId: '129AC0000000089', article: '' });
+    expect(text.mock.calls[1][0]).toEqual({ lawId: '129AC0000000089' });
+  });
+
   test('取得の失敗は、旧ツールと同じ文（Law search error・Law data error）', async () => {
     const s = spyOn(scraper, 'searchLaws').mockRejectedValue(new Error('e-Gov down'));
     const t = spyOn(scraper, 'getLawData').mockRejectedValue(new Error('not found'));
@@ -1137,6 +1168,7 @@ describe('search_laws: keyword は法令の検索、lawId は条文の全文（�
     ['limit だけ', { limit: 5 }, ['keyword・lawId のどれか 1 つを指定してください']],
     ['lawId と limit: 5（既定値の 20 と違う）', { lawId: '129AC0000000089', limit: 5 }, ['limit は keyword を指定したときだけ指定できます（いま: lawId を指定したとき）']],
     ['空の keyword だけ', { keyword: '' }, ['keyword・lawId のどれか 1 つを指定してください']],
+    ['keyword と article', { keyword: '民法', article: '709' }, ['article は lawId を指定したときだけ指定できます（いま: keyword を指定したとき）']],
   ];
 
   test('使わない側の "" は指定なし（LLM の空のプレースホルダ）: lawId: "" なら検索、keyword: "" なら条文', async () => {

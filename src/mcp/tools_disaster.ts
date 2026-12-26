@@ -84,13 +84,13 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     {
       city: z.string().optional().describe('市区町村名 (例: "新宿区", "札幌", "札幌市中央区")。都道府県名 (例: "静岡県", "石川") は県全体で、気象台が複数ある北海道・鹿児島・沖縄は気象台を挙げたエラー。予報区の名前も可 (例: "富士五湖")。複数の市町村に当たる名前は都道府県名や市・町を付ける (例: "北海道森町", "川崎市")。知らない地名はエラー。warnings のときだけ'),
       areaCode: z.string().optional().describe('気象庁エリアコード。7桁は市町村 (例: "1310400")、6桁は予報区または気象台 (例: "130010", "130000")、2桁は都道府県 (例: "27")。北海道・鹿児島・沖縄は気象台が複数あり6桁で指定。区域に分かれた市は応答の7桁をカンマでつないだもの (例: "1410011,1410012") も可。warnings のときだけ'),
-      limit: z.number().int().min(1).max(20).optional().describe(`地震の取得件数 (1〜20, デフォルト: ${EARTHQUAKE_LIMIT_DEFAULT})。earthquake のときだけ`).meta({ default: EARTHQUAKE_LIMIT_DEFAULT }),
+      limit: z.number().int().min(1).max(20).optional().describe(`地震の取得件数。earthquake のときだけ`).meta({ default: EARTHQUAKE_LIMIT_DEFAULT }),
       // Gemini の関数宣言は enum を文字列にしか許さず、数の enum が 1 つあるとツール一覧ごと 400 になる。
       // MCP には範囲だけを出し、震度コードかどうかは refine で確かめる（REST の OpenAPI には enum を残す）
       minIntensity: z.number().int().min(10).max(70)
         .refine((v) => (EARTHQUAKE_SCALE_CODES as readonly number[]).includes(v), { message: `震度コードは ${EARTHQUAKE_SCALE_CODES.join('・')} のどれかです` })
         .optional()
-        .describe(`最小震度コード (10=震度1, 20=震度2, 30=震度3, 40=震度4, 45=震度5弱, 50=震度5強, 55=震度6弱, 60=震度6強, 70=震度7, デフォルト: ${MIN_INTENSITY_DEFAULT})。earthquake のときだけ`)
+        .describe(`最小震度コード (10=震度1, 20=震度2, 30=震度3, 40=震度4, 45=震度5弱, 50=震度5強, 55=震度6弱, 60=震度6強, 70=震度7)。earthquake のときだけ`)
         .meta({ default: MIN_INTENSITY_DEFAULT }),
       include: z.array(z.string()).optional().describe(`返す情報 (${DISASTER_KINDS.join('・')})。既定は city か areaCode があれば ["warnings"]、無ければ ["earthquake"]。両方は ["warnings","earthquake"]`),
     },
@@ -198,7 +198,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
       query: z.string().trim().max(200).optional().describe('施設・住所キーワード (例: "ラーメン", "カフェ"。地名は center へ)'),
       lat: z.number().min(-90).max(90).optional().describe('中心緯度 (lon とペア指定)'),
       lon: z.number().min(-180).max(180).optional().describe('中心経度 (lat とペア指定)'),
-      radiusMeters: z.number().int().min(1).max(100000).optional().describe('中心からの半径m (デフォルト: 5000、bbox 指定時は無視)').meta({ default: 5000 }),
+      radiusMeters: z.number().int().min(1).max(100000).optional().describe('中心からの半径m (bbox 指定時は無視)').meta({ default: 5000 }),
       center: z.string().trim().max(200).optional().describe('中心地名 (例: "渋谷", "原宿")。番地まである住所は国土地理院、それ以外はNominatimで座標化する。lat/lonとは排他'),
       bbox: z.string().optional().describe('矩形範囲 "minLng,minLat,maxLng,maxLat" (center/radius より優先)'),
       limit: z.number().int().min(1).max(50).optional().default(10).describe('最大件数 (1-50, デフォルト: 10)'),

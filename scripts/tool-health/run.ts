@@ -8,7 +8,7 @@ import {
   collectKnownCaseIds, gateExit, MAX_UNAVAILABLE_RATIO, nonPassLines, tooManyUnavailable, redact, registerSecrets, summarize, validateCasesJson, writeReports,
 } from './report.js';
 import {
-  LiveBlocked, LiveEmpty, LiveFail, LiveUnavailable, LiveUnverified,
+  LiveBlocked, LiveRetryFail, LiveFail, LiveUnavailable, LiveUnverified,
   type CaseContext, type CaseResult, type HealthCase, type HealthStatus, type ObservedSource,
 } from './types.js';
 
@@ -290,12 +290,12 @@ async function runToolCase(
 
 /**
  * provider の検査を取り直すまでの待ち時間（ミリ秒）。取り直さないなら undefined。attempts はこれまでの試行回数。
- * 上流の不調（unavailable）は 1 回、普段は必ず中身がある取得元の空振り（LiveEmpty）は 2 回まで取り直す。
- * 空振りが続けば構造変化として fail のまま。blocked と通常の fail は取り直さない。
+ * 上流の不調（unavailable）は 1 回、一時的なことも多い失敗（LiveRetryFail。空振り・404）は 3 回まで取り直す。
+ * GDELT の 404 は、108 秒後の別の実行では直っていた（2026-12-26）ので、最後は 2 分空ける。続けば構造変化として fail のまま。blocked と通常の fail は取り直さない。
  */
 export function providerRetryDelay(error: unknown, attempts: number): number | undefined {
   if (error instanceof LiveUnavailable) return attempts === 1 ? 2000 : undefined;
-  if (error instanceof LiveEmpty) return attempts === 1 ? 5000 : attempts === 2 ? 15000 : undefined;
+  if (error instanceof LiveRetryFail) return [5000, 30_000, 120_000][attempts - 1];
   return undefined;
 }
 
