@@ -28,7 +28,7 @@ import { stripMarkdownLinks } from './markdown_links.js';
 import { hasMeaningfulPageContent } from './scrape_content_quality.js';
 import { sortEventsByProximity } from './events.js';
 import { isXUrl } from './x_source_isolation.js';
-import type { RsMainContent } from './extractor/rs_trafilatura.js';
+import type { RsExtractOptions, RsMainContent } from './extractor/rs_trafilatura.js';
 
 /**
  * 変換の重い段階（Readability と turndown）の直前に呼ぶ合図。変換の別プロセス（html_convert_child_main.ts）だけが、ここで GC を挟み、
@@ -690,6 +690,12 @@ export function parseTimestampChapters(text: string): Array<{ title: string; tim
   return chapters.sort((a, b) => a.seconds - b.seconds);
 }
 
+/** 条件に合う最初の meta の content を返す関数。条件ごとに文書全体を探し直さず、meta を 1 回だけ集めて、その中から選ぶ */
+function metaReader($: cheerio.CheerioAPI): (condition: string) => string | undefined {
+  const metas = $('meta');
+  return (condition) => metas.filter(condition).attr('content');
+}
+
 /** YouTube / 動画メディアメタデータ & チャプター抽出 */
 export function extractMediaInfo(
   $: cheerio.CheerioAPI,
@@ -751,11 +757,12 @@ export function extractTwitterHandleFromHtml($: cheerio.CheerioAPI): {
   socialLinks?: Record<string, string>;
 } {
   // 1. meta タグ (twitter:site, twitter:creator)
+  const meta = metaReader($);
   let handle =
-    $('meta[name="twitter:site"]').attr('content') ||
-    $('meta[property="twitter:site"]').attr('content') ||
-    $('meta[name="twitter:creator"]').attr('content') ||
-    $('meta[property="twitter:creator"]').attr('content') ||
+    meta('[name="twitter:site"]') ||
+    meta('[property="twitter:site"]') ||
+    meta('[name="twitter:creator"]') ||
+    meta('[property="twitter:creator"]') ||
     undefined;
 
   if (handle) {
@@ -976,20 +983,22 @@ function largestRepeatedItemList($: cheerio.CheerioAPI): { el: any; chars: numbe
  * Readability が表/grid 内の本文を落としている場合も考慮し、
  * その構造を含む最も長い意味的コンテナで救済する。先頭要素の無条件
  * 採用や本文全体への無差別拡張はしない。
+ * textChars は、Readability の本文をそのまま返すときだけの、本文の字数（空白はまとめる）。呼び出し側が、数えるために読み直さないで済む
  */
-function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): string {
+function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): { html: string; textChars?: number } {
   const readability$ = cheerio.load(readabilityHtml);
   const readText = readability$.text().replace(/\s+/g, ' ').trim();
+  const asIs = { html: readabilityHtml, textChars: readText.length };
   // 一覧・まとめ・掲示板: Readability は本文を一つの要素として取るので、カード 1 枚や横の宣伝枠だけになることがある。
   // Readability の本文が短く、同じ形の項目が並ぶ入れ物にその 3 倍以上の文字があれば、そちらに替える
   // （WCXB の評価で、一覧・掲示板の 4 割前後が本文の 3 割も取れていなかった）
   if (readText.length < REPEATED_RESCUE_MAX_READ_CHARS) {
     const list = largestRepeatedItemList($);
-    if (list && list.chars >= Math.max(REPEATED_RESCUE_MIN_CHARS, readText.length * 3)) return $.html(list.el) ?? readabilityHtml;
+    if (list && list.chars >= Math.max(REPEATED_RESCUE_MIN_CHARS, readText.length * 3)) return { html: $.html(list.el) ?? readabilityHtml };
   }
   // レイアウト用の表は救済の対象にしない。対象にすると下でページ全体に戻り、ナビやフッターまで本文に入った
   // （Bevendorff ら 2023 の評価集の L3S-GN1 で精度 0.58。docs/evaluations/main-content/results.md）
-  if ($(STRUCTURED_CONTENT_SELECTOR).filter((_, el) => !$(el).is('table') || isDataTable($, el)).length === 0) return readabilityHtml;
+  if ($(STRUCTURED_CONTENT_SELECTOR).filter((_, el) => !$(el).is('table') || isDataTable($, el)).length === 0) return asIs;
   const hasSemanticContainer = $('main, [role="main"], article, #content, #main').length > 0;
   // Readability 側の実質ブロック (80文字以上の p/li/blockquote) 。なければ全文保持を条件にする。
   const readBlocks: string[] = [];
@@ -997,7 +1006,6 @@ function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): stri
     const t = readability$(el).text().replace(/\s+/g, ' ').trim();
     if (t.length >= 80) readBlocks.push(t);
   });
-  const fullRead = readability$.text().replace(/\s+/g, ' ').trim();
   let bestHtml = '';
   let bestLen = -1;
   $('main, [role="main"], article, #content, #main').each((_, el) => {
@@ -1008,7 +1016,7 @@ function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): stri
     const candText = $el.text().replace(/\s+/g, ' ').trim();
     const preserved = readBlocks.length > 0
       ? readBlocks.every((b) => candText.includes(b))
-      : (fullRead.length === 0 || candText.includes(fullRead));
+      : (readText.length === 0 || candText.includes(readText));
     if (!preserved) return;
     const len = candText.length;
     if (len > bestLen) {
@@ -1016,12 +1024,12 @@ function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): stri
       bestHtml = $.html(el) ?? '';
     }
   });
-  if (bestHtml) return bestHtml;
-  if (readability$(STRUCTURED_CONTENT_SELECTOR).length > 0) return readabilityHtml;
+  if (bestHtml) return { html: bestHtml };
+  if (readability$(STRUCTURED_CONTENT_SELECTOR).length > 0) return asIs;
   // 意味的主領域があるのに表が aside だけの場合、body へ戻さず Readability を維持する。
   // 意味的主領域が無くても、Readability が本文を取れていれば（BODY_FALLBACK_MAX_READ_CHARS 以上）ページ全体には戻さない。
-  if (!hasSemanticContainer && readText.length < BODY_FALLBACK_MAX_READ_CHARS) return $('body').html() || readabilityHtml;
-  return readabilityHtml;
+  if (!hasSemanticContainer && readText.length < BODY_FALLBACK_MAX_READ_CHARS) return { html: $('body').html() || readabilityHtml };
+  return asIs;
 }
 
 /**
@@ -1066,20 +1074,8 @@ export function findInvalidCssSelector(selectors: string[]): { selector: string;
   return undefined;
 }
 
-export function convertHtmlToMarkdown(
-  rawHtml: string,
-  targetUrl: string,
-  maxChars: number,
-  // 現在は未使用。後ろの真偽値の位置引数がずれないよう、呼び出し元との互換のために残している
-  _isRendered = false,
-  onlyMainContent = true,
-  selectors?: Record<string, string>,
-  removeSelectors?: string[],
-  stripLinks?: boolean,
-  keepDataImages = false,
-  // rs-trafilatura の本文（extractMainContentWithRs）。あれば、ページの種類で Readability と振り分ける
-  rsMain?: RsMainContent,
-): {
+/** 変換の結果 */
+export interface HtmlConversion {
   title: string;
   markdown: string;
   fullMarkdown: string;
@@ -1113,7 +1109,30 @@ export function convertHtmlToMarkdown(
   qualityReasons?: string[];
   missingFields?: string[];
   evidence?: Record<string, FieldEvidence>;
-} {
+}
+
+/** 本文の抽出（rs-trafilatura）の結果を待たない部分を済ませた変換 */
+export interface PreparedConversion {
+  /** 抽出の結果を渡して、本文の取り出しと Markdown までを仕上げる */
+  finish: (rsMain?: RsMainContent) => HtmlConversion;
+  /** 記事と判定されたページを、抽出の本文なしで仕上げられるか（Readability の本文で足りるか） */
+  articleNeedsNoRs: () => boolean;
+}
+
+/**
+ * 変換のうち、本文の抽出の結果を待たない部分（読み込み・メタデータ・リンク・画像・表・ノイズの除去）をする。
+ * 抽出のコマンドが動いている間に、先に進められるようにする（convertWhileExtracting）
+ */
+export function prepareHtmlConversion(
+  rawHtml: string,
+  targetUrl: string,
+  maxChars: number,
+  onlyMainContent = true,
+  selectors?: Record<string, string>,
+  removeSelectors?: string[],
+  stripLinks?: boolean,
+  keepDataImages = false,
+): PreparedConversion {
   const $ = cheerio.load(rawHtml);
   // F4: Markdown/Readability へ渡す前に img src を実URLへ正規化 (画像一覧と同一解決)。
   $('img').each((_, el) => {
@@ -1140,59 +1159,60 @@ export function convertHtmlToMarkdown(
   const breadcrumb = extractBreadcrumbs($, jsonLd);
 
   // 2. メタデータの抽出 (OGP / JSON-LD / Standard Meta)
+  const meta = metaReader($);
   const title =
     $('title').first().text().trim() ||
-    $('meta[property="og:title"]').attr('content') ||
+    meta('[property="og:title"]') ||
     targetUrl;
 
   const description =
-    $('meta[property="og:description"]').attr('content') ||
-    $('meta[name="description"]').attr('content') ||
+    meta('[property="og:description"]') ||
+    meta('[name="description"]') ||
     jsonLdMeta.description ||
     undefined;
 
   const ogImage =
-    $('meta[property="og:image"]').attr('content') ||
-    $('meta[name="twitter:image"]').attr('content') ||
+    meta('[property="og:image"]') ||
+    meta('[name="twitter:image"]') ||
     jsonLdMeta.ogImage ||
     undefined;
 
   const publishedTime =
-    $('meta[property="article:published_time"]').attr('content') ||
-    $('meta[name="pubdate"]').attr('content') ||
-    $('meta[name="publish-date"]').attr('content') ||
+    meta('[property="article:published_time"]') ||
+    meta('[name="pubdate"]') ||
+    meta('[name="publish-date"]') ||
     jsonLdMeta.publishedTime ||
     $('time[itemprop~="datePublished"][datetime], time[pubdate][datetime], time.published[datetime]').first().attr('datetime') ||
     undefined;
 
   const author =
-    $('meta[name="author"]').attr('content') ||
-    $('meta[property="article:author"]').attr('content') ||
+    meta('[name="author"]') ||
+    meta('[property="article:author"]') ||
     jsonLdMeta.author ||
     undefined;
 
   const siteName =
-    $('meta[property="og:site_name"]').attr('content') ||
+    meta('[property="og:site_name"]') ||
     jsonLdMeta.siteName ||
     undefined;
 
   const availability =
     jsonLdMeta.availability ||
-    ($('meta[property="og:availability"]').attr('content')?.toLowerCase().includes('instock') ? 'InStock' : undefined);
+    (meta('[property="og:availability"]')?.toLowerCase().includes('instock') ? 'InStock' : undefined);
 
   const price =
     jsonLdMeta.price ||
-    $('meta[property="og:price:amount"]').attr('content') ||
-    $('meta[property="product:price:amount"]').attr('content') ||
+    meta('[property="og:price:amount"]') ||
+    meta('[property="product:price:amount"]') ||
     undefined;
 
   const priceCurrency =
     jsonLdMeta.priceCurrency ||
-    $('meta[property="og:price:currency"]').attr('content') ||
-    $('meta[property="product:price:currency"]').attr('content') ||
+    meta('[property="og:price:currency"]') ||
+    meta('[property="product:price:currency"]') ||
     undefined;
 
-  const brand = jsonLdMeta.brand || $('meta[property="og:brand"]').attr('content') || undefined;
+  const brand = jsonLdMeta.brand || meta('[property="og:brand"]') || undefined;
   const sku = jsonLdMeta.sku || undefined;
 
   // 3. リンク一覧の抽出（重複は Set で除く。配列の中を毎回探すと、リンクの多いページで二乗の時間になる）
@@ -1336,149 +1356,166 @@ export function convertHtmlToMarkdown(
     }
   });
 
-  // 9. 本文の取り出し。rs-trafilatura の本文があれば、ページの種類で振り分ける: 記事と判定され、
-  // Readability の本文が RS_ARTICLE_MIN_READ_CHARS 以上のときだけ Readability、ほかは rs-trafilatura
-  // （一覧・予定・掲示板のページで rs-trafilatura が強く、古い記事のページでは Readability が強い。docs/evaluations/main-content/results.md）
-  let contentHtml = '';
-  if (onlyMainContent) {
-    // 深すぎるページは Readability を通さない（rs-trafilatura の本文があれば、そちらを使う）
-    const tooDeep = isDeeperThan($, READABILITY_MAX_DEPTH);
-    const tryReadability = !rsMain || (rsMain.pageType === 'article' && !tooDeep);
-    if (tryReadability) {
-      if (!tooDeep) {
-        try {
-          conversionHooks.beforeHeavyStage?.();
-          const { document } = parseHTML($.html());
-          const reader = new Readability(document);
-          const article = reader.parse();
-          if (article?.content) {
-            contentHtml = selectMainContent($, article.content);
-          }
-        } catch {}
+  // 深すぎるページは Readability を通さない（rs-trafilatura の本文があれば、そちらを使う）
+  const tooDeep = onlyMainContent && isDeeperThan($, READABILITY_MAX_DEPTH);
+  // Readability の本文（取れなければ、main・article・body）。1 回だけ取り出して、覚える
+  let readable: { html: string; textChars?: number } | undefined;
+  const readArticle = (): { html: string; textChars?: number } => {
+    if (readable) return readable;
+    if (!tooDeep) {
+      try {
+        conversionHooks.beforeHeavyStage?.();
+        const { document } = parseHTML($.html());
+        const reader = new Readability(document);
+        const article = reader.parse();
+        if (article?.content) readable = selectMainContent($, article.content);
+      } catch {}
+    }
+    if (!readable?.html) readable = { html: $('main').html() || $('article').html() || $('#content').html() || $('body').html() || '' };
+    return readable;
+  };
+  const isArticleLongEnough = (): boolean => {
+    const content = readArticle();
+    content.textChars ??= cheerio.load(content.html).text().replace(/\s+/g, ' ').trim().length;
+    return content.textChars >= RS_ARTICLE_MIN_READ_CHARS;
+  };
+
+  const finish = (rsMain?: RsMainContent): HtmlConversion => {
+    // 9. 本文の取り出し。rs-trafilatura の本文があれば、ページの種類で振り分ける: 記事と判定され、
+    // Readability の本文が RS_ARTICLE_MIN_READ_CHARS 以上のときだけ Readability、ほかは rs-trafilatura
+    // （一覧・予定・掲示板のページで rs-trafilatura が強く、古い記事のページでは Readability が強い。docs/evaluations/main-content/results.md）
+    let contentHtml = '';
+    if (onlyMainContent) {
+      const tryReadability = !rsMain || (rsMain.pageType === 'article' && !tooDeep);
+      if (tryReadability) contentHtml = readArticle().html;
+      if (rsMain && (!tryReadability || !isArticleLongEnough())) {
+        const rs$ = cheerio.load(rsMain.contentHtml, null, false);
+        rs$(noiseSelectors.join(', ')).remove();
+        contentHtml = rs$.html() ?? '';
       }
-      if (!contentHtml) {
-        contentHtml = $('main').html() || $('article').html() || $('#content').html() || $('body').html() || '';
+    } else {
+      contentHtml = $('body').html() || $.html() || '';
+    }
+    // 本文の a・img の URL を絶対にし、飛び先の無いリンクを外す（formats の html もこの HTML を返す）
+    contentHtml = absolutizeContentUrls(contentHtml, targetUrl);
+
+    // 10. Frontmatter の組み立て
+    const frontmatterLines: string[] = [];
+    if (publishedTime) frontmatterLines.push(`publishedTime: "${publishedTime}"`);
+    if (author) frontmatterLines.push(`author: "${author}"`);
+    if (siteName) frontmatterLines.push(`siteName: "${siteName}"`);
+    if (availability) frontmatterLines.push(`availability: "${availability}"`);
+    if (price) frontmatterLines.push(`price: "${price}${priceCurrency ? ' ' + priceCurrency : ''}"`);
+    if (brand) frontmatterLines.push(`brand: "${brand}"`);
+    if (sku) frontmatterLines.push(`sku: "${sku}"`);
+    const header = frontmatterLines.length > 0 ? `---\n${frontmatterLines.join('\n')}\n---\n\n` : '';
+
+    // パンくず階層コンテキスト & イベント概要ブロック
+    conversionHooks.beforeHeavyStage?.();
+    let bodyMarkdown = cleanMarkdownTokens(turndown.turndown(contentHtml), keepDataImages);
+    const hasBody = hasMeaningfulPageContent(bodyMarkdown);
+    if (!hasBody) bodyMarkdown = '';
+    let hasStructuredDescription = false;
+    const contextPrefixLines: string[] = [];
+    if (breadcrumb.length > 0) {
+      contextPrefixLines.push(`> 📍 **階層**: ${breadcrumb.join(' > ')}`);
+    }
+    if (events.length > 0) {
+      // 開催中・今後の予定を近い順、過去を後ろに並べて 1 件 1 行で出す。
+      // 行頭の「> 📅 **…**:」は本文の評価から除外される目印なので、全行に付ける（extractor/markdown_sections / enrichment / scrape_content_quality）
+      const ordered = sortEventsByProximity(events);
+      const flat = (value: string) => value.replace(/\s+/g, ' ').trim();
+      for (const ev of ordered.slice(0, MAX_EVENT_CALLOUT)) {
+        const details = [
+          ev.startDate ? `日時: ${ev.startDate}` : '',
+          ev.endDate ? `終了: ${ev.endDate}` : '',
+          ev.location ? `会場: ${ev.location}` : '',
+          ev.performer ? `出演: ${ev.performer}` : '',
+        ]
+          .filter(Boolean)
+          .map(flat)
+          .join(' | ');
+        contextPrefixLines.push(`> 📅 **イベント情報**: ${flat(ev.name)}${details ? ' (' + details + ')' : ''}`);
+      }
+      if (ordered.length > MAX_EVENT_CALLOUT) {
+        contextPrefixLines.push(`> 📅 **イベント情報**: ほか ${ordered.length - MAX_EVENT_CALLOUT} 件`);
+      }
+      const ev = ordered[0];
+      if (ev.description?.trim()) {
+        const descriptionMarkdown = cleanMarkdownTokens(turndown.turndown(ev.description), keepDataImages);
+        const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '');
+        if (descriptionMarkdown && !normalize(bodyMarkdown).includes(normalize(descriptionMarkdown))) {
+          contextPrefixLines.push('', descriptionMarkdown);
+        }
+        hasStructuredDescription = hasMeaningfulPageContent(descriptionMarkdown);
       }
     }
-    if (rsMain && (!tryReadability || cheerio.load(contentHtml).text().replace(/\s+/g, ' ').trim().length < RS_ARTICLE_MIN_READ_CHARS)) {
-      const rs$ = cheerio.load(rsMain.contentHtml, null, false);
-      rs$(noiseSelectors.join(', ')).remove();
-      contentHtml = rs$.html() ?? '';
+    const contextPrefix = contextPrefixLines.length > 0 ? `${contextPrefixLines.join('\n')}\n\n` : '';
+
+    // 11. HTML -> Markdown 変換 & クレンジング
+    const contentStatus: ScrapeContentStatus = hasBody ? 'body'
+      : hasStructuredDescription ? 'structured_data'
+      : description || events.length > 0 ? 'metadata_only' : 'unavailable';
+    let markdown = header + contextPrefix + bodyMarkdown;
+    markdown = cleanMarkdownTokens(markdown, keepDataImages);
+
+    if (stripLinks) {
+      markdown = stripMarkdownLinks(markdown);
     }
-  } else {
-    contentHtml = $('body').html() || $.html() || '';
-  }
-  // 本文の a・img の URL を絶対にし、飛び先の無いリンクを外す（formats の html もこの HTML を返す）
-  contentHtml = absolutizeContentUrls(contentHtml, targetUrl);
 
-  // 10. Frontmatter の組み立て
-  const frontmatterLines: string[] = [];
-  if (publishedTime) frontmatterLines.push(`publishedTime: "${publishedTime}"`);
-  if (author) frontmatterLines.push(`author: "${author}"`);
-  if (siteName) frontmatterLines.push(`siteName: "${siteName}"`);
-  if (availability) frontmatterLines.push(`availability: "${availability}"`);
-  if (price) frontmatterLines.push(`price: "${price}${priceCurrency ? ' ' + priceCurrency : ''}"`);
-  if (brand) frontmatterLines.push(`brand: "${brand}"`);
-  if (sku) frontmatterLines.push(`sku: "${sku}"`);
-  const header = frontmatterLines.length > 0 ? `---\n${frontmatterLines.join('\n')}\n---\n\n` : '';
+    const isTruncated = markdown.length > maxChars;
+    const truncatedMarkdown = safeTruncateMarkdown(markdown, maxChars);
+    // ハイライトは、切る前の全文（上限まで）から選ぶ（finalizeScrapeResult）
+    const fullMarkdown = safeTruncateMarkdown(markdown, HIGHLIGHT_SOURCE_MAX_CHARS);
+    const estimatedTokens = estimateTokens(truncatedMarkdown);
 
-  // パンくず階層コンテキスト & イベント概要ブロック
-  conversionHooks.beforeHeavyStage?.();
-  let bodyMarkdown = cleanMarkdownTokens(turndown.turndown(contentHtml), keepDataImages);
-  const hasBody = hasMeaningfulPageContent(bodyMarkdown);
-  if (!hasBody) bodyMarkdown = '';
-  let hasStructuredDescription = false;
-  const contextPrefixLines: string[] = [];
-  if (breadcrumb.length > 0) {
-    contextPrefixLines.push(`> 📍 **階層**: ${breadcrumb.join(' > ')}`);
-  }
-  if (events.length > 0) {
-    // 開催中・今後の予定を近い順、過去を後ろに並べて 1 件 1 行で出す。
-    // 行頭の「> 📅 **…**:」は本文の評価から除外される目印なので、全行に付ける（extractor/markdown_sections / enrichment / scrape_content_quality）
-    const ordered = sortEventsByProximity(events);
-    const flat = (value: string) => value.replace(/\s+/g, ' ').trim();
-    for (const ev of ordered.slice(0, MAX_EVENT_CALLOUT)) {
-      const details = [
-        ev.startDate ? `日時: ${ev.startDate}` : '',
-        ev.endDate ? `終了: ${ev.endDate}` : '',
-        ev.location ? `会場: ${ev.location}` : '',
-        ev.performer ? `出演: ${ev.performer}` : '',
-      ]
-        .filter(Boolean)
-        .map(flat)
-        .join(' | ');
-      contextPrefixLines.push(`> 📅 **イベント情報**: ${flat(ev.name)}${details ? ' (' + details + ')' : ''}`);
+    // 品質・ページ種別・充足度・Evidence の算出
+    const qualityRes = calculateContentQuality({
+      markdown: truncatedMarkdown,
+      title,
+      description,
+      jsonLd,
+      html: rawHtml,
+    });
+    if (contentStatus === 'metadata_only' || contentStatus === 'unavailable') {
+      qualityRes.score = Math.min(qualityRes.score, 20);
+      qualityRes.reasons.push('no_usable_page_content');
     }
-    if (ordered.length > MAX_EVENT_CALLOUT) {
-      contextPrefixLines.push(`> 📅 **イベント情報**: ほか ${ordered.length - MAX_EVENT_CALLOUT} 件`);
-    }
-    const ev = ordered[0];
-    if (ev.description?.trim()) {
-      const descriptionMarkdown = cleanMarkdownTokens(turndown.turndown(ev.description), keepDataImages);
-      const normalize = (value: string) => value.normalize('NFKC').replace(/\s+/g, '');
-      if (descriptionMarkdown && !normalize(bodyMarkdown).includes(normalize(descriptionMarkdown))) {
-        contextPrefixLines.push('', descriptionMarkdown);
-      }
-      hasStructuredDescription = hasMeaningfulPageContent(descriptionMarkdown);
-    }
-  }
-  const contextPrefix = contextPrefixLines.length > 0 ? `${contextPrefixLines.join('\n')}\n\n` : '';
 
-  // 11. HTML -> Markdown 変換 & クレンジング
-  const contentStatus: ScrapeContentStatus = hasBody ? 'body'
-    : hasStructuredDescription ? 'structured_data'
-    : description || events.length > 0 ? 'metadata_only' : 'unavailable';
-  let markdown = header + contextPrefix + bodyMarkdown;
-  markdown = cleanMarkdownTokens(markdown, keepDataImages);
+    const metaLeft = metaReader($); // ノイズの除去で消えた meta は読まない
+    const pageType = detectPageType({
+      jsonLd,
+      meta: {
+        'og:type': metaLeft('[property="og:type"]') || '',
+        'og:title': metaLeft('[property="og:title"]') || '',
+      },
+      url: targetUrl,
+      markdown: truncatedMarkdown,
+    });
 
-  if (stripLinks) {
-    markdown = stripMarkdownLinks(markdown);
-  }
+    const completenessRes = calculateExtractionCompleteness({
+      pageType,
+      title,
+      content: truncatedMarkdown,
+      publishedTime,
+      author,
+      price,
+      availability,
+      images,
+      description,
+    });
 
-  const isTruncated = markdown.length > maxChars;
-  const truncatedMarkdown = safeTruncateMarkdown(markdown, maxChars);
-  // ハイライトは、切る前の全文（上限まで）から選ぶ（finalizeScrapeResult）
-  const fullMarkdown = safeTruncateMarkdown(markdown, HIGHLIGHT_SOURCE_MAX_CHARS);
-  const estimatedTokens = estimateTokens(truncatedMarkdown);
-
-  // 品質・ページ種別・充足度・Evidence の算出
-  const qualityRes = calculateContentQuality({
-    markdown: truncatedMarkdown,
-    title,
-    description,
-    jsonLd,
-    html: rawHtml,
-  });
-  if (contentStatus === 'metadata_only' || contentStatus === 'unavailable') {
-    qualityRes.score = Math.min(qualityRes.score, 20);
-    qualityRes.reasons.push('no_usable_page_content');
-  }
-
-  const pageType = detectPageType({
-    jsonLd,
-    meta: {
-      'og:type': $('meta[property="og:type"]').attr('content') || '',
-      'og:title': $('meta[property="og:title"]').attr('content') || '',
-    },
-    url: targetUrl,
-    markdown: truncatedMarkdown,
-  });
-
-  const completenessRes = calculateExtractionCompleteness({
-    pageType,
-    title,
-    content: truncatedMarkdown,
-    publishedTime,
-    author,
-    price,
-    availability,
-    images,
-    description,
-  });
-
-  const evidence = collectFieldEvidence({
-    jsonLd,
-    meta: {
+    const evidence = collectFieldEvidence({
+      jsonLd,
+      meta: {
+        title,
+        description,
+        publishedTime,
+        author,
+        price,
+        availability,
+        siteName,
+      },
       title,
       description,
       publishedTime,
@@ -1486,51 +1523,88 @@ export function convertHtmlToMarkdown(
       price,
       availability,
       siteName,
-    },
-    title,
-    description,
-    publishedTime,
-    author,
-    price,
-    availability,
-    siteName,
-  });
+    });
 
-  const { twitterHandle, socialLinks } = extractTwitterHandleFromHtml($);
+    const { twitterHandle, socialLinks } = extractTwitterHandleFromHtml($);
 
-  return {
-    title,
-    markdown: truncatedMarkdown,
-    fullMarkdown,
-    contentStatus,
-    ogImage,
-    description,
-    publishedTime,
-    author,
-    siteName,
-    twitterHandle,
-    socialLinks,
-    availability,
-    price,
-    priceCurrency,
-    brand,
-    sku,
-    isTruncated,
-    links,
-    images: images.length > 0 ? images : undefined,
-    jsonLd: jsonLd.length > 0 ? jsonLd : undefined,
-    tables: tables.length > 0 ? tables : undefined,
-    events: events.length > 0 ? events : undefined,
-    breadcrumb: breadcrumb.length > 0 ? breadcrumb : undefined,
-    extracted,
-    media,
-    html: contentHtml,
-    estimatedTokens,
-    quality: qualityRes.score,
-    completeness: completenessRes.completeness,
-    pageType,
-    qualityReasons: qualityRes.reasons,
-    missingFields: completenessRes.missingFields,
-    evidence,
+    return {
+      title,
+      markdown: truncatedMarkdown,
+      fullMarkdown,
+      contentStatus,
+      ogImage,
+      description,
+      publishedTime,
+      author,
+      siteName,
+      twitterHandle,
+      socialLinks,
+      availability,
+      price,
+      priceCurrency,
+      brand,
+      sku,
+      isTruncated,
+      links,
+      images: images.length > 0 ? images : undefined,
+      jsonLd: jsonLd.length > 0 ? jsonLd : undefined,
+      tables: tables.length > 0 ? tables : undefined,
+      events: events.length > 0 ? events : undefined,
+      breadcrumb: breadcrumb.length > 0 ? breadcrumb : undefined,
+      extracted,
+      media,
+      html: contentHtml,
+      estimatedTokens,
+      quality: qualityRes.score,
+      completeness: completenessRes.completeness,
+      pageType,
+      qualityReasons: qualityRes.reasons,
+      missingFields: completenessRes.missingFields,
+      evidence,
+    };
   };
+
+  return { finish, articleNeedsNoRs: () => !tooDeep && isArticleLongEnough() };
+}
+
+export function convertHtmlToMarkdown(
+  rawHtml: string,
+  targetUrl: string,
+  maxChars: number,
+  // 現在は未使用。後ろの真偽値の位置引数がずれないよう、呼び出し元との互換のために残している
+  _isRendered = false,
+  onlyMainContent = true,
+  selectors?: Record<string, string>,
+  removeSelectors?: string[],
+  stripLinks?: boolean,
+  keepDataImages = false,
+  // rs-trafilatura の本文（extractMainContentWithRs）。あれば、ページの種類で Readability と振り分ける
+  rsMain?: RsMainContent,
+): HtmlConversion {
+  return prepareHtmlConversion(rawHtml, targetUrl, maxChars, onlyMainContent, selectors, removeSelectors, stripLinks, keepDataImages).finish(rsMain);
+}
+
+/**
+ * 本文の抽出（extract）を始め、コマンドが起動したら、終わるのを待つ間に prepare を済ませ、抽出の結果で仕上げる（起動しなかったら、抽出のあとにする）。
+ * 記事と分かったら、抽出の本文を待たずに Readability の本文で仕上げる。短すぎて足りないときだけ、抽出を最後までやり直す。
+ * 結果と誤りは、抽出が終わってから変換したときと同じ（誤りは、抽出のものが先。prepare の誤りは、抽出が終わってから投げる）
+ */
+export async function convertWhileExtracting(
+  extract: (options: Pick<RsExtractOptions, 'onStarted' | 'stopAtArticle'>) => Promise<RsMainContent | undefined>,
+  prepare: () => PreparedConversion,
+): Promise<HtmlConversion> {
+  let prepared: PreparedConversion | { error: unknown } | undefined;
+  const prepareOnce = () => {
+    if (prepared) return;
+    try {
+      prepared = prepare();
+    } catch (error) {
+      prepared = { error };
+    }
+  };
+  const rsMain = await extract({ onStarted: prepareOnce, stopAtArticle: true });
+  prepareOnce();
+  const conversion = prepared!;
+  if ('error' in conversion) throw conversion.error;
+  return conversion.finish(rsMain?.stopped && !conversion.articleNeedsNoRs() ? await extract({}) : rsMain);
 }

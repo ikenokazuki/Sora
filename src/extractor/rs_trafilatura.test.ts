@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CONVERT_CHILD_MAX_OUTPUT_BYTES } from '../html_convert_protocol.js';
@@ -128,5 +128,64 @@ describe('extractMainContentWithRs の画像', () => {
   test('正しくない removeSelectors は、今までどおりエラーにする', async () => {
     const bin = twoRuns('bad-selector', first, second);
     await expect(extractMainContentWithRs(page, 'https://example.com/p', bin, { removeSelectors: ['['] })).rejects.toThrow();
+  });
+});
+
+describe('extractMainContentWithRs の onStarted（コマンドが動いている間に、呼び出し側が先の仕事を進める合図）', () => {
+  // <name>.go ができるまで終わらないコマンド。合図がコマンドの終わりより後なら、時間切れ（5 秒）で undefined になる
+  const waiting = (name: string, first: string, second = first) => {
+    const path = join(dir, name);
+    writeFileSync(path, `#!/bin/sh\ncat > /dev/null\necho x >> "${path}.calls"\nwhile [ ! -e "${path}.go" ]; do sleep 0.02; done\ncase "$*" in\n  *--page-type*) printf '%s' '${second}' ;;\n  *) printf '%s' '${first}' ;;\nesac\n`);
+    chmodSync(path, 0o755);
+    return path;
+  };
+
+  test('コマンドが終わる前に 1 回だけ呼ぶ。画像を戻す 2 回目では呼ばない', async () => {
+    const bin = waiting('started', '{"page_type":"listing","content_html":"<p>本文</p>"}', '{"page_type":"listing","content_html":"<p>本文\uE000</p>"}');
+    let started = 0;
+    const result = await extractMainContentWithRs('<html><body><p>本文<img src="/a.jpg"></p></body></html>', 'https://example.com/p', bin, {
+      onStarted: () => {
+        started++;
+        writeFileSync(`${bin}.go`, '');
+      },
+    });
+    expect(result?.contentHtml).toContain('<img src="https://example.com/a.jpg"');
+    expect(calls(bin)).toHaveLength(2);
+    expect(started).toBe(1);
+  }, 15_000);
+
+  test('コマンドを起動しないときは呼ばない', async () => {
+    let started = 0;
+    await extractMainContentWithRs('<html></html>', 'https://example.com/', join(dir, 'missing'), { onStarted: () => started++ });
+    expect(started).toBe(0);
+  });
+});
+
+describe('種類の先出し（公開イメージのコマンドは、本文の抽出の前に、種類の 1 行を出す）', () => {
+  // 種類の行のあと、少し待ってから本文の JSON を返すコマンド。最後まで動いたら <bin>.done を作る
+  const early = (name: string, type: string, seconds = '0.2') => {
+    const path = join(dir, name);
+    writeFileSync(path, `#!/bin/sh\ncat > /dev/null\necho x >> "${path}.calls"\nprintf '{"page_type":"${type}"}\\n'\nsleep ${seconds}\nprintf '%s\\n' '{"main_content":"本文","page_type":"${type}","content_html":"<p>本文</p>"}'\ntouch "${path}.done"\n`);
+    chmodSync(path, 0o755);
+    return path;
+  };
+  const html = '<html><body><p>本文</p></body></html>';
+
+  test('stopAtArticle なら、記事と分かった時点でコマンドを止める', async () => {
+    const bin = early('article-early', 'article', '3');
+    const started = performance.now();
+    expect(await extractMainContentWithRs(html, 'https://example.com/', bin, { stopAtArticle: true })).toEqual({ pageType: 'article', contentHtml: '', stopped: true });
+    expect(performance.now() - started).toBeLessThan(2000);
+    expect(existsSync(`${bin}.done`)).toBe(false);
+  });
+
+  test('記事以外と、stopAtArticle でないときは、本文まで待つ（種類の行は本文に混ぜない）', async () => {
+    expect(await extractMainContentWithRs(html, 'https://example.com/', early('listing-early', 'listing'), { stopAtArticle: true })).toEqual({ pageType: 'listing', contentHtml: '<p>本文</p>' });
+    expect(await extractMainContentWithRs(html, 'https://example.com/', early('article-full', 'article'))).toEqual({ pageType: 'article', contentHtml: '<p>本文</p>' });
+  });
+
+  test('種類の行を出さないコマンド（上流のまま）は、stopAtArticle でも本文まで待つ', async () => {
+    const bin = fake('upstream', '{"main_content":"本文","page_type":"article","content_html":"<p>本文</p>"}');
+    expect(await extractMainContentWithRs(html, 'https://example.com/', bin, { stopAtArticle: true })).toEqual({ pageType: 'article', contentHtml: '<p>本文</p>' });
   });
 });

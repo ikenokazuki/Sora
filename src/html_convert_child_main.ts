@@ -7,7 +7,7 @@
 import { lowerOomPriority } from './child_oom.js';
 import { extractMainContentWithRs } from './extractor/rs_trafilatura.js';
 import { CHILD_COUNTER_MAX, CHILD_COUNTER_NAME, decodeConvertRequest } from './html_convert_protocol.js';
-import { conversionHooks, convertHtmlToMarkdown } from './html_parser.js';
+import { conversionHooks, convertWhileExtracting, type HtmlConversion, prepareHtmlConversion } from './html_parser.js';
 import { getSecurityMetrics } from './security/metrics.js';
 
 /**
@@ -36,29 +36,25 @@ export async function runConvertChild(bytes: Uint8Array, write: (line: string) =
       const { request, html } = decodeConvertRequest(bytes);
       const before = getSecurityMetrics();
       const rsUnavailable: Array<'content' | 'images'> = [];
-      const rsMain = request.mainContent
-        ? await extractMainContentWithRs(html, request.url, request.mainContent.bin, {
-            removeSelectors: request.mainContent.removeSelectors,
-            includeMedia: request.mainContent.includeMedia,
-            onUnavailable: (missed) => void rsUnavailable.push(missed),
-            env: RS_IN_CHILD_ENV,
-          })
-        : undefined;
+      const { mainContent } = request;
+      const prepare = () =>
+        prepareHtmlConversion(html, request.url, request.maxChars, request.onlyMainContent, request.selectors, request.removeSelectors, request.stripLinks, request.keepDataImages ?? false);
       conversionHooks.beforeHeavyStage = options.gc;
-      let result: ReturnType<typeof convertHtmlToMarkdown>;
+      let result: HtmlConversion;
       try {
-        result = convertHtmlToMarkdown(
-          html,
-          request.url,
-          request.maxChars,
-          request.isRendered,
-          request.onlyMainContent,
-          request.selectors,
-          request.removeSelectors,
-          request.stripLinks,
-          request.keepDataImages ?? false,
-          rsMain,
-        );
+        result = mainContent
+          ? await convertWhileExtracting(
+              (run) =>
+                extractMainContentWithRs(html, request.url, mainContent.bin, {
+                  removeSelectors: mainContent.removeSelectors,
+                  includeMedia: mainContent.includeMedia,
+                  ...run,
+                  onUnavailable: (missed) => void rsUnavailable.push(missed),
+                  env: RS_IN_CHILD_ENV,
+                }),
+              prepare,
+            )
+          : prepare().finish();
       } finally {
         conversionHooks.beforeHeavyStage = undefined;
       }

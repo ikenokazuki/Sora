@@ -22,6 +22,8 @@ import { LAUNCHER_REFUSED_EXIT_CODE, type RsLaunch, rsLaunchRefused, withRsUid }
 export interface RsMainContent {
   pageType?: string;
   contentHtml: string;
+  /** stopAtArticle で、本文を待たずに止めた（contentHtml は空） */
+  stopped?: true;
 }
 
 export interface RsExtractOptions {
@@ -31,6 +33,13 @@ export interface RsExtractOptions {
   includeMedia?: boolean;
   /** 別の uid が使えず、結果が変わるときに呼ぶ。content は本文の抽出が使えない、images は画像を戻す 2 回目だけが使えない */
   onUnavailable?: (missed: 'content' | 'images') => void;
+  /** 1 回目のコマンドを起動した直後に、1 回だけ呼ぶ。コマンドが動いている間に、呼び出し側が先の仕事を進める（入力は起動のときに渡し終えている）。投げてはいけない */
+  onStarted?: () => void;
+  /**
+   * 記事と分かった時点でコマンドを止め、本文なし（stopped）で返す。記事のページは、ふつう Readability の本文を使うので、抽出の本文を待たない。
+   * 種類の行（PAGE_TYPE_LINE）を出さないコマンド（上流のまま）では、効かない
+   */
+  stopAtArticle?: boolean;
   /** uid の設定（SORA_RS_TRAFILATURA_UID）と水準を読む環境。省略すると、プロセスの環境。ページの変換の子は、自分と同じ uid のまま動かすため off を渡す */
   env?: Env;
 }
@@ -39,6 +48,8 @@ export interface RsExtractOptions {
 const RS_TIMEOUT_MS = 5000;
 /** コマンドが終わったあと、標準出力の読みが終わる（EOF）のを待つ時間。孫プロセスがパイプを握っていると EOF が来ないので、打ち切る */
 const RS_DRAIN_GRACE_MS = 500;
+/** 公開イメージのコマンドが、本文の抽出の前に出す、ページの種類の 1 行（vendor/rs-trafilatura/early-page-type.patch） */
+const PAGE_TYPE_LINE = /^\{"page_type":"([a-z]+)"\}\n/;
 
 /** 起動する。落とすときは起動用バイナリ経由の環境変数と作業ディレクトリ、落とさないときは、いつもの許可リストの環境変数 */
 const spawnRs = (launch: RsLaunch, input: Uint8Array) =>
@@ -47,12 +58,14 @@ const spawnRs = (launch: RsLaunch, input: Uint8Array) =>
 /**
  * 子の標準出力を読み、子が終わるのを待つ。子が終わっても、孫がパイプを握り続けるときは、少し待って打ち切り、読めた分を返す。
  * 出力が上限（変換の子と同じ CONVERT_CHILD_MAX_OUTPUT_BYTES）を超えたら、子を止めて例外（破られた子が、本体のメモリを増やさないように。strict は変換の子の中なので、その上限が効く）
+ * stopAtArticle なら、最初に届いた分が記事の行のとき、子を止めて stopped を返す（行が分かれて届いたら、止めずに最後まで読む）
  */
-async function readUntilExit(proc: ReturnType<typeof spawnRs>): Promise<{ stdout: string; code: number }> {
+async function readUntilExit(proc: ReturnType<typeof spawnRs>, stopAtArticle = false): Promise<{ stdout: string; code: number; stopped: boolean }> {
   const reader = proc.stdout.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
   let tooLarge = false;
+  let stopped = false;
   const reading = (async () => {
     try {
       for (;;) {
@@ -61,6 +74,11 @@ async function readUntilExit(proc: ReturnType<typeof spawnRs>): Promise<{ stdout
         total += value.byteLength;
         if (total > CONVERT_CHILD_MAX_OUTPUT_BYTES) {
           tooLarge = true;
+          proc.kill('SIGKILL');
+          break;
+        }
+        if (stopAtArticle && chunks.length === 0 && PAGE_TYPE_LINE.exec(new TextDecoder().decode(value.subarray(0, 64)))?.[1] === 'article') {
+          stopped = true;
           proc.kill('SIGKILL');
           break;
         }
@@ -75,21 +93,28 @@ async function readUntilExit(proc: ReturnType<typeof spawnRs>): Promise<{ stdout
   reader.cancel().catch(() => {});
   await reading;
   if (tooLarge) throw new Error(`rs-trafilatura の出力が上限（${CONVERT_CHILD_MAX_OUTPUT_BYTES} バイト）を超えました`);
-  return { stdout: new TextDecoder().decode(Buffer.concat(chunks)), code };
+  return { stdout: new TextDecoder().decode(Buffer.concat(chunks)), code, stopped };
 }
 
 /** コマンドを 1 回走らせる。本文が空なら undefined。起動の失敗・壊れた出力は例外。別の uid が使えないときは ChildDropError（動かさない） */
-async function runRs(bin: string, html: string, url: string, pageType?: string, env?: Env): Promise<RsMainContent | undefined> {
+async function runRs(
+  bin: string,
+  html: string,
+  url: string,
+  { pageType, env, onStarted, stopAtArticle }: { pageType?: string } & Pick<RsExtractOptions, 'env' | 'onStarted' | 'stopAtArticle'>,
+): Promise<RsMainContent | undefined> {
   const args = [bin, '--url', url, '--hybrid', '--markdown', ...(pageType ? ['--page-type', pageType] : [])];
   return withRsUid(args, async (launch) => {
     const proc = spawnRs(launch, new TextEncoder().encode(html));
+    onStarted?.(); // 時間切れを数え始める前に呼ぶ（その間は出力を読めないので、呼び出し側の時間を数えない）
     // 時間切れは SIGKILL（破られた子は、SIGTERM を無視できる）
     const timer = setTimeout(() => proc.kill('SIGKILL'), RS_TIMEOUT_MS);
     try {
-      const { stdout, code } = await readUntilExit(proc);
+      const { stdout, code, stopped } = await readUntilExit(proc, stopAtArticle);
+      if (stopped) return { pageType: 'article', contentHtml: '', stopped };
       // 落とすとき（env がある）の 126 は、起動用バイナリが断った
       if (launch.env && code === LAUNCHER_REFUSED_EXIT_CODE) throw rsLaunchRefused();
-      const out = code === 0 ? JSON.parse(stdout || '{}') : {};
+      const out = code === 0 ? JSON.parse(stdout.replace(PAGE_TYPE_LINE, '') || '{}') : {};
       if (typeof out.content_html !== 'string' || !out.content_html.trim()) return undefined;
       return { contentHtml: out.content_html, ...(typeof out.page_type === 'string' ? { pageType: out.page_type } : {}) };
     } finally {
@@ -114,7 +139,7 @@ export async function extractMainContentWithRs(
   }
   let first: RsMainContent | undefined;
   try {
-    first = await runRs(bin, input, url, undefined, options.env);
+    first = await runRs(bin, input, url, options);
   } catch (error) {
     // 別の uid が使えないときは、rs_uid.ts が数えて知らせる。失敗とは数えない
     if (error instanceof ChildDropError) options.onUnavailable?.('content');
@@ -132,7 +157,7 @@ export async function extractMainContentWithRs(
   try {
     const marked = markImagesForRs(input, url);
     if (marked.images.length === 0) return first;
-    const second = await runRs(bin, marked.html, url, first.pageType, options.env);
+    const second = await runRs(bin, marked.html, url, { pageType: first.pageType, env: options.env });
     const restored = second ? restoreRsImages(first.contentHtml, second.contentHtml, marked.images) : undefined;
     return restored ? { ...first, contentHtml: restored } : first;
   } catch (error) {

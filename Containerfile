@@ -77,7 +77,11 @@ RUN git clone https://github.com/Murrough-Foley/rs-trafilatura /src \
     && cd /src && git checkout "$RS_TRAFILATURA_REV" \
     && rm -f rust-toolchain.toml
 COPY vendor/rs-trafilatura/Cargo.lock /src/Cargo.lock
-RUN cd /src && cargo build --release --locked --bin extract_stdin
+# early-page-type.patch は、判定したページの種類を、本文の抽出の前に 1 行で出すもの（中身は、そのファイルの先頭）
+COPY vendor/rs-trafilatura/early-page-type.patch /vendor/early-page-type.patch
+RUN cd /src && git apply /vendor/early-page-type.patch
+# 上流は release の設定を持たない。LTO と codegen-units=1 で、出力は同じまま約 2 割速く、約 1.4MB 小さくなる（ビルドは少し長い）
+RUN cd /src && CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 cargo build --release --locked --bin extract_stdin
 
 # Stage 3: Harvest Chromium and required dependencies (Debian Bookworm)
 FROM docker.io/library/debian:bookworm-slim AS browser-harvester

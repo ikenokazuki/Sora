@@ -1,0 +1,20 @@
+本文の抽出の前に、判定したページの種類を 1 行（{"page_type":"article"} など）で標準出力に出す。
+Sora は、記事のページでは Readability の本文を使い、抽出の本文を使わない。種類が先に分かれば、抽出が終わるのを待たずに済む
+（src/extractor/rs_trafilatura.ts の PAGE_TYPE_LINE）。種類を --page-type で渡されたときは出さない。抽出の結果は変わらない。
+
+diff --git a/src/extract.rs b/src/extract.rs
+index c4a3066..ddff45b 100644
+--- a/src/extract.rs
++++ b/src/extract.rs
+@@ -94,6 +94,11 @@ pub(crate) fn extract_content(html: &str, options: &Options) -> Result<ExtractRe
+     // Store detected page type in metadata
+     metadata.page_type = Some(detected_page_type.as_str().to_string());
+ 
++    // Sora: tell the caller the detected type before the (slow) extraction starts.
++    if options.page_type.is_none() {
++        println!("{{\"page_type\":\"{}\"}}", detected_page_type.as_str());
++    }
++
+     if cfg!(debug_assertions) {
+         eprintln!("DEBUG: Page type: {} (confidence: {:?})", detected_page_type, classification_confidence);
+     }
