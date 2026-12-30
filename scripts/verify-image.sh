@@ -28,6 +28,8 @@
 #  19. 静的取得の wreq-js（イメージの自前の native。vendor/wreq-js/body-cancel.patch を当てたもの）で、読み込みをやめた本文（取り消し・読みかけの取り消し・要求の時間切れ）の
 #      接続がすぐ閉じ、ふつうの読み込みは変わらない（scripts/wreq-cancel-check.ts）
 #  20. HTS の推測に使う zeiban の実行ファイル（/app/node_modules/zeiban-bin-linux-x64/zeiban）が、子の uid（64000）で、distroless の土台で動く
+#  21. Sora が起動する Chromium（イメージの版）が、タブを作るたびに、人が見ないブラウザ自身の画面（アドレスバーの候補など）を裏で読み込まない
+#      （読み込むと、1 ページあたり CPU を約 1 秒余分に使う。止める機能名は、版が上がると変わりうる。飛ばされたら何も確かめていないので、実行されたことも確かめる）
 # 使い方: scripts/verify-image.sh <イメージ>（どれかが失敗すれば、終了コードは 0 でない）。イメージは、この作業ツリーの Containerfile で作ったもの。
 # 公開のイメージには、bun も node_modules も無い（Sora の実行ファイルに入っている）。確認のスクリプトはソースから bun で動かすので、
 # 公開のイメージに、同じ Containerfile の prod-deps 段の bun と node_modules（本番依存と自前の native）を足した、確認用のイメージを作って使う。
@@ -273,3 +275,11 @@ docker run --rm \
 #     子は本文の抽出と同じ範囲の uid に落ちて起動するので、その uid（64000）で動かす。一式のフォルダを渡さないと、使い方を出して終わる
 zeiban_out="$(docker run --rm --user 64000:64000 --entrypoint /app/node_modules/zeiban-bin-linux-x64/zeiban "$image" 2>&1 || true)"
 grep -q '使い方: zeiban' <<<"$zeiban_out" || { echo "zeiban の実行ファイルが、イメージの中で動かない: $zeiban_out" >&2; exit 1; }
+
+# 21. ブラウザ自身の画面（browser_ui）を、裏で読み込まない
+hidden_ui=$(docker run --rm \
+  -e NODE_ENV=test -e SORA_DB_PATH=':memory:' \
+  -v "$PWD/src:/app/src:ro" \
+  --entrypoint /usr/local/bin/bun "$verify" test /app/src/browser_hidden_ui.test.ts --timeout 60000 2>&1) || { echo "$hidden_ui" >&2; exit 1; }
+echo "$hidden_ui"
+grep -qE '^ *1 pass$' <<<"$hidden_ui" || { echo "ブラウザ自身の画面の確認が、実行されていない（飛ばされた）" >&2; exit 1; }

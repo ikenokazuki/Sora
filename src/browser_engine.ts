@@ -335,6 +335,13 @@ const QUIET_SWITCHES = ['--disable-component-update', '--disable-domain-reliabil
 const QUIET_FEATURES = ['NetworkTimeServiceQuerying', 'AutofillServerCommunication', 'PreconnectToSearch', 'AimServerRequestOnStartupEnabled', 'OptimizationHints', 'MediaRouter'];
 
 /**
+ * 人が見ない、アドレスバーの候補の画面（chrome://omnibox-popup.top-chrome/ と、その AI モードの版）を止める機能名。Chromium 156 は、文脈を作るたびに、
+ * この 2 つを裏で読み込み、描画のプロセスを 1 つ余分に使う（空のページの描画で、CPU の約 1.5 秒のうち約 1 秒が、これだった。2026-12-30 に実測）。
+ * 名前の無い版では無視される。ページから見える値は変わらない。戻っていないことは browser_hidden_ui.test.ts が確かめる（イメージの Chromium でも。scripts/verify-image.sh の 21）
+ */
+const HIDDEN_UI_FEATURES = ['WebUIOmniboxPopup', 'WebUIOmniboxAimPopup'];
+
+/**
  * SORA_BROWSER_LOW_MEMORY（既定は無効。呼び出しのたびに読む）。true・1・on・yes（大文字小文字・前後の空白は問わない）で、Chromium を
  * 低メモリ端末のモード（--enable-low-end-device-mode）で起動する。描画中のピークの PSS 合計が、ページを 1 つずつ開いて
  * 約 18%・3 ページ同時で約 14% 下がる（同梱の Chromium 156 で実測）。待機中の常駐量は変わらない。
@@ -458,7 +465,7 @@ async function launchStealthChromium(proxy: string | undefined, bypass: string |
     // ページと関係なく、自分から Google へ出す通信を止める（QUIET_SWITCHES・QUIET_FEATURES）
     ...QUIET_SWITCHES,
     // TLS の ClientHello と Accept を、静的取得（wreq-js の、名乗る版のプロファイル）に揃える（理由は WREQ_ALIGN_FEATURES）。自分から出す通信の機能名も、同じ 1 つにまとめる
-    `--disable-features=${[...wreqAlignDisabledFeatures(profileMajor), ...QUIET_FEATURES].join(',')}`,
+    `--disable-features=${[...wreqAlignDisabledFeatures(profileMajor), ...QUIET_FEATURES, ...HIDDEN_UI_FEATURES].join(',')}`,
   ];
   if (userAgent) args.push(`--user-agent=${userAgent}`);
   // 出口のゲートウェイを使うときは、すべての通信を、ゲートウェイに通す（使うときに、初めて起動する）。使わないときは、運用者のプロキシを、そのまま渡す。

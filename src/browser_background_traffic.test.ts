@@ -13,6 +13,8 @@ import { withEnv } from './test_fixtures/env.js';
  */
 
 const QUIET_SWITCHES = ['--disable-background-networking', '--disable-component-update', '--disable-domain-reliability', '--disable-sync', '--disable-breakpad', '--disable-client-side-phishing-detection', '--metrics-recording-only', '--no-first-run', '--gcm-checkin-url=invalid:'];
+/** 人が見ない、アドレスバーの候補の画面（タブを作るたびに、描画のプロセスを 1 つ使って読み込む） */
+const HIDDEN_UI_FEATURES = ['WebUIOmniboxPopup', 'WebUIOmniboxAimPopup'];
 const QUIET_FEATURES = ['NetworkTimeServiceQuerying', 'AutofillServerCommunication', 'PreconnectToSearch', 'AimServerRequestOnStartupEnabled', 'OptimizationHints', 'MediaRouter'];
 
 /** puppeteer が Chromium に渡す並び（computeLaunchArguments と同じ: 既定から ignoreDefaultArgs を外し、Sora の args を足す。--disable-features はまとめられる） */
@@ -52,7 +54,7 @@ describe('起動引数', () => {
       const disabled = args.filter((arg) => arg.startsWith('--disable-features='));
       expect(disabled, level).toHaveLength(1);
       const features = disabled[0].slice('--disable-features='.length).split(',');
-      for (const feature of [...QUIET_FEATURES, 'TLSTrustAnchorIDs', 'JXLImageFormat']) expect(features, `${level} ${feature}`).toContain(feature);
+      for (const feature of [...QUIET_FEATURES, ...HIDDEN_UI_FEATURES, 'TLSTrustAnchorIDs', 'JXLImageFormat']) expect(features, `${level} ${feature}`).toContain(feature);
       // ページから見える指定は、そのまま
       for (const flag of ['--window-size=1920,1080', '--accept-lang=ja-JP,ja,en-US,en', '--disable-blink-features=AutomationControlled']) expect(args, level).toContain(flag);
       expect(args.some((arg) => arg.startsWith('--user-agent='))).toBe(true);
