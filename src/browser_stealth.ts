@@ -349,6 +349,46 @@ export async function inlineShadowDomContent(page: Page): Promise<void> {
 /** 通信静止（networkidle）を待つ上限。超えたら現在の DOM で本文取得へ進む。 */
 const NETWORK_IDLE_CAP_MS = 5000;
 
+/** 本文を運びうる取得を待つ上限（1 つの取得は始まってから、全体は画面が静まってから） */
+const CONTENT_REQUEST_WAIT_MS = 2000;
+/** 本文を運びうる要求の種類（画像・フォント・計測の ping などは、待たない） */
+const CONTENT_REQUEST_TYPES = new Set(['xhr', 'fetch', 'script']);
+
+/**
+ * 主のフレームの、まだ終わっていない、本文を運びうる要求と、始まった時刻の一覧（ページが閉じるまで更新し続ける）。ページを作ったら、最初に（setupPageSecurity より先に）
+ * 呼ぶ: puppeteer は request の受け口を、登録した順に、前のものが終わってから呼ぶので、後に登録すると、宛先を検査している間の要求が見えない
+ */
+function trackContentRequests(page: Page): ReadonlyMap<HTTPRequest, number> {
+  const inflight = new Map<HTTPRequest, number>();
+  const ended = new WeakSet<HTTPRequest>(); // 終わりの知らせが、始まりより先に届くことがある
+  page.on('request', (request) => {
+    // 枠（iframe）の中身は本文に入らないので、枠の中の要求は数えない（枠が作り直されると、終わりの知らせも来ない）
+    if (request.frame() === page.mainFrame() && CONTENT_REQUEST_TYPES.has(request.resourceType()) && !ended.has(request)) inflight.set(request, Date.now());
+  });
+  const onEnd = (request: HTTPRequest) => {
+    ended.add(request);
+    inflight.delete(request);
+  };
+  page.on('requestfinished', onEnd);
+  page.on('requestfailed', onEnd);
+  return inflight;
+}
+
+/**
+ * ページの下までスクロールして、見えている本文が静まるのを待つ。本文を運びうる取得（スクロールで始まった続きの段など）が残っていれば、終わるのを待って、もう一度静まるのを待つ
+ * （取得したスクリプトや段が、次の取得を始めることもあるので、残らなくなるまで繰り返す）。始まってから長く続いている取得（ロングポーリングなど）は待たない
+ */
+async function scrollAndSettle(page: Page, inflight: ReadonlyMap<HTTPRequest, number>, remaining: () => number): Promise<void> {
+  await autoScrollPage(page);
+  await waitForDomStable(page, 800, Math.min(5000, remaining()));
+  const until = Date.now() + Math.min(CONTENT_REQUEST_WAIT_MS, remaining());
+  const pending = () => Date.now() < until && [...inflight.values()].some((started) => Date.now() - started < CONTENT_REQUEST_WAIT_MS);
+  while (pending()) {
+    while (pending()) await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitForDomStable(page, 800, Math.max(0, until - Date.now()));
+  }
+}
+
 /** Sora の守り（ページの要求の割り込み）が断った移動の誤りと、mode: "fast" の事前検査と同じ文（REST では 403 SSRF_BLOCKED） */
 const BLOCKED_NAVIGATION: Record<string, string> = {
   ERR_ACCESS_DENIED: 'プライベートネットワークまたは安全でないホストへのアクセスは遮断されています（転送先を含む）',
@@ -564,6 +604,7 @@ async function renderWithStealthBrowser(
 
     try {
       const page: Page = await context.newPage();
+      const contentRequests = trackContentRequests(page);
       const scopedHeaders = headers && Object.keys(headers).length > 0 ? { origin: new URL(url).origin, headers } : undefined;
       await setupPageSecurity(page, !needScreenshot && !clipSelector, scopedHeaders);
       await applyStealthEvasions(page);
@@ -675,8 +716,7 @@ async function renderWithStealthBrowser(
           await humanMouseMove(page, x1, y1, x2, y2);
         } catch {}
 
-        await autoScrollPage(page);
-        await waitForDomStable(page, 800, Math.min(5000, remaining()));
+        await scrollAndSettle(page, contentRequests, remaining);
         /** 本文を読み始めた文書（読んだあとで別の文書へ移ったら、失敗にする） */
         let readFrom = '';
         const captureHtml = async () => {

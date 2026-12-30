@@ -2,6 +2,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { closeSharedBrowser, getBrowser, resolveChromiumPath } from './browser_engine.js';
 import { inlineShadowDomContent, waitForDomStable } from './browser_stealth.js';
 import { scrapeUrl } from './scraper.js';
+import { withEnv } from './test_fixtures/env.js';
 
 afterAll(closeSharedBrowser);
 
@@ -140,4 +141,68 @@ describe.skipIf(!resolveChromiumPath())('browser content readiness', () => {
       server.stop(true);
     }
   }, 16000);
+
+  /** 下までスクロールすると、続きの段を取りに行くページ。more は、その応答（/more・/chunk.js） */
+  const scrollPage = (onVisible: string) =>
+    `<html><head><meta charset="utf-8"><title>一覧</title></head><body><main><h1>上の段</h1>${'<p style="height:160px">最初の応答に入っている本文です。スクロールしないと、続きは出ません。</p>'.repeat(14)}<div id="end" style="height:10px"></div><section id="more"></section></main><script>
+      const show = (text) => { document.getElementById('more').innerHTML = text; };
+      new IntersectionObserver((entries, observer) => { if (entries[0].isIntersecting) { observer.disconnect(); ${onVisible} } }).observe(document.getElementById('end'));
+    </script></body></html>`;
+  async function scrapeLocal(routes: (pathname: string) => Response | Promise<Response>): Promise<{ content: string; ms: number }> {
+    const server = Bun.serve({ port: 0, idleTimeout: 30, fetch: (req) => routes(new URL(req.url).pathname) });
+    try {
+      return await withEnv({ SORA_FETCH_ALLOW_PRIVATE_NETWORK: 'true' }, async () => {
+        const started = Date.now();
+        const result = await scrapeUrl({ tenantId: 'legacy', url: `http://127.0.0.1:${server.port}/`, mode: 'browser', timeoutMs: 15000, noCache: true });
+        return { content: result.content ?? '', ms: Date.now() - started };
+      });
+    } finally {
+      server.stop(true);
+    }
+  }
+  const html = (body: string) => new Response(body, { headers: { 'Content-Type': 'text/html; charset=utf-8' } });
+  const later = async (ms: number, response: () => Response) => {
+    await Bun.sleep(ms);
+    return response();
+  };
+
+  test('スクロールで始まった取得が遅れて届く段も、本文に入る', async () => {
+    const { content } = await scrapeLocal((path) =>
+      path === '/more' ? later(900, () => html('<h2>下の段</h2><p>遅れて届いた続きの本文です。</p>')) : html(scrollPage(`fetch('/more').then((r) => r.text()).then(show);`)),
+    );
+    expect(content).toContain('遅れて届いた続きの本文です。');
+  }, 30000);
+
+  test('スクロールで読み込んだスクリプトが、そのあとで取りに行く段も、本文に入る', async () => {
+    const { content } = await scrapeLocal((path) => {
+      if (path === '/chunk.js') return later(500, () => new Response(`fetch('/more').then((r) => r.text()).then(show);`, { headers: { 'Content-Type': 'text/javascript' } }));
+      if (path === '/more') return later(500, () => html('<h2>下の段</h2><p>スクリプトが取りに行った続きの本文です。</p>'));
+      return html(scrollPage(`document.head.append(Object.assign(document.createElement('script'), { src: '/chunk.js' }));`));
+    });
+    expect(content).toContain('スクリプトが取りに行った続きの本文です。');
+  }, 30000);
+
+  test('スクロールの前に始まって、本文を読むころにまだ続いている取得も、始まってから少しの間は待つ', async () => {
+    const { content } = await scrapeLocal((path) =>
+      path === '/more' ? later(1700, () => html('<p>開いてすぐ取りに行った続きの本文です。</p>')) : html(scrollPage('') + `<script>fetch('/more').then((r) => r.text()).then(show);</script>`),
+    );
+    expect(content).toContain('開いてすぐ取りに行った続きの本文です。');
+  }, 30000);
+
+  test('前から長く続く取得（ロングポーリングなど）と、枠（iframe。中身は本文に入らない）の中の取得は待たず、スクロールで始まって終わらない取得も、上限で打ち切る', async () => {
+    const hang = () => new Promise<Response>(() => {});
+    await scrapeLocal(() => html(scrollPage(''))); // ブラウザの起動の時間を、比べる時間に入れない
+    const quiet = await scrapeLocal(() => html(scrollPage('')));
+    const before = await scrapeLocal((path) => (path === '/hang' ? hang() : html(scrollPage('') + `<script>fetch('/hang')</script>`)));
+    const during = await scrapeLocal((path) => (path === '/hang' ? hang() : html(scrollPage(`fetch('/hang');`))));
+    const framed = await scrapeLocal((path) => {
+      if (path === '/hang') return hang();
+      if (path === '/frame') return html(`<script>fetch('/hang')</script>`);
+      return html(scrollPage(`document.body.append(Object.assign(document.createElement('iframe'), { src: '/frame' }));`));
+    });
+    for (const { content } of [quiet, before, framed, during]) expect(content).toContain('最初の応答に入っている本文です。');
+    expect(before.ms - quiet.ms).toBeLessThan(1500);
+    expect(framed.ms - quiet.ms).toBeLessThan(1500);
+    expect(during.ms - quiet.ms).toBeLessThan(4000);
+  }, 60000);
 });
