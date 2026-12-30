@@ -135,6 +135,7 @@ Yahoo 上流の 429 対策として、プロセス全体で 1 つのコントロ
   - rs-trafilatura の本文の HTML には画像が入りません。記事以外の種類で画像のあるページでは、画像の後ろに目印の 1 字を置いた HTML でもう一度取り出し、本文の文字が 1 回目と同じときだけ、目印を画像に戻します（`src/extractor/rs_images.ts`）。`includeMedia: false` のときは戻しません（`scrape`（`url`・`urls`）・`crawl_site` は、この引数を取って渡します。`search_deep` は、`includeMedia` が false のときだけ、ページを取る `scrape` にも false を渡します。`search_deep` の `includeMedia` の既定は true で、省いたときも true として扱います）。画像の一覧（`images`）は、今までどおりページ全体から取ります。
 - 振り分け:
   - 「記事」と判定されたページでは、Readability の本文を使います。Readability の本文が 200 字未満のときだけ、rs-trafilatura の本文に替えます。
+  - 抽出のコマンドが動いている間に、Sora は結果を待たない仕事（メタデータ・リンク・画像・表）を進めます。イメージのコマンドは、本文の抽出の前にページの種類を 1 行で出します（`vendor/rs-trafilatura/early-page-type.patch`）。「記事」と分かれば、そこでコマンドを止めて Readability に進みます。Readability の本文が 200 字未満のときだけ、抽出を最後までやり直します。
   - ほかの種類と判定されたページでは、rs-trafilatura の本文を使います。一覧・予定・掲示板・商品のページでは、rs-trafilatura が強いためです。
   - コマンドが無い・失敗した・5 秒を超えたときは、Readability だけを使います。手元の開発環境と CI のテストは、こちらの経路で動きます。
 - Readability の経路では、次の 2 つの救済を行います。

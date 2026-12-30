@@ -6,7 +6,7 @@ import { envPath } from './config.js';
 import { extractMainContentWithRs } from './extractor/rs_trafilatura.js';
 import { withExtractionUid } from './extractor/rs_uid.js';
 import { CONVERT_CHILD_MAX_OUTPUT_BYTES, type ConvertRequest, type ConvertWant, ConvertDoneSchema, ConvertErrorSchema, encodeConvertRequest } from './html_convert_protocol.js';
-import { convertHtmlToMarkdown } from './html_parser.js';
+import { convertWhileExtracting, type HtmlConversion, prepareHtmlConversion } from './html_parser.js';
 
 export type { ConvertWant };
 import { detectMemoryLimitBytes } from './memory_limit.js';
@@ -80,8 +80,8 @@ export function rememberLast<T>(check: (html: string, url: string) => Promise<T>
 // 変換を動かす（本体の中か、別プロセスか）
 // ==========================================
 
-/** 変換の結果（html_parser.ts の convertHtmlToMarkdown の戻り値） */
-export type ConvertResult = ReturnType<typeof convertHtmlToMarkdown>;
+/** 変換の結果（html_parser.ts の戻り値） */
+export type ConvertResult = HtmlConversion;
 
 /** 本文の抽出（rs-trafilatura）が使えず、結果が変わりうるときに、応答の warnings に書く文。内部の設定は書かない（理由は、運用者向けのログに出る） */
 export const RS_UNAVAILABLE_WARNINGS = {
@@ -210,24 +210,14 @@ function childCommandFor(options: ConvertOptions, level: IsolationLevel): string
 /** このプロセスの中で、本文の抽出（頼まれたら）と変換をする（今までのやり方） */
 async function convertInProcess(input: ConvertInput, options: ConvertOptions): Promise<{ parsed: ConvertResult; warnings: string[] }> {
   const warnings: string[] = [];
-  const rsMain = options.mainContent
-    ? await extractMainContentWithRs(input.html, input.url, undefined, {
-        ...options.mainContent,
-        onUnavailable: (missed) => warnings.push(RS_UNAVAILABLE_WARNINGS[missed]),
-      })
-    : undefined;
-  const parsed = convertHtmlToMarkdown(
-    input.html,
-    input.url,
-    input.maxChars,
-    input.isRendered ?? false,
-    input.onlyMainContent ?? true,
-    input.selectors,
-    input.removeSelectors,
-    input.stripLinks,
-    input.keepDataImages ?? false,
-    rsMain,
-  );
+  const prepare = () =>
+    prepareHtmlConversion(input.html, input.url, input.maxChars, input.onlyMainContent ?? true, input.selectors, input.removeSelectors, input.stripLinks, input.keepDataImages ?? false);
+  const parsed = options.mainContent
+    ? await convertWhileExtracting(
+        (run) => extractMainContentWithRs(input.html, input.url, undefined, { ...options.mainContent, ...run, onUnavailable: (missed) => warnings.push(RS_UNAVAILABLE_WARNINGS[missed]) }),
+        prepare,
+      )
+    : prepare().finish();
   return { parsed, warnings };
 }
 
