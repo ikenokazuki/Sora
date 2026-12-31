@@ -1069,7 +1069,7 @@ const UNSEEN_STYLE = /(?:^|;)\s*(?:visibility\s*:\s*hidden|(?:opacity|font-size)
 
 /**
  * 本文にしない要素（スクリプト・広告・Cookie の案内など）と、見えない要素を外す。
- * hidden・opacity:0 などは、スクリプトがあとで見せる本文にも付く（少しずつ届くページ、ふわっと出す演出）。ページの文章のほとんどが
+ * hidden・opacity:0 などは、スクリプトがあとで見せる本文にも付く（少しずつ届くページ、ふわっと出す演出）。ページの字のほとんどが
  * その中にあるときは、外さない。display:none と aria-hidden は、閉じた窓やメニューが多いので、いつも外す
  */
 function removeNoise($: cheerio.CheerioAPI, removeSelectors: string[] = []): void {
