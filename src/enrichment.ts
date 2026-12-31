@@ -34,7 +34,7 @@ import { INTENT_ATTRIBUTE_TERMS_LIST } from './retrieval/lexicons/temporal.js';
 
 import { estimateTokens } from './text_tokens.js';
 import { errorKind } from './errors.js';
-import { MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages } from './markdown_links.js';
+import { condenseMarkdown, MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages } from './markdown_links.js';
 export { estimateTokens, replaceMarkdownImages };
 
 /** Markdown 構文（コードブロックやテーブル）を壊さずに安全に切り詰める */
@@ -254,6 +254,8 @@ const LOW_SCORE_RATIO = 0.25;
 // 候補にする（長い段落は文でまとめる）。答えが窓の外の段落にあるのを拾う。選んだ窓と塊は節ごとに 1 つのハイライトにまとめる。
 // 文で切れずにこの 2 倍を超えた塊（. や ．で文を終える英語・論文の段落など）は候補にしない（先頭 3 件は字数を確かめないので、目安を大きく超える）
 const SPLIT_CHUNK_CHARS = 300;
+// ハイライトに残すリンクの URL の長さの上限（これより長い URL は、検索語を含むリンクでも外す）
+const HIGHLIGHT_LINK_MAX_CHARS = 160;
 // MMR の重み λ（1 に近いほど関連度を重んじ、0 に近いほど重複を避ける）
 const MMR_LAMBDA = 0.7;
 
@@ -293,7 +295,12 @@ export function extractQueryHighlightDetails(
   const terms = extractTermsWithBigrams(query);
   // 節の切り分けは parseMarkdownSections（先頭のメタデータ・「📍 階層」「📅」の目印の行・リンク先のホストが多いリンクだけの段落（言語の一覧など）を外し、
   // リストの中の見出しも見出しとして扱う）
-  const sections = parseMarkdownSections(content);
+  // 点を付ける前に、画像とリンクの URL を外す（URL が字数の目安を使い、答えの節が外れていた）。続きを開く手がかりになる、検索語を含むリンクの URL は残す
+  const linkWords = coverageWords(query).filter((word) => word.length >= 2);
+  const keepLink = (label: string, url: string) => url.length <= HIGHLIGHT_LINK_MAX_CHARS && linkWords.some((word) => label.toLowerCase().includes(word));
+  const sections = parseMarkdownSections(content)
+    .map((sec) => ({ ...sec, heading: condenseMarkdown(sec.heading), fullText: condenseMarkdown(sec.fullText, keepLink) }))
+    .filter((sec) => sec.fullText);
   const blocks: HeadingBlock[] = sections.map((sec) => {
     const headingPath = sec.heading ? sec.heading.split(' > ') : [];
     return { headingPath, nearestHeading: headingPath[headingPath.length - 1] ?? '', depth: sec.headingLevel, body: sec.fullText };

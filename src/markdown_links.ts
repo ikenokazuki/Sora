@@ -50,3 +50,114 @@ export function markdownLinkChars(markdown: string): number {
   for (const match of markdown.matchAll(COUNT_LINK_RE)) if (match[1] !== undefined) total += match[0].length;
   return total;
 }
+
+const LABEL_MAX_CHARS = 2000;
+const DEST_MAX_CHARS = 4096;
+/** 消した記法の跡。跡しか残らない行は、行ごと消す */
+const REMOVED = '\0';
+const REMOVED_LINE_RE = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?\0[ \t\0]*(?:\n[ \t]*\n|\n|$)/gm;
+
+/** リンク先の中身から URL を取る（題は捨てる）。URL と題の形でなければ undefined（「配列[i](引数 2 つ)」など） */
+function destUrl(dest: string): string | undefined {
+  const trimmed = dest.trim();
+  const space = trimmed.search(/\s/);
+  if (space < 0) return trimmed || undefined;
+  const title = trimmed.slice(space).trim();
+  return title.length > 1 && (title[0] === '"' || title[0] === "'") && title.endsWith(title[0]) ? trimmed.slice(0, space) : undefined;
+}
+
+/** バッククォートの並びの位置から、コードの終わり（同じ長さの次の並びの後ろ）。段落をまたぐ短い並びは、コードにしない */
+function codeSpanEnds(markdown: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const last = new Map<number, number>();
+  for (const { 0: run, index } of markdown.matchAll(/\\[\s\S]|`+/g)) {
+    if (run[0] === '\\') continue;
+    const start = last.get(run.length);
+    if (start !== undefined && (run.length >= 3 || !markdown.slice(start, index).includes('\n\n'))) {
+      ends.set(start, index + run.length);
+      last.delete(run.length);
+    } else last.set(run.length, index);
+  }
+  return ends;
+}
+
+/**
+ * 抜粋に入れる形の Markdown にする。画像は「[画像: alt]」（alt が無ければ消す）、リンクは文字だけにし、keepLink が選んだリンクだけ URL を残す。
+ * 見出しで切れて片方だけ残ったリンクの記法も消す。コードと、リンクでない括弧は変えない。
+ * 時間は長さに比例する: `(` と `)` の対とコードの範囲を先に 1 回で求め、長い文字（LABEL_MAX_CHARS 超）のリンクは、文字を組み立て直さない
+ */
+export function condenseMarkdown(markdown: string, keepLink?: (label: string, url: string) => boolean): string {
+  if (!markdown.includes('[') && !markdown.includes('](')) return markdown;
+  const closeOf = new Int32Array(markdown.length);
+  const parens: number[] = [];
+  for (let i = 0; i < markdown.length; i++) {
+    const c = markdown[i];
+    if (c === '\\') i++;
+    else if (c === '(') parens.push(i);
+    else if (c === ')' && parens.length > 0) closeOf[parens.pop() as number] = i;
+  }
+  const codeEnds = codeSpanEnds(markdown);
+  const out: string[] = [];
+  const open: Array<{ at: number; length: number; image: boolean }> = [];
+  let length = 0;
+  let removed = false;
+  const push = (text: string) => {
+    if (!text) return;
+    out.push(text);
+    length += text.length;
+  };
+  const drop = () => {
+    removed = true;
+    push(REMOVED);
+  };
+  const closeLink = (url: string) => {
+    const { at, length: before, image } = open.pop() as (typeof open)[number];
+    if (length - before > LABEL_MAX_CHARS) {
+      out[at] = image ? '[画像: ' : '';
+      if (image) push(']');
+      return;
+    }
+    const label = out.slice(at + 1).join('').replaceAll(REMOVED, '').trim();
+    out.length = at;
+    length = before;
+    if (!label) drop();
+    else if (image) push(`[画像: ${label}]`);
+    else push(keepLink?.(label, url) ? `[${label}](${url})` : label);
+  };
+
+  const token = /\\[\s\S]?|`+|!?\[|\]/g;
+  let from = 0;
+  for (let m = token.exec(markdown); m; m = token.exec(markdown)) {
+    push(markdown.slice(from, m.index));
+    from = token.lastIndex;
+    const mark = m[0];
+    if (mark[0] === '`') {
+      from = codeEnds.get(m.index) ?? from;
+      push(markdown.slice(m.index, from));
+    } else if (mark.endsWith('[') && mark[0] !== '\\') {
+      open.push({ at: out.length, length, image: mark[0] === '!' });
+      push(mark);
+    } else if (mark === ']') {
+      const end = markdown[from] === '(' ? closeOf[from] : 0;
+      const url = end > 0 && end - from <= DEST_MAX_CHARS ? destUrl(markdown.slice(from + 1, end)) : undefined;
+      if (url === undefined || (open.length === 0 && !/^(?:https?:|mailto:|tel:|\/)/i.test(url))) {
+        open.pop();
+        push(mark);
+      } else {
+        from = end + 1;
+        if (open.length > 0) closeLink(url);
+        else drop();
+      }
+    } else push(mark);
+    token.lastIndex = from;
+  }
+  push(markdown.slice(from));
+  // 閉じないまま残った「[」のうち、後ろが改行か終わりのもの（見出しで切れたリンクの書き出し）
+  for (const { at } of open) {
+    if (at + 1 < out.length && !/^[ \t]*\n/.test(out[at + 1])) continue;
+    out[at] = REMOVED;
+    removed = true;
+  }
+  const text = out.join('');
+  return removed ? text.replace(REMOVED_LINE_RE, '').replaceAll(REMOVED, '').trim() : text;
+}

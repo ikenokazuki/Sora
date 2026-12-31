@@ -45,7 +45,8 @@ describe('parseMarkdownSections のナビの段落', () => {
     // 検索語に合うその節が、1 番目のハイライトに選ばれる
     const { highlights } = extractQueryHighlightDetails(md, 'シングル 曲');
     expect(highlights[0]).toContain('## 歌手A > シングル');
-    expect(highlights[0]).toContain('[曲0](https://example.com/songs/0)');
+    // ハイライトでは、検索語（2 字以上）を含まないリンクは文字だけになる
+    expect(highlights[0]).toContain('- 曲0\n- 曲1\n');
   });
 
   test('ホストに数えないもの（相対のリンク・メール・電話・読めない URL）と、同じホストの重なり', () => {

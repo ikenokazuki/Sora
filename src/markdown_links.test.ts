@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages, stripMarkdownLinks } from './markdown_links.js';
+import { condenseMarkdown, MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages, stripMarkdownLinks } from './markdown_links.js';
 
 // 前の正規表現（二乗の時間）。今の形は、当たらないときにラベルを読み飛ばすだけで、結果は同じになるはず
 const MD_ALT = String.raw`([^\]\\]*(?:\\.[^\]\\]*)*)`;
@@ -72,5 +72,40 @@ describe('長い並びでも、時間が長さに比例する', () => {
     stripMarkdownLinks(s);
     markdownLinkChars(s);
     expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe('condenseMarkdown（抜粋に入れる形にする）', () => {
+  test('画像は alt だけ、リンクは文字だけにする', () => {
+    expect(condenseMarkdown('![富士山](https://a.jp/f.jpg "題") と [公式サイト](https://a.jp/x "題") と ![](https://a.jp/i.png)。')).toBe('[画像: 富士山] と 公式サイト と 。');
+    expect(condenseMarkdown('[ ![対局](https://a.jp/p.jpg?type=medium) 第3局 藤井竜王が3連勝 ](https://a.jp/s/39/)')).toBe('[画像: 対局] 第3局 藤井竜王が3連勝');
+    expect(condenseMarkdown('[富士山 (山)](https://ja.wikipedia.org/wiki/富士山_(曖昧さ回避)) の [\\[1\\]](https://a.jp/#1)')).toBe('富士山 (山) の \\[1\\]');
+    expect(condenseMarkdown('- [](https://a.jp/empty)\n- [ ![](https://a.jp/i.png) ](https://a.jp/)\n- 残る')).toBe('- 残る');
+  });
+
+  test('keepLink が選んだリンクだけ URL を残す（題は外す）', () => {
+    const keep = (label: string, url: string) => label.includes('申請') && url.length < 40;
+    expect(condenseMarkdown('[申請の手引き](https://a.jp/guide "題")・[お知らせ](https://a.jp/news)', keep)).toBe('[申請の手引き](https://a.jp/guide)・お知らせ');
+    expect(condenseMarkdown(`[申請](https://a.jp/${'x'.repeat(60)})`, keep)).toBe('申請');
+  });
+
+  test('見出しで切れたリンクの、残った記法を外す', () => {
+    expect(condenseMarkdown('最新のニュースです。\n\n](https://a.jp/news/1)\n\n次の本文。\n\n[\n')).toBe('最新のニュースです。\n\n次の本文。');
+  });
+
+  test('コードと、リンクでない括弧は変えない', () => {
+    const code = '`handlers[name](req)` と\n\n```js\nhandlers[name](req);\n![x](y)\n```\n\n[音楽] 拍手 [1] (注) \\[a\\](b) 配列[i](引数 2 つ)';
+    expect(condenseMarkdown(code)).toBe(code);
+    expect(condenseMarkdown('``a[`](b)`` と [c](https://a.jp)')).toBe('``a[`](b)`` と c');
+  });
+
+  const n = 200_000;
+  test.each([['['], [']('], ['[a]('], ['[]()'], ['![a]('], ['`'], ['``a`'], ['```\n'], ['(' ], ['[(']])('%j の長い並びでも、すぐ終わる', (unit) => {
+    const text = unit.repeat(Math.ceil(n / unit.length));
+    const nested = `${unit.repeat(n / 10)}${'x'.repeat(n / 2)}${'](https://a.jp)'.repeat(n / 20)}`;
+    const start = performance.now();
+    condenseMarkdown(text, () => true);
+    condenseMarkdown(nested, () => true);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
