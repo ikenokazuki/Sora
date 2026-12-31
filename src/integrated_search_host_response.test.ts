@@ -7,7 +7,7 @@ import {
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 
 /** 短いページは全文を返すので、ハイライトを返すページはこの長さを足す */
-const LONG = `\n\n## 沿革\n\n${'この施設は長い歴史を持ちます。'.repeat(120)}`;
+const LONG = `\n\n## 沿革\n\n${'この施設は長い歴史を持ちます。'.repeat(150)}`;
 
 function baseItem() {
   return {
@@ -121,13 +121,13 @@ describe('integrated search Host response', () => {
     expect(budgeted.highlights).toEqual(item.highlights);
     expect(budgeted.markdown).toBeUndefined();
     // 本文の 0.8 倍のハイライトは、本文を省いて返す
-    const shorter = { ...baseItem(), markdown: 'a'.repeat(2000), highlights: ['a'.repeat(1600)] };
+    const shorter = { ...baseItem(), markdown: 'a'.repeat(2500), highlights: ['a'.repeat(2000)] };
     const kept = projectIntegratedSearchEvidenceItem(shorter, { responseMode: 'evidence' });
     expect(kept.highlights).toEqual(shorter.highlights);
     expect(kept.markdown).toBeUndefined();
   });
 
-  describe('短いページ（画像とリンクの URL を外して 1,600 字以下）は、ハイライトの代わりに全文を返す', () => {
+  describe('短いページ（画像とリンクの URL を外して 2,000 字以下）は、ハイライトの代わりに全文を返す', () => {
     const page = '# 図書館の案内\n\n![外観の写真](https://example.com/images/library-exterior-2026-large.jpg)\n\n[トップページ](https://example.com/top/index.html?from=guide) へ戻る\n\n## 開館時間\n\n平日は9時から20時までです。\n\n## 休館日\n\n毎週月曜日と年末年始は休みます。\n\n[開館時間の変更](https://example.com/news/hours)';
     const whole = '# 図書館の案内\n\n[画像: 外観の写真]\n\nトップページ へ戻る\n\n## 開館時間\n\n平日は9時から20時までです。\n\n## 休館日\n\n毎週月曜日と年末年始は休みます。\n\n[開館時間の変更](https://example.com/news/hours)';
     const item = { ...baseItem(), markdown: page, highlights: ['## 開館時間\n\n平日は9時から20時までです。'] };
@@ -139,10 +139,17 @@ describe('integrated search Host response', () => {
       expect(project().highlights).toBeUndefined();
     });
 
-    test('URL を外すと 1,600 字以下になるページも同じ', () => {
+    test('2,000 字ちょうどのページまで', () => {
+      const long = (chars: number) => `# 開館時間\n\n${'あ'.repeat(chars - 8)}`;
+      expect(long(2000)).toHaveLength(2000);
+      expect(project({ markdown: long(2000) }).markdown).toBe(long(2000));
+      expect(project({ markdown: long(2001) }).markdown).toBeUndefined();
+    });
+
+    test('URL を外すと 2,000 字以下になるページも同じ', () => {
       const links = Array.from({ length: 30 }, (_, i) => `- [支店${i}](https://example.com/branches/detail/index.html?branch=${i}&lang=ja&utm_source=list)`).join('\n');
       const long = `${page}\n\n${links}`;
-      expect(long.length).toBeGreaterThan(1600);
+      expect(long.length).toBeGreaterThan(2000);
       expect(project({ markdown: long }).markdown).toContain('- 支店29');
       expect(project({ markdown: long }).markdown).not.toContain('utm_source');
     });

@@ -304,7 +304,7 @@ export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' 
 const HIGHLIGHT_SEPARATOR = '\n\n---\n\n';
 
 /**
- * ハイライトの合計を maxChars に収める。ハイライトは全文から選ぶので、窓で切らない表・コードの節や文が 1 つの節は maxChars より大きい。
+ * ハイライトの合計を maxChars に収める。ハイライトは全文から選ぶので、窓で切らないコードの節や文が 1 つの節は、maxChars より大きいことがある。
  * つないだ字数（区切りの分も、残す件数に合わせて数える）が収まるように、次の順で確保する:
  * 1. HIGHLIGHT_CHAR_BUDGET 以下のふつうのハイライトを、出力の順に丸ごと。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外す）、
  *    そこでやめる（その後ろのふつうのハイライトは外す）

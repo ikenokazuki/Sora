@@ -1,4 +1,4 @@
-import { evidenceCondenser, HIGHLIGHT_CHAR_BUDGET, replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
+import { evidenceCondenser, replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
 import { isNavBlock } from './extractor/markdown_sections.js';
 import { splitFrontMatter } from './front_matter.js';
 import { isXUrl } from './x_source_isolation.js';
@@ -33,18 +33,22 @@ function hasCanonicalHighlights(item: Record<string, any>): boolean {
 // ハイライトが本文のこの割合以上なら、本文を省いてもほとんど減らない。ハイライトの代わりに本文を返す（窓で切った根拠より答えを落とさない）。
 // 保存した実ページの 76 問では、0.75 から 0.85 に上げても答えの残る結果は変わらず、evidence のトークンが減る
 const MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO = 0.85;
+/**
+ * この字数以下のページは、いつも全文を返す。ハイライトの字数の目安（1,600 字）に近い長さのページで節を選ぶと、字数はほとんど減らずに、
+ * 答えの節や条件の書かれた節が落ちる（docs/evaluations/v4-highlights/results.md）
+ */
+const WHOLE_PAGE_MAX_CHARS = 2000;
 /** 先頭のメタデータのうち、結果の欄（publishedTime・author・siteName）と同じ行だけのもの */
 const DUPLICATED_FRONT_MATTER = /^---\n(?:(?:publishedTime|author|siteName): .*\n)+---\n+/;
 
 /**
- * ハイライトの代わりに返す、画像とリンクの URL を外した全文。ハイライトの字数の目安に収まる短いページか、ハイライトとほぼ同じ長さのページだけ。
- * 目安より短いページで節を選ぶと、字数はほとんど減らずに、答えの節や条件の書かれた節が落ちる（docs/evaluations/v4-highlights/results.md）
+ * ハイライトの代わりに返す、画像とリンクの URL を外した全文。短いページか、ハイライトとほぼ同じ長さのページだけ
  */
 function wholePageInsteadOfHighlights(item: Record<string, any>, query: string): string | undefined {
   if (typeof item.markdown !== 'string' || !Array.isArray(item.highlights)) return undefined;
   const whole = evidenceCondenser(query)(item.markdown.replace(DUPLICATED_FRONT_MATTER, ''));
   const highlightChars = item.highlights.reduce((n: number, h: unknown) => n + (typeof h === 'string' ? h.length : 0), 0);
-  return whole && (whole.length <= HIGHLIGHT_CHAR_BUDGET || highlightChars >= whole.length * MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO) ? whole : undefined;
+  return whole && (whole.length <= WHOLE_PAGE_MAX_CHARS || highlightChars >= whole.length * MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO) ? whole : undefined;
 }
 
 function itemUrl(item: Record<string, any>): URL | undefined {
