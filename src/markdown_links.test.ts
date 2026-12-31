@@ -99,8 +99,30 @@ describe('condenseMarkdown（抜粋に入れる形にする）', () => {
     expect(condenseMarkdown('``a[`](b)`` と [c](https://a.jp)')).toBe('``a[`](b)`` と c');
   });
 
+  test('行き先が URL の形でない [x](y) は、リンクとみなさない（表のマスと PDF の本文は、括弧が逃がされていない）', () => {
+    const text = '| 電圧[V](定格) | 100 |\n| 電圧[V](最大) | 110 |\n\nVoltage [V](min) 95、f[g](x) = 3、![図](あとで入れる)';
+    expect(condenseMarkdown(text)).toBe(text);
+    expect(condenseMarkdown('[a](/x)・[b](#y)・[c](?z=1)・[d](./e)・[f](mailto:g@h.jp)・[i](<https://a.jp/j k>)')).toBe('a・b・c・d・f・[i](<https://a.jp/j k>)');
+  });
+
+  test('隣り合うリンクの文字をくっつけない。リンクの中の改行は残す', () => {
+    expect(condenseMarkdown('年度: [2026](https://a.jp/1)[2025](https://a.jp/2)[2024](https://a.jp/3)年')).toBe('年度: 2026 2025 2024年');
+    expect(condenseMarkdown('[![地図](https://a.jp/m.png)](https://a.jp/m)[行き方](https://a.jp/w)は[こちら](https://a.jp/x)へ')).toBe('[画像: 地図] 行き方はこちらへ');
+    const card = (name: string, price: string) => `[\n\n### ${name}\n\n1 泊 ${price}円\n\n](https://a.jp/${price})`;
+    expect(condenseMarkdown(`宿の一覧${card('湖畔の宿', '18,000')}${card('芦ノ湖荘', '9,000')}`)).toBe('宿の一覧\n### 湖畔の宿\n\n1 泊 18,000円\n### 芦ノ湖荘\n\n1 泊 9,000円');
+    // 後ろに改行があれば、足さない
+    expect(condenseMarkdown(`${card('湖畔の宿', '18,000')}\n\n次の段落。`)).toBe('### 湖畔の宿\n\n1 泊 18,000円\n\n次の段落。');
+  });
+
+  test('\\ で終わるコードの後ろでも、コードを変えない（コードの中の \\ は、ただの字）', () => {
+    const text = '場所は `C:\\Users\\` で、検査の式は `[a-z](\\d+)`、画像は `![説明](https://a.jp/i.png)` です。';
+    expect(condenseMarkdown(text)).toBe(text);
+    // 逃がしたバッククォートは、コードの始まりにならない
+    expect(condenseMarkdown('\\`[a](https://a.jp)\\`')).toBe('\\`a\\`');
+  });
+
   const n = 200_000;
-  test.each([['['], [']('], ['[a]('], ['[]()'], ['![a]('], ['`'], ['``a`'], ['```\n'], ['(' ], ['[(']])('%j の長い並びでも、すぐ終わる', (unit) => {
+  test.each([['['], [']('], ['[a]('], ['[]()'], ['![a]('], ['`'], ['``a`'], ['```\n'], ['(' ], ['[('], ['\\'], ['\\`'], ['[a](/b)'], ['[\n'], ['[ \n\n a \n](/b)']])('%j の長い並びでも、すぐ終わる', (unit) => {
     const text = unit.repeat(Math.ceil(n / unit.length));
     const nested = `${unit.repeat(n / 10)}${'x'.repeat(n / 2)}${'](https://a.jp)'.repeat(n / 20)}`;
     const start = performance.now();

@@ -20,6 +20,19 @@ describe('ハイライトの中のリンクと画像', () => {
     expect(text).not.toContain('cdn.example.jp');
   });
 
+  test('長い見出しの下に節が多くても、時間は長さに比例する。親の見出しは短く切り、自分の見出しは切らない', () => {
+    const long = `料金 ${'[ '.repeat(50_000)}`;
+    const page = `## ${long}\n\n本文です。\n\n${'### b\n\n料金\n\n'.repeat(8_000)}`;
+    const started = performance.now();
+    extractQueryHighlightDetails(page, '料金');
+    expect(performance.now() - started).toBeLessThan(2000);
+
+    const answer = `送料は無料です。${'ただし、離島は別に掛かります。'.repeat(40)}最後の文です。`;
+    const text = extractQueryHighlightDetails(`# 送料の質問${'です。教えてください'.repeat(60)}\n\n## ${answer}\n\n回答の日: 1 月 1 日`, '送料 離島').highlights.join('\n');
+    expect(text).toContain(answer);
+    expect(text.length).toBeLessThan(answer.length + 400);
+  });
+
   test('画像だけの節は選ばない', () => {
     const page = `# 案内\n\n## 開館時間の図\n\n${image(1)}\n\n## 開館時間\n\n開館時間は9時から17時です。`;
     expect(extractQueryHighlightDetails(page, '開館時間').highlights).toEqual(['## 案内 > 開館時間\n\n開館時間は9時から17時です。']);

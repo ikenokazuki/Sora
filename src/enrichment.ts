@@ -306,8 +306,8 @@ export function extractQueryHighlightDetails(
   // リストの中の見出しも見出しとして扱う）
   // 点を付ける前に、画像とリンクの URL を外す（URL が字数の目安を使い、答えの節が外れていた）
   const condense = evidenceCondenser(query);
-  const sections = parseMarkdownSections(content)
-    .map((sec) => ({ ...sec, heading: condenseMarkdown(sec.heading), fullText: condense(sec.fullText) }))
+  const sections = parseMarkdownSections(content, (heading) => condenseMarkdown(heading))
+    .map((sec) => ({ ...sec, fullText: condense(sec.fullText) }))
     .filter((sec) => sec.fullText);
   const blocks: HeadingBlock[] = sections.map((sec) => {
     const headingPath = sec.heading ? sec.heading.split(' > ') : [];

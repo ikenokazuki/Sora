@@ -57,9 +57,13 @@ const DEST_MAX_CHARS = 4096;
 const REMOVED = '\0';
 const REMOVED_LINE_RE = /^[ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+)?\0[ \t\0]*(?:\n[ \t]*\n|\n|$)/gm;
 
+/** URL の書き出し（「https:」などの名前か、/ # ? . <）。表のマスや PDF の本文の「電圧[V](定格)」の括弧は、リンクでない */
+const URL_START = /^(?:[a-z][a-z0-9+.-]*:|[/#?.<])/i;
+
 /** リンク先の中身から URL を取る（題は捨てる）。URL と題の形でなければ undefined（「配列[i](引数 2 つ)」など） */
 function destUrl(dest: string): string | undefined {
   const trimmed = dest.trim();
+  if (trimmed && !URL_START.test(trimmed)) return undefined;
   const space = trimmed.search(/\s/);
   if (space < 0) return trimmed || undefined;
   const title = trimmed.slice(space).trim();
@@ -70,13 +74,18 @@ function destUrl(dest: string): string | undefined {
 function codeSpanEnds(markdown: string): Map<number, number> {
   const ends = new Map<number, number>();
   const last = new Map<number, number>();
-  for (const { 0: run, index } of markdown.matchAll(/\\[\s\S]|`+/g)) {
-    if (run[0] === '\\') continue;
+  for (const { 0: run, index } of markdown.matchAll(/`+/g)) {
     const start = last.get(run.length);
+    // 段落をまたぐ始まりは、もう閉じない。閉じたときも、またぐときも忘れる（残すと、次の並びのたびに同じ所を探す）
+    last.delete(run.length);
     if (start !== undefined && (run.length >= 3 || !markdown.slice(start, index).includes('\n\n'))) {
       ends.set(start, index + run.length);
-      last.delete(run.length);
-    } else last.set(run.length, index);
+      continue;
+    }
+    // 逃がした並び（\`）は、コードの始まりにならない。終わりにはなる（コードの中の \ は、ただの字）
+    let slashes = 0;
+    while (markdown[index - 1 - slashes] === '\\') slashes++;
+    if (slashes % 2 === 0) last.set(run.length, index);
   }
   return ends;
 }
@@ -117,12 +126,18 @@ export function condenseMarkdown(markdown: string, keepLink?: (label: string, ur
       if (image) push(']');
       return;
     }
-    const label = out.slice(at + 1).join('').replaceAll(REMOVED, '').trim();
+    const raw = out.slice(at + 1).join('').replaceAll(REMOVED, '');
+    const label = raw.trim();
     out.length = at;
     length = before;
-    if (!label) drop();
-    else if (image) push(`[画像: ${label}]`);
+    if (!label) return drop();
+    // リンクの中の改行は残し、次のリンクがすぐ続くときは空白を入れる（文字がくっつくと、別の語になり、見出しの行も壊れる）
+    if (raw.slice(0, raw.length - raw.trimStart().length).includes('\n') && out[at - 1]?.at(-1)?.trim()) push('\n');
+    if (image) push(`[画像: ${label}]`);
     else push(keepLink?.(label, url) ? `[${label}](${url})` : label);
+    const next = markdown[from];
+    if (raw.slice(raw.trimEnd().length).includes('\n') && next !== undefined && next !== '\n') push('\n');
+    else if (next === '[' || (next === '!' && markdown[from + 1] === '[')) push(' ');
   };
 
   const token = /\\[\s\S]?|`+|!?\[|\]/g;
