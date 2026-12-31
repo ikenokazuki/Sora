@@ -1064,21 +1064,24 @@ const NOISE_SELECTORS = [
   '[style*="display:none"]',
   '[style*="display: none"]',
 ];
-/** 文字が見えない style。濃さと大きさは、0 と 0.0x（と 1px に届かない大きさ）だけ。0.8 や 0.9rem は見える */
-const UNSEEN_STYLE = /(?:^|;)\s*(?:visibility\s*:\s*hidden|(?:opacity|font-size)\s*:\s*(?:0+(?:\.0\d*)?|\.0\d*)[a-z%]*|font-size\s*:\s*0*\.\d+p[xt])\s*(?:[!;]|$)/i;
+/** 文字が見えない style。濃さと大きさは、0 と 0.0x と、読めない大きさ（1px・1% に届かないもの、0.3em 未満）だけ。0.8 や 0.9rem は見える */
+const UNSEEN_STYLE = /(?<![\w-])(?:(?:content-)?visibility\s*:\s*hidden|(?:opacity|font-size)\s*:\s*(?:0+(?:\.0\d*)?|\.0\d*)(?![\d.])|font-size\s*:\s*0*\.(?:\d+(?:p[xt]|%)|[0-2]\d*r?em))/i;
 
 /**
  * 本文にしない要素（スクリプト・広告・Cookie の案内など）と、見えない要素を外す。
  * hidden・opacity:0 などは、スクリプトがあとで見せる本文にも付く（少しずつ届くページ、ふわっと出す演出）。ページの字のほとんどが
- * その中にあるときは、外さない。display:none と aria-hidden は、閉じた窓やメニューが多いので、いつも外す
+ * その中にあるときは、外さずに true を返す。display:none と aria-hidden は、閉じた窓やメニューが多いので、いつも外す
  */
-function removeNoise($: cheerio.CheerioAPI, removeSelectors: string[] = []): void {
+function removeNoise($: cheerio.CheerioAPI, removeSelectors: string[] = []): boolean {
   $([...NOISE_SELECTORS, ...removeSelectors].join(', ')).remove();
   const unseen = $('[hidden], [style]').filter((_, el) => {
     const { hidden, style = '' } = (el as { attribs: Record<string, string> }).attribs;
     return hidden !== undefined || UNSEEN_STYLE.test(style);
   });
-  if (unseen.length > 0 && !holdsPageText($, unseen.get())) unseen.remove();
+  if (unseen.length === 0) return false;
+  if (holdsPageText($, unseen.get())) return true;
+  unseen.remove();
+  return false;
 }
 
 /**
@@ -1342,7 +1345,7 @@ export function prepareHtmlConversion(
   const extracted = extractWithSelectors($, selectors, targetUrl);
 
   // 8. ノイズ要素 & Cookie 同意バナー & 不可視要素等のパージ
-  removeNoise($, removeSelectors);
+  const revealsBodyLater = removeNoise($, removeSelectors);
   // Readability は meta の name・property を正規表現で読み、長い空白の並びで二乗の時間になる。これほど長い名前の meta は、どの読み取りにも当たらない
   $('meta').filter((_, el) => {
     const { name = '', property = '' } = (el as { attribs?: Record<string, string> }).attribs ?? {};
@@ -1403,12 +1406,13 @@ export function prepareHtmlConversion(
 
   const finish = (rsMain?: RsMainContent): HtmlConversion => {
     // 9. 本文の取り出し。rs-trafilatura の本文があれば、ページの種類で振り分ける: 記事と判定され、
-    // Readability の本文が RS_ARTICLE_MIN_READ_CHARS 以上のときだけ Readability、ほかは rs-trafilatura
+    // Readability の本文が RS_ARTICLE_MIN_READ_CHARS 以上のときだけ Readability、ほかは rs-trafilatura。
+    // あとで見せる本文の記事も rs-trafilatura（Readability は、段組みの一部だけを取ることがある）
     // （一覧・予定・掲示板のページで rs-trafilatura が強く、古い記事のページでは Readability が強い。docs/evaluations/main-content/results.md）
     let contentHtml = '';
     if (onlyMainContent) {
       const isArticle = rsMain?.pageType === 'article';
-      const useReadability = !rsMain || (isArticle && !tooDeep && isArticleLongEnough());
+      const useReadability = !rsMain || (isArticle && !tooDeep && !revealsBodyLater && isArticleLongEnough());
       const rsContent = (): ContentCandidate | undefined => {
         if (!rsMain) return undefined;
         const rs$ = cheerio.load(rsMain.contentHtml, null, false);
@@ -1416,8 +1420,12 @@ export function prepareHtmlConversion(
         return contentCandidate(rs$.html() ?? '', rs$);
       };
       let content = (useReadability ? undefined : rsContent()) ?? articleContent();
-      // どちらも本文を取り損ねることがある。本文が少なすぎれば、もう一方と main 要素も比べて選び直す（深すぎるページでは、要素ごとに数えると重いのでしない）
-      if (!tooDeep && isThinContent($, content, isArticle)) content = replaceThinContent($, content, [useReadability ? rsContent() : undefined, readArticle().raw], isArticle);
+      // どちらも本文を取り損ねることがある。本文が少なすぎれば、もう一方と main 要素も比べて選び直す（深すぎるページでは、要素ごとに数えると重いのでしない）。
+      // 記事でないページでは、ページから取り出した本文（articleContent）は比べない（まわりのリンクや宣伝まで入ることがある）
+      if (!tooDeep && isThinContent($, content, isArticle)) {
+        const other = useReadability ? rsContent() : isArticle ? articleContent() : undefined;
+        content = replaceThinContent($, content, [other, readArticle().raw], isArticle);
+      }
       contentHtml = content.html;
     } else {
       contentHtml = $('body').html() || $.html() || '';
@@ -1590,7 +1598,7 @@ export function prepareHtmlConversion(
     };
   };
 
-  return { finish, articleNeedsNoRs: () => !tooDeep && isArticleLongEnough() && !isThinContent($, articleContent(), true) };
+  return { finish, articleNeedsNoRs: () => !tooDeep && !revealsBodyLater && isArticleLongEnough() && !isThinContent($, articleContent(), true) };
 }
 
 export function convertHtmlToMarkdown(

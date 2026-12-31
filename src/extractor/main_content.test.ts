@@ -28,6 +28,8 @@ describe('questionButtonsAsText（ボタンに入った質問を、本文の取�
     );
     const html = '<button>送信</button><button aria-expanded="false">絞り込み</button><a href="/?q=1">一覧</a><button data-url="/?">検索</button>';
     expect(questionButtonsAsText(html)).toBe(html);
+    // 問いの文が無い、説明を開く印は、文や値の途中にあるので、ボタンのまま
+    for (const mark of ['?', '？', ' <b>?</b> ', '(?)']) expect(questionButtonsAsText(`<p>送料 <button>${mark}</button> は無料です。</p>`)).toBe(`<p>送料 <button>${mark}</button> は無料です。</p>`);
   });
 
   test('悪意のある長い入力でも、長さに比例する時間で終わる', () => {

@@ -37,16 +37,16 @@ const THIN_RATIO = 0.2;
  * 本文の文章がこの字数以上なら、割合が小さくても、取り損ねとみなさない。残りの文章は、関連記事の全文や購入者の声などのことが多く、替えると応答だけが長くなる
  */
 const ENOUGH_PROSE_CHARS = { article: 3000, other: 700 };
-/** 見えない要素が、ページの文章と、リンクも含めた字の、どちらもこの割合以上を持てば、隠した文でなく、スクリプトがあとで見せる本文とみなす */
-const UNSEEN_BODY_RATIO = 0.8;
+/** 見えない要素が、ページ全体の文章（prose）と、リンクも含めた字（all）の、どちらもこの割合以上を持てば、隠した文でなく、スクリプトがあとで見せる本文とみなす */
+const UNSEEN_BODY_RATIO = { prose: 0.85, all: 0.7 };
 /** 替える先の候補や、あとで見せる本文に要る、文章の字数 */
 const MIN_PROSE_CHARS = 200;
 /** いちばん文章の多い候補の、この割合以上を持つ候補のうち、いちばん小さいものを選ぶ（ページ全体に近い候補を避ける） */
 const KEEP_RATIO = 0.5;
 
 /**
- * 文章（リンクの外の字）と全部の字の数と、それぞれのうち marked の要素の中にある数。空白とコメント欄は数えない。
- * skipOutside なら、ナビ・フッターなど本文の外の領域を数えない
+ * 文章（リンクの外の字）と全部の字の数。空白とコメント欄は数えない。skipOutside なら、ナビ・フッターなど本文の外の領域も数えない。
+ * marked を渡すと、どの領域も飛ばさずに数え、marked の要素の中にある数も返す
  */
 function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unknown>): { prose: number; all: number; markedProse: number; markedAll: number } {
   const count = { prose: 0, all: 0, markedProse: 0, markedAll: 0 };
@@ -65,7 +65,7 @@ function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unkn
       const tag = child.tagName ?? '';
       if (!child.children || NOT_TEXT.has(tag)) continue;
       const { id = '', class: classes = '', role = '' } = child.attribs ?? {};
-      if (COMMENT_AREA.test(id) || COMMENT_AREA.test(classes)) continue;
+      if (!marked && (COMMENT_AREA.test(id) || COMMENT_AREA.test(classes))) continue;
       if (skipOutside && (SIDEBAR.test(id) || SIDEBAR.test(classes) || OUTSIDE_TAGS.has(tag) || OUTSIDE_ROLES.has(role) || (tag === 'header' && !top.inMain))) continue;
       stack.push({
         node: child,
@@ -84,11 +84,11 @@ export function contentCandidate(html: string, $: cheerio.CheerioAPI = cheerio.l
   return { html, prose, all };
 }
 
-/** elements が、ページの文章と字（ナビ・フッターなどの外）のほとんどを持つか。文章だけで比べると、見える文がリンクの一覧のページで、隠した文を本文と取り違える */
+/** elements が、ページ全体の文章と字のほとんどを持つか。数えない所があると、見える文がそこだけにあるページ（リンクの一覧・口コミなど）で、隠した文を本文と取り違える */
 export function holdsPageText($: cheerio.CheerioAPI, elements: readonly unknown[]): boolean {
   const root = ($('body')[0] ?? $.root()[0]) as unknown as DomNode;
-  const { prose, all, markedProse, markedAll } = countText(root, true, new Set(elements));
-  return markedProse >= Math.max(MIN_PROSE_CHARS, prose * UNSEEN_BODY_RATIO) && markedAll >= all * UNSEEN_BODY_RATIO;
+  const { prose, all, markedProse, markedAll } = countText(root, false, new Set(elements));
+  return markedProse >= Math.max(MIN_PROSE_CHARS, prose * UNSEEN_BODY_RATIO.prose) && markedAll >= all * UNSEEN_BODY_RATIO.all;
 }
 
 /** ページの文章（ナビ・フッターなどの外）に比べて、本文の文章が少なすぎるか */
@@ -128,7 +128,7 @@ const HEADING_NEAR_CHARS = 1000;
 
 /**
  * どの取り出しも、ボタンを操作の部品として除くので、よくある質問（開閉する見出し）は、問いが消えて答えだけが残る。取り出しに渡す前に、
- * 見出しの文がボタンだけのもの（WAI-ARIA の勧める書き方）と、「?」で終わるボタンを、文を持つ要素に替える
+ * 見出しの文がボタンだけのもの（WAI-ARIA の勧める書き方）と、「?」で終わる文のボタンを、文を持つ要素に替える
  */
 export function questionButtonsAsText(html: string): string {
   // [前の HTML, '<button', 属性と中身, '</button', 後ろの HTML, …]
@@ -137,7 +137,7 @@ export function questionButtonsAsText(html: string): string {
     if (parts[i].startsWith('</') || !parts[i + 2].startsWith('</')) continue;
     const isHeading = HEADING_START.test(parts[i - 1].slice(-HEADING_NEAR_CHARS)) && HEADING_END.test(parts[i + 3].slice(0, HEADING_NEAR_CHARS));
     const text = `<button${parts[i + 1]}`.replace(/<[^<>]*>/g, '');
-    if (!isHeading && !/[?？][^\p{L}\p{N}]*$/u.test(text.slice(-20))) continue;
+    if (!isHeading && !/[\p{L}\p{N}][^\p{L}\p{N}]*[?？][^\p{L}\p{N}]*$/u.test(text.slice(-20))) continue;
     const tag = isHeading ? 'span' : 'div';
     parts[i] = `<${tag}`;
     parts[i + 2] = `</${tag}`;
