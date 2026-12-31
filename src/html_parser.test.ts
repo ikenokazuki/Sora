@@ -441,6 +441,32 @@ describe('本文が、ページの文章に比べて少なすぎるとき', () =
   });
 });
 
+describe('よくある質問の、開閉するボタンに入った問い', () => {
+  const faq = [
+    ['駐車場はありますか？', '店舗の北側に120台分の駐車場があり、買い物の金額にかかわらず、最初の3時間は無料で使えます。'],
+    ['返品はいつまでできますか？', '商品を受け取った日から30日のあいだ、レシートと外箱があれば、近くの店舗でも返品を受け付けます。'],
+    ['配送の日時は変えられますか？', '発送の前日の18時までなら、注文の履歴の画面から、日付と時間帯を1回だけ無料で変えられます。'],
+  ];
+  const page = (item: (q: string, a: string) => string, extra = '') =>
+    `<html><head><title>よくある質問</title></head><body><main><h1>よくある質問</h1>${faq.map(([q, a]) => item(q, a.repeat(5))).join('')}${extra}</main></body></html>`;
+
+  it('見出しの中のボタンの問いを、見出しとして残す', () => {
+    const { markdown } = convertHtmlToMarkdown(page((q, a) => `<h3><button type="button" aria-expanded="false">${q}</button></h3><div class="panel"><p>${a}</p></div>`), 'https://example.com/faq', 100000);
+    for (const [q, a] of faq) expect(markdown).toContain(`### ${q}\n\n${a}`);
+  });
+
+  it('見出しの外のボタンの問いも残し、操作のボタンは今までどおり除く', () => {
+    const { markdown } = convertHtmlToMarkdown(page((q, a) => `<button type="button">${q}</button><div><p>${a}</p></div>`, '<button>質問を送信</button>'), 'https://example.com/faq', 100000);
+    for (const [q, a] of faq) expect(markdown).toContain(`${q}\n\n${a}`);
+    expect(markdown).not.toContain('質問を送信');
+  });
+
+  it('呼び出し側が removeSelectors で除いたボタンは、残さない', () => {
+    const html = page((q, a) => `<h3><button type="button">${q}</button></h3><div><p>${a}</p></div>`);
+    expect(convertHtmlToMarkdown(html, 'https://example.com/faq', 100000, false, true, undefined, ['button']).markdown).not.toContain('駐車場はありますか');
+  });
+});
+
 describe('見えない文字の除去', () => {
   const convert = (body: string) => convertHtmlToMarkdown(`<html><head><title>x</title></head><body>${body}</body></html>`, 'https://example.com/a', 100000).markdown;
   const article = Array.from({ length: 12 }, (_, i) => `<p>第${i + 1}項。この製品の組み立てには工具が要りません。説明書の順に部品をはめて、最後に全体のゆがみを確かめてください。</p>`).join('');

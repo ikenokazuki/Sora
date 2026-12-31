@@ -14,6 +14,7 @@ import * as cheerio from 'cheerio';
 import { type Env, envPath } from '../config.js';
 import { childEnv } from '../security/child_env.js';
 import { incrementSecurityCounter } from '../security/metrics.js';
+import { questionButtonsAsText } from './main_content.js';
 import { markImagesForRs, restoreRsImages } from './rs_images.js';
 import { ChildDropError } from '../child_uid.js';
 import { CONVERT_CHILD_MAX_OUTPUT_BYTES } from '../html_convert_protocol.js';
@@ -137,6 +138,7 @@ export async function extractMainContentWithRs(
     $(options.removeSelectors.join(', ')).remove();
     input = $.html();
   }
+  input = questionButtonsAsText(input);
   let first: RsMainContent | undefined;
   try {
     first = await runRs(bin, input, url, options);

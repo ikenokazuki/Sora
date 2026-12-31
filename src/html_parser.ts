@@ -28,7 +28,7 @@ import { stripMarkdownLinks } from './markdown_links.js';
 import { hasMeaningfulPageContent } from './scrape_content_quality.js';
 import { sortEventsByProximity } from './events.js';
 import { isXUrl } from './x_source_isolation.js';
-import { type ContentCandidate, contentCandidate, holdsPageText, isThinContent, replaceThinContent } from './extractor/main_content.js';
+import { type ContentCandidate, contentCandidate, holdsPageText, isThinContent, questionButtonsAsText, replaceThinContent } from './extractor/main_content.js';
 import type { RsExtractOptions, RsMainContent } from './extractor/rs_trafilatura.js';
 
 /**
@@ -1381,7 +1381,7 @@ export function prepareHtmlConversion(
     if (!tooDeep) {
       try {
         conversionHooks.beforeHeavyStage?.();
-        const { document } = parseHTML($.html());
+        const { document } = parseHTML(questionButtonsAsText($.html()));
         const reader = new Readability(document);
         const article = reader.parse();
         if (article?.content) readable = selectMainContent($, article.content);

@@ -108,3 +108,28 @@ export function replaceThinContent($: cheerio.CheerioAPI, chosen: ContentCandida
   if (most < MIN_PROSE_CHARS) return chosen;
   return candidates.filter((c) => c.prose >= most * KEEP_RATIO).reduce((a, b) => (b.all < a.all ? b : a));
 }
+
+/** ボタンの直前が見出しの始まり、直後が見出しの終わりか（あいだは空白と飾りの要素だけ） */
+const HEADING_START = /<(?:h[1-6]|dt)\b[^<>]*>\s*(?:<[a-z][^<>]*>\s*){0,3}$/i;
+const HEADING_END = /^\s*>\s*(?:<\/?[a-z][^<>]*>\s*){0,4}?<\/(?:h[1-6]|dt)>/i;
+/** 見出しの始まりと終わりを探す、ボタンの前後の字数 */
+const HEADING_NEAR_CHARS = 1000;
+
+/**
+ * どの取り出しも、ボタンを操作の部品として除くので、よくある質問（開閉する見出し）は、問いが消えて答えだけが残る。取り出しに渡す前に、
+ * 見出しの文がボタンだけのもの（WAI-ARIA の勧める書き方）と、「?」で終わるボタンを、文を持つ要素に替える
+ */
+export function questionButtonsAsText(html: string): string {
+  // [前の HTML, '<button', 属性と中身, '</button', 後ろの HTML, …]
+  const parts = html.split(/(<\/?button(?![\w-]))/i);
+  for (let i = 1; i + 2 < parts.length; i += 2) {
+    if (parts[i].startsWith('</') || !parts[i + 2].startsWith('</')) continue;
+    const isHeading = HEADING_START.test(parts[i - 1].slice(-HEADING_NEAR_CHARS)) && HEADING_END.test(parts[i + 3].slice(0, HEADING_NEAR_CHARS));
+    const text = `<button${parts[i + 1]}`.replace(/<[^<>]*>/g, '');
+    if (!isHeading && !/[?？][^\p{L}\p{N}]*$/u.test(text.slice(-20))) continue;
+    const tag = isHeading ? 'span' : 'div';
+    parts[i] = `<${tag}`;
+    parts[i + 2] = `</${tag}`;
+  }
+  return parts.join('');
+}
