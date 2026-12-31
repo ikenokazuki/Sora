@@ -161,7 +161,8 @@ describe('adaptive deep search public contract', () => {
       query: 'fixture', source: 'integrated', count: 1, cached: false,
       results: [{
         title: 'Fixture', url: 'https://example.com/article', source: 'web', snippet: 'search snippet',
-        markdown: '# Full source\n\n## Target\nAnswer evidence', highlights: ['## Target\n\nAnswer evidence'],
+        // 短いページは evidence でも全文を返すので、ハイライトの目安（1,600 字）より長くする
+        markdown: `# Full source\n\n## Target\nAnswer evidence\n\n## Other\n${'Unrelated detail. '.repeat(120)}`, highlights: ['## Target\n\nAnswer evidence'],
       }],
     } as any);
     const response = await searchRoutes.request('/search', {

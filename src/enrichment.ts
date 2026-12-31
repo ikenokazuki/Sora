@@ -259,6 +259,13 @@ const HIGHLIGHT_LINK_MAX_CHARS = 160;
 // MMR の重み λ（1 に近いほど関連度を重んじ、0 に近いほど重複を避ける）
 const MMR_LAMBDA = 0.7;
 
+/** 根拠として返す本文から、画像とリンクの URL を外す。続きを開く手がかりになる、検索語を含むリンクの URL は残す */
+export function evidenceCondenser(query: string): (markdown: string) => string {
+  const linkWords = coverageWords(query).filter((word) => word.length >= 2);
+  const keepLink = (label: string, url: string) => url.length <= HIGHLIGHT_LINK_MAX_CHARS && linkWords.some((word) => label.toLowerCase().includes(word));
+  return (markdown) => condenseMarkdown(markdown, keepLink);
+}
+
 export interface QueryHighlightDetailsOptions {
   publishedTime?: string;
   /** 指定すると、その件数まで選ぶ（字数の目安による追加・取りこぼしの補い・長い節の塊をしない）。選ぶ節は件数の目安を入れる前と同じ */
@@ -295,11 +302,10 @@ export function extractQueryHighlightDetails(
   const terms = extractTermsWithBigrams(query);
   // 節の切り分けは parseMarkdownSections（先頭のメタデータ・「📍 階層」「📅」の目印の行・リンク先のホストが多いリンクだけの段落（言語の一覧など）を外し、
   // リストの中の見出しも見出しとして扱う）
-  // 点を付ける前に、画像とリンクの URL を外す（URL が字数の目安を使い、答えの節が外れていた）。続きを開く手がかりになる、検索語を含むリンクの URL は残す
-  const linkWords = coverageWords(query).filter((word) => word.length >= 2);
-  const keepLink = (label: string, url: string) => url.length <= HIGHLIGHT_LINK_MAX_CHARS && linkWords.some((word) => label.toLowerCase().includes(word));
+  // 点を付ける前に、画像とリンクの URL を外す（URL が字数の目安を使い、答えの節が外れていた）
+  const condense = evidenceCondenser(query);
   const sections = parseMarkdownSections(content)
-    .map((sec) => ({ ...sec, heading: condenseMarkdown(sec.heading), fullText: condenseMarkdown(sec.fullText, keepLink) }))
+    .map((sec) => ({ ...sec, heading: condenseMarkdown(sec.heading), fullText: condense(sec.fullText) }))
     .filter((sec) => sec.fullText);
   const blocks: HeadingBlock[] = sections.map((sec) => {
     const headingPath = sec.heading ? sec.heading.split(' > ') : [];

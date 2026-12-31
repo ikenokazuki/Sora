@@ -6,6 +6,9 @@ import {
 } from './integrated_search_host_response.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 
+/** 短いページは全文を返すので、ハイライトを返すページはこの長さを足す */
+const LONG = `\n\n## 沿革\n\n${'この施設は長い歴史を持ちます。'.repeat(120)}`;
+
 function baseItem() {
   return {
     title: 'Fixture',
@@ -13,7 +16,7 @@ function baseItem() {
     source: 'web',
     snippet: 'search snippet',
     description: 'page description',
-    markdown: '# Full source\n\n## Target\nAnswer evidence\n\n## Other\nNon-query detail',
+    markdown: `# Full source\n\n## Target\nAnswer evidence\n\n## Other\nNon-query detail${LONG}`,
     highlights: ['## Target\n\nAnswer evidence'],
     publishedTime: '2026-09-16T12:00:00Z',
     siteName: 'Fixture Site',
@@ -118,10 +121,46 @@ describe('integrated search Host response', () => {
     expect(budgeted.highlights).toEqual(item.highlights);
     expect(budgeted.markdown).toBeUndefined();
     // 本文の 0.8 倍のハイライトは、本文を省いて返す
-    const shorter = { ...baseItem(), markdown: 'a'.repeat(100), highlights: ['a'.repeat(80)] };
+    const shorter = { ...baseItem(), markdown: 'a'.repeat(2000), highlights: ['a'.repeat(1600)] };
     const kept = projectIntegratedSearchEvidenceItem(shorter, { responseMode: 'evidence' });
     expect(kept.highlights).toEqual(shorter.highlights);
     expect(kept.markdown).toBeUndefined();
+  });
+
+  describe('短いページ（画像とリンクの URL を外して 1,600 字以下）は、ハイライトの代わりに全文を返す', () => {
+    const page = '# 図書館の案内\n\n![外観の写真](https://example.com/images/library-exterior-2026-large.jpg)\n\n[トップページ](https://example.com/top/index.html?from=guide) へ戻る\n\n## 開館時間\n\n平日は9時から20時までです。\n\n## 休館日\n\n毎週月曜日と年末年始は休みます。\n\n[開館時間の変更](https://example.com/news/hours)';
+    const whole = '# 図書館の案内\n\n[画像: 外観の写真]\n\nトップページ へ戻る\n\n## 開館時間\n\n平日は9時から20時までです。\n\n## 休館日\n\n毎週月曜日と年末年始は休みます。\n\n[開館時間の変更](https://example.com/news/hours)';
+    const item = { ...baseItem(), markdown: page, highlights: ['## 開館時間\n\n平日は9時から20時までです。'] };
+    const project = (over: Record<string, unknown> = {}, options = {}) =>
+      formatIntegratedSearchHostResponse({ ...response(), query: '図書館 開館時間', results: [{ ...item, ...over }] }, { responseMode: 'evidence', ...options }).results[0];
+
+    test('選ばなかった節も残り、URL は検索語を含むリンクだけ残る', () => {
+      expect(project().markdown).toBe(whole);
+      expect(project().highlights).toBeUndefined();
+    });
+
+    test('URL を外すと 1,600 字以下になるページも同じ', () => {
+      const links = Array.from({ length: 30 }, (_, i) => `- [支店${i}](https://example.com/branches/detail/index.html?branch=${i}&lang=ja&utm_source=list)`).join('\n');
+      const long = `${page}\n\n${links}`;
+      expect(long.length).toBeGreaterThan(1600);
+      expect(project({ markdown: long }).markdown).toContain('- 支店29');
+      expect(project({ markdown: long }).markdown).not.toContain('utm_source');
+    });
+
+    test('結果の欄と同じ行だけの先頭のメタデータは外し、価格などがあれば残す', () => {
+      expect(project({ markdown: `---\npublishedTime: "2026-09-16T12:00:00Z"\nsiteName: "Fixture Site"\n---\n\n${page}` }).markdown).toBe(whole);
+      const priced = '---\nsiteName: "Fixture Site"\nprice: "5000 JPY"\n---\n\n';
+      expect(project({ markdown: priced + page }).markdown).toBe(priced + whole);
+    });
+
+    test('長いページ・切れたページ・合計の上限（maxTotalChars）があるとき・full では、今までどおり', () => {
+      for (const [over, options] of [[{ markdown: page + LONG }, {}], [{ isTruncated: true }, {}], [{}, { maxTotalChars: 5000 }]] as const) {
+        expect(project(over, options).highlights).toEqual(item.highlights);
+        expect(project(over, options).markdown).toBeUndefined();
+      }
+      expect(project({}, { responseMode: 'full' }).markdown).toBe(page);
+      expect(project({}, { explicitFormats: ['markdown'] }).markdown).toBe(page);
+    });
   });
 
   test('a truncated page keeps its highlights even when they are longer than the markdown (they come from beyond the cut)', () => {
