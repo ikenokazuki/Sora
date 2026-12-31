@@ -1351,6 +1351,11 @@ export function prepareHtmlConversion(
     const { name = '', property = '' } = (el as { attribs?: Record<string, string> }).attribs ?? {};
     return name.length > META_NAME_MAX_CHARS || property.length > META_NAME_MAX_CHARS;
   }).remove();
+  // Readability が見た目を調べるときに、linkedom は style を正規表現で分け、長い空白の並びで二乗の時間になる
+  $('[style]').each((_, el) => {
+    const { attribs } = el as { attribs: Record<string, string> };
+    attribs.style = attribs.style.replace(/\s+/g, ' ');
+  });
 
   // 8.1 構造化データ（InStock / OutOfStock）および CSS セマンティクスに基づく非表示バッジの剪定
   if (availability === 'InStock') {

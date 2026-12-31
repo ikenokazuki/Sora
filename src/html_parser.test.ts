@@ -532,6 +532,12 @@ describe('見えない文字の除去', () => {
     }
   });
 
+  it('style の中の長い空白で、時間がかからない（Readability の使う linkedom が、style を分けるときに二乗の時間になる）', () => {
+    const started = performance.now();
+    expect(convert(`<main>${article}<p style="visibility${' '.repeat(200_000)}x">見える文です。</p></main>`)).toContain('見える文です');
+    expect(performance.now() - started).toBeLessThan(2000);
+  });
+
   it('見える文が、コメント欄・横の欄・フッターなどの中だけにあるページでも、隠した文は消す', () => {
     const posts = Array.from({ length: 40 }, (_, i) => `<p>投稿${i}。この宿は駅から近く、朝の食事がおいしかったです。また来年も泊まりたいと思います。</p>`).join('');
     for (const [open, close] of [['<div class="comment">', '</div>'], ['<div id="sidebar">', '</div>'], ['<aside>', '</aside>'], ['<footer>', '</footer>'], ['<header>', '</header>']]) {
