@@ -1,5 +1,6 @@
 import { replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
 import { isNavBlock } from './extractor/markdown_sections.js';
+import { splitFrontMatter } from './front_matter.js';
 import { isXUrl } from './x_source_isolation.js';
 import {
   type ScrapeFormat,
@@ -163,7 +164,7 @@ function stripMedia(result: Record<string, any>): Record<string, any> {
  */
 function dropNavBlocksFirst(markdown: string, quota: number): string {
   if (markdown.includes('```')) return markdown;
-  const front = markdown.match(/^---\n[\s\S]*?\n---(?:\n{2,}|\n?$)/)?.[0] ?? '';
+  const { front } = splitFrontMatter(markdown);
   const restLen = quota - front.length;
   const blocks = markdown.slice(front.length).split(/\n{2,}/);
   let leadNav = 0;

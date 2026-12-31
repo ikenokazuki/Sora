@@ -48,6 +48,7 @@ import { buildSearchDiagnostics } from './search_diagnostics.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 import { projectRequestedScrapeFormats } from './search_format_projection.js';
 import { hasMeaningfulPageContent } from './scrape_content_quality.js';
+import { splitFrontMatter } from './front_matter.js';
 import {
   defaultXDetailProvider,
   enrichRealtimeItemsWithXDetail,
@@ -935,7 +936,7 @@ export async function scrapeUrl(options: {
         { html, url: finalUrl, maxChars, isRendered: true, onlyMainContent, selectors: options.selectors, removeSelectors: options.removeSelectors, stripLinks: options.stripLinks, keepDataImages: options.keepDataImages },
         { tenantId, want: NO_LARGE_FIELDS },
       );
-      return !isRenderStillBlockedOrBlank({ html, bodyOnlyMarkdown: content.markdown.replace(/^---[\s\S]*?---\n*/, '').trim() });
+      return !isRenderStillBlockedOrBlank({ html, bodyOnlyMarkdown: splitFrontMatter(content.markdown).body.trim() });
     });
     const renderInBrowser = (message: string) => {
       try { incrementSecurityCounter('sora_browser_launch_total'); } catch {}
@@ -1020,7 +1021,7 @@ export async function scrapeUrl(options: {
         { tenantId, mainContent: onlyMainContent ? { removeSelectors: options.removeSelectors, includeMedia: options.includeMedia } : undefined, want: convertWantFor(formats) },
       );
 
-      const bodyOnlyMarkdown = parsed.markdown.replace(/^---[\s\S]*?---\n*/, '').trim();
+      const bodyOnlyMarkdown = splitFrontMatter(parsed.markdown).body.trim();
 
       const chromePath = resolveChromiumPath();
       // ブラウザを頼まれたのに静的に取得したのは、.pdf の URL が HTML だったときだけ。頼まれたとおり、ブラウザで描画する

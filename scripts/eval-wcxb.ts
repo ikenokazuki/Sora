@@ -10,6 +10,7 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { extractMainContentWithRs } from '../src/extractor/rs_trafilatura.js';
+import { splitFrontMatter } from '../src/front_matter.js';
 import { convertHtmlToMarkdown } from '../src/html_parser.js';
 
 const args = process.argv.slice(2);
@@ -24,8 +25,7 @@ function decode(buf: Uint8Array): string {
 }
 /** frontmatter・Markdown の記号・URL を外す（採点は \w+ の語で数えるので、URL の語を残さない）。
  * 画像は alt ごと外し、data URI の画像の置き換え「[画像: alt]」も外す。alt の \] のような逃がした字と、URL の中の 1 段の括弧（format(webp) など）を読む。 */
-const toText = (md: string) => md
-  .replace(/^---\n[\s\S]*?\n---\n/, '')
+const toText = (md: string) => splitFrontMatter(md).body
   .replace(/!\[[^\]\\]*(?:\\.[^\]\\]*)*\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, ' ').replace(/\[画像: [^\]\\]*(?:\\.[^\]\\]*)*\]/g, ' ')
   .replace(/\[([^\]\\]*(?:\\.[^\]\\]*)*)\]\([^()]*(?:\([^()]*\)[^()]*)*\)/g, '$1').replace(/https?:\/\/\S+/g, ' ')
   .replace(/^#{1,6}\s+/gm, '').replace(/^\s*>\s?/gm, '').replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, '')

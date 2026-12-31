@@ -1,7 +1,8 @@
+import { splitFrontMatter } from './front_matter.js';
+
 /** Ignore generated metadata, loading messages and empty calendar grids. */
 export function hasMeaningfulPageContent(markdown: string): boolean {
-  const body = markdown
-    .replace(/^---[\s\S]*?---\s*/, '')
+  const body = splitFrontMatter(markdown).body
     .replace(/^>\s*(?:📅|📍).*$/gm, '')
     .trim();
   if (!body) return false;

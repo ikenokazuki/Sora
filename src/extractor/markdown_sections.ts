@@ -1,3 +1,5 @@
+import { splitFrontMatter } from '../front_matter.js';
+
 /**
  * Markdown 本文の節への切り分けと、問いから語を選ぶ処理。
  * 段落の点数（hierarchical_bm25 の scorePassage）とハイライト（enrichment の extractQueryHighlightDetails）、
@@ -123,7 +125,7 @@ export function parseMarkdownSections(markdown: string): ParsedSection[] {
   if (!markdown) return [];
 
   // 1. YAML Frontmatter (--- ... ---) を本文ハイライト候補から除外
-  let cleaned = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '');
+  let cleaned = splitFrontMatter(markdown).body;
   // 2. システム付与のパンくず・イベント階層行 (> 📍 **階層**: ... 等) からルートタイトルを抽出
   // 行ごとに読み、最後の区切り（> › \）の後ろの字を取る（最後の区間が空の行は飛ばす）。
   // 正規表現で読むと、区切りの多い行や、失敗する行の並びで組み合わせが増えて長く止まった。前の正規表現は、行が区切りで終わると
