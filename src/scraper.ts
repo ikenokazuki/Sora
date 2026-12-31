@@ -22,7 +22,6 @@ import {
   calculateContentStats,
   estimateTokens,
   rerankByDeepEvidence,
-  generateTextFragmentUrl,
   maskPiiInText,
   replaceMarkdownImages,
   safeTruncateMarkdown,
@@ -41,6 +40,7 @@ import { getFromTenantCache, setToTenantCache } from './security/tenant_cache.js
 import { markTenantStateUsed, tenantCacheKey, trackTenantState } from './security/tenant_state.js';
 import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
+import { textFragmentUrl } from './text_fragment.js';
 import { stripHighlightInternals } from './highlight_surface.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 import { type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
@@ -503,8 +503,9 @@ export async function finalizeScrapeResult(
     if (options.verbose) {
       result.highlightDiagnostics = picked.diagnostics;
     }
-    if (result.highlights.length > 0) {
-      result.textFragmentUrl = generateTextFragmentUrl(result.url, result.highlights[0].replace(/ \[\d{4}-\d{2}-\d{2}\]/g, ''));
+    // 補完の証拠（スニペット・説明文）はページの文でないので、飛び先を作らない
+    if (picked.highlights.length > 0) {
+      result.textFragmentUrl = textFragmentUrl(result.url, picked.highlights[0].replace(/ \[\d{4}-\d{2}-\d{2}\]/g, ''), options.query);
     }
   }
   const isHighlightOnlyMode = options.shouldOnlyHighlights === true;

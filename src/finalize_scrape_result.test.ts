@@ -322,7 +322,8 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
     expect(result.highlights?.[0].startsWith('> 📌 **補完証拠 (スニペット)**')).toBe(true);
     expect(result.highlights?.[0].length).toBe(50);
     expect(result.highlightItems?.[0].text).toBe(result.highlights?.[0]);
-    expect(decodeURIComponent(result.textFragmentUrl ?? '')).toContain('補完証拠');
+    // ページの文でないので、飛び先は作らない
+    expect(result.textFragmentUrl).toBeUndefined();
   });
 
   test('ふつうの長さのハイライトは、maxChars があっても変わらない', async () => {

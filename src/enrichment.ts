@@ -577,7 +577,7 @@ function isTableOrCode(body: string): boolean {
 }
 
 /** 取りこぼしを確かめる検索語: Segmenter の語（1 字の語も含む）。ひらがなだけの語と記号は除く */
-function coverageWords(query: string): string[] {
+export function coverageWords(query: string): string[] {
   const out = new Set<string>();
   for (const seg of new Intl.Segmenter('ja', { granularity: 'word' }).segment(query)) {
     const w = seg.segment.toLowerCase().trim();
@@ -1025,64 +1025,6 @@ export function rerankByDeepEvidence<T extends {
   });
 }
 
-
-/**
- * W3C Scroll to Text Fragment URL 生成 (Chromium / Google 標準)
- * 形式: https://example.com/page#:~:text=[prefix-,]textStart[,textEnd][,-suffix]
- */
-export function generateTextFragmentUrl(baseUrl: string, snippet: string): string {
-  if (!baseUrl || !snippet) return baseUrl;
-
-  // 1. Markdown 記法・見出し・装飾文字・制御文字をパージ
-  const cleanSnippet = snippet
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[*_`~[\]()]/g, ' ')
-    .replace(/〈|〉|■|・|👏|×\d+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (cleanSnippet.length < 5) return baseUrl;
-
-  // 2. 句点・改行・記号で文を分割し、意味のある開始フレーズと終了フレーズを抽出
-  const sentences = cleanSnippet
-    .split(/[。！？!?\n]/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 4);
-
-  let textStart = '';
-  let textEnd = '';
-
-  if (sentences.length === 0) {
-    textStart = cleanSnippet.slice(0, 30).trim();
-  } else if (sentences.length === 1) {
-    const s = sentences[0];
-    if (s.length <= 40) {
-      textStart = s;
-    } else {
-      textStart = s.slice(0, 20).trim();
-      textEnd = s.slice(-20).trim();
-    }
-  } else {
-    textStart = sentences[0].slice(0, 25).trim();
-    textEnd = sentences[sentences.length - 1].slice(-25).trim();
-  }
-
-  try {
-    const urlObj = new URL(baseUrl);
-    urlObj.hash = '';
-
-    const startEncoded = encodeURIComponent(textStart);
-    let fragment = `#:~:text=${startEncoded}`;
-    if (textEnd && textEnd !== textStart) {
-      const endEncoded = encodeURIComponent(textEnd);
-      fragment += `,${endEncoded}`;
-    }
-
-    return `${urlObj.href}${fragment}`;
-  } catch {
-    return baseUrl;
-  }
-}
 
 /**
  * 高速インメモリ品質スコアリング
