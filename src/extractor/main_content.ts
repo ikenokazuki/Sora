@@ -24,6 +24,8 @@ export interface ContentCandidate {
 const NOT_TEXT = new Set(['script', 'style', 'noscript', 'template']);
 const OUTSIDE_TAGS = new Set(['nav', 'aside', 'footer']);
 const OUTSIDE_ROLES = new Set(['navigation', 'complementary', 'contentinfo', 'banner']);
+/** 横の欄の id・class（aside を使わない、古い書き方） */
+const SIDEBAR = /(?:^|\s)side-?bar(?=$|\s)/i;
 /** コメント欄（WordPress の id="comments"・class="comment-list" など）の id・class */
 const COMMENT_AREA = /(?:^|[\s_-])(?:comments?|commentlist|disqus)(?=$|[\s_-])/i;
 /** 飛び先のあるリンク。`#` と javascript: は、開閉する見出しや本文に付くことがあるので、文章に数える */
@@ -61,9 +63,9 @@ function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unkn
       }
       const tag = child.tagName ?? '';
       if (!child.children || NOT_TEXT.has(tag)) continue;
-      if (COMMENT_AREA.test(child.attribs?.id ?? '') || COMMENT_AREA.test(child.attribs?.class ?? '')) continue;
-      const role = child.attribs?.role ?? '';
-      if (skipOutside && (OUTSIDE_TAGS.has(tag) || OUTSIDE_ROLES.has(role) || (tag === 'header' && !top.inMain))) continue;
+      const { id = '', class: classes = '', role = '' } = child.attribs ?? {};
+      if (COMMENT_AREA.test(id) || COMMENT_AREA.test(classes)) continue;
+      if (skipOutside && (SIDEBAR.test(id) || SIDEBAR.test(classes) || OUTSIDE_TAGS.has(tag) || OUTSIDE_ROLES.has(role) || (tag === 'header' && !top.inMain))) continue;
       stack.push({
         node: child,
         inLink: top.inLink || (tag === 'a' && REAL_HREF.test(child.attribs?.href ?? '')),

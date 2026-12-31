@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { questionButtonsAsText } from './main_content.js';
+import * as cheerio from 'cheerio';
+import { contentCandidate, isThinContent, questionButtonsAsText } from './main_content.js';
+
+test('isThinContent: コメント欄と、横の欄（aside・sidebar）の文章は、ページの文章に数えない', () => {
+  const other = `<p>${'朝の光の中で、川沿いの道を歩いた。'.repeat(50)}</p>`;
+  const isThin = (open: string) => isThinContent(cheerio.load(`<body><div class="post">短い記事です。</div>${open}${other}`), contentCandidate('短い記事です。'), true);
+  for (const open of ['<div id="comments">', '<ol class="comment-list">', '<aside>', '<div id="sidebar">', '<div class="col sidebar">']) expect(isThin(open)).toBe(false);
+  for (const open of ['<div>', '<div class="has-sidebar">', '<div id="commentary">']) expect(isThin(open)).toBe(true);
+});
 
 describe('questionButtonsAsText（ボタンに入った質問を、本文の取り出しが除かないようにする）', () => {
   test('見出しの文がボタンだけなら、見出しの文にする', () => {
