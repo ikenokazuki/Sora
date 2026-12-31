@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import { crawlSiteUrl, integratedSearch, mapSiteUrl, scrapeBatchUrls, scrapeUrl } from '../scraper.js';
+import { omitHighlightsInContent } from '../highlight_surface.js';
 import { formatCompactScrapeResult } from '../response_cleaner.js';
 import { SEARCH_WEB_INPUT_SHAPE, searchWebWithFormats } from '../search_web_formats.js';
 import { serializeIntegratedSearchMcpResponse } from '../integrated_search_host_response.js';
-import { ANNOTATE_TEMPORAL_FIELD, INTEGRATED_SEARCH_INPUT_SHAPE, MAP_SINCE_DESCRIPTION, MAP_UNTIL_DESCRIPTION, SCRAPE_BATCH_MAX_CHARS, SCRAPE_HEADERS_FIELD, SCRAPE_INCLUDE_MEDIA_FIELD, SCRAPE_MASK_PII_FIELD, SCRAPE_MODE_FIELD, SCRAPE_RESPONSE_MODE_FIELD, ScrapeFormatSchema } from '../types.js';
+import { ANNOTATE_TEMPORAL_FIELD, INTEGRATED_SEARCH_INPUT_SHAPE, MAP_SINCE_DESCRIPTION, MAP_UNTIL_DESCRIPTION, SCRAPE_BATCH_MAX_CHARS, SCRAPE_HEADERS_FIELD, SCRAPE_INCLUDE_MEDIA_FIELD, SCRAPE_MASK_PII_FIELD, SCRAPE_MODE_FIELD, SCRAPE_RESPONSE_MODE_FIELD, ScrapeFormatSchema, type ScrapeResult } from '../types.js';
 import { SocialPlatformSchema } from '../services/country_intel/types.js';
 import { errorMessage } from '../errors.js';
 import { defaultXDetailProvider, fetchXPostDetail } from '../services/x_detail.js';
@@ -95,11 +96,12 @@ export function registerWebTools(context: ToolRegistrationContext): void {
         return usageError(`urls のときの maxChars は ${SCRAPE_BATCH_MAX_CHARS} までです（いま: ${args.maxChars}）。${SCRAPE_USAGE}`);
       }
       const { url, urls, concurrency, webhookUrl, fullPage, keepDataImages, ...common } = args;
-      const { verbose, formats } = common;
+      const { verbose, formats, responseMode } = common;
+      const shape = (r: ScrapeResult) => (verbose ? r : omitHighlightsInContent(formatCompactScrapeResult(r, { formats }), responseMode));
       if (toolMode === WITH_URLS) {
         try {
           const result = await scrapeBatchUrls({ ...common, urls: urls!, tenantId: serverTenantId, concurrency, webhookUrl });
-          const formattedResults = result.results?.map((r) => formatCompactScrapeResult(r, { verbose, formats })) ?? [];
+          const formattedResults = result.results?.map(shape) ?? [];
           return { content: [{ type: 'text', text: toolJson({ ...result, results: formattedResults }, verbose) }] };
         } catch (err) {
           return { isError: true, content: [{ type: 'text', text: `Batch scrape error: ${errorMessage(err) || err}` }] };
@@ -107,8 +109,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
       }
       try {
         const result = await scrapeUrl({ ...common, url: url!, tenantId: serverTenantId, fullPage: fullPage ?? true, keepDataImages });
-        const formatted = formatCompactScrapeResult(result, { verbose, formats });
-        return { content: [{ type: 'text', text: toolJson(formatted, verbose) }] };
+        return { content: [{ type: 'text', text: toolJson(shape(result), verbose) }] };
       } catch (err) {
         return { isError: true, content: [{ type: 'text', text: `Scrape error: ${errorMessage(err) || err}` }] };
       }
@@ -226,7 +227,8 @@ export function registerWebTools(context: ToolRegistrationContext): void {
         }
       }
       try {
-        return { content: [{ type: 'text', text: toolJson(await crawlSiteUrl({ ...crawl, url, tenantId: serverTenantId })) }] };
+        const result = await crawlSiteUrl({ ...crawl, url, tenantId: serverTenantId });
+        return { content: [{ type: 'text', text: toolJson({ ...result, pages: result.pages.map((page) => omitHighlightsInContent(page, crawl.responseMode)) }) }] };
       } catch (err) {
         return { isError: true, content: [{ type: 'text', text: `Crawl site error: ${errorMessage(err) || err}` }] };
       }
