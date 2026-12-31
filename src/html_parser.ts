@@ -1417,7 +1417,7 @@ export function prepareHtmlConversion(
       };
       let content = (useReadability ? undefined : rsContent()) ?? articleContent();
       // どちらも本文を取り損ねることがある。本文が少なすぎれば、もう一方と main 要素も比べて選び直す（深すぎるページでは、要素ごとに数えると重いのでしない）
-      if (!tooDeep && isThinContent($, content)) content = replaceThinContent($, content, [useReadability ? rsContent() : undefined, readArticle().raw], isArticle);
+      if (!tooDeep && isThinContent($, content, isArticle)) content = replaceThinContent($, content, [useReadability ? rsContent() : undefined, readArticle().raw], isArticle);
       contentHtml = content.html;
     } else {
       contentHtml = $('body').html() || $.html() || '';
@@ -1590,7 +1590,7 @@ export function prepareHtmlConversion(
     };
   };
 
-  return { finish, articleNeedsNoRs: () => !tooDeep && isArticleLongEnough() && !isThinContent($, articleContent()) };
+  return { finish, articleNeedsNoRs: () => !tooDeep && isArticleLongEnough() && !isThinContent($, articleContent(), true) };
 }
 
 export function convertHtmlToMarkdown(

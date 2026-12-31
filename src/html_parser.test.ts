@@ -417,6 +417,24 @@ describe('本文が、ページの文章に比べて少なすぎるとき', () =
     expect(convert(html, { pageType: 'service', contentHtml: '<div><h2>お問い合わせ</h2><p>資料はこちら。</p></div>' }).markdown).toContain('第7項。すべての利用者');
   });
 
+  it('長いコメント欄があっても、短い記事の本文を替えない', () => {
+    const body = `<h1>片づけは、かんたんな所から</h1><p>${'玄関の床に置いた物を、1 日に 1 つだけ元の場所へ戻します。'.repeat(12)}</p>`;
+    const comments = Array.from({ length: 60 }, (_, i) => `<li class="comment"><p>読者 ${i} の感想です。わが家でも同じように、毎朝 5 分だけ続けてみたら、気持ちが軽くなりました。</p></li>`).join('');
+    const html = `<html><head><title>片づけ</title></head><body><main><article>${body}</article><div id="comments" class="entry-comments"><ol class="comment-list">${comments}</ol></div></main></body></html>`;
+    const { markdown } = convert(html, { pageType: 'article', contentHtml: `<article>${body}</article>` });
+    expect(markdown).toContain('玄関の床に置いた物');
+    expect(markdown).not.toContain('読者 7 の感想');
+  });
+
+  it('記事以外のページで、まとまった文章が取れていれば、ほかの文章がずっと長くても替えない', () => {
+    const description = `<h1>軽い登山靴</h1><p>${'足首を支える軽い登山靴です。雨の日も、しみません。'.repeat(32)}</p>`;
+    const reviews = Array.from({ length: 200 }, (_, i) => `<div class="review"><p>購入者 ${i}: 半年はいています。岩場でも滑りにくく、長く歩いても足が痛くなりませんでした。</p></div>`).join('');
+    const html = `<html><head><title>靴</title></head><body><main><div class="desc">${description}</div><div class="voices">${reviews}</div></main></body></html>`;
+    expect(convert(html, { pageType: 'product', contentHtml: `<div>${description}</div>` }).markdown).not.toContain('購入者 7');
+    // 短すぎる文章しか取れていなければ、替える
+    expect(convert(html, { pageType: 'product', contentHtml: '<div><h1>軽い登山靴</h1><p>送料は無料です。</p></div>' }).markdown).toContain('購入者 7');
+  });
+
   it('リンクの一覧が本文のページは、文章のある候補が無ければ替えない', () => {
     const links = `<ul>${Array.from({ length: 20 }, (_, i) => `<li><a href="/n/${i}">お知らせ ${i}: 開演時間と入場の順番について</a></li>`).join('')}</ul>`;
     const html = `<html><head><title>一覧</title></head><body><div>${links}</div><div>このサイトの記事の無断転載を禁じます。</div></body></html>`;

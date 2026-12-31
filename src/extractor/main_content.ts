@@ -24,11 +24,17 @@ export interface ContentCandidate {
 const NOT_TEXT = new Set(['script', 'style', 'noscript', 'template']);
 const OUTSIDE_TAGS = new Set(['nav', 'aside', 'footer']);
 const OUTSIDE_ROLES = new Set(['navigation', 'complementary', 'contentinfo', 'banner']);
+/** コメント欄（WordPress の id="comments"・class="comment-list" など）の id・class */
+const COMMENT_AREA = /(?:^|[\s_-])(?:comments?|commentlist|disqus)(?=$|[\s_-])/i;
 /** 飛び先のあるリンク。`#` と javascript: は、開閉する見出しや本文に付くことがあるので、文章に数える */
 const REAL_HREF = /^(?!#|javascript:)./i;
 
 /** 本文の文章が、ページの文章のこの割合に届かなければ、取り損ねたとみなす */
 const THIN_RATIO = 0.2;
+/**
+ * 本文の文章がこの字数以上なら、割合が小さくても、取り損ねとみなさない。残りの文章は、関連記事の全文や購入者の声などのことが多く、替えると応答だけが長くなる
+ */
+const ENOUGH_PROSE_CHARS = { article: 3000, other: 700 };
 /** 見えない要素がページの文章のこの割合以上を持てば、隠した文でなく、スクリプトがあとで見せる本文とみなす */
 const UNSEEN_BODY_RATIO = 0.85;
 /** 替える先の候補や、あとで見せる本文に要る、文章の字数 */
@@ -37,7 +43,7 @@ const MIN_PROSE_CHARS = 200;
 const KEEP_RATIO = 0.5;
 
 /**
- * 文章（リンクの外の字）と全部の字の数、そのうち marked の要素の中にある文章の数。空白は数えない。
+ * 文章（リンクの外の字）と全部の字の数、そのうち marked の要素の中にある文章の数。空白とコメント欄は数えない。
  * skipOutside なら、ナビ・フッターなど本文の外の領域を数えない
  */
 function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unknown>): { prose: number; all: number; markedProse: number } {
@@ -55,6 +61,7 @@ function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unkn
       }
       const tag = child.tagName ?? '';
       if (!child.children || NOT_TEXT.has(tag)) continue;
+      if (COMMENT_AREA.test(child.attribs?.id ?? '') || COMMENT_AREA.test(child.attribs?.class ?? '')) continue;
       const role = child.attribs?.role ?? '';
       if (skipOutside && (OUTSIDE_TAGS.has(tag) || OUTSIDE_ROLES.has(role) || (tag === 'header' && !top.inMain))) continue;
       stack.push({
@@ -82,7 +89,8 @@ export function holdsPageText($: cheerio.CheerioAPI, elements: readonly unknown[
 }
 
 /** ページの文章（ナビ・フッターなどの外）に比べて、本文の文章が少なすぎるか */
-export function isThinContent($: cheerio.CheerioAPI, content: ContentCandidate): boolean {
+export function isThinContent($: cheerio.CheerioAPI, content: ContentCandidate, isArticle: boolean): boolean {
+  if (content.prose >= ENOUGH_PROSE_CHARS[isArticle ? 'article' : 'other']) return false;
   const body = $('body')[0] as unknown as DomNode | undefined;
   return body !== undefined && content.prose < countText(body, true).prose * THIN_RATIO;
 }
