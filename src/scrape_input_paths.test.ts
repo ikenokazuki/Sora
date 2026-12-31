@@ -329,7 +329,7 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
       setSpy.mockRestore();
       convertSpy.mockRestore();
     });
-    const ttlsFor = (url: string) => setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v11:${url}:`)).map(([, , ttl]) => ttl);
+    const ttlsFor = (url: string) => setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v12:${url}:`)).map(([, , ttl]) => ttl);
 
     test('本体で変換し直した結果（結果は変わらない）と、PDF をブラウザを使わずに読んだ結果は、ふつうの時間（30 分）置く', async () => {
       const pageUrl = `${base()}/ttl-converted-${Date.now()}`;
@@ -427,7 +427,7 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         const url = `${base()}/shot-ttl-${Date.now()}`;
         const result = await scrapeUrl({ tenantId: 'legacy', url, formats: ['markdown', 'screenshot'] });
         expect(result.warnings?.join('\n')).toContain('screenshot');
-        expect(setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v11:${url}:`)).map(([, , ttl]) => ttl)).toEqual([cache.CACHE_TTL_EMPTY]);
+        expect(setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v12:${url}:`)).map(([, , ttl]) => ttl)).toEqual([cache.CACHE_TTL_EMPTY]);
       } finally {
         spy.mockRestore();
         setSpy.mockRestore();

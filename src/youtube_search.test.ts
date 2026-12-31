@@ -216,6 +216,6 @@ describe('字幕の無い動画を含む検索の結果は、scrape と同じく
     const query = `字幕なし 深い検索 ${id}`;
     const r = await integratedSearch({ tenantId: 'legacy', query, videos: 1, includeRealtime: false }) as any;
     expect(r.results.filter((x: any) => x.source === 'youtube')).toHaveLength(1);
-    expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v14:${query}:`))?.[3]).toBe(CACHE_TTL_EMPTY);
+    expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v15:${query}:`))?.[3]).toBe(CACHE_TTL_EMPTY);
   });
 });

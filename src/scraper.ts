@@ -735,7 +735,7 @@ export function buildScrapeCacheKey(
     // 時間の予算は結果の中身を変える（描画の途中のページ・ブラウザの時間切れの代わりの静的な結果）。予算の違う取得とは、キャッシュを分ける
     timeoutMs: options.timeoutMs ?? DEFAULT_SCRAPE_TIMEOUT_MS,
   });
-  return `scrape:v11:${options.url}:${digest}`;
+  return `scrape:v12:${options.url}:${digest}`;
 }
 
 /**
@@ -2188,7 +2188,7 @@ async function integratedSearchTracked(options: {
     scrapeBudget,
     videos,
   });
-  const cacheKey = `search:integrated:v14:${query}:${digest}`;
+  const cacheKey = `search:integrated:v15:${query}:${digest}`;
   /** 応答を置く。読んだページが tenant の状態を使ったなら tenant のキー、使わなければ共有のキー */
   const cacheResponse = (response: unknown) => setToTenantCache(requestTenantId, cacheKey, response, videoWithoutCaptions ? CACHE_TTL_EMPTY : integratedSearchCacheTtl(finalResponse));
   if (!noCache) {

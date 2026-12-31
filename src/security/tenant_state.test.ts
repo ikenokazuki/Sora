@@ -88,7 +88,7 @@ describe('trackTenantState: 取得が tenant の保存済みの状態を使っ�
 
 describe('tenantCacheKey: tenant の状態で得た結果のキャッシュのキー', () => {
   test('tenant ごとに別で、共有のキーと混ざらない。前置きから、tenant の分を探せる', () => {
-    const shared = 'scrape:v11:https://example.com/:abc';
+    const shared = 'scrape:v12:https://example.com/:abc';
     expect(tenantCacheKey('name:alice', shared)).toBe(`tenant:name:alice:${shared}`);
     expect(tenantCacheKey('name:alice', shared)).not.toBe(tenantCacheKey('name:bob', shared));
     expect(tenantCacheKey('name:alice', shared)).not.toBe(shared);

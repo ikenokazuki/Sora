@@ -69,7 +69,7 @@ describe('時間の予算が違う取得は、キャッシュを分ける', () =
     const fallback = await scrapeUrl({ url, tenantId: 'legacy', timeoutMs: 900 });
     expect(fallback.renderedWithBrowser).toBe(false);
     expect(fallback.warnings).toEqual([expect.stringContaining(FALLBACK)]);
-    expect(setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v11:${url}:`)).map(([, , ttl]) => ttl)).toEqual([cache.CACHE_TTL_EMPTY]);
+    expect(setSpy.mock.calls.filter(([key]) => String(key).startsWith(`scrape:v12:${url}:`)).map(([, , ttl]) => ttl)).toEqual([cache.CACHE_TTL_EMPTY]);
     const rendered = await scrapeUrl({ url, tenantId: 'legacy' });
     expect(rendered.content).toContain('RENDEREDBODY');
     expect(rendered.warnings).toBeUndefined();
