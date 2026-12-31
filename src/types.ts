@@ -1281,7 +1281,7 @@ export const ScrapeResponseSchema = z.object({
   highlightItems: z.array(HighlightItemSchema).optional().describe('出所情報・スコア付きハイライト詳細配列'),
   temporalAnchors: z.array(TemporalAnchorSchema).optional().describe('相対日付表現の絶対日時解決結果一覧（verbose: true のときだけ。crawl では返らない）'),
   highlightDiagnostics: EvidenceDiagnosticsSchema.optional().describe('ハイライト選択の診断情報（verbose 時のみ）'),
-  textFragmentUrl: z.string().optional().describe('ハイライト該当箇所へジャンプする Chrome URL'),
+  textFragmentUrl: z.string().optional().describe('最初のハイライトの場所を開く URL（ページの文でない証拠には付かない）'),
   characterCount: z.number().optional().describe('本文の総文字数（verbose: true のときだけ）'),
   wordCount: z.number().optional().describe('単語数（verbose: true のときだけ）'),
   readingTimeMin: z.number().optional().describe('想定読了時間 (分)（verbose: true のときだけ）'),

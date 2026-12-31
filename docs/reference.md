@@ -494,7 +494,7 @@ Web 検索と本文スクレイピング、一括並行取得、深層統合検�
 > [!TIP]
 > **より効果的なアプローチ**:
 > 1. **スニペットと全文の使い分け**: 検索スニペット（`search_web`）自体は **10〜20 件** 返して概要を広く把握しつつ、全文スクレイプ対象（`search_deep` の `limit`）は **上位 3〜5 件に絞る** のが最も高速かつ高精度です。
-> 2. **クエリに関係する段落だけを読む（`query` の指定）**: `query` を指定すると、見出し階層ボーナス付き BM25 に回答値の倍率を掛けた点数で、クエリに関係する段落を MMR で重複を避けて選びます。LLM は長いページ全体を読む代わりに、関係する段落だけを読めるため、不要なトークンを減らせます。さらに W3C 標準の `textFragmentUrl`（`#:~:text=...`）が自動生成され、ブラウザや `browser_action` が該当位置へ即座に自動スクロール・反転表示します。
+> 2. **クエリに関係する段落だけを読む（`query` の指定）**: `query` を指定すると、見出し階層ボーナス付き BM25 に回答値の倍率を掛けた点数で、クエリに関係する段落を MMR で重複を避けて選びます。LLM は長いページ全体を読む代わりに、関係する段落だけを読めるため、不要なトークンを減らせます。ハイライトでは、画像は代替テキスト（`[画像: …]`）だけに、リンクは文字だけにします（URL を残すのは、文字が検索語を含むリンクだけ）。3,000 字を超える表の節は、見出しの行と、検索語に合う行だけにします（省いた所は `...`）。「こちら」のようなリンクの先が要るときは、`formats` の `links` か本文で取れます。さらに W3C 標準の `textFragmentUrl`（`#:~:text=...`）を付け、Chrome などのブラウザは、最初のハイライトの中で検索語をいちばん多く含む文の位置までスクロールして、反転表示します。ページの文でない証拠（検索のスニペットなど）には付けません。
 > 3. **Evidence-Preserving Accessibility Hints（根拠データプレーン）**: REST の `/scrape`・`/scrape/batch`・`/search` と MCP の `search_deep` で `verbose: true` のとき、客観的観測量（クエリ単語網羅率 `queryCoverage` や `weakEvidenceSignal`）を `highlightDiagnostics` に付与します（MCP の `scrape` の `verbose` では、`url`・`urls` とも付きません）。LLM の自律判断を妨げず、決定論的な事実データを供給します。
 > 4. **検索結果の並べ方**: `search_chiebukuro`・`search_laws` の検索結果は、返却されたヒットアイテム群からインメモリでドキュメント頻度 $df(t)$ と動的 IDF を算出し、タイトル（重み 3.0）と本文（重み 1.0）の BM25 TF 飽和＋長さ正規化で瞬時にリランキングされます。`search_web` は検索元の順位のままです。さらに深層統合検索（`/search`, `/search/deep`）では、スクレイピング完了後に本文およびハイライトの重要クエリ単語カバレッジやハイライトの点数を再評価する**深層エビデンス駆動リランキング（`rerankByDeepEvidence`）**が自動作動し、スニペット段階の偽陽性（作詞者等のキーフレーズが本文に含まれない記事）を排除して真に回答根拠を含むソースを最上位に浮上させます。
 > 5. **説明文（`description`）**: meta の説明文（og:description・meta description・JSON-LD）をそのまま返します。ハイライトで置き換えません（v4.0.0 から）。ページに meta の説明文が無いときは返しません。
@@ -538,7 +538,7 @@ LLM の待ち時間は「サーバーの取得時間」と「LLM に渡る量（
 | 目的 | 指定するもの | 内容と注意 |
 |---|---|---|
 | 渡す量を上限で抑える | `maxTotalChars` | 全結果の本文合計の上限。上位ほど多く配分し、超過分は段落境界で切り詰めて `markdownTruncated` を付与（`highlights` は削らない。切り詰めのとき本文の塊を先に残し、ナビの塊を先に落とすため、ナビだけが残ることを避けられる）。実測では 60,000 で値・関連段落の欠落なし、40,000 で値の再現が平均 98%（最小 87%）、24,000 以下は一覧・比較ページの後半の値が落ちます。応答バイトの削減は 40,000 で平均 4%、24,000 で 10% 程度のため、効果が出るのは本文が大きい一部のクエリです |
-| 本文の全文が要る | `responseMode: "full"` | 既定の `evidence` は、ハイライトを残し、安全条件を満たす結果だけ本文の重複返却を省略します（ハイライトが本文とほぼ同じ長さの結果は本文だけ返します。ただし本文が `maxChars` で切れた結果は、ハイライトを切る前の全文から選ぶので、入れ替えずにハイライトを返します）。全文要約・網羅的な列挙・複数観点の比較では `full` を指定 |
+| 本文の全文が要る | `responseMode: "full"` | 既定の `evidence` は、ハイライトを残し、安全条件を満たす結果だけ本文の重複返却を省略します（画像とリンクの URL を外した本文が 2,000 字以下の短いページと、ハイライトが本文とほぼ同じ長さの結果は、`highlights` の代わりに、URL を外した全文を `markdown` で返します。ただし本文が `maxChars` で切れた結果は、ハイライトを切る前の全文から選ぶので、入れ替えずにハイライトを返します）。全文要約・網羅的な列挙・複数観点の比較では `full` を指定 |
 | 遅いページに引きずられたくない | `scrapeDeadlineMs` | opt-in（運用者が `SORA_SEARCH_SCRAPE_DEADLINE_MS` を設定していなければ無効）。半数のページが揃ってから 5 秒待っても終わらないページ、または上限に達したページを打ち切り、`deadlineExceeded: true` とスニペット代替で返す。遅いが本文のあるページも落ちるため、待ち時間を優先する場合のみ指定 |
 | 不足していれば追加取得したい | `adaptiveScrape` / `scrapeBudget` | 根拠が不足している間だけ候補を追加で取得（opt-in） |
 | 足りているかを知りたい | 応答の `contextSufficiency` | 常に付与（`scrapeContent: true`）。`partial` の `reasons`（`unmentioned:語` / `unanswered:語` / `few-success`）を見て、`responseMode: "full"` での再取得や追加調査を判断できます。`no_gap_detected` は十分の保証ではありません |
@@ -889,7 +889,7 @@ curl -X POST http://127.0.0.1:3016/cache/clear
 - **ブラウザで開ける URL**: `http`・`https` だけです。`mode: "browser"` などで、ほかの種類の URL を指定すると、ブラウザを使う前に断ります（REST は 400）。
 - **ブラウザが失敗したとき**: `mode` が `auto` でブラウザに切り替えた取得が、時間切れなどで失敗すると、静的な取得の結果を返し、`warnings` で知らせます（この結果は 1 分だけキャッシュします）。`timeoutMs` は結果の中身を変えうるので、値の違う取得は、キャッシュを分けます（`crawl_site` の `listOnly`（旧 `map_site`）も同じです）。
 - **入力の誤り**: `renderJs` と `fastOnly` の同時指定、`mode` との食い違い（`mode: "fast"` と `renderJs: true`、`mode: "browser"` と `fastOnly: true`）、CSS セレクタとして読めない `removeSelectors` は、取得の前に 400（`INVALID_INPUT`、`retryable: false`）で断ります（`/scrape/batch` の `removeSelectors` も同じ）。段を重ねると時間が掛け算で伸びる `removeSelectors`・`selectors`（`:has` の中の `:has`、1 つのセレクタに `~` が 2 つ以上）も、同じく 400 です。
-- **`responseMode`**: `"full"`（デフォルト）または `"evidence"`。`"evidence"` は、`query` に合うハイライトがあれば、`content` をハイライトに置き換えます。本文に合う節が無いときは、ページの説明文を補完の証拠として返します（`/scrape/batch`・`/crawl` と MCP の `scrape`（`url`・`urls`）・`crawl_site` も同じ）。
+- **`responseMode`**: `"full"`（デフォルト）または `"evidence"`。`"evidence"` は、`query` に合うハイライトがあれば、`content` をハイライトに置き換えます。本文に合う節が無いときは、ページの説明文を補完の証拠として返します（`/scrape/batch`・`/crawl` と MCP の `scrape`（`url`・`urls`）・`crawl_site` も同じ）。MCP では、`content` と同じ文の `highlights` は返しません（`verbose: true` のときと、`content` の無いときは返します）。
 - **レスポンス例 (デフォルト: Compact Mode - LLMトークンを50%以上削減)**:
 ```json
 {
