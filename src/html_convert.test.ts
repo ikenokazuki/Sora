@@ -258,7 +258,7 @@ describe('convertPage: 子の上限と約束', () => {
 describe('convertPage: 本文の抽出（rs-trafilatura）', () => {
   const rsDir = mkdtempSync(join(tmpdir(), 'sora-convert-rs-'));
   const listing = join(rsDir, 'listing');
-  writeFileSync(listing, `#!/bin/sh\ncat > /dev/null\nprintf '%s' '{"page_type":"listing","content_html":"<ul><li>抽出した予定の一覧です。今月の公演の予定をまとめました。</li></ul>"}'\n`);
+  writeFileSync(listing, `#!/bin/sh\ncat > /dev/null\nprintf '%s' '{"page_type":"listing","content_html":"<ul>${'<li>抽出した予定の一覧です。今月の公演の予定をまとめました。</li>'.repeat(20)}</ul>"}'\n`);
   chmodSync(listing, 0o755);
   const saved = process.env.SORA_RS_TRAFILATURA_PATH;
   beforeAll(() => {

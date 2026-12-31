@@ -1,0 +1,110 @@
+/**
+ * 本文の候補（rs-trafilatura・Readability・main 要素）の選び直し。
+ * どの取り出しも、ときどき本文を取り損ねる（関連リンクの並びや、見出しだけを本文にする）。選んだ本文の文章が、ページの文章に比べて
+ * 少なすぎるときだけ、候補を比べて替える。測り方と、しきい値を決めた比較は docs/evaluations/main-content/results.md
+ */
+import * as cheerio from 'cheerio';
+
+interface DomNode {
+  type: string;
+  data?: string;
+  tagName?: string;
+  attribs?: Record<string, string>;
+  children?: DomNode[];
+}
+
+export interface ContentCandidate {
+  html: string;
+  /** 文章（リンクの外の字）の数 */
+  prose: number;
+  /** 全部の字の数 */
+  all: number;
+}
+
+const NOT_TEXT = new Set(['script', 'style', 'noscript', 'template']);
+const OUTSIDE_TAGS = new Set(['nav', 'aside', 'footer']);
+const OUTSIDE_ROLES = new Set(['navigation', 'complementary', 'contentinfo', 'banner']);
+/** 飛び先のあるリンク。`#` と javascript: は、開閉する見出しや本文に付くことがあるので、文章に数える */
+const REAL_HREF = /^(?!#|javascript:)./i;
+
+/** 本文の文章が、ページの文章のこの割合に届かなければ、取り損ねたとみなす */
+const THIN_RATIO = 0.2;
+/** 見えない要素がページの文章のこの割合以上を持てば、隠した文でなく、スクリプトがあとで見せる本文とみなす */
+const UNSEEN_BODY_RATIO = 0.85;
+/** 替える先の候補や、あとで見せる本文に要る、文章の字数 */
+const MIN_PROSE_CHARS = 200;
+/** いちばん文章の多い候補の、この割合以上を持つ候補のうち、いちばん小さいものを選ぶ（ページ全体に近い候補を避ける） */
+const KEEP_RATIO = 0.5;
+
+/**
+ * 文章（リンクの外の字）と全部の字の数、そのうち marked の要素の中にある文章の数。空白は数えない。
+ * skipOutside なら、ナビ・フッターなど本文の外の領域を数えない
+ */
+function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unknown>): { prose: number; all: number; markedProse: number } {
+  const count = { prose: 0, all: 0, markedProse: 0 };
+  const stack = [{ node: root, inLink: false, inMain: false, inMarked: false }];
+  for (let top = stack.pop(); top; top = stack.pop()) {
+    for (const child of top.node.children ?? []) {
+      if (child.type === 'text') {
+        const chars = (child.data ?? '').replace(/\s+/g, '').length;
+        count.all += chars;
+        if (top.inLink) continue;
+        count.prose += chars;
+        if (top.inMarked) count.markedProse += chars;
+        continue;
+      }
+      const tag = child.tagName ?? '';
+      if (!child.children || NOT_TEXT.has(tag)) continue;
+      const role = child.attribs?.role ?? '';
+      if (skipOutside && (OUTSIDE_TAGS.has(tag) || OUTSIDE_ROLES.has(role) || (tag === 'header' && !top.inMain))) continue;
+      stack.push({
+        node: child,
+        inLink: top.inLink || (tag === 'a' && REAL_HREF.test(child.attribs?.href ?? '')),
+        inMain: top.inMain || tag === 'main' || tag === 'article' || role === 'main',
+        inMarked: top.inMarked || marked?.has(child) === true,
+      });
+    }
+  }
+  return count;
+}
+
+/** html の字数を数えた候補。読み込み済みの木（$）があれば、読み直さない */
+export function contentCandidate(html: string, $: cheerio.CheerioAPI = cheerio.load(html, null, false)): ContentCandidate {
+  const { prose, all } = countText($.root()[0] as unknown as DomNode);
+  return { html, prose, all };
+}
+
+/** elements が、ページの文章（ナビ・フッターなどの外）のほとんどを持つか */
+export function holdsPageText($: cheerio.CheerioAPI, elements: readonly unknown[]): boolean {
+  const root = ($('body')[0] ?? $.root()[0]) as unknown as DomNode;
+  const { prose, markedProse } = countText(root, true, new Set(elements));
+  return markedProse >= MIN_PROSE_CHARS && markedProse >= prose * UNSEEN_BODY_RATIO;
+}
+
+/** ページの文章（ナビ・フッターなどの外）に比べて、本文の文章が少なすぎるか */
+export function isThinContent($: cheerio.CheerioAPI, content: ContentCandidate): boolean {
+  const body = $('body')[0] as unknown as DomNode | undefined;
+  return body !== undefined && content.prose < countText(body, true).prose * THIN_RATIO;
+}
+
+/** main・article などのうち、文章がいちばん多いもの（補助の領域の中は見ない） */
+function richestMainElement($: cheerio.CheerioAPI): ContentCandidate | undefined {
+  let best: { el: unknown; prose: number; all: number } | undefined;
+  $('main, [role="main"], article, #content, #main').each((_, el) => {
+    if ($(el).closest('aside, nav, [role="navigation"], [role="complementary"]').length > 0) return;
+    const { prose, all } = countText(el as unknown as DomNode);
+    if (prose > (best?.prose ?? 0)) best = { el, prose, all };
+  });
+  return best && { html: $.html(best.el as never), prose: best.prose, all: best.all };
+}
+
+/**
+ * 取り損ねた本文を、ほかの候補と main 要素のうち、文章を十分に持つ、いちばん小さいものに替える。無ければ、そのまま返す。
+ * いまより字の少ない候補は、記事のページ（isArticle）でだけ使う。一覧のページでは、リンクの並びが本文で、短い文章は宣伝枠のことがある
+ */
+export function replaceThinContent($: cheerio.CheerioAPI, chosen: ContentCandidate, others: Array<ContentCandidate | undefined>, isArticle: boolean): ContentCandidate {
+  const candidates = [chosen, ...[...others, richestMainElement($)].filter((c) => c !== undefined && (isArticle || c.all >= chosen.all)) as ContentCandidate[]];
+  const most = Math.max(...candidates.map((c) => c.prose));
+  if (most < MIN_PROSE_CHARS) return chosen;
+  return candidates.filter((c) => c.prose >= most * KEEP_RATIO).reduce((a, b) => (b.all < a.all ? b : a));
+}

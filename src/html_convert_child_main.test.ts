@@ -75,7 +75,7 @@ describe('runConvertChild（頼み方を読み、変換して、結果を 1 行�
   });
 
   test('本文の抽出（rs-trafilatura）を頼まれたら、子の中で動かし、その本文で変換する', async () => {
-    const bin = fakeRs('listing', '{"page_type":"listing","content_html":"<ul><li>抽出した予定の一覧です。今月の公演の予定をまとめました。</li></ul>"}');
+    const bin = fakeRs('listing', `{"page_type":"listing","content_html":"<ul>${'<li>抽出した予定の一覧です。今月の公演の予定をまとめました。</li>'.repeat(20)}</ul>"}`);
     const done = doneOf(await run(await bytesOf(request({ mainContent: { bin } }))));
     expect(done.result.markdown).toContain('抽出した予定の一覧です');
   });
