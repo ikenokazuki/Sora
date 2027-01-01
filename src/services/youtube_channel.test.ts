@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
-import { YoutubeChannelResultSchema } from '../types.js';
+import { YoutubeChannelResultSchema } from '../openapi.js';
 import { extractChannelId, getYoutubeChannel, YoutubeInputError, type YoutubeDeps } from './youtube.js';
 
 // フィードとページはすべて、公開されている形からの想定で作った合成のフィクスチャ（実機の YouTube では未確認）。

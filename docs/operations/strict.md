@@ -103,7 +103,7 @@ Chromium が見つからない環境では、試し起動を省いて、警告�
 | `…capability が足りません（CAP_…）` | 示された `--cap-add=…` を足します |
 | `起動用バイナリ（…）がありません` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の `chromium-launcher` の段階で作るファイルを、その場所に置きます |
 | `Chromium を、サンドボックス有効・別の uid で起動できませんでした: …` | seccomp（Docker は `deploy/seccomp-sora.json`）・AppArmor（`unconfined` にしない）・Chromium の場所を確かめます。`strict` は `auto` に戻せません |
-| `PDF の解析を別プロセスで動かせませんでした: …` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の compile の段（`bun build ./src/compiled_main.ts --compile --aot`）で作った `/app/sora` を入口にします（子は、同じ実行ファイルを `--sora-child=pdf-parse` で起動します） |
+| `PDF の解析を別プロセスで動かせませんでした: …` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の compile の段（`bun scripts/build-binary.ts /app/sora`）で作った `/app/sora` を入口にします（子は、同じ実行ファイルを `--sora-child=pdf-parse` で起動します） |
 | `PDF の解析の別プロセスを、別の uid に落とせませんでした: …` | 続く文のとおりに直します: `SORA_PDF_UID=off` を外す・root で起動する・起動用バイナリを置く・示された `--cap-add=…` を足す・Chromium の uid と重ならないように `SORA_PDF_UID` か `SORA_BROWSER_UID` を替える |
 | `PDF の解析を別プロセスで試しましたが、結果の本文が合いません` | `/app/sora` が、この版の Sora のものかを確かめます（イメージを部分的に差し替えていないか。`/app/sora --version`） |
 | `ページの変換を別プロセスで動かせませんでした: …` | 公開イメージを使います。自分でイメージを作るなら、`Containerfile` の compile の段で作った `/app/sora` を入口にします（子は `--sora-child=html-convert`） |

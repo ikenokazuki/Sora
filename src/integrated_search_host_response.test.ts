@@ -121,7 +121,7 @@ describe('integrated search Host response', () => {
     expect(budgeted.highlights).toEqual(item.highlights);
     expect(budgeted.markdown).toBeUndefined();
     // 本文の 0.8 倍のハイライトは、本文を省いて返す
-    const shorter = { ...baseItem(), markdown: 'a'.repeat(2500), highlights: ['a'.repeat(2000)] };
+    const shorter = { ...baseItem(), markdown: 'あ'.repeat(2500), highlights: ['あ'.repeat(2000)] };
     const kept = projectIntegratedSearchEvidenceItem(shorter, { responseMode: 'evidence' });
     expect(kept.highlights).toEqual(shorter.highlights);
     expect(kept.markdown).toBeUndefined();
@@ -144,6 +144,12 @@ describe('integrated search Host response', () => {
       expect(long(2000)).toHaveLength(2000);
       expect(project({ markdown: long(2000) }).markdown).toBe(long(2000));
       expect(project({ markdown: long(2001) }).markdown).toBeUndefined();
+    });
+
+    test('英語のページは、3,200 字まで（1 トークンの字数が日本語の 2 倍以上ある）', () => {
+      const long = (chars: number) => `# Opening hours\n${'open '.repeat(1000)}`.slice(0, chars - 1) + '.';
+      expect(project({ markdown: long(3200) }).markdown).toBe(long(3200));
+      expect(project({ markdown: long(3201) }).markdown).toBeUndefined();
     });
 
     test('URL を外すと 2,000 字以下になるページも同じ', () => {
@@ -532,6 +538,136 @@ describe('evidence の応答（REST と MCP で同じ）は、回答に使わな
     expect(respond(input({ ...page(), source: 'x', contentStatus: 'metadata_only' })).results[0]).toMatchObject({ source: 'x', contentStatus: 'metadata_only' });
   });
 
+  test('X の投稿は、URL に含まれる値・いつも同じ値・画像を指す短縮 URL を外し、時刻を日本時間の分までにする', () => {
+    const post = {
+      source: 'x', id: '2138847694777098567', author_name: '公式', author_handle: 'Example_JP', text: 'お知らせ https://t.co/aaaaaaaaaa くわしくはこちら。 https://t.co/bbbbbbbbbb',
+      url: 'https://x.com/example_jp/status/2138847694777098567', publishedTime: '2026-12-31T15:30:02.000Z', like_count: 3, media: ['https://rts-pctr.c.yimg.jp/abc=='], isOfficial: true,
+    };
+    const posts = (...items: Array<Record<string, any>>) => respond({ ...response(), realtime: { ...response().realtime, count: items.length, items } }).realtime.items;
+    const { source: _source, id: _id, author_handle: _handle, ...rest } = post;
+    expect(posts(post)).toEqual([{ ...rest, text: 'お知らせ https://t.co/aaaaaaaaaa くわしくはこちら。', publishedTime: '2027-01-01T00:30+09:00' }]);
+    // 末尾に 2 つ並ぶと、片方は本文のリンクか引用した投稿で、どちらが画像か決められないので、両方残す
+    for (const text of ['よかった! https://t.co/aaaaaaaaaa https://t.co/bbbbbbbbbb', 'https://t.co/aaaaaaaaaa\nhttps://t.co/bbbbbbbbbb ']) expect(posts({ ...post, text })[0].text).toBe(text);
+
+    // URL から読めない値は残す
+    expect(posts({ ...post, url: 'https://x.com/i/status/2138847694777098567' })[0]).toMatchObject({ author_handle: 'Example_JP' });
+    expect(posts({ ...post, url: 'https://x.com/example_jp/status/9' })[0]).toMatchObject({ id: '2138847694777098567' });
+    expect(posts({ id: '1', author_handle: 'a', text: '投稿' })).toEqual([{ id: '1', author_handle: 'a', text: '投稿' }]);
+    // 動画のページなどへのリンク（画像・動画の実体でない media）と、画像の無い投稿の末尾のリンクは残す
+    for (const media of [['https://youtu.be/abc'], undefined]) expect(posts({ ...post, media })[0].text).toBe(post.text);
+  });
+
+  test('X の投稿の画像・動画の実体の URL は長いので、1 つ目だけと全部の数を返す（includeMedia: true と full は全部、false は無し）', () => {
+    const photo = (n: number) => `https://rts-pctr.c.yimg.jp/${n}==`;
+    const videoPage = (n: number) => `https://youtu.be/${n}`;
+    const post = (media: string[], options = {}) => respond({ ...response(), realtime: { ...response().realtime, count: 1, items: [{ id: '1', text: '投稿', media }] } }, options).realtime.items[0];
+    expect(post([photo(1), photo(2), photo(3)])).toEqual({ id: '1', text: '投稿', media: [photo(1)], mediaCount: 3 });
+    // 1 つなら数は書かない。動画のページの URL は、短く、ほかでは分からないので、何本でも残す
+    expect(post([photo(1)])).toEqual({ id: '1', text: '投稿', media: [photo(1)] });
+    expect(post([videoPage(1), videoPage(2)])).toEqual({ id: '1', text: '投稿', media: [videoPage(1), videoPage(2)] });
+    expect(post([photo(1), videoPage(1), photo(2)])).toEqual({ id: '1', text: '投稿', media: [photo(1), videoPage(1)], mediaCount: 3 });
+    for (const options of [{ includeMedia: true }, { responseMode: 'full' }]) expect(post([photo(1), photo(2)], options)).toEqual({ id: '1', text: '投稿', media: [photo(1), photo(2)] });
+    expect(post([photo(1), photo(2)], { includeMedia: false })).toEqual({ id: '1', text: '投稿' });
+    // 画像を指す末尾の短縮 URL は、残さない画像のぶんも外す
+    const [several] = respond({ ...response(), realtime: { ...response().realtime, count: 1, items: [{ id: '1', text: '投稿 https://t.co/aaaaaaaaaa', media: [photo(1), photo(2)] }] } }).realtime.items;
+    expect(several.text).toBe('投稿');
+  });
+
+  test('予定は、時刻を日本時間の分までにし、開始と同じ終わりと、多くの予定に共通の出典の繰り返しを外す', () => {
+    const [calendar, official] = [['https://calendar.example/'], ['https://official.example/', 'https://calendar.example/']];
+    const schedule = [
+      { name: '歌番組', startDate: '2026-12-31T15:30:00.000Z', endDate: '2026-12-31T17:00:00Z', url: 'https://calendar.example/1', sources: calendar },
+      { name: '配信', startDate: '2027-01-02T03:00Z', endDate: '2027-01-02T03:00Z', sources: calendar },
+      { name: '公演', startDate: '2027-01-19', endDate: '2027-01-20', location: '東京ドーム', sources: official },
+      { name: '上映会', startDate: '2027-01-21T18:00:00+09:00', endDate: '9999-12-31T23:59:59Z', sources: calendar },
+    ];
+    const out = respond({ ...response(), schedule });
+    expect(out.scheduleSources).toEqual(calendar);
+    expect(out.schedule).toEqual([
+      { name: '歌番組', startDate: '2027-01-01T00:30+09:00', endDate: '2027-01-01T02:00+09:00', url: 'https://calendar.example/1' },
+      { name: '配信', startDate: '2027-01-02T12:00+09:00' },
+      { name: '公演', startDate: '2027-01-19', endDate: '2027-01-20', location: '東京ドーム', sources: official },
+      { name: '上映会', startDate: '2027-01-21T18:00:00+09:00', endDate: '9999-12-31T23:59:59Z' },
+    ]);
+    const keys = Object.keys(out);
+    expect(keys.indexOf('scheduleSources')).toBe(keys.indexOf('schedule') - 1);
+
+    // 同じ出典の予定が 1 件だけなら、そのまま
+    const two = [schedule[0], schedule[2]];
+    expect(respond({ ...response(), schedule: two })).not.toHaveProperty('scheduleSources');
+    expect(respond({ ...response(), schedule: two }).schedule.map((e: any) => e.sources)).toEqual([calendar, official]);
+  });
+
+  test('予定の状態と参加の形は、既定（予定どおり・会場で開催）でないときだけ返す', () => {
+    const base = { name: '公演', startDate: '2027-01-19', sources: ['https://calendar.example/'] };
+    const schedule = [
+      { ...base, eventStatus: 'EventScheduled', eventAttendanceMode: 'OfflineEventAttendanceMode' },
+      { ...base, eventStatus: 'EventPostponed', eventAttendanceMode: 'OnlineEventAttendanceMode' },
+    ];
+    const { sources: _sources, ...bare } = base;
+    expect(respond({ ...response(), schedule }).schedule).toEqual([bare, { ...bare, eventStatus: 'EventPostponed', eventAttendanceMode: 'OnlineEventAttendanceMode' }]);
+    expect(respond({ ...response(), schedule }, { responseMode: 'full' }).schedule).toEqual(schedule);
+  });
+
+  describe('予定の一覧の出典のページ（カレンダー）', () => {
+    const url = 'https://calendar.example/group';
+    const schedule = [
+      { name: '【ラジオ】夜の番組🎙', startDate: '2027-01-05T10:40:00.000Z', url: 'https://calendar.example/p/3119', sources: [url] },
+      { name: '【ライブ】冬の公演「全部」', startDate: '2027-01-19', endDate: '2027-01-20', location: '東京ドーム', description: '16:00開場', sources: [url, 'https://official.example/'] },
+    ];
+    const grid = '月\n火\n4\n5\n19\n【ラジオ】夜の番組🎙19:40\n【ラ ... 【ライブ】冬の公演「全部」';
+    const section = '## 【ライブ】冬の公演「全部」\nstartDate: 2027-01-19\nendDate: 2027-01-20\nlocation: 東京ドーム\n16:00開場';
+    const calendar = (over: Record<string, unknown> = {}) => {
+      const { snippet: _s, ...rest } = page();
+      return { ...rest, url, markdown: `${grid}\n\n${'過去の予定。'.repeat(900)}`, highlights: [grid, section], ...over };
+    };
+    const project = (over: Record<string, unknown> = {}, options = {}) => respond({ ...input(calendar(over)), schedule }, options).results[0];
+
+    test('中身がすべて予定の一覧にあるハイライトは外し、予定の一覧を指す', () => {
+      expect(project()).toMatchObject({ url, highlightsSameAs: 'schedule' });
+      expect(project().highlights).toBeUndefined();
+      expect(project().markdown).toBeUndefined();
+      // 短いページの全文も同じ
+      expect(project({ markdown: section, highlights: [section] })).toMatchObject({ highlightsSameAs: 'schedule' });
+      expect(project({ markdown: section, highlights: [section] }).markdown).toBeUndefined();
+    });
+
+    test('予定の一覧に無いこと（料金・日にち・時刻・残席の印・ほかの文）を含むハイライトは残す', () => {
+      // 字や数がばらばらに予定の中にあっても（16,000 の 16 と 0、○ の付いた名前など）、行がそのまま無ければ残す
+      for (const extra of ['前売 8,800 円', '一般発売 1月10日', '17:30開場', '物販は 13 時からです。', '16,000円', '¥16,000', '【ライブ】冬の公演「全部」 △', '19 【ライブ】冬の公演「全部」 済', '1/5(火) 16:00', '【ラジオ】夜の番組🎙16:00', '○', '満']) {
+        const kept = `${section}\n${extra}`;
+        expect(project({ highlights: [grid, kept] }).highlights, extra).toEqual([kept]);
+        expect(project({ highlights: [grid, kept] }).highlightsSameAs, extra).toBeUndefined();
+      }
+    });
+
+    test('つなぎ目（ ... ）で切れた行は、予定の項目の文の始まり（つなぎ目の前）か終わり（つなぎ目の後）のときだけ同じとみなす', () => {
+      for (const cut of ['【ライブ】冬の公 ... 【ラジオ】夜の番組🎙', '【ラジオ】夜の番組🎙 ... 公演「全部」\n東京ドーム']) expect(project({ highlights: [cut] }).highlightsSameAs, cut).toBe('schedule');
+      for (const cut of ['【ライブ】冬の公演「全部」\n開場 ... 【ラジオ】夜の番組🎙', '【ラジオ】夜の番組🎙 ... 16:00\n東京ドーム']) expect(project({ highlights: [cut] }).highlights, cut).toEqual([cut]);
+    });
+
+    test('料金だけが違う行は、ハイライトも抜粋も残す', () => {
+      const prices = '【ラジオ】夜の番組🎙 1,000円\n【ライブ】冬の公演「全部」 16,000円';
+      const item = project({ highlights: [prices], markdown: `${prices}\n\n${'過去の予定。'.repeat(900)}`, snippet: '【ラジオ】夜の番組🎙 1,000円。【ライブ】冬の公演「全部」 16,000円。' });
+      expect(item.highlights).toEqual([prices]);
+      expect(item.highlightsSameAs).toBeUndefined();
+    });
+
+    test('予定が大量にあっても、時間が長さに比例する', () => {
+      const many = Array.from({ length: 20_000 }, (_, i) => ({ name: `公演 ${i}`, startDate: '2027-01-19', sources: [url] }));
+      const lines = Array.from({ length: 300 }, (_, i) => `公演 ${30_000 + i}`).join('\n');
+      const started = performance.now();
+      respond({ ...input(calendar({ highlights: [lines, lines.replaceAll('\n', ' ... ')] })), schedule: many });
+      expect(performance.now() - started).toBeLessThan(1500);
+    });
+
+    test('ほかのページ・Markdown を頼まれたとき・full では外さない', () => {
+      expect(project({ url: 'https://other.example/' }).highlights).toHaveLength(2);
+      expect(project({}, { explicitFormats: ['markdown'] }).markdown).toContain('過去の予定。');
+      expect(project({}, { responseMode: 'full' }).highlights).toHaveLength(2);
+    });
+  });
+
   test('includeMedia: true のときは、ページの画像の URL も返す', () => {
     expect(respond(input(page()), { includeMedia: true }).results[0]).toMatchObject({ ogImage: 'https://example.com/og.png', media: { type: 'video' } });
     expect(respond(input(page()), { includeMedia: false }).realtime.items[0].media).toBeUndefined();
@@ -540,6 +676,34 @@ describe('evidence の応答（REST と MCP で同じ）は、回答に使わな
   test('説明文は、ページの根拠が無いとき（取得の失敗・本文を取っていない）は残す', () => {
     const { markdown: _markdown, highlights: _highlights, ...bare } = page();
     for (const item of [bare, { ...page(), scrapeError: 'timeout' }, { ...page(), isSnippetFallback: true }]) expect(respond(input(item)).results[0].description).toBe('page description');
+    // 検索結果の抜粋と同じ文なら、抜粋だけ
+    const [same] = respond(input({ ...bare, description: `${bare.snippet}\n` })).results;
+    expect([same.snippet, same.description]).toEqual([bare.snippet, undefined]);
+  });
+
+  test('取得できなかったページは、検索結果の抜粋を 1 度だけ返す（見出し・URL・抜粋の写しの Markdown と、抜粋から作ったハイライトとで重ねない）', () => {
+    const { markdown: _markdown, highlights: _highlights, ...bare } = page();
+    const copy = `# ${bare.title}\n\nURL: ${bare.url}\n\n${bare.snippet}`;
+    const failed = { ...bare, scrapeError: 'timeout', markdown: copy, isSnippetFallback: true };
+    const empty = { ...bare, contentStatus: 'unavailable', markdown: copy, isSnippetFallback: true, highlights: [`${SNIPPET_EVIDENCE_PREFIX}${bare.snippet}`] };
+    const [a, b] = [failed, empty].map((item) => respond(input(item)).results[0]);
+    expect([a.snippet, a.markdown, a.scrapeError, a.isSnippetFallback]).toEqual([bare.snippet, undefined, 'timeout', true]);
+    expect([b.snippet, b.markdown, b.highlights]).toEqual([undefined, undefined, empty.highlights]);
+    // Markdown を頼まれたときと full では、そのまま
+    expect(respond(input(failed), { explicitFormats: ['markdown'] }).results[0].markdown).toBe(copy);
+    expect(respond(input(empty), { responseMode: 'full' }).results[0]).toMatchObject({ snippet: bare.snippet, markdown: copy });
+  });
+
+  test('読めなかったページ（エラーや確認の画面）の文は、理由の行と、続きの先頭だけを返す', () => {
+    const reason = 'HTTP 403 が返ったため、本文として扱いません。';
+    const long = `${reason}\n\n${Array.from({ length: 20 }, (_, i) => `${i + 1}. VPN をオフにして、別の回線に切り替えてから、もう一度お試しください。`).join('\n\n')}`;
+    const blocked = { ...page(), highlights: undefined, markdown: long, contentStatus: 'unavailable' };
+    const { markdown } = respond(input(blocked)).results[0];
+    expect(markdown.startsWith(`${reason}\n1. VPN をオフにして`)).toBe(true);
+    expect(markdown.endsWith('…')).toBe(true);
+    expect(markdown.length).toBeLessThanOrEqual(241);
+    expect(respond(input(blocked), { explicitFormats: ['markdown'] }).results[0].markdown).toBe(long);
+    expect(respond(input(blocked), { responseMode: 'full' }).results[0].markdown).toBe(long);
   });
 
   test('説明文は、ハイライトや Markdown があっても、ページの本文でなければ残す', () => {
@@ -548,6 +712,44 @@ describe('evidence の応答（REST と MCP で同じ）は、回答に使わな
     const blocked = { ...page(), highlights: undefined, markdown: 'HTTP 403 が返ったため、本文として扱いません。', contentStatus: 'unavailable' };
     for (const item of [snippetOnly, headerOnly, blocked]) expect(respond(input(item)).results[0].description).toBe('page description');
     expect(respond(input({ ...page(), contentStatus: 'structured_data' })).results[0].description).toBeUndefined();
+  });
+
+  describe('検索結果の抜粋は、ページの根拠に無い部分だけを返す', () => {
+    const evidence = '## 手数料\n\n| 区分 | 窓口 | オンライン |\n| --- | --- | --- |\n| 10 年旅券 | 9,300円 | 8,900円 |\n\n申請は**平日**の 9 時からです。';
+    const snippetOf = (snippet: string, over: Record<string, unknown> = {}, options = {}) =>
+      respond(input({ ...page(), publishedTime: undefined, highlights: [evidence], ...over, snippet }), options).results[0].snippet;
+
+    test('文・項目ごとに比べる。記号・空白・表の区切りの違いは同じとみなす', () => {
+      expect(snippetOf('申請は平日の9時からです。 郵送では受け付けません。')).toBe('郵送では受け付けません。');
+      expect(snippetOf('10年旅券, 9,300円, 8,900円 ; 5年旅券, 4,400円 ...')).toBe('5年旅券, 4,400円 ...');
+      expect(snippetOf('手数料の一覧 · 申請は平日の9時から ...')).toBe('手数料の一覧 ·');
+      // 全部が根拠にあれば、欄ごと外す
+      expect(snippetOf('申請は平日の9時からです。 申請は平日の ...')).toBeUndefined();
+      // 短いページで、ハイライトの代わりに返す全文とも比べる
+      expect(snippetOf('申請は平日の9時からです。 郵送は不可。', { markdown: evidence, highlights: ['## 手数料'] })).toBe('郵送は不可。');
+    });
+
+    test('数は、ひとかたまりで比べる（5% は 5.5% の一部でない）', () => {
+      const rates = { highlights: ['## 金利\n\n変動の金利は 5.5% です。手数料は 11,000 円です。'] };
+      expect(snippetOf('変動の金利は5%。 手数料は 11,000円です。 1,000円です。', rates)).toBe('変動の金利は5%。 1,000円です。');
+    });
+
+    test('先頭の日付（更新日のことがある）は、公開日と同じ日のときだけ外す', () => {
+      expect(snippetOf('2026/9/5 -申請は平日の9時からです。')).toBe('2026/9/5');
+      expect(snippetOf('2026/9/5 -申請は平日の9時からです。 郵送は不可。', { publishedTime: '2015-02-02T08:40:14Z' })).toBe('2026/9/5 - 郵送は不可。');
+      expect(snippetOf('2026/9/5 -郵送は不可。', { publishedTime: '2026-09-05T08:40:14+09:00' })).toBe('郵送は不可。');
+      expect(snippetOf('3日前 -申請は平日の9時からです。')).toBe('3日前');
+    });
+
+    test('ページの根拠が無いとき・根拠が別の結果にあるとき・full では、そのまま返す', () => {
+      const same = '申請は平日の9時からです。';
+      expect(snippetOf(same, { scrapeError: 'timeout' })).toBe(same);
+      expect(snippetOf(same, { highlights: undefined, highlightsSameAs: 'https://example.com/other' })).toBe(same);
+      expect(formatIntegratedSearchHostResponse(input({ ...page(), highlights: [evidence], snippet: same }), { responseMode: 'full' }).results[0].snippet).toBe(same);
+      // 本文は、合計の上限（maxTotalChars）で切れることがあるので、ハイライトとだけ比べる
+      const budgeted = { markdown: evidence, highlights: ['## 手数料'] };
+      expect(snippetOf(same, budgeted, { explicitFormats: ['markdown'], maxTotalChars: 20 })).toBe(same);
+    });
   });
 
   test('空行と、表のマスの前後の空白を詰める。コードの中と、表のあとの空行は残す', () => {

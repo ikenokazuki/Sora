@@ -200,7 +200,7 @@ describe('searchYahooChiebukuro の欄', () => {
   });
 
   test('文書（スキーマ・MCP の説明）に bestAnswer が無く、answer_count がある', async () => {
-    const { ChiebukuroSearchItemSchema } = await import('../types.js');
+    const { ChiebukuroSearchItemSchema } = await import('../openapi.js');
     expect(Object.keys(ChiebukuroSearchItemSchema.shape)).not.toContain('bestAnswer');
     expect(Object.keys(ChiebukuroSearchItemSchema.shape)).toContain('answer_count');
   });

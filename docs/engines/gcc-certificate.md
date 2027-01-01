@@ -105,7 +105,7 @@ Sora は ACE（米国税関の通関システム）にも CPSC にも、何も�
 
 - `src/services/gcc.ts`（入力の確かめ、品ごとの判定、記録の完全さ、ID、商品ページの候補）
 - `src/services/gcc_html.ts`（印刷用の HTML）
-- `src/services/trade.ts`（CPSC・FDA の判定）、`src/types.ts`（入力と応答のスキーマ）
+- `src/services/trade.ts`（CPSC・FDA の判定）、`src/types.ts`（入力のスキーマ）、`src/openapi.ts`（応答のスキーマ）
 - `src/mcp/tools_trade.ts`、`src/routes/trade.ts`
 - テスト: `src/services/gcc.test.ts`（判定・記録の完全さ・免除の文・見本の検出・商品ページの候補・MCP）、`src/services/trade.test.ts`
 

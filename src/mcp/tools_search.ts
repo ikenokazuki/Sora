@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { formatToolMatches, type ToolMatch } from './tool_search.js';
-import { searchCatalog, withInputLimits } from './registry.js';
+import { inputOf, searchCatalog, withInputLimits } from './registry.js';
 
 import type { ToolRegistrationContext } from './registry.js';
 
@@ -12,18 +12,18 @@ export function registerToolSearch(context: ToolRegistrationContext): void {
   // =========================================================================
   // instructions を読まないクライアントには、この説明だけが、隠れているツールを知る手がかりになる
   const hidden = [...toolCatalog.values()].filter((entry) => !entry.handle.enabled).map((entry) => entry.name);
-  mcpServer.tool(
-    'search_tools',
+  const description =
     (hidden.length > 0
       ? `【一覧に無い専用ツールを使えるようにする】次の専用ツールは、今は表示されていない。その用事では、search_web・scrape や記憶で答えず、先にこのツールへ名前を渡して有効化する: ${hidden.join('・')}。`
       : '【ツール検索】Sora のツールを、用途のキーワードか旧い名前で探す。') +
-      '表示済みのツールは直接実行してください。見つからなければ該当モジュールが無効か利用不可。返却: 見つかったツールの一覧（テキスト）',
-    {
+      '表示済みのツールは直接実行してください。見つからなければ該当モジュールが無効か利用不可。返却: 見つかったツールの一覧（テキスト）';
+  mcpServer.registerTool(
+    'search_tools',
+    { description, annotations: { readOnlyHint: true }, inputSchema: inputOf('search_tools', '', () => ({
       query: z.string().describe('検索キーワードまたはカテゴリ名（例: "荷物追跡", "ヤマト", "佐川", "郵便", "UPS", "音楽", "国会", "trade", "life"）'),
       detail: z.enum(['names', 'summary', 'schema']).optional().describe('names=名前とカテゴリのみ / summary=説明の要約（既定） / schema=入力スキーマ付き（最大8件）。activate:false を付けないと、見つけたツールを有効にもする'),
       activate: z.boolean().optional().describe('false なら有効化せずに調べるだけ（既定 true）'),
-    },
-    { readOnlyHint: true },
+    })) },
     withInputLimits(async ({ query, detail, activate }) => {
       const matches = searchCatalog(toolCatalog, query);
       const found: ToolMatch[] = matches.map((entry) => {

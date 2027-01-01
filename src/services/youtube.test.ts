@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { parseYouTubeChannelRef, parseYouTubeUrl } from '../html_parser.js';
-import { YoutubeTranscriptRequestSchema, YoutubeTranscriptResultSchema } from '../types.js';
+import { YoutubeTranscriptResultSchema } from '../openapi.js';
+import { YoutubeTranscriptRequestSchema } from '../types.js';
 import { attachVideoTranscripts, classifyYoutubeUrl, getYoutubeExcerpt, getYoutubeTranscript, YoutubeInputError, type YoutubeDeps } from './youtube.js';
 
 // 字幕・題名・説明文はすべてテスト用の作り物。実在の動画の字幕は使わない。

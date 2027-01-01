@@ -65,4 +65,13 @@ describe('Hierarchical BM25 Passage Extractor', () => {
     for (const block of blocks) scorePassage(block, ['検索語'], blocks);
     expect(performance.now() - t0).toBeLessThan(1000);
   });
+
+  it('scorePassage は、多くの節に共通する長い見出しを、節ごとに読み直さない', () => {
+    const parent = '料金 > '.repeat(20_000);
+    const blocks = Array.from({ length: 10_000 }, (_, i) => ({ headingPath: [parent, `節${i}`], nearestHeading: `節${i}`, depth: 2, body: `料金 ${i}` }));
+    const terms = ['料金', ...Array.from({ length: 25 }, (_, i) => `無い語${i}`)];
+    const t0 = performance.now();
+    for (const block of blocks) scorePassage(block, terms, blocks);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
 });

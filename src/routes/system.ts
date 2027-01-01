@@ -18,7 +18,7 @@ import { isolationLevel } from '../security/limits.js';
 import { LEGACY_TENANT_ID } from '../security/tenant_context.js';
 import { isolationGaugeLines, isolationStatus } from '../security/isolation_status.js';
 import { getSecurityMetrics } from '../security/metrics.js';
-import { SORA_VERSION, generateOpenApiDocument } from '../types.js';
+import { SORA_VERSION } from '../types.js';
 import { isOperationActive } from '../rest_operations.js';
 import { mcpSessionManager } from './mcp_route.js';
 
@@ -241,8 +241,9 @@ systemRoutes.post('/cache/clear', (c) => {
 });
 
 // OpenAPI 仕様書エンドポイント (Zod スキーマから完全自動生成)
-systemRoutes.get('/openapi.json', (c) => {
+systemRoutes.get('/openapi.json', async (c) => {
   c.header('Cache-Control', 'no-cache');
+  const { generateOpenApiDocument } = await import('../openapi.js');
   return c.json(generateOpenApiDocument());
 });
 

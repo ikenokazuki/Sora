@@ -1,7 +1,7 @@
 // 検索系 REST の入口が、リクエストスキーマに合わない入力を外部へ問い合わせる前に 400 で返すことを確かめる。
 import { describe, expect, test } from 'bun:test';
 import { app } from '../index.js';
-import { generateOpenApiDocument } from '../types.js';
+import { generateOpenApiDocument } from '../openapi.js';
 
 async function post(path: string, body: unknown): Promise<{ status: number; error?: string }> {
   const res = await app.request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });

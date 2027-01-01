@@ -1,6 +1,6 @@
 /**
  * イメージの中で動かす確認（scripts/verify-image.sh の 18）: ページの変換が、別プロセス（イメージの Sora の実行ファイル /app/sora を
- * --sora-child=html-convert で起動したもの。Containerfile の bun build --compile --aot）で、本体（root）と別の uid に落ちて動き、本体の中の変換と同じ結果を返し、
+ * --sora-child=html-convert で起動したもの。scripts/build-binary.ts で作る）で、本体（root）と別の uid に落ちて動き、本体の中の変換と同じ結果を返し、
  * メモリの暴走を、その変換のプロセスだけで止めること。子の中の本文の抽出（イメージの rs-trafilatura）も動くこと。
  * コンテナのメモリを 1GB に絞って流す（--memory=1g）。止められなければ、大きいページの変換が、この確認ごとコンテナを落とす。
  * 使い方: docker run --rm --memory=1g --memory-swap=1g -e NODE_ENV=test -e SORA_DB_PATH=:memory: \

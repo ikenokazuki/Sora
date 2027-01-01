@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
-import { createMcpServer } from './mcp.js';
+import { createMcpServer, toolCatalogOf } from './mcp.js';
+import { EXPLICIT_ONLY_MODULES, type SoraModule } from './modules.js';
 import * as scraper from './scraper.js';
 import * as cleaner from './response_cleaner.js';
 import * as social from './services/social/index.js';
@@ -18,6 +19,7 @@ import * as intelDb from './services/country_intel/db.js';
 import * as intelReport from './services/country_intel/report.js';
 import { clearCache } from './cache.js';
 import { BatchScrapeRequestSchema, DEFAULT_MAX_CHARS, ScrapeRequestSchema } from './types.js';
+import { withEnv } from './test_fixtures/env.js';
 import type { XPostDetailProvider } from './services/x_detail.js';
 
 const restore: Array<() => void> = [];
@@ -1929,5 +1931,27 @@ describe('旧名で search_tools を引くと、統合先が見つかる', () =>
     const server = createMcpServer({ deferTools: true });
     const res = await (server as any)._registeredTools['search_tools'].handler({ query: oldName, detail: 'names', activate: false });
     expect(res.content[0].text).toMatch(new RegExp(`^- ${newName} \\[${category}\\]`, 'm'));
+  });
+});
+
+describe('接続ごとの MCP サーバーが、中身の同じものを使い回す（作り直すと、接続 1 本が約 0.9 MB を持ち続ける）', () => {
+  const modules = () => ['all', ...EXPLICIT_ONLY_MODULES] as Array<'all' | SoraModule>;
+  const schemas = (options = {}) => new Map([...toolCatalogOf(createMcpServer({ modules: modules(), ...options }))].map(([name, entry]) => [name, entry.handle.inputSchema] as const));
+
+  test('引数の型は、ツールごとに 1 つ。遅延の登録で足す default. の別名も同じもの', () => {
+    const [first, second] = [schemas(), schemas({ deferTools: true })];
+    expect(first.size).toBeGreaterThan(20);
+    expect([...first].filter(([name, schema]) => second.get(name) !== schema).map(([name]) => name)).toEqual([]);
+    const flight = toolCatalogOf(createMcpServer({ modules: modules(), deferTools: true })).get('get_flight_status')!;
+    expect(flight.compatibilityHandle!.inputSchema).toBe(flight.handle.inputSchema);
+  });
+
+  test('隔離の水準で上限が変わる browser_action は、水準ごとに別の型（前の水準の型を使わない）', async () => {
+    const standard = schemas();
+    await withEnv({ SORA_ISOLATION: 'strict' }, async () => {
+      const strict = schemas();
+      expect(strict.get('browser_action')).not.toBe(standard.get('browser_action'));
+      expect(strict.get('scrape')).toBe(standard.get('scrape'));
+    });
   });
 });

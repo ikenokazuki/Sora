@@ -5,7 +5,8 @@ import { type ChildKilled, type ChildKillReason, type ChildLimits, type ChildLin
 import { envPath } from './config.js';
 import { extractMainContentWithRs } from './extractor/rs_trafilatura.js';
 import { withExtractionUid } from './extractor/rs_uid.js';
-import { CONVERT_CHILD_MAX_OUTPUT_BYTES, type ConvertRequest, type ConvertWant, ConvertDoneSchema, ConvertErrorSchema, encodeConvertRequest } from './html_convert_protocol.js';
+import { CONVERT_CHILD_MAX_OUTPUT_BYTES, type ConvertRequest, type ConvertWant, encodeConvertRequest } from './html_convert_protocol.js';
+import { ConvertDoneSchema, ConvertErrorSchema } from './html_convert_result.js';
 import { convertWhileExtracting, type HtmlConversion, prepareHtmlConversion } from './html_parser.js';
 
 export type { ConvertWant };

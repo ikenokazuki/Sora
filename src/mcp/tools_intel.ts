@@ -16,7 +16,7 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
     'research_country_context',
     'intel',
     '【国地域インテリジェンス・証拠基盤】指定した国・地域の政治・経済・安全・災害・保健・旅行・カレンダー・世論調査を分野横断で取得します。初回応答は代表証拠、全件はcontextIdで参照可能。評価・推奨は含めません。限界: 一部証拠は公表日時なし、SNSは対象言語・範囲限定、未観測範囲の明示は呼出元が確認すること。本ツール単独で判断の十分性を保証しない。調査手順はリソース sora-skill://sora-deep-research を読む。返却: { contextId, region, asOf, keyEvents, situation, elections, calendar, foreignRelations, japan?, polls, temporalMetrics, signals, domains, domainContext?, recentContext?, coverage, providerCoverage, evidence, evidenceDetails?, limitations? }（主な欄。evidence は根拠の一覧、limitations は取れなかった範囲）',
-    {
+    () => ({
       region: z.string().min(1).describe('国・地域名またはコード (例: "South Korea", "KR", "台湾")'),
       query: z.string().optional().describe('追加の調査クエリ'),
       topics: z.array(z.enum(COUNTRY_INTEL_TOPICS)).optional().describe('ニュース検索の分野語 (economy, politics, tourism, health, disasters) にだけ効く。証拠・節は絞らない'),
@@ -25,7 +25,7 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
       social: IntelSocialInputSchema.optional().describe('SNS観測条件 (platforms/queries/urls/lookbackHours)。weibo・threads・instagram・facebook の検索にだけ効く (Bluesky・Fediverse・Yahooリアルタイムは最新の投稿)。渡すと includeSocial は true になる'),
       noCache: z.boolean().optional().default(false).describe('キャッシュをバイパスするか'),
       verbose: z.boolean().optional().default(false).describe('全件の詳細出力を要求するか (既定は分野別の代表証拠)'),
-    },
+    }),
     CountryContextReportSchema,
     async (opts) => {
       // 空白だけの region は、REST と同じく入力の誤り（調べる処理の zod の誤りを、そのまま返さない）
@@ -64,13 +64,13 @@ export function registerIntelTools(context: ToolRegistrationContext): void {
     'get_country_context',
     'intel',
     '【国地域レポートの再取得】research_country_context が返した contextId で、保存済みのレポートを取得します（再調査はしません）。part で選ぶ。report（既定）: レポート全体。evidence: 根拠（原文の抜粋・構造化データ）をページ単位で取得します。evidenceIds で個別に指定し、省略時は nextCursor で順に走査します。レポートに無い ID は missingIds で返し、limit を超えたら nextCursor で続きます。返却: report は research_country_context と同じ形、evidence は { contextId, items: [{ evidenceId, providerId, sourceRecordUrl, resolvedTitle?, blocks, publishedAt? }], totalStored, missingIds?, nextCursor? }',
-    {
+    () => ({
       contextId: z.string().min(1).describe('コンテキストID'),
       part: z.enum(['report', 'evidence']).optional().describe('取得するもの: "report" (保存したレポート), "evidence" (根拠のページ)').meta({ default: 'report' }),
       evidenceIds: z.array(z.string()).optional().describe('根拠ID一覧 (REST の ids に当たる。省略時はページ走査)。evidence のときだけ'),
       cursor: z.string().optional().describe('前回の nextCursor (次ページ)。evidence のときだけ'),
       limit: z.number().int().min(1).max(100).optional().describe('取得件数。evidence のときだけ').meta({ default: 40 }),
-    },
+    }),
     z.looseObject({ contextId: z.string() }),
     async (args) => {
       const part = args.part ?? 'report';

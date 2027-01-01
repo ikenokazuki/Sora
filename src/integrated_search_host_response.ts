@@ -1,7 +1,10 @@
-import { evidenceCondenser, replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
+import { evidenceCondenser, nextFence, replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
+import { utcToJst } from './events.js';
 import { isNavBlock } from './extractor/markdown_sections.js';
 import { splitFrontMatter } from './front_matter.js';
-import { isSnippetEvidence } from './highlight_surface.js';
+import { isSnippetEvidence, SNIPPET_EVIDENCE_PREFIX } from './highlight_surface.js';
+import { stripMarkdownLinks } from './markdown_links.js';
+import { charScale } from './text_tokens.js';
 import { isXUrl } from './x_source_isolation.js';
 import {
   type ScrapeFormat,
@@ -39,6 +42,8 @@ const MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO = 0.85;
  * 答えの節や条件の書かれた節が落ちる（docs/evaluations/v4-highlights/results.md）
  */
 const WHOLE_PAGE_MAX_CHARS = 2000;
+/** 読めなかったページ（エラーや確認の画面）の文は、先頭の理由の行を含めて、この字数までを返す */
+const UNREADABLE_PAGE_CHARS = 240;
 /** 先頭のメタデータのうち、結果の欄（publishedTime・author・siteName）と同じ行だけのもの */
 const DUPLICATED_FRONT_MATTER = /^---\n(?:(?:publishedTime|author|siteName): .*\n)+---\n+/;
 
@@ -49,14 +54,30 @@ function wholePageInsteadOfHighlights(item: Record<string, any>, query: string):
   if (typeof item.markdown !== 'string' || !Array.isArray(item.highlights)) return undefined;
   const whole = evidenceCondenser(query)(item.markdown.replace(DUPLICATED_FRONT_MATTER, ''));
   const highlightChars = item.highlights.reduce((n: number, h: unknown) => n + (typeof h === 'string' ? h.length : 0), 0);
-  return whole && (whole.length <= WHOLE_PAGE_MAX_CHARS || highlightChars >= whole.length * MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO) ? whole : undefined;
+  return whole && (whole.length <= WHOLE_PAGE_MAX_CHARS * charScale(whole) || highlightChars >= whole.length * MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO) ? whole : undefined;
 }
 
 /** evidence で外す欄: 取得の記録・url と重なる値・SNS のアカウント */
 const EVIDENCE_OMITTED_FIELDS = ['scrapeAttemptIndex', 'directFetch', 'domain', 'twitterHandle', 'socialLinks'] as const;
 
-/** コードの囲みの行。1 行の中で閉じた ``` は囲みでない */
-const CODE_FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+/** 検索結果の抜粋の先頭の日付（「2026/9/5 -」「3日前 -」） */
+const SNIPPET_DATE = /^\s*(\d{4}\/\d{1,2}\/\d{1,2}|\d+ ?(?:分|時間|日|週間|か月)前)\s*-\s*/;
+/** 検索結果の抜粋の切れ目（文の終わり・項目の区切り・省略の ...） */
+const SNIPPET_BREAK = /(?<=。|…|\.{3}|\s[·;]\s|\.\s)/;
+/** 字と数だけにする。数は、途中だけが合わないように、空白で囲んでひとかたまりにする */
+const wordsOnly = (text: string) => text.toLowerCase().replace(/(\d[\d,.]*)|[^\p{L}\p{N}]+/gu, (_, number?: string) => (number ? ` ${number.replace(/,|[,.]+$/g, '')} ` : ''));
+
+/**
+ * 検索結果の抜粋のうち、ページの根拠に無い部分。先頭の日付は、検索結果だけが知っている更新日のことがあるので、公開日と同じ日のときだけ外す
+ */
+function snippetBeyondEvidence(snippet: string, evidence: string, publishedTime: unknown): string | undefined {
+  const [head = '', date = ''] = SNIPPET_DATE.exec(snippet) ?? [];
+  const isoDate = date.split('/').map((part) => part.padStart(2, '0')).join('-');
+  const words = wordsOnly(evidence);
+  const rest = snippet.slice(head.length).split(SNIPPET_BREAK).filter((part) => !words.includes(wordsOnly(part))).join('').trim();
+  return [String(publishedTime).startsWith(isoDate) ? '' : date, rest].filter(Boolean).join(' - ') || undefined;
+}
+
 /** 前の行に続けると、前の行が見出しになる行 */
 const HEADING_UNDERLINE = /^\s*(?:-+|=+)\s*$/;
 
@@ -72,12 +93,10 @@ function squeezeMarkdown(markdown: string): string {
     }
     if (blank && (out.at(-1)?.startsWith('|') || HEADING_UNDERLINE.test(line))) out.push('');
     blank = false;
-    const [, mark = '', info = ''] = CODE_FENCE.exec(line) ?? [];
-    if (!fence && !mark && line.trimStart().startsWith('|')) out.push(line.split('|').map((cell) => cell.trim()).join('|'));
+    const next = nextFence(fence, line);
+    if (!fence && !next && line.trimStart().startsWith('|')) out.push(line.split('|').map((cell) => cell.trim()).join('|'));
     else out.push(line);
-    // 閉じるのは、開いた行と同じ字が同じ数以上並び、ほかに何も無い行だけ
-    if (!fence) fence = mark;
-    else if (mark.startsWith(fence) && !info.trim()) fence = '';
+    fence = next;
   }
   return out.join('\n');
 }
@@ -172,6 +191,16 @@ export function projectIntegratedSearchEvidenceItem(
     }
   }
 
+  if (!markdownWasExplicitlyRequested && typeof item.markdown === 'string') {
+    if (item.isSnippetFallback === true && item.snippet && item.markdown.endsWith(item.snippet)) {
+      delete item.markdown; // 見出し・URL・抜粋の写し
+    } else if (item.contentStatus === 'unavailable' && item.markdown.length > UNREADABLE_PAGE_CHARS) {
+      item.markdown = `${squeezeMarkdown(truncateMarkdownWithin(item.markdown, UNREADABLE_PAGE_CHARS))}…`;
+    }
+  }
+  // 抜粋から作ったハイライトは、抜粋と同じ文
+  if (Array.isArray(item.highlights) && typeof item.snippet === 'string' && item.highlights[0] === `${SNIPPET_EVIDENCE_PREFIX}${item.snippet.trim()}`) delete item.snippet;
+
   for (const key of EVIDENCE_OMITTED_FIELDS) delete item[key];
   if (item.source === 'web') delete item.source;
   if (item.contentStatus === 'body') delete item.contentStatus;
@@ -183,8 +212,122 @@ export function projectIntegratedSearchEvidenceItem(
   // 説明文は、ページの本文の根拠が無いときだけ返す。検索結果の抜粋から作ったハイライトと、本文を読めなかったページの Markdown は、根拠に数えない
   const hasPageEvidence = !hasFallbackRisk && item.contentStatus !== 'metadata_only' && item.contentStatus !== 'unavailable' &&
     (item.markdown || item.highlightsSameAs || (hasCanonicalHighlights(item) && !isSnippetEvidence(item.highlights)));
-  if (hasPageEvidence) delete item.description;
+  if (hasPageEvidence) {
+    delete item.description;
+    if (typeof item.snippet === 'string' && typeof item.highlightsSameAs !== 'string') {
+      // 本文は、合計の上限（maxTotalChars）で後から切れることがあるので、そのときはハイライトとだけ比べる
+      const evidence = [...(item.highlights ?? []), options.maxTotalChars === undefined ? item.markdown : ''].join('\n');
+      item.snippet = snippetBeyondEvidence(item.snippet, evidence, item.publishedTime);
+      if (!item.snippet) delete item.snippet;
+    }
+  } else if (item.description && item.description.trim() === item.snippet?.trim()) {
+    delete item.description;
+  }
 
+  return item;
+}
+
+/** 投稿に付いた画像・動画の実体の URL（YouTube などのページの URL は含まない） */
+const POST_MEDIA_FILE = /^https:\/\/(?:rts-pctr\.c\.yimg\.jp|(?:pbs|video)\.twimg\.com)\//;
+
+/**
+ * evidence の X の投稿。`url` から読める値（id・author_handle）、いつも "x" の source、本文の末尾の短縮 URL のうち付いた画像・動画を指すもの
+ * を外す（2 つ並ぶときは、片方が本文のリンクか引用した投稿で、どちらが画像か決められないので、両方残す）。時刻は日本時間にする。
+ * 画像・動画の実体の URL は 1 本が本文より長いので、allMedia でなければ 1 つ目だけにし、全部の数を mediaCount に書く。
+ */
+function projectPost(source: Record<string, any>, allMedia: boolean): Record<string, any> {
+  if (!source || typeof source !== 'object') return source;
+  const { source: _x, ...post } = source;
+  const [, handle, id] = /^https:\/\/(?:x|twitter)\.com\/(\w+)\/status\/(\d+)$/.exec(post.url ?? '') ?? [];
+  if (post.id === id) delete post.id;
+  if (handle && post.author_handle?.toLowerCase() === handle.toLowerCase()) delete post.author_handle;
+  if (typeof post.publishedTime === 'string') post.publishedTime = utcToJst(post.publishedTime);
+  const media: unknown[] = Array.isArray(post.media) ? post.media : [];
+  const isFile = (url: unknown) => POST_MEDIA_FILE.test(String(url));
+  const files = media.filter(isFile).length;
+  if (typeof post.text === 'string' && files > 0 && files === media.length) {
+    post.text = post.text.replace(/(?<!\s|t\.co\/\w{1,20})\s*https:\/\/t\.co\/\w+\s*$/, '');
+  }
+  if (!allMedia && files > 1) {
+    const first = media.findIndex(isFile);
+    post.media = media.filter((url, i) => i === first || !isFile(url));
+    post.mediaCount = media.length;
+  }
+  return post;
+}
+
+/**
+ * evidence の予定の一覧。時刻は日本時間にし、開始と同じ終わりと、既定の値（予定どおり・会場で開催）は外す。いちばん多くの予定に共通の出典（2 件以上）は scheduleSources に 1 度だけ書き、
+ * その予定の sources は外す。
+ */
+function projectSchedule(schedule: Array<Record<string, any>>): Record<string, any> {
+  const counts = new Map<string, number>();
+  for (const { sources } of schedule) {
+    if (sources?.length) counts.set(JSON.stringify(sources), (counts.get(JSON.stringify(sources)) ?? 0) + 1);
+  }
+  const [common, count] = [...counts].reduce((a, b) => (b[1] > a[1] ? b : a), ['', 1]);
+  return {
+    ...(count > 1 ? { scheduleSources: schedule.find(({ sources }) => JSON.stringify(sources) === common)!.sources } : {}),
+    schedule: schedule.map((source) => {
+      const event = { ...source };
+      if (count > 1 && JSON.stringify(event.sources) === common) delete event.sources;
+      if (event.endDate === event.startDate) delete event.endDate;
+      // schema.org の既定値。中止・延期・オンラインだけを書く
+      if (event.eventStatus === 'EventScheduled') delete event.eventStatus;
+      if (event.eventAttendanceMode === 'OfflineEventAttendanceMode') delete event.eventAttendanceMode;
+      for (const key of ['startDate', 'endDate']) if (typeof event[key] === 'string') event[key] = utcToJst(event[key]);
+      return event;
+    }),
+  };
+}
+
+/** 予定 1 件の出典と、その項目の文（lineKey の形） */
+interface ScheduledEvent {
+  sources?: string[];
+  lines: string[];
+}
+
+/** 行が同じ文かを比べる形: リンクの URL・見出しと箇条書きの印・Markdown の逃がし・空白の違いを除く */
+const lineKey = (line: string) =>
+  stripMarkdownLinks(line).normalize('NFKC').toLowerCase().replace(/^\s*(?:#{1,6}|[-*+>])\s+/, '').replace(/\*\*|\\(?=[\p{P}\p{S}])|\s+/gu, '');
+
+/** 予定の項目の文: 元の形と応答に載せる形の、値の全部・1 行ずつ・「項目: 値」と、カレンダーの表の「名前＋時刻」 */
+function scheduledLines(raw: Record<string, any>, projected: Record<string, any>): string[] {
+  const lines: string[] = [];
+  for (const [key, value] of [raw, projected].flatMap((event) => Object.entries(event))) {
+    if (typeof value === 'string') for (const line of [value, ...value.split('\n')]) lines.push(line, `${key}: ${line}`);
+  }
+  for (const at of [projected.startDate, projected.endDate]) {
+    const time = /T(\d{2}:\d{2})/.exec(at ?? '')?.[1];
+    if (time) lines.push(`${raw.name}${time}`, `${raw.name}${time.replace(/^0/, '')}`);
+  }
+  return lines.map(lineKey);
+}
+
+/** それだけでは何も伝えない行: 記号だけ・カレンダーの表のマス（曜日・日にち・「ほか 3 件」の +3） */
+const EMPTY_LINE = /^(?:[\p{P}|~]*|[月火水木金土日]|sun|mon|tue|wed|thu|fri|sat|\d{1,2}|\+\d{1,2})$/u;
+
+/** どの行も、予定の項目の文のどれかと同じか。ハイライトのつなぎ目（ ... ）で切れた行は、前なら文の始まり、後なら文の終わりと同じかを見る。all は、項目の文を改行で並べたもの */
+function isInSchedule(text: string, known: ReadonlySet<string>, all: string): boolean {
+  const pieces = text.split(' ... ');
+  return pieces.every((piece, p) => piece.split('\n').every((line, i, lines) => {
+    const key = lineKey(line);
+    if (EMPTY_LINE.test(key) || known.has(key)) return true;
+    const [startCut, endCut] = [p > 0 && i === 0, p < pieces.length - 1 && i === lines.length - 1];
+    return (startCut || endCut) && pieces.length <= 10 && all.includes(`${startCut ? '' : '\n'}${key}${endCut ? '' : '\n'}`);
+  }));
+}
+
+/** 予定の一覧の出典のページ（カレンダー）から、中身がすべて予定の一覧にある根拠を外す。根拠が残らなければ、予定の一覧を指す */
+function withoutScheduled(source: Record<string, any>, schedule: readonly ScheduledEvent[], keepMarkdown: boolean): Record<string, any> {
+  const known = new Set(schedule.filter((event) => event.sources?.includes(source?.url || source?.link)).flatMap((event) => event.lines));
+  if (known.size === 0) return source;
+  const all = `\n${[...known].join('\n')}\n`;
+  const item = { ...source };
+  if (!keepMarkdown && typeof item.markdown === 'string' && isInSchedule(item.markdown, known, all)) delete item.markdown;
+  if (hasCanonicalHighlights(item)) item.highlights = item.highlights.filter((h: string) => !isInSchedule(h, known, all));
+  if (!item.highlights?.length) delete item.highlights;
+  if (!item.markdown && !item.highlights && (source.markdown || source.highlights)) item.highlightsSameAs = 'schedule';
   return item;
 }
 
@@ -327,14 +470,22 @@ export function formatIntegratedSearchHostResponse(
     Array.isArray(result?.results) ? result.results.map((item: Record<string, any>) => item?.highlightsSameAs).filter((u: unknown) => typeof u === 'string') : [],
   );
   const accounts = realtimeHandles(result);
+  const schedule = Array.isArray(result?.schedule) ? projectSchedule(result.schedule) : undefined;
+  const scheduled: ScheduledEvent[] = (schedule?.schedule ?? []).map((event: Record<string, any>, i: number) => ({ sources: result.schedule[i].sources, lines: scheduledLines(result.schedule[i], event) }));
   return withBudget({
-    ...result,
+    // 欄の順番は変えない（schedule は results の前）。scheduleSources は schedule の直前に置く
+    ...Object.fromEntries(Object.entries(result).flatMap(([key, value]) => (key === 'schedule' && schedule ? Object.entries(schedule) : [[key, value]]))),
     responseMode: 'evidence',
     results: Array.isArray(result?.results)
       ? result.results.map((item: Record<string, any>) =>
-          projectIntegratedSearchEvidenceItem(item, options, referenced.has(item?.url || item?.link || ''), accounts, typeof result.query === 'string' ? result.query : ''),
+          withoutScheduled(
+            projectIntegratedSearchEvidenceItem(item, options, referenced.has(item?.url || item?.link || ''), accounts, typeof result.query === 'string' ? result.query : ''),
+            scheduled,
+            options.explicitFormats?.includes('markdown') === true,
+          ),
         )
       : result?.results,
+    ...(Array.isArray(result?.realtime?.items) ? { realtime: { ...result.realtime, items: result.realtime.items.map((post: Record<string, any>) => projectPost(post, options.includeMedia === true)) } } : {}),
   });
 }
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { generateOpenApiDocument, PoiSearchRequestSchema, zodToOpenApiSchema } from './types.js';
+import { generateOpenApiDocument, zodToOpenApiSchema } from './openapi.js';
+import { PoiSearchRequestSchema } from './types.js';
 import { systemRoutes } from './routes/system.js';
 
 const sharedPaths = [

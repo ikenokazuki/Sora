@@ -4,7 +4,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { clearCache } from '../cache.js';
 import { createMcpServer } from '../mcp.js';
 import { publicDataRoutes } from '../routes/public_data.js';
-import { generateOpenApiDocument } from '../types.js';
+import { generateOpenApiDocument } from '../openapi.js';
 
 describe('shared geocoding across MCP and REST', () => {
   test('POI GET/POST, MCP, and elevation share one lookup and expose its origin', async () => {

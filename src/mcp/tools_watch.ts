@@ -20,14 +20,14 @@ export function registerWatchTools(context: ToolRegistrationContext): void {
     'watch',
     'watch',
     '【Webページ差分監視】Web ページ（CSS セレクタで一部に限定も可）の変化を、check を呼んだときに前回と比べて検知します（自動の巡回は無い。定期的に見るなら、呼び出し側が check を呼ぶ）。チケット当落・再販・お知らせの検知に利用します。action で選ぶ。register: url を監視対象に登録し、初回のハッシュを記録。check: 取得し直して前回との差分を確認し、差分があれば登録した Webhook に通知（id を省くと全件）。list: 登録済みの対象と、最終確認の時刻・ハッシュの一覧。delete: id の対象を削除し、以後の確認の対象から外す（id は list で確認）。返却: register は { target, initialResult?, initialError? }、check は { targetId, url, changed, previousHash?, currentHash, diffSummary?, snapshotSnippet?, checkedAt, webhookSent?, errorCode?, skipped?, retryAfterSec? }（id を省くとその配列。確認の最小の間隔の中のウォッチは、取得せず skipped: true と retryAfterSec で返す）、list は target の配列、delete は { success, id }。target は { id, url, title, selector, webhook_url, last_hash, last_content, last_checked_at, created_at, interval_seconds }（interval_seconds は使っていない）',
-    {
+    () => ({
       action: z.enum(['register', 'check', 'list', 'delete']).describe('操作: "register" (登録), "check" (差分の確認), "list" (一覧), "delete" (削除)'),
       url: z.string().trim().optional().describe('監視対象の Web ページ URL (例: "https://example.com/status")。register のときだけ (必須)'),
       title: z.string().optional().describe('監視ターゲットの識別用タイトル (例: "チケット当落発表")。register のときだけ'),
       selector: z.string().optional().describe('ピンポイントで監視する CSS セレクタ (例: "#status")。register のときだけ'),
       webhookUrl: z.string().trim().optional().describe('差分検知時に通知する Webhook URL。register のときだけ'),
       id: z.string().optional().describe('監視ターゲット ID。check では省略すると全登録ターゲットを一括スキャン。delete では必須'),
-    },
+    }),
     async (args) => {
       const { action, url, title, selector, webhookUrl, id } = args;
       const mode = actionIs(action);

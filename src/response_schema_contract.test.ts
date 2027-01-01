@@ -20,7 +20,7 @@ import * as browserTrack from './services/tracking/carriers/browser_track.js';
 import { resetFedexTokenForTest } from './services/tracking/carriers/fedex.js';
 import { type Answer, carriers, egov, gsi, kokkai, transit } from './test_fixtures/data_upstreams.js';
 import { externalApiFixtureResponse } from './test_fixtures/external_apis.js';
-import { generateOpenApiDocument } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
 import { deleteWatchTarget } from './services/watch.js';
 import { resolveChromiumPath } from './browser_engine.js';
 import { installExternalApiFixtures } from './test_fixtures/external_apis.js';

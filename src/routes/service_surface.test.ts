@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { app } from '../index.js';
-import { generateOpenApiDocument } from '../types.js';
+import { generateOpenApiDocument } from '../openapi.js';
 import { systemRoutes } from './system.js';
 import { toolsRoutes } from './tools.js';
 

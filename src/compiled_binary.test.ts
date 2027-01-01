@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { cpSync, existsSync, linkSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BUNDLE } from '../scripts/build-binary.js';
 import { convertPage } from './html_convert.js';
 import { convertHtmlToMarkdown } from './html_parser.js';
 import { parsePdfToMarkdown } from './pdf.js';
@@ -9,10 +10,10 @@ import { makePdf } from './test_fixtures/pdf.js';
 import { SORA_VERSION } from './types.js';
 
 /**
- * 本番は、Containerfile の `bun build ./src/compiled_main.ts --compile --aot` で作った 1 つの実行ファイル（/app/sora）が、
+ * 本番は、scripts/build-binary.ts で作った 1 つの実行ファイル（/app/sora）が、
  * 本体も子（PDF の解析・ページの変換・住所データの構築）も兼ねる。子は、同じ実行ファイルを --sora-child=<役割> で起動する。
  * まとめたあとも動くこと（import.meta.main の守り〔子の入口が、本体の中で勝手に動かない〕・unpdf などの同梱・標準入出力の約束）を、
- * 同じ方法で compile して確かめる（--aot は付けない。振り分けとまとめ方は同じで、作るのが速い。--aot の実物は scripts/verify-image.sh）。
+ * 同じまとめ方（BUNDLE）で compile して確かめる（aot は付けない。作るのが速い。aot の実物は scripts/verify-image.sh）。
  * wreq-js の native は、Containerfile と同じく埋め込まず（external）、実行ファイルの隣の node_modules に置く（patches/wreq-js@3.2.0.patch）。
  */
 const NATIVE = join('node_modules', '@wreq-js', 'binding-linux-x64-gnu', 'wreq-js.linux-x64-gnu.node');
@@ -22,9 +23,8 @@ beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), 'sora-compiled-'));
   binary = join(dir, 'sora');
   const built = await Bun.build({
-    entrypoints: [new URL('./compiled_main.ts', import.meta.url).pathname],
+    ...BUNDLE,
     compile: { outfile: binary },
-    external: ['@wreq-js/binding-linux-x64-gnu'],
   });
   expect(built.success, built.logs.join('\n')).toBe(true);
   // 入口が無いと、standard はこのプロセスの中で解析する代わりの経路に入り、試験が意味を失う。実在を確かめる
@@ -94,5 +94,29 @@ describe('compile した Sora の実行ファイル（本番と同じ形）', ()
   test('住所データの構築: 引数が無ければ、構築せずに終了コード 2（引数の誤り）', () => {
     const run = Bun.spawnSync([binary, '--sora-child=address-build'], { env: {} });
     expect(run.exitCode).toBe(2);
+  });
+});
+
+describe('実行ファイルから外した Bun の機能（scripts/build-binary.ts の REMOVED）を、Sora も依存も使わない', () => {
+  // 外した機能は、実行時に初めて失敗する。bun test はソースを動かすので気づかない。まとめた JS に出てくる名前を、外していないものに限る。
+  // ここで落ちたら: 使い始めた機能が REMOVED に無いことを確かめて、下の一覧に足す
+  const ALLOWED = ['file', 'gc', 'gunzipSync', 'hash', 'isStandaloneExecutable', 'serve', 'sleepSync', 'spawn', 'stdin', 'stdout', 'version', 'write'];
+  let text: string;
+  beforeAll(async () => {
+    const bundle = await Bun.build({ ...BUNDLE, minify: false, target: 'bun' });
+    text = (await Promise.all(bundle.outputs.map((output) => output.text()))).join('\n');
+  }, 120_000);
+  const found = (pattern: RegExp) => [...new Set([...text.matchAll(pattern)].map((m) => m[1] ?? ''))].sort();
+
+  test('Bun.<名前> は、外していないものだけ', () => {
+    const used = found(/\bBun\??\.([A-Za-z$]+)/g);
+    expect(used).toContain('serve');
+    expect(used.filter((name) => !ALLOWED.includes(name))).toEqual([]);
+  });
+
+  test('組み込みのモジュールと、グローバルの名前も、外していないものだけ', () => {
+    expect(found(/(?:\bfrom|\brequire\(|\bimport\()\s*["'](bun:[^"']+)["']/g)).toEqual(['bun:sqlite']);
+    expect(found(/(?:\bfrom|\brequire\(|\bimport\()\s*["'](?:node:)?(inspector(?:\/promises)?|test|v8|quic)["']/g)).toEqual([]);
+    expect(found(/\b(HTMLRewriter|Temporal|ShadowRealm)\b/g)).toEqual([]);
   });
 });

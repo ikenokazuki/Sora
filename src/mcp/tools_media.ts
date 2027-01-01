@@ -16,9 +16,9 @@ export function registerMediaTools(context: ToolRegistrationContext): void {
     'inspect_image',
     'media',
     '【画像視覚解析・マルチモーダル入力】WebページやSNS投稿内の重要画像URL（チラシ、時刻表、表、図等）を取得し、MCP ImageContent（Base64）として直接AIに視覚入力します。※単なるアイキャッチや装飾画像には呼び出さず、テキスト回答に不可欠な画像に限定してください。返却: ImageContent',
-    {
+    () => ({
       url: z.string().url().describe('読み取り対象の画像URL (https://...)'),
-    },
+    }),
     async (opts) => {
       try {
         const result = await inspectImage(opts);

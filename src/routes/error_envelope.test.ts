@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import * as db from '../db.js';
 import { ResourceBusyError } from '../errors.js';
 import { app } from '../index.js';
-import { generateOpenApiDocument } from '../types.js';
+import { generateOpenApiDocument } from '../openapi.js';
 
 /**
  * 知らないパスと、経路の中で受け止めていない誤りも、ほかの誤りと同じ形（{ error, code, status, retryable }）の JSON で答える。

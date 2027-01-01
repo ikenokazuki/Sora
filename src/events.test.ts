@@ -111,6 +111,15 @@ describe('buildSchedule', () => {
     expect(schedule[0].sources).toEqual(['https://a.example/']);
   });
 
+  test('空の文字列は値が無いものとして、ほかのページの値で補い、補えなければ欄ごと外す', () => {
+    const schedule = buildSchedule([
+      { url: 'https://a.example/', events: [ev({ name: 'A', startDate: '2026-11-01', description: '', location: ' ' })] },
+      { url: 'https://b.example/', events: [ev({ name: 'A', startDate: '2026-11-01', description: '説明', location: '' })] },
+    ], NOW);
+    expect(schedule).toEqual([{ name: 'A', startDate: '2026-11-01', description: '説明', sources: ['https://a.example/', 'https://b.example/'] }]);
+    expect(schedule[0]).not.toHaveProperty('location');
+  });
+
   test('名称が違えば同日・同会場でも別の予定のまま残す', () => {
     const schedule = buildSchedule([
       { url: 'https://a.example/', events: [ev({ name: 'DAY1 昼', startDate: '2026-11-01T13:00:00+09:00', location: '会場' }), ev({ name: 'DAY1 夜', startDate: '2026-11-01T18:00:00+09:00', location: '会場' })] },

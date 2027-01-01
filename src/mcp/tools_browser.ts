@@ -21,7 +21,7 @@ export function registerBrowserTools(context: ToolRegistrationContext): void {
     'browser_action',
     'browser',
     `【対話型ブラウザ自動操作】Chromium 実ブラウザを用いて、クリック・フォーム入力・キー押下・スクロール・待機・JavaScript実行（evaluate。運用者が有効にしたときだけ）・スクリーンショット取得などの対話的操作を順次実行します（対話・動的操作・レンダリングが必須なケース）。1 回に actions は ${lim.browserActionCount} 個、全体で ${sec(lim.browserActionTotalMs)} 秒まで。単純な静的ページの本文抽出は scrape、Web検索・調査は search_deep / search_web を使用してください。返却: { success, url, sessionId?, markdown?, screenshot?, html?, actionOutputs?: [{ step, type, result?, error? }], error? }`,
-    {
+    () => ({
       url: z.string().trim().optional().describe('操作対象の Web ページ URL (新規開始時に指定、既存セッション継続時は省略可能)'),
       sessionId: z.string().optional().describe('既存の対話セッションID (前回の操作に続けて同じタブで操作する場合に指定)'),
       ownerToken: z.string().optional().describe('対話セッションの持ち主の印（任意の文字列）。createSession で渡すと、続けるとき・閉じるときも同じ値が要る。鍵が 1 つのサーバーの REST で作ったセッションを続けるときは、その鍵の値'),
@@ -40,7 +40,7 @@ export function registerBrowserTools(context: ToolRegistrationContext): void {
         .optional()
         .describe('操作完了後に抽出するデータ指定'),
       timeout: z.number().min(1).optional().describe('ページ遷移 (最初の URL・navigate) の待ち時間 (ミリ秒)。全体の制限時間ではない').meta({ default: 30000 }),
-    },
+    }),
     async (opts) => {
       // url はセッションの続きでは省く（"" も指定なし）。指定したときだけ、URL として読めるかを確かめる
       const invalid = notUrl(opts, ['url']);

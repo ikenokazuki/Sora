@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { Hono } from 'hono';
 import { app } from '../index.js';
 import { isRestModuleActive, moduleOfOperation, OTHER_OPERATIONS, REST_TOOLS } from '../rest_operations.js';
-import { generateOpenApiDocument } from '../types.js';
+import { generateOpenApiDocument } from '../openapi.js';
 import { restModuleGuard } from './module_guard.js';
 
 /**

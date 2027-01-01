@@ -14,6 +14,7 @@ export interface HeadingBlock {
 
 const idfMemo = new WeakMap<HeadingBlock[], Map<string, number>>();
 const avgLenMemo = new WeakMap<HeadingBlock[], number>();
+const headingIdfMemo = new WeakMap<HeadingBlock[], WeakMap<string[], Map<string, number[]>>>();
 
 /**
  * 全ブロック中、その語を body (または headingPath のいずれか) に含むブロック数から標準的な BM25 IDF を計算
@@ -96,6 +97,24 @@ export function bm25BodyScore(
 }
 
 /**
+ * 見出しに含まれるクエリ語の IDF を、語の順に返す。同じ見出しは多くの節の祖先になるので、ブロックの集合と語の並びごとに覚える
+ * （節ごとに読み直すと、見出しの長さ × 節の数 × 語の数の時間になる。idf と同じく、集合も語の並びも、作った後に変えない前提）
+ */
+function headingIdfs(heading: string, terms: string[], allBlocks: HeadingBlock[]): number[] {
+  let byTerms = headingIdfMemo.get(allBlocks);
+  if (!byTerms) headingIdfMemo.set(allBlocks, (byTerms = new WeakMap()));
+  let byHeading = byTerms.get(terms);
+  if (!byHeading) byTerms.set(terms, (byHeading = new Map()));
+  let idfs = byHeading.get(heading);
+  if (!idfs) {
+    const lower = heading.toLowerCase();
+    idfs = terms.filter((term) => lower.includes(term.toLowerCase())).map((term) => idf(term, allBlocks, 'heading'));
+    byHeading.set(heading, idfs);
+  }
+  return idfs;
+}
+
+/**
  * そのブロックの祖先見出し全レベルについて、そのレベルの見出しテキストにクエリ語が含まれていれば、
  * そのレベルの idf × 深さ減衰係数 (gamma^(depth - level)) のボーナスを加算する
  */
@@ -109,17 +128,9 @@ export function ancestorBonus(
   const L = block.headingPath.length;
 
   for (let idx = 0; idx < L; idx++) {
-    const headingTitle = block.headingPath[idx].toLowerCase();
     const distance = L - 1 - idx; // 直近見出しが 0, 親が 1, 祖父が 2...
     const weight = Math.pow(gamma, distance);
-
-    for (const term of terms) {
-      const lowerTerm = term.toLowerCase();
-      if (headingTitle.includes(lowerTerm)) {
-        const headingIdf = idf(term, allBlocks, 'heading');
-        bonus += weight * headingIdf;
-      }
-    }
+    for (const headingIdf of headingIdfs(block.headingPath[idx], terms, allBlocks)) bonus += weight * headingIdf;
   }
 
   return bonus;
@@ -200,6 +211,34 @@ export function splitSentences(text: string): string[] {
   return matches.map((s) => s.trim()).filter((s) => s.length > 0);
 }
 
+/** Markdown のリンク 1 つ（中の空白では切らない）か、空白で区切った語。後ろの空白も入れる */
+const LINK_OR_WORD_RE = /!?\[[^\]\n]{0,300}\]\([^()\s]{0,400}\)\s*|[^\s[]+\s*|\[\s*|\s+/g;
+
+/**
+ * 句点も改行も無いまま max 字の 3 倍を超える文（1 行に並んだリンクの一覧・欧文の長い段落など）を、max 字までに分ける。
+ * 欧文の文の終わり（無ければ空白・リンクの境）で切り、max 字を超える語は、読点か字数で切る。つなげると元の文に戻る
+ */
+export function splitLongSentence(sentence: string, max: number): string[] {
+  if (sentence.length <= 3 * max) return [sentence];
+  const clauses = new RegExp(`[^、，,]{1,${max}}[、，,]?|[、，,]`, 'gu');
+  const out: string[] = [];
+  let piece = '';
+  let stop = 0; // piece の中の、最後の文の終わり
+  for (const [unit] of sentence.matchAll(LINK_OR_WORD_RE)) {
+    for (const part of unit.length <= max || unit.includes('](') ? [unit] : (unit.match(clauses) ?? [])) {
+      while (piece && piece.length + part.length > max) {
+        const cut = stop > max / 2 ? stop : piece.length;
+        out.push(piece.slice(0, cut));
+        piece = piece.slice(cut);
+        stop = 0;
+      }
+      piece += part;
+      if (/[.:;]["')\]]*\s+$/.test(part)) stop = piece.length;
+    }
+  }
+  return piece ? [...out, piece] : out;
+}
+
 /**
  * Dinkelbach 法で選ぶ最大情報密度の窓（passage）と、窓が節の先頭から始まらないとき節の書き出しを leadChars 字まで前に付けた形（withLead）。
  * 書き出しには定義・要約が多く、検索語の無い答えの文もここに多い。
@@ -212,11 +251,10 @@ export function dinkelbachOptimalWindow(
   opts?: { minChars?: number; maxChars?: number; alpha?: number; maxIter?: number; leadChars?: number }
 ): { passage: string; withLead: string; span?: [number, number]; leadEnd?: number } {
   if (!body || terms.length === 0) return { passage: body, withLead: body };
-  const sentences = splitSentences(body);
-  if (sentences.length <= 1) return { passage: body, withLead: body };
-
   const minChars = opts?.minChars ?? 80;
   const maxChars = opts?.maxChars ?? 350;
+  const sentences = splitSentences(body).flatMap((s) => splitLongSentence(s, maxChars)).map((s) => s.trim()).filter(Boolean);
+  if (sentences.length <= 1) return { passage: body, withLead: body };
   const alpha = opts?.alpha ?? 0.6;
   const maxIter = opts?.maxIter ?? 8;
   const eps = 1e-4;
@@ -327,7 +365,9 @@ export function dinkelbachOptimalWindow(
   const prefix = bestI > 0 ? '...' : '';
   const suffix = bestJ < m - 1 ? '...' : '';
   const passage = `${prefix}${result}${suffix}`.trim();
-  const lead = bestI > 0 && opts?.leadChars ? sentences.slice(0, bestI).join(' ').slice(0, opts.leadChars) : '';
+  const before = bestI > 0 && opts?.leadChars ? sentences.slice(0, bestI).join(' ') : '';
+  // 字数で切った末尾がリンクの途中なら、そのリンクの前まで
+  const lead = before.length > (opts?.leadChars ?? 0) ? before.slice(0, opts!.leadChars).replace(/!?\[[^[\]\n]*(?:\](?:\([^()\s]*)?)?$/, '').trimEnd() : before;
 
   // 文の本文中の位置（splitSentences の文は前後の空白を除いた本文の一部）
   const offsets: number[] = [];

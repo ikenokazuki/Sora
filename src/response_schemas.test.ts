@@ -1,8 +1,13 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  EarthquakeSearchResultSchema, ImageSearchResponseSchema, SuggestResponseSchema, VideoSearchResponseSchema,
-  WatchCheckResponseSchema, WatchTargetRecordSchema, WeatherDayForecastSchema,
-} from './types.js';
+  EarthquakeSearchResultSchema,
+  ImageSearchResponseSchema,
+  SuggestResponseSchema,
+  VideoSearchResponseSchema,
+  WatchCheckResponseSchema,
+  WatchTargetRecordSchema,
+  WeatherDayForecastSchema,
+} from './openapi.js';
 import { normalizeYahooMediaItems } from './services/yahoo.js';
 
 const image = { ok: true, provider: 'yahoo', vertical: 'image', query: '東京タワー', page: 1, count: 1, next_page: 2, related_queries: [], source: 'image',

@@ -63,8 +63,9 @@ Web 検索の言い換えの候補（最初の検索が弱いときや 0 件の�
 
 1. 名前のない予定は捨てます。
 2. 各予定に、開始日（日本時間）と、正規化した名前のキーを付けます。名前の正規化は、全角・半角と大文字・小文字をそろえ、空白と記号を取り除くことです。開始日がなければ「日付なし」として扱います。
-3. キーが同じ予定は 1 件にします。先に出た値を残し、空の項目（終了日・会場・出演者・説明・URL・開催状況・参加形態・チケット）は、あとから出たもので補います。載っていたページの URL を `sources` に並べます。
+3. キーが同じ予定は 1 件にします。先に出た値を残し、空の項目（終了日・会場・出演者・説明・URL・開催状況・参加形態・チケット）は、あとから出たもので補います。載っていたページの URL を `sources` に並べます。空の文字列は、値が無いものとして扱います。
 4. 並べます。開催中と今後の予定を近い順、日時が読めない予定（元の順）、過去の予定を新しい順です。予定は削除しません。
+5. 既定の応答（`responseMode: "evidence"`）では、UTC の時刻を日本時間の分までに直し、開始と同じ終わりを外し、多くの予定に共通の `sources` は `scheduleSources` に 1 度だけ書きます。
 
 日付だけの値（`2026-11-20`）は日本時間の 0 時（開始）・23 時 59 分（終了）として、タイムゾーンのない日時は日本時間として読みます。
 
@@ -92,7 +93,7 @@ Web 検索の言い換えの候補（最初の検索が弱いときや 0 件の�
 
 - 注記: `src/extractor/temporal_anchor.ts`、`src/scraper.ts`（`finalizeScrapeResult`）、`src/enrichment.ts`（ハイライトの注記）
 - 問いの日付と年の想定: `src/retrieval/answerability.ts`、`src/retrieval/lexicons/temporal.ts`、`src/services/yahoo.ts`（検索の言い換え）
-- 予定: `src/events.ts`、`src/search_compact.ts`（`schedule` を応答に置く）、`src/html_parser.ts`（JSON-LD から予定を読む）
+- 予定: `src/events.ts`、`src/search_compact.ts`（`schedule` を応答に置く）、`src/integrated_search_host_response.ts`（既定の応答の形）、`src/html_parser.ts`（JSON-LD から予定を読む）
 - テスト: `src/extractor/temporal_anchor.test.ts`、`src/events.test.ts`、`src/retrieval/answerability.test.ts`、`src/finalize_scrape_result.test.ts`、`src/search_compact.test.ts`
 - 仕組みの説明: [検索・スクレイプの仕組み](../search-scrape-mechanics.md)
 

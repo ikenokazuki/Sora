@@ -31,7 +31,7 @@ describe('social rest routes', () => {
 });
 
 test('OpenAPI exposes social endpoints alongside MCP tools', async () => {
-  const { generateOpenApiDocument } = await import('../types.js');
+  const { generateOpenApiDocument } = await import('../openapi.js');
   const doc = generateOpenApiDocument() as { paths: Record<string, unknown> };
   expect(doc.paths['/social/search']).toBeDefined();
   expect(doc.paths['/social/fetch']).toBeDefined();

@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from './mcp.js';
-import { ChiebukuroSearchRequestSchema, EarthquakeRequestSchema, generateOpenApiDocument } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
+import { ChiebukuroSearchRequestSchema, EarthquakeRequestSchema } from './types.js';
 
 describe('enumerated inputs', () => {
   test('MCP tool schemas use string enums only (Gemini rejects other enum values)', async () => {

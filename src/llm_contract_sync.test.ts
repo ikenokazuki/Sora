@@ -8,6 +8,7 @@ import {
   SORA_MCP_INSTRUCTIONS,
   clearSharedActivatedTools,
 } from './mcp.js';
+import { ScrapeResponseSchema, generateOpenApiDocument } from './openapi.js';
 import {
   SearchWebQuerySchema,
   IntegratedSearchRequestSchema,
@@ -15,8 +16,6 @@ import {
   ScrapeRequestSchema,
   BatchScrapeRequestSchema,
   CrawlRequestSchema,
-  ScrapeResponseSchema,
-  generateOpenApiDocument,
 } from './types.js';
 import { SEARCH_WEB_INPUT_SHAPE } from './search_web_formats.js';
 

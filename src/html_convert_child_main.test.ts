@@ -3,7 +3,8 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runConvertChild } from './html_convert_child_main.js';
-import { type ConvertRequest, ConvertDoneSchema, ConvertErrorSchema, encodeConvertRequest } from './html_convert_protocol.js';
+import { type ConvertRequest, encodeConvertRequest } from './html_convert_protocol.js';
+import { ConvertDoneSchema, ConvertErrorSchema } from './html_convert_result.js';
 import { convertHtmlToMarkdown, conversionHooks } from './html_parser.js';
 import { incrementSecurityCounter } from './security/metrics.js';
 

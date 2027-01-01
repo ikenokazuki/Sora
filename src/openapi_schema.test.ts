@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { zodToOpenApiSchema, ScrapeResponseSchema, IntegratedSearchResponseSchema, generateOpenApiDocument } from './types.js';
+import { zodToOpenApiSchema, ScrapeResponseSchema, IntegratedSearchResponseSchema, generateOpenApiDocument } from './openapi.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 
 describe('OpenAPI schema conversion', () => {

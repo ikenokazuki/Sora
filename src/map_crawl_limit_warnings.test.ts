@@ -4,7 +4,7 @@ import { crawlSiteUrl, mapSiteUrl } from './scraper.js';
 import { scrapeRoutes } from './routes/scrape.js';
 import { limits } from './security/limits.js';
 import { resetSecurityMetrics } from './security/metrics.js';
-import { CrawlResponseSchema, MapResponseSchema } from './types.js';
+import { CrawlResponseSchema, MapResponseSchema } from './openapi.js';
 
 /** map_site と crawl が上限で打ち切って、結果が欠けうるときは、応答の warnings で分かるようにする（打ち切っても結果が変わらないときは、付けない） */
 

@@ -10,7 +10,7 @@ import {
   OTHER_OPERATIONS,
   REST_TOOLS,
 } from './rest_operations.js';
-import { generateOpenApiDocument } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
 
 /** 名前を挙げたときだけ有効になるモジュール（lyrics・shazam）も含めて、全部の経路を OpenAPI に出す */
 function withAllModules<T>(fn: () => T): T {

@@ -1,6 +1,5 @@
 import { Hono } from 'hono';
 import { describeRestTool, listRestTools } from '../rest_operations.js';
-import { generateOpenApiDocument } from '../types.js';
 import { formatError } from './utils.js';
 
 /**
@@ -10,15 +9,17 @@ import { formatError } from './utils.js';
  */
 export const toolsRoutes = new Hono();
 
-toolsRoutes.get('/tools', (c) => {
+toolsRoutes.get('/tools', async (c) => {
   c.header('Cache-Control', 'no-cache');
+  const { generateOpenApiDocument } = await import('../openapi.js');
   const tools = listRestTools(generateOpenApiDocument(), { q: c.req.query('q'), category: c.req.query('category') });
   return c.json({ count: tools.length, tools });
 });
 
-toolsRoutes.get('/tools/:name', (c) => {
+toolsRoutes.get('/tools/:name', async (c) => {
   c.header('Cache-Control', 'no-cache');
   const name = c.req.param('name');
+  const { generateOpenApiDocument } = await import('../openapi.js');
   const tool = describeRestTool(generateOpenApiDocument(), name, { response: c.req.query('response') === 'true' });
   if (!tool) return formatError(c, `Unknown tool: ${name}. GET /tools で一覧を確かめてください`, 'NOT_FOUND', 404);
   return c.json(tool);

@@ -1,5 +1,5 @@
 import type { McpServer, RegisteredTool, ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { AnySchema, ZodRawShapeCompat } from '@modelcontextprotocol/sdk/server/zod-compat.js';
+import { type AnySchema, objectFromShape, type ZodRawShapeCompat } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { envList } from '../config.js';
 import { usageError } from './args.js';
@@ -75,6 +75,17 @@ export function clearSharedActivatedTools(): void {
   SHARED_ACTIVATED_TOOLS.clear();
 }
 
+const SHARED_INPUTS = new Map<string, AnySchema>();
+/** 引数の型。関数で渡すと、最初の 1 回だけ作って、全部の接続で使い回す（接続ごとに作り直すと、1 本が約 0.9 MB を持ち続ける） */
+export type InputShape<Args> = Args | (() => Args);
+/** 使い回す鍵は、ツールの名前と説明。設定で型が変わるツール（browser_action の上限）は、説明にもその値を書く */
+export function inputOf<Args extends ZodRawShapeCompat>(name: string, description: string, shape: InputShape<Args>): Args {
+  if (typeof shape !== 'function') return shape;
+  const key = `${name}\n${description}`;
+  if (!SHARED_INPUTS.has(key)) SHARED_INPUTS.set(key, objectFromShape(shape()));
+  return SHARED_INPUTS.get(key) as unknown as Args;
+}
+
 /**
  * ツール登録用ヘルパー。
  * defaultEnabled が false で、かつ過去に search_tools で動的有効化されていない場合は
@@ -88,13 +99,13 @@ export function registerTool<Args extends ZodRawShapeCompat>(
   name: string,
   category: SoraModule,
   description: string,
-  schema: Args,
+  schema: InputShape<Args>,
   handler: ToolCallback<Args>,
   opts: { defaultEnabled: boolean; keywords?: string[]; annotations?: ToolAnnotations },
 ): RegisteredTool {
-  const annotations = opts.annotations ?? { readOnlyHint: true };
-  const scoped = withInputLimits(inCallerScope(mcpServer, handler));
-  const handle = mcpServer.tool(name, description, schema, annotations, scoped);
+  const config = { description, inputSchema: inputOf(name, description, schema), annotations: opts.annotations ?? { readOnlyHint: true } };
+  const scoped = withInputLimits(inCallerScope(mcpServer, handler as never)) as never;
+  const handle = mcpServer.registerTool(name, config, scoped);
   const isEnabled = opts.defaultEnabled || sessionActivated.has(name);
   if (!isEnabled) {
     handle.disable();
@@ -103,7 +114,7 @@ export function registerTool<Args extends ZodRawShapeCompat>(
   // Some MCP clients look up the model-emitted `default.` name verbatim before dispatch.
   // Publish that alias only alongside an activated deferred tool, keeping startup lean.
   const compatibilityHandle = !opts.defaultEnabled
-    ? mcpServer.tool(`default.${name}`, description, schema, annotations, scoped)
+    ? mcpServer.registerTool(`default.${name}`, config, scoped)
     : undefined;
   if (!isEnabled) compatibilityHandle?.disable();
 
@@ -118,8 +129,8 @@ export function registerTool<Args extends ZodRawShapeCompat>(
   return handle;
 }
 
-export function registerStructuredTool<Args extends ZodRawShapeCompat>(mcpServer: McpServer, toolCatalog: Map<string, ToolCatalogEntry>, sessionActivated: Set<string> = SHARED_ACTIVATED_TOOLS, name: string, category: SoraModule, description: string, schema: Args, outputSchema: AnySchema, handler: ToolCallback<Args>, opts: { defaultEnabled: boolean; keywords?: string[] }): RegisteredTool {
-  const config = { description, inputSchema: schema, outputSchema, annotations: { readOnlyHint: true } };
+export function registerStructuredTool<Args extends ZodRawShapeCompat>(mcpServer: McpServer, toolCatalog: Map<string, ToolCatalogEntry>, sessionActivated: Set<string> = SHARED_ACTIVATED_TOOLS, name: string, category: SoraModule, description: string, schema: InputShape<Args>, outputSchema: AnySchema, handler: ToolCallback<Args>, opts: { defaultEnabled: boolean; keywords?: string[] }): RegisteredTool {
+  const config = { description, inputSchema: inputOf(name, description, schema), outputSchema, annotations: { readOnlyHint: true } };
   const scoped = withInputLimits(inCallerScope(mcpServer, handler as never)) as never;
   const handle = mcpServer.registerTool(name, config, scoped);
   const isEnabled = opts.defaultEnabled || sessionActivated.has(name);

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 /** 別プロセスで動かす子の役割。compile した実行ファイルでは、先頭の引数 --sora-child=<役割> で選ぶ（src/compiled_main.ts） */
 export type ChildRole = 'pdf-parse' | 'html-convert' | 'address-build';
 
-/** compile した 1 つの実行ファイル（Containerfile の bun build --compile）で動いているか。そのとき子も、同じ実行ファイルを役割の引数つきで起動する */
+/** compile した 1 つの実行ファイル（scripts/build-binary.ts で作る）で動いているか。そのとき子も、同じ実行ファイルを役割の引数つきで起動する */
 export const isCompiled = (): boolean => Bun.isStandaloneExecutable;
 
 /**

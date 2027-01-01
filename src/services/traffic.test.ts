@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { clearCache } from '../cache.js';
 import { app } from '../index.js';
-import { generateOpenApiDocument } from '../types.js';
+import { generateOpenApiDocument } from '../openapi.js';
 import { fetchFlightStatus, fetchRoadTraffic, resolveAirport, resolvePrefecture, resolveRoadCode, TrafficInputError } from './traffic.js';
 
 const realFetch = globalThis.fetch;

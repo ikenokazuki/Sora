@@ -29,7 +29,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     'scrape',
     'web',
     '【URL・PDF本文抽出】Webページ・PDFの本文をMarkdownで取得（既知URLの精読・本文抽出）。urls で最大20件を並行取得。動的・SPAサイト、イベント、表にも対応。候補URL探索は search_web / search_deep、サイト巡回は crawl_site、対話操作は browser_action。返却: { url, title, content, highlights?, tables?, events? }',
-    {
+    () => ({
       url: z.string().trim().optional().describe('取得する URL (http/https。PDF も可)。url か urls のどちらか 1 つ'),
       urls: z.array(z.string().url()).max(20).optional().describe('一括で取得する URL (最大 20 件)。応答は { total, successful, failed, results, errors } で、results は入力の順ではなく、取得が終わった順'),
       concurrency: z.number().int().min(1).max(5).optional().describe('urls の並行数').meta({ default: 3 }),
@@ -75,7 +75,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
       includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
       annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
       highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
-    },
+    }),
     async (args) => {
       // 引数の mode（auto・fast・browser）とは別。url か urls かで決まる（空の urls は指定なし）
       const toolMode = args.urls?.length ? WITH_URLS : WITH_URL;
@@ -119,7 +119,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     'search_deep',
     'web',
     '【万能深層Web検索・包括調査】Web検索＋上位サイトの本文＋Xの速報を一括取得し、根拠のあるソースを上位にする（Web+X統合深層調査）。最新事実、ライブ・公演日程、新製品・発売日、営業時間、人物動向等の包括調査に。日程の質問では、日程をまとめた schedule を先に読む。返却量は responseMode（既定 evidence / full）。候補URL探索は search_web、既知URLの精読は scrape。返却: { query, count, schedule?, results: [{ url, title, markdown?, highlights? }], realtime?, contextSufficiency?, degraded? }',
-    INTEGRATED_SEARCH_INPUT_SHAPE,
+    () => INTEGRATED_SEARCH_INPUT_SHAPE,
     async ({ query, limit, scrapeContent, adaptiveScrape, scrapeBudget, includeRealtime, realtimeSort, realtimeFocus, realtimeAnchor, realtimeLimit, officialAccountId, maxChars, includeMedia, noCache, includeDomains, excludeDomains, updated, formats, onlyMainContent, verbose, annotateTemporal, highlightMaxCount, responseMode, maxTotalChars, scrapeDeadlineMs, videos }) => {
       try {
         const result = await integratedSearch({
@@ -183,7 +183,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     'crawl_site',
     'web',
     '【同一サイト内再帰巡回・URL一覧】指定 URL を起点として同一ドメイン配下の Web ページを再帰的に巡回（クロール）し、複数ページの Markdown 本文を一括収集します（同一サイトの複数ページ巡回）。ドキュメントサイト等のまとめ読みに最適です。listOnly: true なら本文を取らず、サイトマップ (sitemap.xml) またはページ内リンクからサイト内の URL 一覧だけを高速抽出します。単一ページの取得は scrape、動的対話操作は browser_action を使用してください。返却: { url, baseUrl, count, totalPages, pages: [{ url, title, content }] }。listOnly は { url, links, count, source }',
-    {
+    () => ({
       url: z.string().url().describe('クロール開始 URL、または URL 一覧を探索するサイトの URL (例: "https://example.com/docs")'),
       listOnly: z.boolean().optional().describe('true なら本文を取らず、サイトマップ (sitemap.xml) かページ内リンクから URL 一覧だけを返す').meta({ default: false }),
       limit: z.number().int().min(1).max(1000).optional().describe('listOnly のとき、取得する最大 URL 件数。since・until で絞ってから件数で切る').meta({ default: 200 }),
@@ -199,7 +199,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
       annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
       highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
       includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
-    },
+    }),
     async (args) => {
       const mode = args.listOnly === true ? LIST_ONLY_TRUE : LIST_ONLY_OFF;
       // 既定値は、上のスキーマの .meta({ default }) と同じ値
@@ -232,7 +232,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     'search_web',
     'web',
     '【万能Web検索・候補探索】ニュース、イベント日程、発売日、営業時間、公式告知などの候補URLと概要スニペットを高速探索（URL/スニペット探索）。formats 指定で上位結果の本文や指定形式も同じ呼び出しで返す。深層調査は search_deep、既知URLの精読は scrape。返却: { count, items: [{ title, url, snippet, markdown? }] }',
-    SEARCH_WEB_INPUT_SHAPE,
+    () => SEARCH_WEB_INPUT_SHAPE,
     async (options) => {
       try {
         const result = await searchWebWithFormats(options, serverTenantId);
@@ -251,12 +251,12 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     'search_social_posts',
     'web',
     '【公開SNS投稿検索】Weiboのキーワード新着検索と、Threads/Instagram/Facebookの公開投稿の発見＋本文取得。追加費用・ログイン不要。Xは対象外（search_realtime を使う）。返却: { status, platform, query, searchMode, items: [{ id, url, author, text, textKind, publishedAt, timeStatus, inRequestedWindow, method, metrics, comments }], matchedInWindow, unknownTime, excluded, failures }。status が partial/unavailable なら failures を確認、empty は一致なし。',
-    {
+    () => ({
       platform: SocialPlatformSchema.describe('対象SNS'),
       query: z.string().min(1).max(500).describe('検索語（現地語推奨）'),
       limit: z.number().int().min(1).max(30).optional().default(10).describe('取得件数 (デフォルト: 10, 最大: 30)'),
       lookbackHours: z.number().int().min(1).max(2160).optional().default(24).describe('遡及時間 (デフォルト: 24, 最大: 2160)。Weiboは期間外を除外、Metaは索引期間の目安＋本文日時で再判定'),
-    },
+    }),
     async ({ platform, query, limit, lookbackHours }) => {
       try {
         const { createSocialService } = await import('../services/social/index.js');
@@ -292,11 +292,11 @@ export function registerWebTools(context: ToolRegistrationContext): void {
     'fetch_social_post',
     'web',
     '【既知SNS投稿の取得】X/Weibo/Threads/Instagram/Facebookの公開投稿URL（Xは statusId でも可）から本文・日時・反応を取得。Weiboは長文・人気コメントも補完（Metaのコメントは対象外）。返却: { status, post?: { url, author, text, publishedAt, metrics, comments }, failures }。Xは { found, statusId, detail }',
-    {
+    () => ({
       url: z.string().optional().describe('公開投稿URL（X・Weibo・Threads・Instagram・Facebook）。X は search_realtime で見つけた 1 件の全文・投稿日時・メディアを FxTwitter 経由で取得（ID 突合検証済みのみ返し、未検証の推測は返さない）。url か statusId のどちらかは必須'),
       statusId: z.string().optional().describe('X 投稿の数値ステータスID (例: "2100871827090501852")。url の代わりに指定可。X だけ'),
       commentLimit: z.number().int().min(0).max(20).optional().describe('Weiboコメント取得件数 (Metaでは無視)。X 以外のときだけ').meta({ default: COMMENT_LIMIT_DEFAULT }),
-    },
+    }),
     async (args) => {
       if (!args.url && !args.statusId) return usageError(`url・statusId のどちらかを指定してください。${SOCIAL_FETCH_USAGE}`);
       const mode = !args.url || isXUrl(args.url) ? X_POST : OTHER_POST;

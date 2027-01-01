@@ -27,10 +27,17 @@ export function readSkill(name: string): string | null {
   return null;
 }
 
+const texts = new Map<string, string | null>();
+/** 本文は 1 回だけ読む（接続ごとに読み直すと、接続 1 本が約 20 KB を持ち続ける） */
+function skillText(name: string): string | null | undefined {
+  if (!texts.has(name)) texts.set(name, readSkill(name));
+  return texts.get(name);
+}
+
 /** 接続した呼出元が sora-skill://<name> を読むだけで、スキルの手順を取得できるようにする。 */
 export function registerSkillResources(mcpServer: McpServer): void {
   for (const { name, description } of SKILLS) {
-    const text = readSkill(name);
+    const text = skillText(name);
     if (!text) continue;
     mcpServer.resource(
       `${name}-skill`,

@@ -1,6 +1,8 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from 'bun:test';
+import { heapStats } from 'bun:jsc';
 import { envInt } from './config.js';
 import { McpSessionManager } from './mcp.js';
+import * as scraper from './scraper.js';
 import { getSecurityMetrics, resetSecurityMetrics } from './security/metrics.js';
 import { withEnv } from './test_fixtures/env.js';
 
@@ -267,4 +269,40 @@ describe('セッションなしの単発の要求の同時数（利用者ごと�
     const results = await Promise.all([6, 7, 8].map((n) => slowCall(standardManager, 'name:alice', n)));
     expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
   }, 30_000);
+});
+
+describe('返し終えた応答を、セッションに残さない（SDK は、JSON で返した要求の記録を、応答の全文ごと、接続が終わるまで持ち続ける）', () => {
+  test('同じセッションで何度呼んでも、応答の数が増えない', async () => {
+    const manager = newManager();
+    const { sessionId } = await initialize(manager);
+    const held = async () => {
+      await sleep(0);
+      Bun.gc(true);
+      return heapStats().objectTypeCounts.Response ?? 0;
+    };
+    await ping(manager, sessionId!);
+    const before = await held();
+    for (let i = 0; i < 30; i++) expect(await ping(manager, sessionId!)).toBe(200);
+    expect((await held()) - before).toBeLessThan(10);
+  });
+
+  test('別の要求が先に終わっても、処理中の要求の記録は消さない（応答が届く）', async () => {
+    const manager = newManager();
+    const { sessionId } = await initialize(manager);
+    let finish = (_: unknown) => {};
+    const spy = spyOn(scraper, 'scrapeUrl').mockImplementation((() => new Promise((resolve) => { finish = resolve; })) as never);
+    try {
+      const slow = manager.handleRequest(new Request('http://localhost/mcp', {
+        method: 'POST',
+        headers: { ...rpcHeaders, 'mcp-session-id': sessionId! },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'scrape', arguments: { url: 'https://example.com/' } } }),
+      }));
+      while (spy.mock.calls.length === 0) await sleep(1);
+      expect(await ping(manager, sessionId!)).toBe(200);
+      finish({ url: 'https://example.com/', title: '遅れて届いた題名' });
+      expect(await (await slow).text()).toContain('遅れて届いた題名');
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

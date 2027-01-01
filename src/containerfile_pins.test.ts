@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { BUNDLE } from '../scripts/build-binary.js';
 
 const root = (path: string) => new URL(`../${path}`, import.meta.url);
 const containerfile = readFileSync(root('Containerfile'), 'utf8');
@@ -137,13 +139,15 @@ describe('依存に当てるパッチ（patchedDependencies）', () => {
   });
 });
 
-describe('Sora の実行ファイル（bun build --compile --aot。本体と、信頼できない入力を読む子の入口を、1 つにまとめる）', () => {
+describe('Sora の実行ファイル（scripts/build-binary.ts。本体と、信頼できない入力を読む子の入口を、1 つにまとめる）', () => {
   const finalStage = containerfile.split(/^FROM /m).at(-1) ?? '';
 
   test('compile の入口は src/compiled_main.ts で、子の入口（PDF の解析・ページの変換・住所データの構築）を、その振り分けが読み込む（無いと、strict は起動しない）', () => {
-    // wreq-js の native は埋め込まない（埋め込むと、起動のたびに一時フォルダへ書き出してから読む）
-    expect(stageOf('compile')).toContain('RUN bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile /app/sora');
-    expect(readFileSync(root('package.json'), 'utf8')).toContain('"build": "bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile sora"');
+    expect(stageOf('compile')).toContain('RUN bun scripts/build-binary.ts /app/sora');
+    expect(readFileSync(root('package.json'), 'utf8')).toContain('"build": "bun --no-env-file scripts/build-binary.ts sora"');
+    expect(BUNDLE.entrypoints).toEqual([fileURLToPath(root('src/compiled_main.ts'))]);
+    // wreq-js の native は、どの種類も埋め込まない（埋め込むと、起動のたびに一時フォルダへ書き出してから読む。使わない musl の分だけで 9 MB ある）
+    expect(BUNDLE.external).toContain('@wreq-js/binding-*');
     const main = readFileSync(root('src/compiled_main.ts'), 'utf8');
     for (const entry of ['./pdf_child_main.js', './html_convert_child_main.js', './services/address_build_main.js']) expect(main).toContain(`import('${entry}')`);
   });
@@ -189,14 +193,13 @@ describe('イメージに入るライセンスの表示', () => {
 });
 
 describe('ビルドの文脈（Containerfile が読むリポジトリのファイル）', () => {
-  /** イメージの材料: COPY の元・bun build と bun scripts/ の入口（と、その script が読む src）・builder から最後の段に写すリポジトリのファイル */
+  /** イメージの材料: COPY の元・bun scripts/ の入口（と、その script が読む src）・builder から最後の段に写すリポジトリのファイル */
   const imageInputs = (): string[] => {
     const inputs = new Set<string>();
     for (const m of containerfile.matchAll(/^COPY (?!--from)(.+) \S+$/gm)) for (const src of (m[1] ?? '').split(' ')) if (src !== '.') inputs.add(src.replace(/\*$/, ''));
-    for (const m of containerfile.matchAll(/^RUN bun build \.\/(\S+)/gm)) inputs.add(m[1] ?? '');
     for (const m of containerfile.matchAll(/^RUN bun (scripts\/\S+)/gm)) {
       inputs.add(m[1] ?? '');
-      for (const i of readFileSync(root(m[1] ?? ''), 'utf8').matchAll(/from '\.\.\/(src\/[^']+)\.js'/g)) inputs.add(`${i[1]}.ts`);
+      for (const i of readFileSync(root(m[1] ?? ''), 'utf8').matchAll(/'\.\.\/(src\/[^']+)\.[jt]s'/g)) inputs.add(`${i[1]}.ts`);
     }
     for (const m of containerfile.matchAll(/^COPY --from=builder \/app\/(\S+) /gm)) if (existsSync(root(m[1] ?? ''))) inputs.add(m[1] ?? '');
     return [...inputs];
@@ -209,6 +212,7 @@ describe('ビルドの文脈（Containerfile が読むリポジトリのファ�
     const covered = (path: string) => globs.some((g) => g.match(path) || g.match(`${path}/x`));
     const inputs = imageInputs();
     expect(inputs).toContain('scripts/build-ca-bundle.ts');
+    expect(inputs).toContain('scripts/build-binary.ts');
     expect(inputs).toContain('src/compiled_main.ts');
     // COPY . . の中身は、.dockerignore で決まる
     if (containerfile.includes('\nCOPY . .\n')) inputs.push('.dockerignore');

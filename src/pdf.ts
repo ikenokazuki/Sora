@@ -1,6 +1,6 @@
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { safeTruncateMarkdown, estimateTokens } from './enrichment.js';
+import { HIGHLIGHT_SOURCE_MAX_CHARS, safeTruncateMarkdown, estimateTokens } from './enrichment.js';
 import { type PdfChildLimits, type PdfChildOutcome, type PdfKillReason, pdfChildCommand, readChildRssMb, resolvePdfChildEntry, runPdfChild } from './pdf_child.js';
 import { type PdfChildEvent, type PdfExtractParams, extractPdfPages } from './pdf_extract.js';
 import { PDF_CONCURRENCY, withPdfUid } from './pdf_uid.js';
@@ -8,7 +8,7 @@ import { currentCaller } from './security/caller.js';
 import { type QueuePolicy, SimpleSemaphore } from './security/fair_queue.js';
 import { isolationLevel, limits } from './security/limits.js';
 import { incrementSecurityCounter } from './security/metrics.js';
-import { type ScrapeResult, DEFAULT_MAX_CHARS, HIGHLIGHT_SOURCE_MAX_CHARS } from './types.js';
+import { type ScrapeResult, DEFAULT_MAX_CHARS } from './types.js';
 
 /**
  * PDF の解析（pdf.js）の順番（設計 6。穴 26）。同時に動かすのは 2 件までで、全員で共有する。

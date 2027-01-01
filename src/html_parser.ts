@@ -11,8 +11,8 @@ import type {
   ScrapeContentStatus,
   TableData,
 } from './types.js';
-import { HIGHLIGHT_SOURCE_MAX_CHARS } from './types.js';
 import {
+  HIGHLIGHT_SOURCE_MAX_CHARS,
   calculateContentQuality,
   calculateExtractionCompleteness,
   cleanMarkdownTokens,

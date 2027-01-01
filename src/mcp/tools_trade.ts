@@ -68,7 +68,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     'check_regulations',
     'trade',
     '【必須・即時推測厳禁】商品が米国のCPSC・FDAの規制や、EU の森林破壊防止規則（EUDR）の対象になるか（規制の判定）は、推測せず必ず本ツールで調べる。コードの照合・推測は lookup_hs。agenciesで選ぶ（既定は米国の cpsc と fda）。cpsc: 適合証明書（GCC/CPC）の要否、2026年7月に義務化されたCBPの電子申告（eFiling）、対象外のときのACE免責コード(Disclaimer)と根拠条文（16 CFR）。fda: 規制の対象か（FD1〜FD4フラグ・Prior Notice・MoCRA・Disclaimer）。eudr: EU の CN・TARIC の番号（cnCode）が附属書 I の対象か、適用日、要る申告（木材・紙・家具・ゴム・牛・カカオ・コーヒー・大豆・パーム油の品）。素材・年齢層・食品接触・産品の使用が不明なら、推測で埋めずに省くか unknown にする（足りなければ clarifyingQuestions で確認の質問を返す）。返却: { agencies, cpsc?: { certificateRequired, eFilingRequired, applicableRegulations }, fda?: { fdaRegulatedLikely, fdFlag, priorNoticeRequired }, eudr?: { status, matches, annexVersion } }（それぞれに clarifyingQuestions・impactExplanation）',
-    {
+    () => ({
       htsCode: z.string().optional().describe('米国の HTS コード（例: "9503.00.0073"）。agencies に cpsc か fda を含むとき（既定）は必須'),
       agencies: z.array(z.string()).optional().describe(`判定する機関・規則 (${AGENCIES.join('・')})`).meta({ default: AGENCIES_DEFAULT }),
       targetAge: z.enum(['adult', 'child', 'unknown']).optional().describe('対象年齢層（child: 12歳以下。GCC でなく CPC）。agencies に cpsc を含むとき（既定）は必須。【推測値の入力厳禁】不明な場合は"unknown"を指定すること。cpsc のときだけ'),
@@ -81,7 +81,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       cnCode: z.string().optional().describe('EU の CN・TARIC の番号（4・6・8・10 桁。例: "4419.90.00"。lookup_hs の tariff: "eu" の cnCode）。agencies に eudr を含むとき必須。【推測値の入力厳禁】。eudr のときだけ'),
       usesCommodity: z.boolean().optional().describe(`${EudrCheckRequestSchema.shape.usesCommodity.description}。eudr のときだけ`),
       exclusion: EudrCheckRequestSchema.shape.exclusion.describe(`${EudrCheckRequestSchema.shape.exclusion.description}。eudr のときだけ`),
-    },
+    }),
     async (args) => {
       // 空の配列は省略と同じ（args.ts の given と同じ読み方）
       const requested = args.agencies?.length ? args.agencies : AGENCIES_DEFAULT;
@@ -133,7 +133,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     'lookup_hs',
     'trade',
     '【必須・公式照合・推測厳禁】米国のHTS/HSコードと、EU の CN・TARIC コードを引く（tariff: us・eu・both。CPSC・FDAの規制の対象かの判定は check_regulations）。hsCodeがあれば照合: ユーザーが示したコードを米国USITCの公式データと照合し、実在・正式品目名・一般関税率・追加関税（通商法301条などの Chapter 99）を返す。tariff: eu なら CN 8 桁・TARIC 10 桁を照合（税率は無い）。hsCodeを省けば推測: 商品の一般名・説明（英語でも日本語でもよい）から、関税分類モデルが10桁HTSコードの候補を出し、公式の一般関税率、CPSC/FDAの規制、根拠のCBP判例を添える。1位の10桁はそのまま申告に使える精度ではないので、confidence と candidates を見る。【推測値のでっち上げ厳禁】素材・年齢・食品接触・電池等が不明な場合は勝手に埋めず省略すること。候補が分かれるときは質問（decisionPoints）を返すので、ユーザーが選んだ選択肢の next（「どれでもない」は noneOfThese の next）を引数に重ねて再実行する。返却: mode（verify / predict）と、verify は { verified, matchLevel, description, generalRate, nearbyCandidates, clarifyingQuestions }、predict は { bestMatch, candidates, decisionPoints, evidence, eu, clarifyingQuestions }',
-    {
+    () => ({
       hsCode: z.string().optional().describe('照合するコード（例 "9503.00.0073"、tariff: eu なら "6912.00.29.90"）。【推測入力禁止】ユーザーが示したコードだけを指定し、推測したいときは省く。入れたときに使える引数は、ほかに description と tariff だけ'),
       description: z.string().optional().describe('商品の説明。推測では、詳細・機能・用途（英語でも日本語でもよい）。事実だけを書く（"not ceramic" のような否定の語は、読む前に外される）。hsCode があれば必須で（英語）、判定には使わず、根拠の記録として返す'),
       productName: z.string().optional().describe('商品の一般名（宣伝文句やブランド名は除く。例: "Ceramic Coffee Mug", "メンズ 半袖 Tシャツ"）。推測では必須'),
@@ -149,7 +149,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
         .enum(['us', 'eu', 'both'])
         .optional()
         .describe('国: "us"（既定。米国の HTS）、"eu"（EU の CN・TARIC。税率は無い）、"both"（推測だけ。米国の答えに eu を足す。hsPrefix は 6 桁まで）。hsCode を指定したとき（照合）は "us" か "eu"'),
-    },
+    }),
     async (args) => {
       const { hsCode, description, productName } = args;
       // 空の hsCode は、指定しなかったのと同じ（推測）
@@ -187,7 +187,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     'check_product_compliance',
     'trade',
     '【必須・即時推測厳禁】商品ページURLや品名・素材から、HTS推測・実在検証・FDA実務判定・CPSC証明書・2026年7月eFiling義務を一括で判定し、通関前アクションプラン付きの総合診断を返す。HTSコードを推定したい場合はhtsCodeを必ず省略（Soraの関税分類モデルが候補を出し、公式データと判例を添える）。品名・説明は一般名で（英語でも日本語でもよい）。未確定ならneeds_more_infoで質問を返す。tariffでEUの森林破壊防止規則(EUDR)も判定。返却: { product, overallStatus, summary, htsVerification, htsPrediction, fda, cpsc, eudr, clarifyingQuestions, impactExplanation, actionPlan }',
-    {
+    () => ({
       url: z.string().trim().optional().describe('商品ページのURL（指定すると、商品情報を自動で取得する）'),
       productName: z.string().optional().describe('商品の一般名（宣伝文句やブランド名は除く。例: "Wooden Building Blocks", "自転車用ヘルメット"）'),
       description: z.string().optional().describe('商品の詳細説明・仕様・素材・用途など。事実だけを書く（"not ceramic" のような否定の語は、読む前に外される）'),
@@ -204,7 +204,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
       attrs: ProductComplianceRequestSchema.shape.attrs,
       skip: ProductComplianceRequestSchema.shape.skip,
       tariff: ProductComplianceRequestSchema.shape.tariff,
-    },
+    }),
     async (opts) => {
       const invalid = notUrl(opts, ['url']);
       if (invalid) return usageError(invalid);
@@ -232,7 +232,7 @@ export function registerTradeTools(context: ToolRegistrationContext): void {
     'generate_gcc_certificate',
     'trade',
     '【必須・推測や見本の値は禁止】米国CPSCの一般適合証明書（GCC、16 CFR 1110.11）と、通関の保留に出す書類（表紙、品目ごとのGCC、16 CFR 1610.1(d) の免除の説明）を印刷用のHTMLで作る。値は記録から渡す（州・県が無ければ state は N/A）。足りない項目があれば既定でエラー（allowDraft で下書き）。12歳以下の子供用は CPC が要るので作らない。返却: { packageId, overallStatus, counts, items, packageHtml }',
-    GenerateGccCertificateRequestSchema.shape,
+    () => GenerateGccCertificateRequestSchema.shape,
     async (opts) => {
       try {
         const result = await generateGccCertificate(opts);
