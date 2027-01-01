@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import * as scraper from './scraper.js';
 import { searchRoutes } from './routes/search.js';
 import { createMcpServer } from './mcp.js';
-import { generateOpenApiDocument, IntegratedSearchRequestSchema } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
+import { IntegratedSearchRequestSchema } from './types.js';
 
 describe('adaptive deep search public contract', () => {
   let searchSpy: ReturnType<typeof spyOn<typeof scraper, 'integratedSearch'>>;
@@ -173,7 +174,7 @@ describe('adaptive deep search public contract', () => {
       results: [{
         title: 'Fixture', url: 'https://example.com/article', source: 'web', snippet: 'search snippet',
         // 2,000 字以下のページは evidence でも全文を返すので、それより長くする
-        markdown: `# Full source\n\n## Target\nAnswer evidence\n\n## Other\n${'Unrelated detail. '.repeat(120)}`, highlights: ['## Target\nAnswer evidence'],
+        markdown: `# Full source\n\n## Target\nAnswer evidence\n\n## Other\n${'Unrelated detail. '.repeat(240)}`, highlights: ['## Target\nAnswer evidence'],
       }],
     } as any);
     const response = await searchRoutes.request('/search', {

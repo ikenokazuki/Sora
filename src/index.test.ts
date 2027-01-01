@@ -93,7 +93,8 @@ import { app } from './index.js';
 import { mcpSessionManager } from './routes/mcp_route.js';
 import { createAuthMiddleware, isSecureEqual } from './auth.js';
 import { createMcpServer, isModuleActive, McpSessionManager, searchCatalog, SORA_MCP_INSTRUCTIONS, sanitizeMcpResponse, clearSharedActivatedTools } from './mcp.js';
-import { PredictHtsCodeResultSchema, SORA_VERSION, VerifyHsCodeResultSchema, generateOpenApiDocument } from './types.js';
+import { PredictHtsCodeResultSchema, VerifyHsCodeResultSchema, generateOpenApiDocument } from './openapi.js';
+import { SORA_VERSION } from './types.js';
 import { sanitizeJsonSchemaForGemini } from './schema_sanitizer.js';
 import { getProxyConfig } from './browser_engine.js';
 import { extractTwitterHandleFromHtml } from './html_parser.js';
@@ -4718,7 +4719,7 @@ describe('Sora REST & MCP Endpoints', () => {
   });
 
   it('POST /trade/gcc-generate answers 400, 422 and a schema-valid package', async () => {
-    const { GenerateGccCertificateResultSchema } = await import('./types.js');
+    const { GenerateGccCertificateResultSchema } = await import('./openapi.js');
     const post = (body: unknown) =>
       app.fetch(new Request('http://localhost/trade/gcc-generate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }));
     const certifier = { name: 'Acme Imports LLC', street: '100 Example Street', city: 'Anytown', state: 'CA', country: 'United States', email: 'compliance@acme-imports.test', phone: '+1-202-555-0101' };

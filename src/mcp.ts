@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { LEGACY_TENANT_ID } from './security/tenant_context.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { sanitizeJsonSchemaForGemini } from './schema_sanitizer.js';
 import { SORA_VERSION } from './types.js';
 import { incrementSecurityCounter } from './security/metrics.js';
@@ -42,6 +43,9 @@ export function toolCatalogOf(server: McpServer): ReadonlyMap<string, ToolCatalo
   return TOOL_CATALOGS.get(server) ?? new Map();
 }
 
+/** SDK の既定と同じ検証器。渡さないと、接続ごとに 1 つ作る（約 20 KB） */
+const jsonSchemaValidator = new AjvJsonSchemaValidator();
+
 export function createMcpServer(options?: McpServerOptions): McpServer {
   const isDeferEnabled = options?.deferTools ?? envBool('SORA_MCP_DEFER_TOOLS');
   const instructions = buildSoraMcpInstructions(options?.modules, isDeferEnabled);
@@ -52,6 +56,7 @@ export function createMcpServer(options?: McpServerOptions): McpServer {
     },
     {
       instructions,
+      jsonSchemaValidator,
     },
   );
 
@@ -103,6 +108,19 @@ export function createMcpServer(options?: McpServerOptions): McpServer {
 
   TOOL_CATALOGS.set(mcpServer, toolCatalog);
   return mcpServer;
+}
+
+/**
+ * SDK（1.32 系）は、JSON で返した要求の記録を、応答の全文ごと、接続が終わるまで持ち続ける（呼ぶたびに、応答の分だけメモリが増える）。
+ * 返し終えたら消す。待っている要求がある記録は残す
+ */
+class SessionTransport extends WebStandardStreamableHTTPServerTransport {
+  override async send(...args: Parameters<WebStandardStreamableHTTPServerTransport['send']>): Promise<void> {
+    await super.send(...args);
+    const { _streamMapping: streams, _requestToStreamMapping: waiting } = this as unknown as { _streamMapping?: Map<string, { resolveJson?: unknown }>; _requestToStreamMapping?: Map<unknown, string> };
+    const pending = new Set(waiting?.values());
+    for (const [id, stream] of streams ?? []) if (stream.resolveJson && !pending.has(id)) streams?.delete(id);
+  }
 }
 
 export interface McpSessionEntry {
@@ -274,7 +292,7 @@ export class McpSessionManager {
       try {
         const state: McpSessionState = { activatedTools: new Set<string>(), tenantId };
         const server = createMcpServer({ sessionState: state });
-        const transport = new WebStandardStreamableHTTPServerTransport({
+        const transport = new SessionTransport({
           sessionIdGenerator: () => crypto.randomUUID(),
           enableJsonResponse: true,
           onsessioninitialized: (newSessionId) => {

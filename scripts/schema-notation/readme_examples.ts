@@ -2,7 +2,7 @@
 // レスポンス例はキーを入れ子までたどり、リクエスト例は最上位のキーだけを見る。
 // docs/reference.md の例は「書いたキーがスキーマにある」ことだけを確かめる（例はスキーマの一部でよい）。
 import { readFileSync } from 'node:fs';
-import { generateOpenApiDocument } from '../../src/types.js';
+import { generateOpenApiDocument } from '../../src/openapi.js';
 
 export interface ReadmeExampleFinding { line: number; kind: 'response' | 'request'; detail: string }
 interface Endpoint { method: string; path: string }

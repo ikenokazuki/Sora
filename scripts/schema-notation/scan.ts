@@ -3,7 +3,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer } from '../../src/mcp.js';
-import { generateOpenApiDocument } from '../../src/types.js';
+import { generateOpenApiDocument } from '../../src/openapi.js';
 import { REST_MAP, restRoutesOf, type RestMap } from '../tool-health/catalog.js';
 import { NOTATION_ALLOWLIST } from './allowlist.js';
 

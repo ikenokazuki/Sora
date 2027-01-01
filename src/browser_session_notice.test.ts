@@ -5,7 +5,7 @@ import { browserRoutes } from './routes/browser.js';
 import { executeBrowserActions } from './scraper.js';
 import { STANDARD_LIMITS } from './security/limits.js';
 import { within } from './test_fixtures/browser_slots.js';
-import { BrowserActionResponseSchema } from './types.js';
+import { BrowserActionResponseSchema } from './openapi.js';
 
 /**
  * browser_action で、思っていたセッションと違うものになるときは、応答の warnings で分かるようにする:

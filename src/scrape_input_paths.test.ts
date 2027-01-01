@@ -62,6 +62,7 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         const path = new URL(req.url).pathname;
         otherSeen.push({ path, headers: req.headers });
         if (path === '/landing') return html(`${filler} 転送先のページです。`);
+        if (path === '/other.pdf') return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
         return new Response('window.__other = 1;', { headers: { 'content-type': 'text/javascript' } });
       },
     });
@@ -108,6 +109,9 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
         // パスが .pdf でない PDF と、.pdf へ転送する URL
         if (path === '/pdf-doc') return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
         if (path === '/to-pdf') return new Response(null, { status: 302, headers: { location: '/moved.pdf' } });
+        // 本文が無く、JavaScript で .pdf へ移すページ
+        if (path === '/js-to-pdf') return new Response(`<!doctype html><html><body><script>location.replace('/moved.pdf')</script></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
+        if (path === '/js-to-other-pdf') return new Response(`<!doctype html><html><body><script>location.replace('http://127.0.0.1:${other.port}/other.pdf')</script></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } });
         if (path.endsWith('.pdf')) return new Response(minimalPdf(pdfText), { headers: { 'content-type': 'application/pdf' } });
         if (path.endsWith('.png')) return new Response(PNG_1X1, { headers: { 'content-type': 'image/png' } });
         if (path === '/clip') {
@@ -246,16 +250,36 @@ describe('scrape（url・urls）の入力の経路（手元のサーバー）', 
     });
 
     const browserTest = resolveChromiumPath() ? test : test.skip;
-    browserTest('mode: "browser" で、パスが .pdf でない URL・.pdf へ転送する URL が PDF だったら、本文が空なことを warnings で知らせる', async () => {
-      for (const path of ['/pdf-doc', '/to-pdf']) {
-        const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, mode: 'browser', noCache: true });
-        expect(result.renderedWithBrowser, path).toBe(true);
-        expect(result.warnings?.join('\n'), path).toContain('PDF でした');
+    browserTest('ブラウザが PDF に着いたら（パスが .pdf でない URL・.pdf へ移す URL）、ブラウザを使わずに、PDF として読み直す', async () => {
+      for (const [path, options] of [['/pdf-doc', { mode: 'browser' }], ['/to-pdf', { mode: 'browser' }], ['/js-to-pdf', { renderJs: true }], ['/js-to-pdf', {}]] as const) {
+        const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}${path}`, noCache: true, ...options });
+        expect(result.contentType, path).toBe('application/pdf');
+        expect(result.content, path).toContain(pdfText);
+        // ブラウザを頼まれたときだけ、使わなかったことを知らせる
+        expect(result.warnings?.join('\n'), path).toEqual('mode' in options || 'renderJs' in options ? expect.stringContaining('PDF はブラウザで描画できない') : undefined);
       }
+      // 別の origin へ移ったら、呼び出し側のヘッダーと Cookie は送らない
+      otherSeen.length = 0;
+      const moved = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/js-to-other-pdf`, noCache: true, headers: { Authorization: 'Bearer secret' }, cookies: [{ name: 'sid', value: 'secret' }] });
+      expect(moved.content).toContain(pdfText);
+      expect(otherSeen.filter((r) => r.path === '/other.pdf').map((r) => [r.headers.get('authorization'), r.headers.get('cookie')]).at(-1)).toEqual([null, null]);
       // HTML のページには付けない
       const page = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/plain-page`, mode: 'browser', noCache: true });
       expect(page.warnings).toBeUndefined();
     }, 60_000);
+
+    test('ブラウザが PDF に着いたあとの読み直しが PDF でなければ、途中の結果を完了として知らせない（done は 1 回、最後の結果だけ）', async () => {
+      const url = `${base()}/plain-page`;
+      const render = spyOn(browserStealth, 'fetchWithStealthBrowser').mockResolvedValue({ html: '<html><head><title>閲覧の画面</title></head><body><main><p>ブラウザで開いた画面の文です。</p></main></body></html>', title: '閲覧の画面', finalUrl: url, status: 200, contentType: 'application/pdf' } as never);
+      try {
+        const done: unknown[] = [];
+        const result = await scrapeUrl({ tenantId: 'legacy', url, mode: 'browser', noCache: true, onProgress: (event) => { if (event.stage === 'done') done.push(event.data); } });
+        expect(result.title).toBe('閲覧の画面');
+        expect(done).toEqual([result]);
+      } finally {
+        render.mockRestore();
+      }
+    });
 
     browserTest('mode: "browser" で、.pdf の URL が HTML を返したら、ブラウザで描画する', async () => {
       const result = await scrapeUrl({ tenantId: 'legacy', url: `${base()}/viewer.pdf`, mode: 'browser', noCache: true });

@@ -53,6 +53,7 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/browser_cdp_transport.ts cdpBufferStats': 'CDP のパイプが溜めた量の最大の記録（試験が読む統計。結果を覚えない）',
   'src/extractor/hierarchical_bm25.ts idfMemo': MEMO,
   'src/extractor/hierarchical_bm25.ts avgLenMemo': MEMO,
+  'src/extractor/hierarchical_bm25.ts headingIdfMemo': MEMO,
   'src/html_convert.ts warnedInline': FLAG,
   'src/html_convert.ts rssWatchable': '/proc を読めるかの印（上流の答えを持たない）',
   'src/html_parser.ts conversionHooks': TEST_HOOK,
@@ -68,6 +69,8 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/mcp.ts TOOL_CATALOGS': 'MCP のサーバーごとのツールの一覧（上流の答えを持たない）',
   'src/mcp/registry.ts SHARED_ACTIVATED_TOOLS': 'MCP の有効にしたツールの名前（上流の答えを持たない）',
   'src/mcp/registry.ts SERVER_TENANTS': 'MCP のサーバーと利用者の結び付き（上流の答えを持たない）',
+  'src/mcp/registry.ts SHARED_INPUTS': 'ツールの引数の型の使い回し（Sora の側の値。上流の答えでない）',
+  'src/mcp/resources.ts texts': 'スキルの本文（同梱のファイル）を 1 回だけ読む覚え（上流の答えでない）',
   'src/net/egress.ts warned': FLAG,
   'src/net/egress.ts starting': PROCESS,
   'src/net/egress.ts running': PROCESS,
@@ -110,6 +113,9 @@ export const STORES_NOT_CACHE: Record<string, string> = {
   'src/services/trade.ts REESES_LAW_REGULATION': CONSTANT,
   'src/services/trade.ts CPSIA_CHILDREN_GENERAL_REGULATION': CONSTANT,
   'src/services/yahoo.ts yahooBreakerTrippedAt': 'ブレーカーを開いた時刻（上流の答えを持たない）',
+  'src/types.ts INTEGRATED_SEARCH_INPUT_SHAPE': CONSTANT,
+  'src/types.ts SEARCH_WEB_INPUT_SHAPE': CONSTANT,
+  'src/types.ts TRANSIT_ROUTE_INPUT_SHAPE': CONSTANT,
 };
 
 export interface CacheWriteSite {

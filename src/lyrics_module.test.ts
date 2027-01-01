@@ -6,7 +6,7 @@ import { app } from './index.js';
 import { buildSoraMcpInstructions, createMcpServer, toolCatalogOf } from './mcp.js';
 import { isModuleActive } from './mcp/registry.js';
 import { createLyricsRoutes } from './routes/lyrics.js';
-import { generateOpenApiDocument } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
 
 const savedModules = process.env.SORA_MODULES;
 afterEach(() => {

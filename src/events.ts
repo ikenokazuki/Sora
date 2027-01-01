@@ -27,6 +27,14 @@ export function jstDateOf(ms: number): string {
   return new Date(ms + 9 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
+/** UTC の日時（…Z）を、分までの日本時間（2027-01-01T00:30+09:00）にする。LLM が換算で日付をまちがえないように。ほかの形は変えない。 */
+export function utcToJst(value: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z$/.test(value)) return value;
+  const ms = Date.parse(value) + 9 * 3600 * 1000;
+  // 9999-12-31T23:59:59Z（終わりなしの意味で使われる）は、換算すると 5 桁の年になるので、そのまま返す
+  return ms < Date.UTC(10000, 0) ? `${new Date(ms).toISOString().slice(0, 16)}${JST_OFFSET}` : value;
+}
+
 export function eventTimeRange(event: DateLike): { start?: number; end?: number } {
   const start = parseEventTime(event.startDate, 'start') ?? parseEventTime(event.endDate, 'start');
   const end = parseEventTime(event.endDate, 'end') ?? parseEventTime(event.startDate, 'end');
@@ -57,6 +65,9 @@ export type ScheduleItem = EventItem & {
   sources: string[];
 };
 
+/** 値があるか。空の文字列は、値が無いものとして扱う */
+const isFilled = (value: unknown) => (typeof value === 'string' ? value.trim() !== '' : value !== undefined);
+
 const FILLABLE_KEYS = ['endDate', 'location', 'performer', 'description', 'url', 'eventStatus', 'eventAttendanceMode', 'offers'] as const;
 
 /** 表記ゆれ（全角・半角、大文字小文字、空白・記号）を無視するための名称の正規化。 */
@@ -85,11 +96,13 @@ export function buildSchedule(
       const key = `${start !== undefined ? jstDateOf(start) : 'nodate'}|${normalizeEventName(event.name)}`;
       const existing = merged.get(key);
       if (!existing) {
-        merged.set(key, { ...event, sources: source ? [source] : [] });
+        const added: ScheduleItem = { ...event, sources: source ? [source] : [] };
+        for (const field of FILLABLE_KEYS) if (!isFilled(added[field])) delete added[field];
+        merged.set(key, added);
         continue;
       }
       for (const field of FILLABLE_KEYS) {
-        if (existing[field] === undefined && event[field] !== undefined) Object.assign(existing, { [field]: event[field] });
+        if (existing[field] === undefined && isFilled(event[field])) Object.assign(existing, { [field]: event[field] });
       }
       if (source && !existing.sources.includes(source)) existing.sources.push(source);
     }

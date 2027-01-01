@@ -22,26 +22,75 @@ const LINK_OR_SKIP = String.raw`\[(?:([^\]]+)\]\([^)]+\)|(?:[^\]]+(?:\]\([^)]*)?
 const STRIP_LINK_RE = new RegExp(`(?<!!)${LINK_OR_SKIP}`, 'g');
 const COUNT_LINK_RE = new RegExp(LINK_OR_SKIP, 'g');
 
+/** バッククォートの並びの位置から、コードの終わり（同じ長さの次の並びの後ろ）。段落をまたぐ短い並びは、コードにしない */
+function codeSpanEnds(markdown: string): Map<number, number> {
+  const ends = new Map<number, number>();
+  const last = new Map<number, number>();
+  for (const { 0: run, index } of markdown.matchAll(/`+/g)) {
+    const start = last.get(run.length);
+    // 段落をまたぐ始まりは、もう閉じない。閉じたときも、またぐときも忘れる（残すと、次の並びのたびに同じ所を探す）
+    last.delete(run.length);
+    if (start !== undefined && (run.length >= 3 || !markdown.slice(start, index).includes('\n\n'))) {
+      ends.set(start, index + run.length);
+      continue;
+    }
+    // 逃がした並び（\`）は、コードの始まりにならない。終わりにはなる（コードの中の \ は、ただの字）
+    let slashes = 0;
+    while (markdown[index - 1 - slashes] === '\\') slashes++;
+    if (slashes % 2 === 0) last.set(run.length, index);
+  }
+  return ends;
+}
+
+/** コードの中の字を、同じ長さのまま、記法にならない字に替える（改行は残す）。コードの外の記法を探すための写し */
+export function maskCode(markdown: string): string {
+  if (!markdown.includes('`')) return markdown;
+  let out = '';
+  let at = 0;
+  for (const [start, end] of [...codeSpanEnds(markdown)].sort(([a], [b]) => a - b)) {
+    if (end <= at) continue;
+    const from = Math.max(start, at);
+    out += markdown.slice(at, from) + markdown.slice(from, end).replace(/[^\n]/g, 'x');
+    at = end;
+  }
+  return out + markdown.slice(at);
+}
+
+/** markdown.replace(re, fn) と同じ。ただし、コードの中の字は記法とみなさない（C++ の `[](int a)` や `handlers[name](event)` は、リンクの記法ではない） */
+export function replaceOutsideCode(markdown: string, re: RegExp, fn: (match: string, ...args: any[]) => string): string {
+  const masked = maskCode(markdown);
+  if (masked === markdown) return markdown.replace(re, fn);
+  // 一致は写しで探し、字は元の文の同じ位置から取る（リンクの文字にコードがあっても、そのまま残る）
+  let out = '';
+  let at = 0;
+  for (const { index, indices } of masked.matchAll(new RegExp(re.source, `${re.flags}d`))) {
+    const [match = '', ...groups] = indices!.map((range) => range && markdown.slice(range[0], range[1]));
+    out += markdown.slice(at, index) + fn(match, ...groups, index, markdown);
+    at = index + match.length;
+  }
+  return out + markdown.slice(at);
+}
+
 /** javascript: の疑似リンクを、リンクの文字にする: [Click](javascript:void(0)) → Click */
 export function removeJsLinks(markdown: string): string {
-  return markdown.replace(JS_LINK_RE, (match, text: string | undefined) => text ?? match);
+  return replaceOutsideCode(markdown, JS_LINK_RE, (match, text: string | undefined) => text ?? match);
 }
 
 const imageAlt = (alt: string) => (alt.trim() ? `[画像: ${alt.trim()}]` : '');
 
 /** data: の画像を「[画像: alt]」にする（alt が無ければ消す） */
 export function replaceDataImages(markdown: string): string {
-  return markdown.replace(DATA_IMAGE_RE, (match, alt: string | undefined) => (alt === undefined ? match : imageAlt(alt)));
+  return replaceOutsideCode(markdown, DATA_IMAGE_RE, (match, alt: string | undefined) => (alt === undefined ? match : imageAlt(alt)));
 }
 
 /** Markdown の画像を「[画像: alt]」に置き換える（alt が無ければ消す）。includeMedia: false の応答で使う */
 export function replaceMarkdownImages(markdown: string): string {
-  return markdown.replace(IMAGE_RE, (match, alt: string | undefined) => (alt === undefined ? match : imageAlt(alt)));
+  return replaceOutsideCode(markdown, IMAGE_RE, (match, alt: string | undefined) => (alt === undefined ? match : imageAlt(alt)));
 }
 
 /** リンクを、リンクの文字にする（画像は残す） */
 export function stripMarkdownLinks(markdown: string): string {
-  return markdown.replace(STRIP_LINK_RE, (match, text: string | undefined) => text ?? match);
+  return replaceOutsideCode(markdown, STRIP_LINK_RE, (match, text: string | undefined) => text ?? match);
 }
 
 /** リンクの記法の字数の合計（本文がほぼリンクの並びかを調べる） */
@@ -68,26 +117,6 @@ function destUrl(dest: string): string | undefined {
   if (space < 0) return trimmed || undefined;
   const title = trimmed.slice(space).trim();
   return title.length > 1 && (title[0] === '"' || title[0] === "'") && title.endsWith(title[0]) ? trimmed.slice(0, space) : undefined;
-}
-
-/** バッククォートの並びの位置から、コードの終わり（同じ長さの次の並びの後ろ）。段落をまたぐ短い並びは、コードにしない */
-function codeSpanEnds(markdown: string): Map<number, number> {
-  const ends = new Map<number, number>();
-  const last = new Map<number, number>();
-  for (const { 0: run, index } of markdown.matchAll(/`+/g)) {
-    const start = last.get(run.length);
-    // 段落をまたぐ始まりは、もう閉じない。閉じたときも、またぐときも忘れる（残すと、次の並びのたびに同じ所を探す）
-    last.delete(run.length);
-    if (start !== undefined && (run.length >= 3 || !markdown.slice(start, index).includes('\n\n'))) {
-      ends.set(start, index + run.length);
-      continue;
-    }
-    // 逃がした並び（\`）は、コードの始まりにならない。終わりにはなる（コードの中の \ は、ただの字）
-    let slashes = 0;
-    while (markdown[index - 1 - slashes] === '\\') slashes++;
-    if (slashes % 2 === 0) last.set(run.length, index);
-  }
-  return ends;
 }
 
 /**

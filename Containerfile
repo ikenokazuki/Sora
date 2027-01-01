@@ -51,9 +51,9 @@ RUN bun install --frozen-lockfile --production \
     && test -x node_modules/zeiban-bin-linux-x64/zeiban
 COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/binding-linux-x64-gnu/wreq-js.linux-x64-gnu.node
 
-# Stage 1d: Sora を 1 つの実行ファイルにする（bun build --compile --aot。JS と TypeScript を、ビルドの時点で機械語にする。Bun の実験的な機能）。
+# Stage 1d: Sora を 1 つの実行ファイルにする（scripts/build-binary.ts。JS と TypeScript を、ビルドの時点で機械語にする。Bun の実験的な機能）。
 # 本体と子（PDF の解析・ページの変換・住所データの構築）は、同じ実行ファイルを、先頭の引数で起動し分ける（src/compiled_main.ts）。
-# wreq-js の native（Stage 1b で作ったもの）は、中に入れず（--external）、最終段で実行ファイルの隣の node_modules に置く（patches/wreq-js@3.2.0.patch が
+# wreq-js の native（Stage 1b で作ったもの）は、中に入れず、最終段で実行ファイルの隣の node_modules に置く（patches/wreq-js@3.2.0.patch が
 # 絶対パスで読む）。中に入れると、起動のたびに一時フォルダ（共有の /tmp）へ書き出してから読む（AOT は memfd を使わない）。
 # AOT は JIT を持たないので、WebAssembly は遅い（HTS の推測は zeiban の実行ファイルで動かす）。
 # .env と bunfig.toml は、AOT では読まない（既定）
@@ -63,7 +63,7 @@ COPY --from=wreq-native /wreq-js.linux-x64-gnu.node /app/node_modules/@wreq-js/b
 # 実行ファイルの中の native の確認は、イメージを作ったあとの scripts/verify-image.sh）
 ARG WREQ_MAX_CHROME_PROFILE
 RUN WREQ_MAX="$WREQ_MAX_CHROME_PROFILE" bun -e "const w = await import('wreq-js'); const p = w.getProfiles(); const max = 'chrome_' + process.env.WREQ_MAX; if (p.length < 100 || !p.includes(max)) { console.error('wreq-js native: no ' + max + ' (' + p.length + ' profiles)'); process.exit(1); } console.log('wreq-js native ok:', p.length, 'profiles, up to', max)"
-RUN bun build ./src/compiled_main.ts --compile --aot --external @wreq-js/binding-linux-x64-gnu --outfile /app/sora \
+RUN bun scripts/build-binary.ts /app/sora \
     && test -x node_modules/zeiban-bin-linux-x64/zeiban
 
 # Stage 2: 本文の取り出しに使う rs-trafilatura（https://github.com/Murrough-Foley/rs-trafilatura、MIT OR Apache-2.0）。

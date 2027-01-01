@@ -3,7 +3,7 @@ const tLive = test.skipIf(!process.env.SORA_LIVE_TESTS);
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createMcpServer, McpSessionManager } from './mcp.js';
-import { generateOpenApiDocument } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
 import { app } from './index.js';
 import { defaultXDetailProvider, XDetailUpstreamError, type XPostDetailProvider } from './services/x_detail.js';
 

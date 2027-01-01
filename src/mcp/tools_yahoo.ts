@@ -24,7 +24,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     'search_media',
     'yahoo',
     '【Yahoo ニュース・画像・動画検索】type で選ぶ。news: 今日の主要ニュース・最新ニュース速報の見出し（タイトル・サマリー・配信メディア・配信日時・記事 URL）。時事問題・公式発表の調査に。image: 画像の元 URL と寸法・サムネイル・掲載元ページ（画像の中身を読むときは inspect_image）。video: YouTube・TikTok 等の動画。transcripts で上位の YouTube 動画に検索語に関係する字幕の部分（時刻つき）を付ける（全文は get_youtube）。返却: { query, count, items }（items の欄は type の説明）',
-    {
+    () => ({
       type: z.enum(['image', 'video', 'news']).describe('検索の種類。image の items: [{ title, original: { url, width, height }, thumbnail, source_url, source_site }]。video: [{ title, url, duration, thumbnail, upload_date, uploader, platform, transcript }]。news: [{ title, url, publisher, publishedTime, snippet }]（応答に source も付く）'),
       query: z.string().min(1).describe('検索キーワード (例: "富士山", "料理 レシピ 動画", "経済動向")'),
       limit: z.number().int().min(1).max(50).optional().describe('取得件数 (image・video は大きい値を指定しても 20 件)').meta({ default: 20 }),
@@ -33,7 +33,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
       transcriptChars: VideoSearchRequestSchema.shape.transcriptChars.describe('字幕を付ける動画 1 本あたりの最大文字数 (デフォルト: 2000)。video のときだけ'),
       updated: VideoSearchRequestSchema.shape.updated.describe('投稿日の期間 (デフォルト: "all")。video のときだけ'),
       platform: VideoSearchRequestSchema.shape.platform.describe('動画サイト (デフォルト: "all")。video のときだけ'),
-    },
+    }),
     async (args) => {
       const mode = typeIs(args.type);
       // 既定値は、上のスキーマの .meta({ default }) と同じ値。page は既定値を出していないが、news には page が無いので、1 は省いたのと同じ
@@ -65,14 +65,14 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     'search_chiebukuro',
     'yahoo',
     '【必須・Web検索代替不可】Yahoo! 知恵袋の Q&A・人々の悩み・生活の知恵・利用者のリアルな体験談や口コミは、一般Web検索ではなく必ず本ツールで検索してください。質問タイトル・本文スニペット・回答数・解決ステータスを返す。返却: { source, query, count, items: [{ title, url, status, answer_count, postedAt, snippet }] }',
-    {
+    () => ({
       query: z.string().min(1).describe('知恵袋検索キーワード (例: "おすすめ プログラミング言語", "引越し 挨拶")'),
       limit: ChiebukuroSearchRequestSchema.shape.limit,
       page: ChiebukuroSearchRequestSchema.shape.page,
       status: ChiebukuroStatusSchema.optional()
         .describe('回答状況: "all"(すべて), "open"(回答受付中), "vote"(投票受付中), "solved"(解決済み)')
         .meta({ default: 'all' }),
-    },
+    }),
     async ({ query, limit, page, status }) => {
       try {
         const result = await searchChiebukuroCached({ query, limit, page, status });
@@ -100,10 +100,10 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     'search_keywords',
     'yahoo',
     '【公式サジェスト・トレンド直結】query を指定すると、Yahoo! JAPAN のキーワード補完サジェスト（入力候補・よく一緒に検索される複合検索需要・関連語）を返す。query を省くと、X（Yahoo! リアルタイム検索）でいま話題の急上昇トレンドキーワード上位 20 件（順位・キーワード）を返す（Web 検索の急上昇ではない）。急上昇トレンドは必ず本ツールで取得してください。返却: { query, suggestions: [...] }。query を省くと { source, type, count, items: [{ rank, keyword, url }], timestamp }',
-    {
+    () => ({
       query: z.string().optional().describe('サジェストを引く検索語句プレフィックス (例: "東京 観光")。省くと X の急上昇トレンド'),
       limit: z.number().int().min(1).max(50).optional().describe(`取得件数。省略時はサジェスト 10 件・トレンド 20 件。上限はサジェスト ${SUGGEST_LIMIT_MAX}・トレンド 50（トレンドはページに載っている件数まで）`),
-    },
+    }),
     async ({ query, limit }) => {
       if (query) {
         if ((limit ?? 0) > SUGGEST_LIMIT_MAX) return usageError(`query を指定したとき（サジェスト）の limit は ${SUGGEST_LIMIT_MAX} までです（いま: ${limit}）。${KEYWORDS_USAGE}`);
@@ -130,7 +130,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
     'search_realtime',
     'yahoo',
     '【必須・Web検索代替不可】X上の最新ポスト・世論・特定アカウントの告知の調査に。Yahoo公式仕様で特定アカウント・宛先・ハッシュタグ・除外・OR検索に対応。物販タイテ・緊急告知・現地速報に最適。返却: { query, effectiveQuery, isFallback, sort, focus, count, items, missingTerms?, aliasTerms?, omittedCount? } (missingTerms=揃わなかった語、aliasTerms=代わりに検索した別名、omittedCount=省いた件数。一部失敗時はpartialとproviderErrors)',
-    {
+    () => ({
       query: z
         .string()
         .optional()
@@ -178,7 +178,7 @@ export function registerYahooTools(context: ToolRegistrationContext): void {
         .boolean()
         .optional()
         .describe('デバッグ用: retrievalQueries 等の検索診断を含めるか').meta({ default: false }),
-    },
+    }),
     async ({ query, accountId, fromUser, toAccount, hashtags, excludeWords, orWords, url, sort, limit, page, focus, anchor, verbose }) => {
       // REST（400）と同じく、検索語も条件も無い呼び出しは検索しない
       try {

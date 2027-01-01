@@ -17,7 +17,7 @@ import { egressBusyError, egressOwnerAtLimit, egressProxyUrlFor, getEgressGatewa
 import { HEADER_NAME } from './net/egress_gateway.js';
 import { ipLiteralVersion } from './net/ip_policy.js';
 import { isProxyBypassed } from './net/no_proxy.js';
-import { DEFAULT_MAX_BODY_BYTES } from './net/safe_transport.js';
+import { DEFAULT_MAX_BODY_BYTES, peekBody } from './net/safe_transport.js';
 import { errorMessage, ResourceBusyError } from './errors.js';
 import { currentCaller } from './security/caller.js';
 import { PUBLIC_TENANT_ID } from './security/tenant_context.js';
@@ -1002,6 +1002,27 @@ function isUnforwardedHeader(lowerName: string): boolean {
   return lowerName.startsWith('proxy-') || HOP_BY_HOP_HEADERS.has(lowerName);
 }
 
+/** 転送用のページかを見る、先頭の量（バイト） */
+const META_REFRESH_HEAD_BYTES = 4096;
+/** これより後に移るページは、転送用ではない（読ませるための本文がある「閉店のお知らせ」・ログインの期限切れ・自動の更新） */
+const META_REFRESH_MAX_SECONDS = 1;
+
+/**
+ * ブラウザが自動で移る先（`<meta http-equiv="refresh" content="0; url=…">`）。同じページの読み直しと、noscript・コメントの中は除く。
+ * 本文の無いページからこの形で PDF などへ移すサイトがあり、追わないと、空のページだけを読むことになる
+ */
+function metaRefreshTarget(head: string, pageUrl: string): string | undefined {
+  const active = head.replace(/<!--[\s\S]*?(?:-->|$)|<(noscript|script|template)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+  for (const [tag] of active.matchAll(/<meta\b[^>]*>/gi)) {
+    if (!/\bhttp-equiv\s*=\s*["']?refresh\b/i.test(tag)) continue;
+    const content = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+    const refresh = /^\s*(\d+)(?:\.\d*)?\s*[;,]\s*(?:url\s*=\s*)?["']?([^"']+)/i.exec((content?.[1] ?? content?.[2] ?? '').replace(/&amp;/gi, '&'));
+    const target = refresh && Number(refresh[1]) <= META_REFRESH_MAX_SECONDS ? URL.parse(refresh[2].trim(), pageUrl) : null;
+    if (target && /^https?:$/.test(target.protocol) && target.href.split('#')[0] !== pageUrl.split('#')[0]) return target.href;
+  }
+  return undefined;
+}
+
 /**
  * 取得に使うセッションを開く（1 回の取得の中で、最初と、転送でスキーム〔http・https〕が変わったときに呼ばれる）。
  * hadCookies: 開いたときに、セッションが Cookie（保存から戻したもの・前の取得で受けたもの）を持っていたか
@@ -1027,6 +1048,8 @@ export async function fetchWithSafeRedirects(
   customCookies?: CookieParam[],
   tenantId?: string,
   parentSignal?: AbortSignal,
+  /** HTML の転送（meta refresh）も、HTTP の転送と同じに追う（ページの取得だけ） */
+  followMetaRefresh = false,
 ): Promise<{ finalUrl: string; response: Response }> {
   // 出口のゲートウェイで、接続を数える利用者。Sora 自身の上流への取得（tenantId なし）は、いま呼んでいる利用者の分に数える
   const owner = tenantId ?? currentCaller();
@@ -1035,7 +1058,7 @@ export async function fetchWithSafeRedirects(
     // 取得の間（転送のすべての段）、使ったセッションに使っている印を付ける（ほかの取得の追い出しで、途中で閉じられない）
     const releases: Array<() => void> = [];
     try {
-      return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
+      return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, followMetaRefresh, owner,
         async (domain, browser, proxy, scope, plainHttp) => {
           const { session, hadCookies, release } = await acquireHttpSession(domain, browser, proxy, tenant, scope, plainHttp);
           releases.push(release);
@@ -1047,7 +1070,7 @@ export async function fetchWithSafeRedirects(
   }
   let throwaway: UniversalHttpSession | undefined;
   try {
-    return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, owner,
+    return await followSafeRedirects(initialUrl, timeoutMs, maxRedirects, customHeaders, customCookies, parentSignal, followMetaRefresh, owner,
       async (_domain, browser, proxy) => {
         // 使い捨てのセッションは、保存した Cookie を戻さないので、スキームが変わっても同じものを使う（持つ Cookie は、この取得の途中で受けたものだけ）
         if (!throwaway) {
@@ -1070,6 +1093,7 @@ async function followSafeRedirects(
   customHeaders: Record<string, string> | undefined,
   customCookies: CookieParam[] | undefined,
   parentSignal: AbortSignal | undefined,
+  followMetaRefresh: boolean,
   /** 出口のゲートウェイで、接続を数える利用者 */
   owner: string,
   openSession: SessionOpener,
@@ -1209,15 +1233,55 @@ async function followSafeRedirects(
       continue;
     }
 
+    if (followMetaRefresh && redirects < maxRedirects && res.status === 200 && /html/i.test(res.headers.get('content-type') ?? '')) {
+      const { head, rest } = await peekBody(res, META_REFRESH_HEAD_BYTES, { timeoutMs, signal: parentSignal });
+      // head は、届いた塊のまま（本体の全部のこともある）なので、先頭だけに切ってから調べる
+      const target = metaRefreshTarget(new TextDecoder().decode(head.subarray(0, META_REFRESH_HEAD_BYTES)), currentUrl);
+      if (!target) return { finalUrl: currentUrl, response: new Response(rest.body, { status: res.status, headers: res.headers }) };
+      await rest.body?.cancel().catch(() => {});
+      currentUrl = target;
+      redirects++;
+      continue;
+    }
+
     return { finalUrl: currentUrl, response: res };
   }
 
   throw new Error(`リダイレクト回数が上限（${maxRedirects}回）を超えました`);
 }
 
+/** 文字コードを推し量るときに見る、本体の先頭の大きさ */
+const ENCODING_SNIFF_BYTES = 64 * 1024;
+
+/**
+ * 文字コードの宣言が無い本体（官公庁の CSV など）の文字コード。UTF-8 として読めず（英数字でない字の半分以上が壊れる）、
+ * 2 バイトで 1 字の並びなら、Shift_JIS・EUC-JP のうち、壊れた字の少ないほう（同じなら、半角カナの少ないほう）
+ */
+function undeclaredCharset(bytes: Uint8Array): string {
+  const head = bytes.subarray(0, ENCODING_SNIFF_BYTES);
+  // stream: 先頭の切れ目で途中になった字は、出さない（壊れた字に数えない）
+  const count = (label: string, re: RegExp) => (new (TextDecoder as any)(label).decode(head, { stream: true }).match(re) ?? []).length;
+  const broken = count('utf-8', /\uFFFD/g);
+  if (broken === 0 || broken * 2 < count('utf-8', /[\u0080-\uffff]/g)) return 'utf-8';
+  let high = 0;
+  let paired = 0;
+  head.forEach((byte, i) => {
+    if (byte < 0x80) return;
+    high++;
+    if (head[i - 1] >= 0x80 || head[i + 1] >= 0x80) paired++;
+  });
+  if (paired * 2 < high) return 'utf-8'; // é が 1 字ずつ混じる欧文など
+  // 壊れた字の数だけでは、短い EUC-JP が決まらない（2 つの半角カナとしても読める）。半角カナを先に数えると、半角カナの多い Shift_JIS を取り違える
+  const worse = (re: RegExp) => count('shift_jis', re) - count('euc-jp', re);
+  return (worse(/\uFFFD/g) || worse(/[\uFF61-\uFF9F]/g)) <= 0 ? 'shift_jis' : 'euc-jp';
+}
+
 /** HTML/テキストのバッファから文字コードを自動判定してデコード */
 export function decodeHtmlBuffer(buffer: ArrayBuffer | Uint8Array, contentTypeHeader = ''): string {
   const uint8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  // UTF-16 の先頭の印（BOM）は、宣言より優先する（WHATWG の定め）
+  if (uint8[0] === 0xff && uint8[1] === 0xfe) return new (TextDecoder as any)('utf-16le').decode(uint8);
+  if (uint8[0] === 0xfe && uint8[1] === 0xff) return new (TextDecoder as any)('utf-16be').decode(uint8);
 
   const headerMatch = contentTypeHeader.match(/charset=([a-zA-Z0-9_-]+)/i);
   let charset = headerMatch ? headerMatch[1].toLowerCase().trim() : '';
@@ -1234,6 +1298,7 @@ export function decodeHtmlBuffer(buffer: ArrayBuffer | Uint8Array, contentTypeHe
       }
     }
   }
+  charset ||= undeclaredCharset(uint8);
 
   if (['sjis', 'shift-jis', 'shift_jis', 'cp932', 'windows-31j', 'ms932', 'x-sjis'].includes(charset)) {
     try {

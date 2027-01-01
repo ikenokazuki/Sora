@@ -9,7 +9,7 @@ import { createSongRecognitionRoutes } from './routes/song_recognition.js';
 import { recognizeSignature, SongRecognitionInputError, type SongRecognitionOptions, type SongRecognitionResult } from './services/song_recognition.js';
 import { DATA_URI_PREFIX, signatureUri } from './services/shazam_signature.js';
 import { toneBursts } from './test_fixtures/audio.js';
-import { generateOpenApiDocument } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
 
 const savedModules = process.env.SORA_MODULES;
 afterEach(() => {

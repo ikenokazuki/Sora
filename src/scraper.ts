@@ -26,7 +26,6 @@ import {
   replaceMarkdownImages,
   safeTruncateMarkdown,
   truncateMarkdownWithin,
-  LONG_SECTION_CHARS,
   sendWebhookNotification,
   extractTemporalAnchors,
   annotateTextWithTemporalAnchors,
@@ -43,7 +42,7 @@ import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markd
 import { textFragmentUrl } from './text_fragment.js';
 import { SNIPPET_EVIDENCE_PREFIX, stripHighlightInternals } from './highlight_surface.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
-import { type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
+import { type ConvertResult, type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
 import { buildSearchDiagnostics } from './search_diagnostics.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 import { projectRequestedScrapeFormats } from './search_format_projection.js';
@@ -58,6 +57,7 @@ import {
 import { resolveChromiumPath, unsendableBrowserHeaderNames } from './browser_engine.js';
 import { HEADER_NAME } from './net/egress_gateway.js';
 import { parsePdfToMarkdown } from './pdf.js';
+import { fileNameOf, readTextFile } from './text_file.js';
 import {
   searchYahooWeb,
   searchYahooVideo,
@@ -235,11 +235,10 @@ function videoPageResult(
 /** 画像・音声・動画のファイルの結果。中身は文字にできないので読まず、種類と大きさだけを書く（本文は無いので unavailable）。 */
 function mediaFileResult(url: string, contentType: string, contentLength: string | null): ScrapeResult {
   const type = contentType.split(';')[0].trim();
-  let name = '';
-  try { name = decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch {}
+  const name = fileNameOf(url);
   const bytes = Number(contentLength);
   const content = [
-    `# ${name || url}`,
+    `# ${name}`,
     '',
     `- 種類: ${type}`,
     `- 大きさ: ${bytes > 0 ? `${bytes.toLocaleString('en-US')} バイト` : '不明'}`,
@@ -250,7 +249,7 @@ function mediaFileResult(url: string, contentType: string, contentLength: string
   const stats = calculateContentStats(content);
   return {
     url,
-    title: name || url,
+    title: name,
     content,
     isTruncated: false,
     contentType: type,
@@ -302,13 +301,15 @@ export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' 
 // ==========================================
 /** ハイライトを（responseMode: 'evidence' では）つなぐ区切り */
 const HIGHLIGHT_SEPARATOR = '\n\n---\n\n';
+/** maxChars に収めるとき、これより長いハイライト（切り詰めた長い表も入る）は、ふつうのハイライトを入れた残りに切る */
+export const LARGE_HIGHLIGHT_CHARS = 1200;
 
 /**
- * ハイライトの合計を maxChars に収める。ハイライトは全文から選ぶので、窓で切らないコードの節や文が 1 つの節は、maxChars より大きいことがある。
+ * ハイライトの合計を maxChars に収める。ハイライトは全文から選ぶので、maxChars が小さいと、合計がそれより大きいことがある。
  * つないだ字数（区切りの分も、残す件数に合わせて数える）が収まるように、次の順で確保する:
- * 1. LONG_SECTION_CHARS 以下のふつうのハイライトを、出力の順に丸ごと。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外す）、
+ * 1. LARGE_HIGHLIGHT_CHARS 以下のふつうのハイライトを、出力の順に丸ごと。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外す）、
  *    そこでやめる（その後ろのふつうのハイライトは外す）
- * 2. 残りの予算を、それより長いもの（表・コード・1 文の節）に、短いものを先に確保する形（max-min）で分ける: 長さの短い順に、
+ * 2. 残りの予算を、それより長いもの（表・コードの節）に、短いものを先に確保する形（max-min）で分ける: 長さの短い順に、
  *    自分の長さと「残りの予算 ÷ 残りの件数（切り捨て）」の小さいほうを割り当てる。残りが無ければ外す
  * 並びは変えない。予算（maxChars − 区切り ×（件数 − 1））が件数より小さい（区切りの分も入らない）ときは、先頭の 1 件だけを maxChars で切る。
  */
@@ -326,7 +327,7 @@ export function capHighlightItems<T extends { text: string }>(items: T[], maxCha
   let count = 0;
   let stopped = false;
   items.forEach((item, i) => {
-    if (item.text.length > LONG_SECTION_CHARS) {
+    if (item.text.length > LARGE_HIGHLIGHT_CHARS) {
       huge.push(i);
       return;
     }
@@ -361,6 +362,8 @@ const convertWantFor = (formats: readonly string[]): ConvertWant => ({
   tables: formats.includes('tables'),
   html: formats.includes('html'),
 });
+/** HTML のタグから作る一覧。文字だけのファイル（タグの混じった Markdown など）でも、求められたら変換を通して作る */
+const TAG_FORMATS: ReadonlySet<string> = new Set(['links', 'images', 'jsonLd', 'tables']);
 /** 確かめるためだけの変換（ブラウザの描画を待つ間）は、大きな欄を受け取らない */
 const NO_LARGE_FIELDS: ConvertWant = { links: false, images: false, jsonLd: false, tables: false, html: false };
 
@@ -369,8 +372,8 @@ const unsendableHeaderWarning = (names: string[]) => `ブラウザが送れな�
 
 /** mode: "browser"・renderJs で PDF を読んだときの文（ブラウザでは本文が空になるので、ブラウザを使わずに読んだ） */
 const PDF_NOT_RENDERED_WARNING = 'PDF はブラウザで描画できない（本文が空になる）ので、ブラウザを使わずに PDF として読みました';
-/** パスが .pdf でない URL（.pdf へ転送する URL を含む）をブラウザで開いたら、PDF だったとき。PDF として読むのは、ブラウザを使わない取得 */
-const PDF_IN_BROWSER_WARNING = 'このページは PDF でした。ブラウザでは PDF の本文を読めない（空になる）ので、mode: "browser"・renderJs を外して取得してください（PDF として読みます）';
+/** ブラウザが PDF に着き、PDF としての取り直しもできなかったとき（ブラウザの Cookie が要る PDF など） */
+const PDF_UNREADABLE_WARNING = 'このページは PDF でした。ブラウザでは PDF の本文を読めず（空になる）、ブラウザを使わない取り直しでも読めませんでした';
 /** 結果は欠けていない（キャッシュを短くしない）警告 */
 const COMPLETE_RESULT_WARNINGS: ReadonlySet<string> = new Set([PDF_NOT_RENDERED_WARNING, CONVERTED_IN_PROCESS_WARNING]);
 
@@ -450,6 +453,8 @@ export async function finalizeScrapeResult(
     /** formats に screenshot がある。画像が付いていなければ、取れなかった旨の警告を付ける */
     screenshotRequested?: boolean;
     snippet?: string;
+    /** ScrapeUrlOptions の related */
+    related?: readonly string[];
     includeMedia?: boolean;
     /** ハイライトを選ぶ元（maxChars で切る前の全文。HTML・PDF の経路が渡す。無ければ content） */
     highlightSource?: string;
@@ -486,6 +491,7 @@ export async function finalizeScrapeResult(
     const picked = extractQueryHighlightDetails(highlightSource, options.query, {
       maxHighlights: options.highlightMaxCount,
       timeOrdered: VIDEO_SHORTCUT_SITES.has(result.siteName),
+      related: options.related,
       ...(options.annotateTemporal ? { annotateTemporal: true, publishedTime: result.publishedTime } : {}),
     });
     let highlights = picked.highlights;
@@ -733,6 +739,7 @@ export function buildScrapeCacheKey(
     includeMedia: options.includeMedia !== false,
     contextTitle: options.contextTitle ?? '',
     snippet: options.snippet ?? '',
+    related: options.related ?? [],
     // 時間の予算は結果の中身を変える（描画の途中のページ・ブラウザの時間切れの代わりの静的な結果）。予算の違う取得とは、キャッシュを分ける
     timeoutMs: options.timeoutMs ?? DEFAULT_SCRAPE_TIMEOUT_MS,
   });
@@ -814,6 +821,8 @@ export async function scrapeUrl(options: {
   includeMedia?: boolean;
   contextTitle?: string;
   snippet?: string;
+  /** 同じ検索の上位の結果の、題名と抜粋。ハイライトを選ぶときに使う（extractQueryHighlightDetails） */
+  related?: readonly string[];
   onProgress?: (event: { stage: 'start' | 'fetch' | 'render' | 'enrich' | 'done'; message: string; data?: any }) => void;
 }): Promise<ScrapeResult> {
   const url = options.url;
@@ -868,6 +877,7 @@ export async function scrapeUrl(options: {
       shouldMaskPii: options.maskPii ?? false,
       screenshotRequested: formats.includes('screenshot'),
       snippet: options.snippet,
+      related: options.related,
       includeMedia: options.includeMedia,
       maxChars,
     };
@@ -974,6 +984,8 @@ export async function scrapeUrl(options: {
           { ...defaultReferrerHeaders(options.headers, options.cookies), ...options.headers },
           options.cookies,
           tenantId,
+          undefined,
+          true,
         );
       } catch (err: any) {
         // 上限を超える動画・音声のファイルも、読めないファイルとして返す（取得の失敗にしない）
@@ -1017,11 +1029,20 @@ export async function scrapeUrl(options: {
 
       const buf = await readBodyWithLimit(body, DEFAULT_MAX_BODY_BYTES, { timeoutMs: bodyTimeoutMs });
       const html = decodeHtmlBuffer(buf, contentType);
-      // 変換（onlyMainContent なら本文の抽出も）。strict と要素の多いページは別プロセスで動かす（html_convert.ts）
-      const { parsed, warnings: extractionWarnings } = await convertPage(
+      // 文字だけのファイルは、変換もブラウザも通さない（要素の指定があれば、変換だけ通す）。ボット対策の断りかもしれない状態のときは、これまでどおりページとして読む
+      const plainFile = BOT_MITIGATION_STATUS_CODES.has(response.status) ? undefined
+        : readTextFile(html, { contentType, url: finalUrl, maxChars, stripLinks: options.stripLinks, keepDataImages: options.keepDataImages });
+      const picksElements = Object.keys(options.selectors ?? {}).length > 0 || (options.removeSelectors?.length ?? 0) > 0;
+      const textFile = picksElements ? undefined : plainFile;
+      // 変換（onlyMainContent なら本文の抽出も）。strict と要素の多いページは別プロセスで動かす（html_convert.ts）。
+      // 文字だけのファイルは、TAG_FORMATS を求められたときだけ通し、その一覧だけを使う
+      const converted = textFile && !formats.some((f) => TAG_FORMATS.has(f)) ? undefined : await convertPage(
         { html, url: finalUrl, maxChars, isRendered: false, onlyMainContent, selectors: options.selectors, removeSelectors: options.removeSelectors, stripLinks: options.stripLinks, keepDataImages: options.keepDataImages },
         { tenantId, mainContent: onlyMainContent ? { removeSelectors: options.removeSelectors, includeMedia: options.includeMedia } : undefined, want: convertWantFor(formats) },
       );
+      const { links = [], images, tables, jsonLd } = converted?.parsed ?? {};
+      const parsed: ConvertResult = textFile ? { ...textFile, links, images, tables, jsonLd } : converted!.parsed;
+      const extractionWarnings = converted?.warnings ?? [];
 
       const bodyOnlyMarkdown = splitFrontMatter(parsed.markdown).body.trim();
 
@@ -1029,7 +1050,8 @@ export async function scrapeUrl(options: {
       // ブラウザを頼まれたのに静的に取得したのは、.pdf の URL が HTML だったときだけ。頼まれたとおり、ブラウザで描画する
       const isSpaOrBlank =
         browserRequested ||
-        (!isFastMode &&
+        (!plainFile &&
+        !isFastMode &&
         chromePath &&
         (detectSpaOrBotPage({
           html,
@@ -1065,7 +1087,7 @@ export async function scrapeUrl(options: {
         content: parsed.markdown,
         contentStatus: parsed.contentStatus,
         isTruncated: parsed.isTruncated,
-        contentType: 'text/html',
+        contentType: textFile ? contentType.split(';')[0].trim() : 'text/html',
         source: 'web',
         renderedWithBrowser: false,
         ogImage: parsed.ogImage,
@@ -1158,6 +1180,22 @@ export async function scrapeUrl(options: {
       }
     }
 
+    // ブラウザが PDF に着いたら（パスが .pdf でない URL・JavaScript で .pdf へ移すページ）、本文が空になるので、ブラウザを使わずに、PDF として読み直す
+    const landedOnPdf = /application\/pdf/i.test(browserRes.contentType ?? '');
+    if (landedOnPdf) {
+      // 別の origin へ移ったら、呼び出し側の資格情報は送らない（HTTP の転送と同じ）
+      const credentials = new URL(browserRes.finalUrl).origin === new URL(url).origin ? {} : { headers: undefined, cookies: undefined };
+      const pdf = await scrapeUrl({ ...options, ...credentials, url: browserRes.finalUrl, mode: 'fast', renderJs: false, onProgress: undefined }).catch((e: unknown) => {
+        if (e instanceof ResourceBusyError) throw e;
+        return undefined;
+      });
+      if (pdf?.contentType === 'application/pdf') {
+        result = browserRequested ? { ...pdf, warnings: [...(pdf.warnings ?? []), PDF_NOT_RENDERED_WARNING] } : pdf;
+        cacheResult(result);
+        return result;
+      }
+    }
+
     const { parsed, warnings: extractionWarnings } = await convertPage(
       { html: browserRes.html, url: browserRes.finalUrl, maxChars, isRendered: true, onlyMainContent, selectors: options.selectors, removeSelectors: options.removeSelectors, stripLinks: options.stripLinks, keepDataImages: options.keepDataImages },
       { tenantId, mainContent: onlyMainContent ? { removeSelectors: options.removeSelectors, includeMedia: options.includeMedia } : undefined, want: convertWantFor(formats) },
@@ -1202,7 +1240,7 @@ export async function scrapeUrl(options: {
       qualityReasons: parsed.qualityReasons,
       missingFields: parsed.missingFields,
       evidence: parsed.evidence,
-      ...withBrowserWarnings(/application\/pdf/i.test(browserRes.contentType ?? '') ? [...extractionWarnings, PDF_IN_BROWSER_WARNING] : extractionWarnings),
+      ...withBrowserWarnings(landedOnPdf ? [...extractionWarnings, PDF_UNREADABLE_WARNING] : extractionWarnings),
     };
 
     onProgress?.({ stage: 'enrich', message: 'Enriching rendered content with metadata and summaries' });
@@ -2080,6 +2118,8 @@ export function assessEvidenceSufficiency(items: any[], query: string): { suffic
 }
 /** 半数のページが揃ってから残りを待つ猶予。 */
 const SCRAPE_DEADLINE_GRACE_MS = 5_000;
+/** ハイライトの手がかり（ほかの検索結果にも出る語）を取り出す、上位の結果の数 */
+const RELATED_RESULTS = 5;
 
 type IntegratedSearchOptions = Parameters<typeof integratedSearch>[0];
 
@@ -2317,6 +2357,7 @@ async function integratedSearchTracked(options: {
   // 上位3件はRRF/provider順保証、残り枠はcoverage/diversityで選択する
   const candidatePoolSize = adaptiveScrape ? Math.max(scrapeBudget, limit * 2, 10) : Math.max(limit * 2, 10);
   const candidatePool = searchResults.slice(0, candidatePoolSize);
+  const related = candidatePool.slice(0, RELATED_RESULTS).map((it: any) => `${it.title || ''}\n${it.snippet || it.description || ''}`);
   const selected = selectScrapeTargets(candidatePool, limit, query, webParsedRes?.adaptiveUnion ? 'rrf_top_rank' : 'provider_top_rank');
   const topItems = selected.targets;
   const sparePool = selected.spares;
@@ -2353,6 +2394,7 @@ async function integratedSearchTracked(options: {
             // 検索語の URL には検索結果の題名が無い（X の読み取りは、渡した題名をそのまま題名にする）
             contextTitle: readQueryUrls ? undefined : item.title,
             snippet: itemSnippet,
+            related,
             maxChars,
             timeoutMs: 12000,
             query: evidenceQuery,
@@ -2457,6 +2499,7 @@ async function integratedSearchTracked(options: {
               tenantId: requestTenantId,
               contextTitle: spareItem?.title,
               snippet: spareSnippet,
+              related,
               maxChars,
               timeoutMs: 12000,
               query: evidenceQuery,
@@ -2533,7 +2576,7 @@ async function integratedSearchTracked(options: {
             if (!spareUrl) continue;
             const spareSnippet = spareItem?.snippet || spareItem?.description || '';
             try {
-              const scrape = await scrapeTracked({ url: spareUrl, tenantId: requestTenantId, contextTitle: spareItem?.title, snippet: spareSnippet, maxChars, timeoutMs: 12000, query: evidenceQuery, extractHighlights, onlyMainContent, formats, annotateTemporal, highlightMaxCount, noCache, ...mediaOption });
+              const scrape = await scrapeTracked({ url: spareUrl, tenantId: requestTenantId, contextTitle: spareItem?.title, snippet: spareSnippet, related, maxChars, timeoutMs: 12000, query: evidenceQuery, extractHighlights, onlyMainContent, formats, annotateTemporal, highlightMaxCount, noCache, ...mediaOption });
               const enrichedSpare: Record<string, any> = { ...spareItem, ...pageTitle(scrape), ogImage: scrape.ogImage, media: scrape.media, description: scrape.description, publishedTime: scrape.publishedTime, author: scrape.author, siteName: scrape.siteName, twitterHandle: scrape.twitterHandle, socialLinks: scrape.socialLinks, pageType: scrape.pageType, highlights: scrape.highlights, highlightItems: scrape.highlightItems, highlightDiagnostics: scrape.highlightDiagnostics, temporalAnchors: scrape.temporalAnchors, textFragmentUrl: scrape.textFragmentUrl, cached: scrape.cached, ...(scrape.isTruncated ? { isTruncated: true } : {}) };
               Object.assign(enrichedSpare, projectRequestedScrapeFormats(scrape, formats, { minMarkdownChars: 50 }));
               enrichedSpare.selectionReason = 'scrape_refill';

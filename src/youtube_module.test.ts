@@ -8,7 +8,7 @@ import { buildSoraMcpInstructions, createMcpServer, toolCatalogOf } from './mcp.
 import { isModuleActive } from './mcp/registry.js';
 import { createYoutubeRoutes } from './routes/youtube.js';
 import { YoutubeInputError } from './services/youtube.js';
-import { generateOpenApiDocument } from './types.js';
+import { generateOpenApiDocument } from './openapi.js';
 
 const savedModules = process.env.SORA_MODULES;
 afterEach(() => {

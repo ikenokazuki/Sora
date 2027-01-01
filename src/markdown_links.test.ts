@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { cleanMarkdownTokens } from './enrichment.js';
 import { condenseMarkdown, MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages, stripMarkdownLinks } from './markdown_links.js';
 
 // 前の正規表現（二乗の時間）。今の形は、当たらないときにラベルを読み飛ばすだけで、結果は同じになるはず
@@ -48,6 +49,39 @@ describe('前の正規表現と同じ結果', () => {
     expect(replaceDataImages('![x [y](data:image/png;base64,AA) ![開いたまま')).toBe('[画像: x [y] ![開いたまま');
     expect(replaceMarkdownImages('![a\\]b](u(1).png) ![](v)')).toBe('[画像: a\\]b] ');
     expect(stripMarkdownLinks('![img](i) [t](u) [[1]](#n) [x](')).toBe('![img](i) t [[1]](#n) [x](');
+  });
+});
+
+describe('コード（`…` と ``` の囲み）の中は変えない', () => {
+  const fence = '```cpp\nstd::sort(a, b, [](int x, int y) { return x < y; });\nhandlers[name](event); // ![図](data:image/png;base64,AA) [x](javascript:y)\n```';
+
+  test('C++ のラムダ式・配列の呼び出し・見本の記法を残し、外の記法だけを置き換える', () => {
+    const page = (outside: string) => `${outside}\n\n${fence}\n\nインラインの \`[](int a) {}\` と \`f[i](x)\` も同じ。${outside}`;
+    expect(cleanMarkdownTokens(page('[](https://example.com/)[押す](javascript:void(0)) 文'))).toBe(page('押す 文'));
+    expect(stripMarkdownLinks(page('[題](https://example.com/) 文'))).toBe(page('題 文'));
+    expect(replaceMarkdownImages(page('![写真](https://example.com/a.png) 文'))).toBe(page('[画像: 写真] 文'));
+  });
+
+  test('リンクの文字にコードがあっても、リンクは置き換える。閉じない ` は、コードにしない', () => {
+    expect(removeJsLinks('[`run`](javascript:run()) と `a`')).toBe('`run` と `a`');
+    expect(removeJsLinks('値は ` です。[押す](javascript:x)')).toBe('値は ` です。押す');
+  });
+
+  test('コードの中の括弧から始まっても、コードの後ろの記法は置き換える', () => {
+    expect(removeJsLinks('`[` で開く。[ここ](javascript:alert(document.cookie)) を押す')).toBe('`[` で開く。ここ を押す');
+    expect(stripMarkdownLinks('`[` で畳む。[手引き](https://example.com/guide) を見る')).toBe('`[` で畳む。手引き を見る');
+    expect(cleanMarkdownTokens(`\`![\` は画像の記法。\n\n![](data:image/png;base64,${'A'.repeat(50_000)})\n\n本文`)).toBe('`![` は画像の記法。\n\n本文');
+    expect(stripMarkdownLinks('[`a[0]` の説明](https://example.com/a)')).toBe('`a[0]` の説明');
+  });
+
+  test('コードが大量に並んでも、時間が長さに比例する', () => {
+    for (const unit of ['`a[b](c)` [d](e) ', '` ``', '```\n[](a)\n```\n', '`[` ', '`![` [x](javascript:y) ']) {
+      const s = unit.repeat(Math.ceil(200_000 / unit.length));
+      const started = performance.now();
+      cleanMarkdownTokens(s);
+      stripMarkdownLinks(s);
+      expect(performance.now() - started, unit).toBeLessThan(1000);
+    }
   });
 });
 

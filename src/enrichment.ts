@@ -1,5 +1,5 @@
 import { validateHostIpDns } from './net/precheck.js';
-import { scorePassage, extractTermsWithBigrams, dinkelbachOptimalWindow, type HeadingBlock } from './extractor/hierarchical_bm25.js';
+import { scorePassage, extractTermsWithBigrams, dinkelbachOptimalWindow, type HeadingBlock, splitLongSentence } from './extractor/hierarchical_bm25.js';
 import { parseMarkdownSections, tokenizeAndSelectTerms } from './extractor/markdown_sections.js';
 import {
   analyzeFacetEvidence,
@@ -32,10 +32,13 @@ import type {
 } from './types.js';
 import { INTENT_ATTRIBUTE_TERMS_LIST } from './retrieval/lexicons/temporal.js';
 
-import { estimateTokens } from './text_tokens.js';
+import { charScale, estimateTokens } from './text_tokens.js';
 import { errorKind } from './errors.js';
-import { condenseMarkdown, MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages } from './markdown_links.js';
+import { condenseMarkdown, MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages, replaceOutsideCode } from './markdown_links.js';
 export { estimateTokens, replaceMarkdownImages };
+
+/** ハイライトを選ぶ全文（maxChars で切る前の本文）の上限。docs/superpowers/specs/2026-11-04-v4-extraction-and-params-design.md の 4 */
+export const HIGHLIGHT_SOURCE_MAX_CHARS = 200_000;
 
 /** Markdown 構文（コードブロックやテーブル）を壊さずに安全に切り詰める */
 export function safeTruncateMarkdown(markdown: string, maxChars: number): string {
@@ -72,17 +75,20 @@ const EMPTY_LINK_RE = new RegExp(String.raw`\[(?:\s|&nbsp;)*\]\(${MD_DEST}\)`, '
 /** 不要な空リンク、無効な JavaScript リンク、連続空行、巨大な base64 インライン画像をパージしてトークンを削減 */
 export function cleanMarkdownTokens(markdown: string, keepDataImages = false): string {
   if (!markdown) return '';
-  const withoutEmpty = markdown
+  const withoutImages = replaceOutsideCode(
+    markdown,
     // 1. 空の画像タグの除去: ![](url), ![] (url)。空のリンクより先に消す（先に [](url) を消すと ! だけが残り、後ろのリンクと画像の記法になる）。
     // 前後がどちらも空白でないときは、前後の語がくっつかないように空白 1 字にする（Cocktail![](url)Friendsgiving）。
     // 前が `[`、または後ろが `]` のとき（リンクの文字の端）は足さない（[![](url)Text](url) が [ Text](url) にならないように）
-    .replace(EMPTY_IMAGE_RE, (m, offset: number, whole: string) => {
+    EMPTY_IMAGE_RE,
+    (m, offset: number, whole: string) => {
       const before = whole[offset - 1] ?? ' ';
       const after = whole[offset + m.length] ?? ' ';
       return /\S/.test(before) && /\S/.test(after) && before !== '[' && after !== ']' ? ' ' : '';
-    })
-    // 2. 空の Markdown リンクの除去: [](url), [ ](url), [&nbsp;](url)
-    .replace(EMPTY_LINK_RE, '');
+    },
+  );
+  // 2. 空の Markdown リンクの除去: [](url), [ ](url), [&nbsp;](url)
+  const withoutEmpty = replaceOutsideCode(withoutImages, EMPTY_LINK_RE, () => '');
   // 3. javascript: 疑似リンクのテキスト化: [Click](javascript:void(0)) -> Click
   let cleaned = removeJsLinks(withoutEmpty);
 
@@ -90,22 +96,26 @@ export function cleanMarkdownTokens(markdown: string, keepDataImages = false): s
   // keepDataImages が false の場合、data:image/... を [画像: alt] に置換、alt が空なら完全除去
   if (!keepDataImages) cleaned = replaceDataImages(cleaned);
 
-  return cleaned
+  // 7. 見えない字と制御トークンを無害にする
+  return neutralizeControlTokens(cleaned
     // 4. 空白のみの行を完全な空行に統一
     .replace(/^[ \t]+$/gm, '')
     // 5. 3連続以上の空行を2行に圧縮
     .replace(/\n{3,}/g, '\n\n')
     // 6. 行末の不要な半角スペースを除去。(?<![ \t]) は空白の並びの先頭からだけ試すため（無いと、行の途中の長い空白で、並びの途中のすべての位置から読んで二乗の時間になる）
-    .replace(/(?<![ \t])[ \t]+$/gm, '')
-    // 7. ゼロ幅文字・不可視制御文字の除去 (間接プロンプトインジェクション緩和)
+    .replace(/(?<![ \t])[ \t]+$/gm, ''))
+    .trim();
+}
+
+/** 間接プロンプトインジェクションの緩和: ゼロ幅文字・不可視制御文字を除き、LLM の特殊制御トークン・擬似システム命令タグを、ただの字にする */
+export function neutralizeControlTokens(text: string): string {
+  return text
     .replace(/[\u200B-\u200D\uFEFF\u00AD\u2060]/g, '')
-    // 8. LLM 特殊制御トークン・擬似システム命令タグの無害化 (間接プロンプトインジェクション防御)
     .replace(/<\|(?:im_start|im_end|endoftext|system|user|assistant|startoftext)\|>/gi, (m) => `[${m.slice(1, -1)}]`)
     .replace(/\[\/?(?:INST|SYS)\]/gi, (m) => `\\[${m.slice(1, -1)}\\]`)
     .replace(/<<\/?SYS>>/gi, (m) => `\\<\\<${m.slice(2, -2)}\\>\\>`)
     .replace(/\[(?:SYSTEM|SYSTEM[ _]MESSAGE|INSTRUCTION|DEVELOPER[ _]INSTRUCTION|PROMPT):/gi, (m) => `\\[${m.slice(1)}`)
-    .replace(/<\/?(?:system|instruction|developer_instruction)>/gi, (m) => `\\<${m.slice(1, -1)}\\>`)
-    .trim();
+    .replace(/<\/?(?:system|instruction|developer_instruction)>/gi, (m) => `\\<${m.slice(1, -1)}\\>`);
 }
 
 /** Luhn アルゴリズムによるクレジットカード番号チェック */
@@ -240,8 +250,8 @@ export async function sendWebhookNotification(webhookUrl?: string, payload?: any
   await deliverWebhook(webhookUrl, payload);
 }
 
-/** 長い節・長いハイライトとみなす字数。これより長い節は、件数を指定しないとき塊に分けて選ぶ。capHighlightItems は、これより長いハイライトを切る */
-export const LONG_SECTION_CHARS = 1600;
+// 長い節とみなす字数。これより長い節は、件数を指定しないとき塊に分けて選ぶ
+const LONG_SECTION_CHARS = 1600;
 // maxHighlights を指定しないときの選び方: 上位 MIN_HIGHLIGHTS 件の後、合計が chars 字に収まる限り、窓で切った節を丸ごとに戻し、後ろの候補を足す
 // （MAX_HIGHLIGHTS 件まで）。候補は最高点の cut 倍以上の節。手順・比較の問いは、答えが多くの節に分かれて書かれるので、広く取る。
 // 値は docs/evaluations/v4-highlights/results.md の「問いの種類と字数」
@@ -256,14 +266,21 @@ const FIXED_COUNT_CUT = 0.35;
 const POSITION_DECAY_CHARS = 2000;
 // 長い節を窓で切るとき、前に付ける節の書き出しの字数（返す文だけに付け、MMR の類似度には使わない）
 const WINDOW_LEAD_CHARS = 350;
-// 取りこぼした語を補う節を試す数の上限
+/** これを超える節（表・コード以外）は、窓で切る */
+const WINDOW_MIN_CHARS = 800;
+// 取りこぼした語を補う節を試す数の上限と、字数の目安を使い切っていても入れてよい字数
 const FILL_MAX_TRIES = 5;
+const FILL_MIN_CHARS = 400;
+// 同じ検索の 2 件以上の結果に出る語の点に掛ける重みと、使う語の数の上限。値は docs/evaluations/v4-highlights/results.md の「ほかの検索結果にも出る語」
+const SHARED_WORD_WEIGHT = 0.25;
+const SHARED_WORDS_MAX = 20;
 // maxHighlights を指定しないとき、長い節（LONG_SECTION_CHARS 字超。表・コード以外）は、窓に加えて、段落をこの字数までまとめた塊も
 // 候補にする（長い段落は文でまとめる）。答えが窓の外の段落にあるのを拾う。選んだ窓と塊は節ごとに 1 つのハイライトにまとめる。
 // 文で切れずにこの 2 倍を超えた塊（. や ．で文を終える英語・論文の段落など）は候補にしない（上位の節は字数を確かめないので、目安を大きく超える）
 const SPLIT_CHUNK_CHARS = 300;
-// 表の節は窓で切らないが、この字数を超えたら、書き出しと、点の高い行・段落だけにする（1 つの大きな表が、応答の大半を使うことがあった）
-const TABLE_MAX_CHARS = 3000;
+// 表とコードの節は窓で切らないが、この字数を超えたら、書き出しと、点の高い行・段落・コードだけにする（1 つの節が、応答の大半を使うことがあった）
+const TABLE_MAX_CHARS = 1500;
+const CODE_MAX_CHARS = 2000;
 // ハイライトに残すリンクの URL の長さの上限（これより長い URL は、検索語を含むリンクでも外す）
 const HIGHLIGHT_LINK_MAX_CHARS = 160;
 // MMR の重み λ（1 に近いほど関連度を重んじ、0 に近いほど重複を避ける）
@@ -286,6 +303,8 @@ export interface QueryHighlightDetailsOptions {
   /** 時刻の順に並ぶページ（動画の字幕）。答えが前のほうにあるとは限らないので、前のほうの節を優先しない */
   timeOrdered?: boolean;
   annotateTemporal?: boolean;
+  /** 同じ検索の上位の結果の、題名と抜粋。2 件以上に出る語（検索語に無いもの）を、弱い検索語として節の点に足す（maxHighlights を指定したときは使わない） */
+  related?: readonly string[];
 }
 
 export interface QueryHighlightDetailsResult {
@@ -315,6 +334,7 @@ export function extractQueryHighlightDetails(
   }
 
   const terms = extractTermsWithBigrams(query);
+  const shared = extend ? sharedResultWords(options.related ?? [], query) : [];
   // 節の切り分けは parseMarkdownSections（先頭のメタデータ・「📍 階層」「📅」の目印の行・リンク先のホストが多いリンクだけの段落（言語の一覧など）を外し、
   // リストの中の見出しも見出しとして扱う）
   // 点を付ける前に、画像とリンクの URL を外す（URL が字数の目安を使い、答えの節が外れていた）
@@ -375,30 +395,38 @@ export function extractQueryHighlightDetails(
     return best * dateYearMultiplier(sentences, dateReqs);
   };
 
+  // ここから下の字数の定数は、英語とコードのページでは広げる
+  const scale = charScale(blocks.map((b) => b.body).join('\n'));
+  const windowSizes = { leadChars: WINDOW_LEAD_CHARS * scale, minChars: 80 * scale, maxChars: 350 * scale };
+  const passageScore = (block: HeadingBlock, all = blocks) => scorePassage(block, terms, all) + (shared.length > 0 ? SHARED_WORD_WEIGHT * scorePassage(block, shared, all) : 0);
+  // 節の中のどこを選ぶか（窓・表の行）では、語の珍しさを、長い節を分けた塊で数える。節で数えると、見出しの無いページは節が 1 つなので、どの語も同じ重みになる
+  const chunksOf = new Map(blocks.filter((b) => b.body.length > WINDOW_MIN_CHARS * scale).map((b) => [b, chunkSpans(b.body, SPLIT_CHUNK_CHARS * scale)]));
+  const units = blocks.flatMap((b) => chunksOf.get(b)?.map(([from, to]) => ({ ...b, body: b.body.slice(from, to) })) ?? [b]);
   let charsBefore = 0;
   for (const block of blocks) {
     // 時刻の順に並ぶページは、どの節も先頭と同じに扱う（点はページの間でも比べるので、倍率そのものは掛ける）
     const position = extend ? 1 + (options.timeOrdered ? 1 : Math.exp(-charsBefore / POSITION_DECAY_CHARS)) : 1;
     charsBefore += block.body.length;
-    const score = scorePassage(block, terms, blocks) * answerValueMultiplier(block) * position;
+    const score = passageScore(block) * answerValueMultiplier(block) * position;
     if (score <= 0) continue;
 
     let snippetBody = block.body;
     let similarityText = block.body;
     let win: ReturnType<typeof dinkelbachOptimalWindow> | undefined;
-    if (block.body.length > 800 && !isTableOrCode(block.body)) {
-      win = dinkelbachOptimalWindow(block.body, terms, blocks, { leadChars: WINDOW_LEAD_CHARS });
+    const trimChars = (block.body.includes('```') ? CODE_MAX_CHARS : TABLE_MAX_CHARS) * scale;
+    if (block.body.length > WINDOW_MIN_CHARS * scale && !isTableOrCode(block.body)) {
+      win = dinkelbachOptimalWindow(block.body, terms, units, windowSizes);
       snippetBody = win.withLead;
       similarityText = win.passage;
-    } else if (block.body.length > TABLE_MAX_CHARS && !block.body.includes('```')) {
-      snippetBody = trimTableSection(block.body, (text) => scorePassage({ ...block, body: text }, terms, blocks));
+    } else if (block.body.length > trimChars) {
+      snippetBody = trimSection(block.body, trimChars, scale, (text) => passageScore({ ...block, body: text }, units));
       similarityText = snippetBody;
     }
 
     const headingPrefix = headingPrefixOf(block.headingPath);
 
     // 長い節は塊も候補にする（件数を指定しないときだけ）。窓は節の点のまま、塊は節の点 × 節の中での点の比
-    const split = extend && win?.span && block.body.length > LONG_SECTION_CHARS;
+    const split = extend && win?.span && block.body.length > LONG_SECTION_CHARS * scale;
     const leadEnd = win?.leadEnd ?? 0;
     scoredCandidates.push({
       block,
@@ -409,13 +437,13 @@ export function extractQueryHighlightDetails(
       part: split ? { span: win!.span!, chunk: false, prefix: headingPrefix, leadEnd } : undefined,
     });
     if (split) {
-      const chunks = chunkSpans(block.body, SPLIT_CHUNK_CHARS).map(([a, b]) => {
+      const chunks = chunksOf.get(block)!.map(([a, b]) => {
         const chunk = { ...block, body: block.body.slice(a, b).trim() };
-        return { span: [a, b] as [number, number], text: chunk.body, raw: scorePassage(chunk, terms, blocks) * answerValueMultiplier(chunk) };
+        return { span: [a, b] as [number, number], text: chunk.body, raw: passageScore(chunk) * answerValueMultiplier(chunk) };
       });
       const maxRaw = Math.max(...chunks.map((c) => c.raw));
       for (const c of chunks) {
-        if (c.raw <= 0 || c.text.length > 2 * SPLIT_CHUNK_CHARS) continue;
+        if (c.raw <= 0 || c.text.length > 2 * SPLIT_CHUNK_CHARS * scale) continue;
         scoredCandidates.push({ block, score: score * c.raw / maxRaw, snippet: `${headingPrefix}${c.text}`.trim(), rawSnippetBody: c.text, part: { span: c.span, chunk: true, prefix: headingPrefix, leadEnd } });
       }
     }
@@ -444,7 +472,8 @@ export function extractQueryHighlightDetails(
   scoredCandidates.sort((a, b) => b.score - a.score);
 
   // 1. 足切り（最高点に対する倍率）を満たす候補にフィルタ。字数の目安まで足すときは、返す文が同じ候補を 1 つにする
-  const { chars: budget, cut } = needsWideEvidence(query) ? WIDE_PICK : ORDINARY_PICK;
+  const { chars, cut } = needsWideEvidence(query) ? WIDE_PICK : ORDINARY_PICK;
+  const budget = chars * scale;
   const snippets = new Set<string>();
   const validCandidates = scoredCandidates.filter((c, idx) => {
     if (idx > 0 && c.score < topScore * (extend ? cut : FIXED_COUNT_CUT)) return false;
@@ -477,8 +506,7 @@ export function extractQueryHighlightDetails(
       used = next;
     }
     // 3. 選んだハイライトに無い検索語（採点で外れる 1 字の語も含む）がページにあれば、それを最も多く含む節（同数なら点の高い節）を 1 つ足す。
-    //    本文は max(目安の残り, 800) 字まで: 窓で切る節（800 字超）は書き出しと窓で収まり、収まらない表・コード・切れ目の無い長い文の節は
-    //    飛ばして次の節を試す（試すのは FILL_MAX_TRIES 節まで。窓の計算は節ごとに全節の IDF を数えるため）
+    //    本文は max(目安の残り, FILL_MIN_CHARS) 字まで。収まらない節は飛ばして次の節を試す（試すのは FILL_MAX_TRIES 節まで。窓の計算は節ごとに全節の IDF を数えるため）
     //    題名は、見出しのあるハイライトが 1 つでもあれば、そこに付いて見えている
     const shownTitle = mmrCandidates.some((c) => c.block.headingPath.length > 0) ? title ?? '' : '';
     const covered = [shownTitle, ...mergeSectionParts(mmrCandidates).map((c) => c.snippet)].join('\n').toLowerCase();
@@ -486,7 +514,7 @@ export function extractQueryHighlightDetails(
     if (missing.length > 0) {
       const chosen = new Set(mmrCandidates.map((c) => c.block));
       const scoreOf = new Map(scoredCandidates.filter((c) => !c.part?.chunk).map((c) => [c.block, c.score]));
-      const cap = Math.max(budget - used, 800);
+      const cap = Math.max(budget - used, FILL_MIN_CHARS * scale);
       const fills = blocks
         .filter((b) => !chosen.has(b))
         .map((b) => ({ b, hits: missing.filter((w) => `${b.headingPath.join(' ')}\n${b.body}`.toLowerCase().includes(w)).length }))
@@ -494,8 +522,8 @@ export function extractQueryHighlightDetails(
         .sort((x, y) => y.hits - x.hits || (scoreOf.get(y.b) ?? 0) - (scoreOf.get(x.b) ?? 0));
       for (const { b } of fills.slice(0, FILL_MAX_TRIES)) {
         const fillTerms = missing.filter((w) => b.body.toLowerCase().includes(w));
-        const body = b.body.length > 800 && !isTableOrCode(b.body)
-          ? dinkelbachOptimalWindow(b.body, fillTerms.length > 0 ? fillTerms : terms, blocks, { leadChars: WINDOW_LEAD_CHARS }).withLead
+        const body = b.body.length > WINDOW_MIN_CHARS * scale && !isTableOrCode(b.body)
+          ? dinkelbachOptimalWindow(b.body, fillTerms.length > 0 ? fillTerms : terms, units, windowSizes).withLead
           : b.body;
         if (body.length > cap) continue;
         mmrCandidates.push({ block: b, score: scoreOf.get(b) ?? 0, snippet: `${headingPrefixOf(b.headingPath)}${body}`.trim(), rawSnippetBody: body });
@@ -558,14 +586,14 @@ function mergeSectionParts<T extends { block: HeadingBlock; snippet: string; par
   return out;
 }
 
-/** 本文の区間を、本文の順につなぐ。重なりと空白だけの間はそのまま、離れたところは ...（後ろが表の行なら、... だけの行）でつなぐ */
-function joinSpans(body: string, spans: Array<[number, number]>): string {
+/** 本文の区間を、本文の順につなぐ。重なりと空白だけの間はそのまま、離れたところは ...（後ろが表の行か、ownLine なら、... だけの行）でつなぐ */
+function joinSpans(body: string, spans: Array<[number, number]>, ownLine = false): string {
   let text = '';
   let end = 0;
   for (const [a, b] of spans.sort((x, y) => x[0] - y[0])) {
     if (b <= end) continue;
     if (a <= end || !body.slice(end, a).trim()) text += body.slice(end, b);
-    else text = `${body[a] === '|' ? `${text.trimEnd()}\n...\n` : `${text} ... `}${body.slice(a, b)}`;
+    else text = `${ownLine || body[a] === '|' ? `${text.trimEnd()}\n...\n` : `${text} ... `}${body.slice(a, b)}`;
     end = b;
   }
   return text;
@@ -574,34 +602,92 @@ function joinSpans(body: string, spans: Array<[number, number]>): string {
 /** 表の見出しの行と、その下の区切りの行 */
 const TABLE_HEAD_RE = /^\|[^\n]*\n\|[ :|-]*\n/gm;
 
-/** 長い表の節を、書き出しと、点の高い行・段落だけにする（TABLE_MAX_CHARS 字まで。いちばん良いものは、長くても入れる）。表の行には、その表の見出しの行も付ける */
-function trimTableSection(body: string, scoreOf: (text: string) => number): string {
+/**
+ * 表かコードのある長い節を、書き出しと、点の高い行・段落・コードだけにする（maxChars 字まで。いちばん良いものは、長くても入れる）。
+ * 表の行には、その表の見出しの行も付ける。コードは途中で切らない（1 つで maxChars 字を超えるコードだけは、行で分け、囲みの行を付ける）
+ */
+function trimSection(body: string, maxChars: number, scale: number, scoreOf: (text: string) => number): string {
   const heads = [...body.matchAll(TABLE_HEAD_RE)].map((m) => [m.index, m.index + m[0].length] as [number, number]);
-  const lead = body.lastIndexOf('\n', WINDOW_LEAD_CHARS) + 1;
+  const fences = fenceSpans(body);
+  const long = fences.filter(([a, b]) => b - a > maxChars).map(([a, b]) => ({ a, b, edges: [[a, body.indexOf('\n', a) + 1], [body.lastIndexOf('\n', b - 2) + 1, b]] as Array<[number, number]> }));
+  const cut = body.lastIndexOf('\n', WINDOW_LEAD_CHARS * scale) + 1;
+  const lead = fences.find(([a, b]) => a < cut && cut < b)?.[0] ?? cut;
   const kept: Array<[number, number]> = [[0, lead]];
   let used = lead;
-  const chunks = chunkSpans(body, SPLIT_CHUNK_CHARS).map((span) => ({ span, score: scoreOf(body.slice(...span).trim()) }));
+  const chunks = chunkSpans(body, SPLIT_CHUNK_CHARS * scale, fences, maxChars).map((span) => ({ span, score: scoreOf(body.slice(...span).trim()) }));
   for (const { span } of chunks.sort((x, y) => y.score - x.score)) {
     const head = body[span[0]] === '|' ? heads.findLast(([start]) => start <= span[0]) : undefined;
-    const added = head && !kept.includes(head) ? [head, span] : [span];
-    const chars = added.reduce((n, [a, b]) => n + b - a, 0);
-    if (kept.length > 1 && used + chars > TABLE_MAX_CHARS) continue;
+    const edges = long.find(({ a, b }) => a < span[1] && span[0] < b)?.edges ?? (head ? [head] : []);
+    const added = [...edges.filter((edge) => !kept.includes(edge)), span];
+    const chars = added.reduce((n, [a, b]) => n + Math.max(0, b - Math.max(a, lead)), 0);
+    if (kept.length > 1 && used + chars > maxChars) continue;
     used += chars;
     kept.push(...added);
   }
   const rest = body.slice(Math.max(...kept.map(([, end]) => end))).trim();
-  return `${joinSpans(body, kept).trim()}${rest ? '\n...' : ''}`;
+  return `${joinSpans(body, kept, fences.length > 0).trim()}${rest ? '\n...' : ''}`;
 }
 
-/** 本文を [開始, 終了) の塊に分ける: 空行で区切った段落を前から max 字までまとめる。max 字を超える段落は文（。！？!? と改行で区切る。表の行は 1 行のまま）を max 字までまとめてから */
-function chunkSpans(body: string, max: number): Array<[number, number]> {
+/** コードの囲みの行。1 行の中で閉じた ``` は囲みでない */
+const CODE_FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+
+/** この行を読んだあとの、開いている囲みの記号（囲みの外なら空）。閉じるのは、開いた行と同じ字が同じ数以上並び、ほかに何も無い行だけ */
+export function nextFence(fence: string, line: string): string {
+  const [, mark = '', info = ''] = CODE_FENCE.exec(line) ?? [];
+  if (!fence) return mark;
+  return mark.startsWith(fence) && !info.trim() ? '' : fence;
+}
+
+/** コードの囲みの [開始, 終了)。閉じていなければ本文の終わりまで */
+function fenceSpans(body: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let fence = '';
+  let pos = 0;
+  for (const line of body.split('\n')) {
+    const next = nextFence(fence, line);
+    if (!fence && next) out.push([pos, body.length]);
+    pos += line.length + 1;
+    if (fence && !next) out[out.length - 1][1] = Math.min(pos, body.length);
+    fence = next;
+  }
+  return out;
+}
+
+/** 文の区切り: 。！？!? と改行。表の行は 1 行のまま */
+const TEXT_UNIT = /^\|[^\n]*\n?|[^。！？!?\r\n]+[。！？!?\r\n]*/gm;
+/** コードの区切り: 改行だけ（! や ? は、文の終わりではない） */
+const CODE_UNIT = /[^\n]+\n?/g;
+
+/** 本文を [開始, 終了) の塊に分ける（textSpans）。コードの囲み（fences）は割らず、すぐ前の塊（コードの説明）と 1 つにする。maxFence 字を超えるコードだけは、行で分ける */
+function chunkSpans(body: string, max: number, fences: Array<[number, number]> = [], maxFence = 0): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  const spans = (from: number, to: number, unit?: RegExp) => textSpans(body.slice(from, to), max, unit).map(([a, b]) => [from + a, from + b] as [number, number]);
+  let from = 0;
+  for (const [fenceStart, fenceEnd] of [...fences, [body.length, body.length]]) {
+    const texts = spans(from, fenceStart);
+    if (fenceEnd - fenceStart > maxFence) out.push(...texts, ...spans(fenceStart, fenceEnd, CODE_UNIT));
+    else out.push(...texts.slice(0, -1), [texts.at(-1)?.[0] ?? fenceStart, fenceEnd]);
+    from = fenceEnd;
+  }
+  return out.filter(([a, b]) => body.slice(a, b).trim());
+}
+
+/** 本文を [開始, 終了) の塊に分ける: 空行で区切った段落を前から max 字までまとめる。max 字を超える段落は、文かコードの行（unit。長すぎれば splitLongSentence）を max 字までまとめてから */
+function textSpans(body: string, max: number, unit = TEXT_UNIT): Array<[number, number]> {
   const pieces: Array<[number, number]> = [];
   let start = 0;
   for (const m of [...body.matchAll(/\n\s*\n/g), null]) {
     const end = m ? m.index! : body.length;
     const para = body.slice(start, end);
     if (para.length <= max) pieces.push([start, end]);
-    else pieces.push(...packSpans([...para.matchAll(/^\|[^\n]*\n?|[^。！？!?\r\n]+[。！？!?\r\n]*/gm)].map((x) => [start + x.index!, start + x.index! + x[0].length] as [number, number]), max));
+    else {
+      const sentences: Array<[number, number]> = [];
+      for (const { 0: sentence, index } of para.matchAll(unit)) {
+        let at = start + index;
+        for (const piece of sentence[0] === '|' ? [sentence] : splitLongSentence(sentence, max)) sentences.push([at, (at += piece.length)]);
+      }
+      pieces.push(...packSpans(sentences, max));
+    }
     if (m) start = m.index! + m[0].length;
   }
   return packSpans(pieces, max).filter(([a, b]) => body.slice(a, b).trim());
@@ -632,6 +718,18 @@ export function coverageWords(query: string): string[] {
     out.add(w);
   }
   return [...out];
+}
+
+/** 同じ検索の 2 件以上の結果に出る語（検索語に無いもの）を、多くの結果に出る順に。答えの近くに出やすい（「申込」「抽選」など） */
+function sharedResultWords(texts: readonly string[], query: string): string[] {
+  const lowerQuery = query.toLowerCase();
+  const counts = new Map<string, number>();
+  for (const text of texts) {
+    for (const word of coverageWords(text)) {
+      if (word.length >= 2 && !lowerQuery.includes(word)) counts.set(word, (counts.get(word) ?? 0) + 1);
+    }
+  }
+  return [...counts].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1]).slice(0, SHARED_WORDS_MAX).map(([word]) => word);
 }
 
 /** ドメインフィルタリング (includeDomains / excludeDomains) */

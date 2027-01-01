@@ -1,6 +1,6 @@
 /**
  * イメージの中で動かす確認（scripts/verify-image.sh から）: PDF の解析が、別プロセス（イメージの Sora の実行ファイル /app/sora を
- * --sora-child=pdf-parse で起動したもの。Containerfile の bun build --compile --aot）で動き、メモリの暴走（Flate で膨らむ PDF）を、その解析のプロセスだけで止めること。
+ * --sora-child=pdf-parse で起動したもの。scripts/build-binary.ts で作る）で動き、メモリの暴走（Flate で膨らむ PDF）を、その解析のプロセスだけで止めること。
  * コンテナのメモリを 1GB に絞って流す（--memory=1g）。止められなければ、1.6GB に膨らむ PDF が、この確認ごとコンテナを落とす
  * （隔離の前は、そうなった。実測）。止めたあとは、本体（この確認）が無事で、別プロセスが残らず、メモリが戻っていること。
  * 使い方: docker run --rm --memory=1g --memory-swap=1g -e NODE_ENV=test -e SORA_DB_PATH=:memory: \

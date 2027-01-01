@@ -22,10 +22,10 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     'search_road_traffic',
     'disaster',
     '【必須・道路交通情報】日本全国の高速道路・都市高速・主要有料道路のリアルタイム道路交通情報（事故・渋滞・通行止め・車線規制・チェーン規制・工事等）は、推測せず、Yahoo! 道路交通情報のページを読む本ツールで取得してください（応答の source は yahoo-roadway）。返却: { pref, road, updatedAt, hasIssues, summary, items: [{ roadName, direction, status, section, cause }] }',
-    {
+    () => ({
       pref: z.string().optional().describe('都道府県名またはコード (例: "東京都", "愛知県", "大阪府", "福岡県", "13")。解決できない値はエラー。road と併せるとその都道府県のページを road で絞る'),
       road: z.string().optional().describe('道路名 (例: "東名高速", "中央道", "名神高速", "東北道", "圏央道")。該当する道路の情報が無ければ、その旨を返す'),
-    },
+    }),
     async (opts) => {
       try {
         const result = await fetchRoadTraffic(opts);
@@ -81,7 +81,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     'get_disaster_info',
     'disaster',
     '【気象庁公式・防災速報直結】特別警報・危険警報・警報・注意報（大雨・土砂災害・暴風・大雪・波浪等。河川の氾濫は含まない）と最新の地震（震源・マグニチュード・最大震度・津波）は推測せず本ツールで取得。includeで選ぶ（既定はcity/areaCodeがあればwarnings、無ければearthquake）。返却: { include, warnings: { areaName, warnings }, earthquake: { count, earthquakes }, errors? }（errors は取得に失敗した種類とその理由）',
-    {
+    () => ({
       city: z.string().optional().describe('市区町村名 (例: "新宿区", "札幌", "札幌市中央区")。都道府県名 (例: "静岡県", "石川") は県全体で、気象台が複数ある北海道・鹿児島・沖縄は気象台を挙げたエラー。予報区の名前も可 (例: "富士五湖")。複数の市町村に当たる名前は都道府県名や市・町を付ける (例: "北海道森町", "川崎市")。知らない地名はエラー。warnings のときだけ'),
       areaCode: z.string().optional().describe('気象庁エリアコード。7桁は市町村 (例: "1310400")、6桁は予報区または気象台 (例: "130010", "130000")、2桁は都道府県 (例: "27")。北海道・鹿児島・沖縄は気象台が複数あり6桁で指定。区域に分かれた市は応答の7桁をカンマでつないだもの (例: "1410011,1410012") も可。warnings のときだけ'),
       limit: z.number().int().min(1).max(20).optional().describe(`地震の取得件数。earthquake のときだけ`).meta({ default: EARTHQUAKE_LIMIT_DEFAULT }),
@@ -93,7 +93,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
         .describe(`最小震度コード (10=震度1, 20=震度2, 30=震度3, 40=震度4, 45=震度5弱, 50=震度5強, 55=震度6弱, 60=震度6強, 70=震度7)。earthquake のときだけ`)
         .meta({ default: MIN_INTENSITY_DEFAULT }),
       include: z.array(z.string()).optional().describe(`返す情報 (${DISASTER_KINDS.join('・')})。既定は city か areaCode があれば ["warnings"]、無ければ ["earthquake"]。両方は ["warnings","earthquake"]`),
-    },
+    }),
     async (args) => {
       // 空の配列は省略と同じ（args.ts の given と同じ読み方）
       const requested = args.include?.length ? args.include : (args.city || args.areaCode ? ['warnings'] : ['earthquake']);
@@ -152,13 +152,13 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     'get_place_info',
     'disaster',
     `【地点情報・標高・座標取得必須】座標や標高を推測せず、本ツールで取得してください。住所そのものは返さない${addressEnabled() ? '（緯度経度から住所を知りたいときは lookup_address）' : ''}。地点は住所・地名（address）か座標（lat/lon）のどちらか一方。住所・地名は座標化し（番地まである住所は国土地理院の住所検索、施設名・駅名・地名はNominatim。該当が無ければもう一方で補完）、未キャッシュのNominatim問い合わせは全ツール共有で1.1秒間隔となり、待機する場合があります。includeで返す情報を選びます（elevation: 国土地理院の海抜標高（m）。既定）。location.needsVerificationがtrueならlocation.matchedTitleが意図した場所か確認してください。回答・公開時はlocation.geocodingAttributionを出典として表示すること。返却: { location: { lat, lon, matchedTitle, geocodingSource, geocodingAttribution, needsVerification }, elevation: { elevationMeters, dataAccuracy, formatted }, include }`,
-    {
+    () => ({
       address: z.string().optional().describe('住所・地名文字列 (例: "東京都千代田区永田町1-7-1", "富士山頂")。lat/lonとは排他'),
       lat: z.number().min(-90).max(90).optional().describe('緯度 (lon とペア。address の代わりに直接指定, 例: 35.681236)'),
       lon: z.number().min(-180).max(180).optional().describe('経度 (lat とペア。例: 139.767125)'),
       noCache: z.boolean().optional().describe('座標解決・標高のキャッシュを使わず再取得する。1.1秒間隔は維持').meta({ default: false }),
       include: z.array(z.string()).optional().describe(`返す情報 (${PLACE_KINDS.join('・')}。既定 ${JSON.stringify(PLACE_INCLUDE_DEFAULT)})。elevation: 国土地理院の海抜標高`).meta({ default: PLACE_INCLUDE_DEFAULT }),
-    },
+    }),
     async ({ address, lat, lon, noCache, include }) => {
       const badWhere = elevationWhereError({ address, lat, lon });
       if (badWhere) return usageError(`${badWhere}。${PLACE_USAGE}`);
@@ -194,7 +194,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
     'search_poi',
     'disaster',
     '【OpenPOI直結・全国の施設】施設名・住所キーワードと位置範囲から施設を検索し、緯度経度付きで返します。複数語はORのため、場所はqueryに混ぜずcenterへ分離してください。centerは座標化します（番地まである住所は国土地理院の住所検索、施設名・駅名・地名はNominatim。該当が無ければもう一方で補完）。未キャッシュのNominatim問い合わせは全ツール共有で1.1秒間隔となり、待機する場合があります。centerResolved.needsVerificationがtrueならaddressが意図した地域か確認し、異なる場合は地域名を補って再検索してください。候補一覧は返りません。座標既知ならlat/lon。get_place_info / search_routeと組み合わせ可能。回答・公開時は attribution・centerResolved.attribution・各 pois[].attributions（withAddress 指定時は addressAttribution も）を必ず出典として表示すること。返却: { centerResolved, count, pois: [{ name, address, lat, lng, licenses, attributions }], attribution }',
-    {
+    () => ({
       query: z.string().trim().max(200).optional().describe('施設・住所キーワード (例: "ラーメン", "カフェ"。地名は center へ)'),
       lat: z.number().min(-90).max(90).optional().describe('中心緯度 (lon とペア指定)'),
       lon: z.number().min(-180).max(180).optional().describe('中心経度 (lat とペア指定)'),
@@ -204,7 +204,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
       limit: z.number().int().min(1).max(50).optional().default(10).describe('最大件数 (1-50, デフォルト: 10)'),
       noCache: z.boolean().optional().describe('地名解決のキャッシュを使わず再取得する。1.1秒間隔は維持').meta({ default: false }),
       withAddress: z.boolean().optional().describe('各施設の住所を正規化して郵便番号を付け、施設の座標と突き合わせて addressInfo として返す。住所データが揃う前に調べた施設は addressIncomplete: true（足りないデータは addressPending / addressUnavailable）で、数秒後の再実行で完全になる。解釈できない住所は addressInfo なしで印も付かない').meta({ default: false }),
-    },
+    }),
     async (opts) => {
       // 空の query・center・bbox は指定なし。サービスは REST のスキーマで読み直す（空を断り、検索語も場所も無いと
       // zod の誤りの JSON を返す）ので、空を落としてから渡し、何も無いときは先に使い方の誤りにする
@@ -248,7 +248,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
       'lookup_address',
       'disaster',
       '【住所の正規化・緯度経度から住所を引く（逆ジオコーディング）・郵便番号から住所を引く】日本の住所を引く（一次データ: デジタル庁ABR・日本郵便。使われた市区町村のみオンデマンド取得）。入力で選ぶ。address: 番地・号（level 8）まで照合・正規化し、緯度経度・結合キー・郵便番号を付与。zipcode・lat/lon・compareAddress で突き合わせ（名寄せ）。numberSource は番地・号の照合の根拠: rsdt（住居表示）・chiban（地番）は番地・号を照合、mlit は国土交通省の街区データで街区符号まで（号は未照合で other に残る。確認済みの番地ではない）、null は整形のみ。座標の精度は point.level（8 番地・号 / 7 街区 / 3 町字）で判断（chiban で ABR に座標が無いとき pointSource: mlit）。lat と lon だけ: 緯度経度から最寄りの番地・号または町字の住所を逆引き（代表点による最寄り判定。ABR の点が範囲内に無いときは国土交通省の街区の点で numberSource: mlit、point.level 7、番地の特定ではなく街区の近似）。zipcode だけ: 郵便番号から住所候補（大口事業所の個別郵便番号にも対応）。返却: mode（normalize / reverse / postal）と、normalize は { normalized, addr, other, level, numberSource, keys, point: { lat, lon, level }, pointSource?, postalCodes, checks?: { zipcode?, coordinates?, compare? }, dataset, attribution }、reverse は { found, address, normalized, level, numberSource, distanceMeters, keys, postalCodes, alternatives, dataset, attribution }、postal は { zipcode, count, candidates: [{ kind, prefecture, city, town, detail?, office?, lgCode, lat?, lon?, locationLevel? }], dataset, attribution }',
-      {
+      () => ({
         address: z.string().trim().max(300).optional().describe('正規化する住所 (例: "東京都千代田区永田町1-7-1")。先頭の〒郵便番号は postalCode として分離。応答の postalCodes が、この住所の郵便番号'),
         zipcode: z.string().trim().optional().describe('郵便番号 (例: "100-0014", "〒100-0014")。zipcode だけなら住所候補を引く。address と一緒なら突き合わせ（市区町村の無い住所は、この番号の市区町村を補って解決する。checks.zipcode に match/partial/mismatch を返す）'),
         lat: z.number().min(-90).max(90).optional().describe('緯度 (lon とペア)。address なしなら、この座標の住所を逆引きする。address と一緒なら突き合わせ（checks.coordinates を返す）'),
@@ -256,7 +256,7 @@ export function registerDisasterTools(context: ToolRegistrationContext): void {
         level: z.number().int().min(1).max(8).optional().describe(`正規化する最大の階層 (1〜8、既定 ${LEVEL_DEFAULT})。8は番地・号まで。address のときだけ`).meta({ default: LEVEL_DEFAULT }),
         compareAddress: z.string().trim().max(300).optional().describe('名寄せの相手の住所。checks.compare に一致階層と違いを返す。address のときだけ'),
         maxDistanceMeters: z.number().int().min(1).max(2000).optional().describe(`番地・号の点を探す範囲m (既定 ${MAX_DISTANCE_DEFAULT}、最大 2000)。address なしで lat・lon のときだけ`).meta({ default: MAX_DISTANCE_DEFAULT }),
-      },
+      }),
       async (args) => {
         const { address, zipcode, lat, lon, level, compareAddress, maxDistanceMeters } = args;
         // どの入力でも、lat と lon は組（address と一緒でも、サービスまで進めない）

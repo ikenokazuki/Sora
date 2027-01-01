@@ -88,8 +88,8 @@ v2.40.0 から型付き TypeScript クライアントを配っていた `GET /cl
 
 | | 文字数 |
 |---|---|
-| 既定（全 33 ツール） | 59,493 |
-| `SORA_MCP_DEFER_TOOLS=true`（初期公開の 13 ツール） | 23,272 |
+| 既定（全 33 ツール） | 59,523 |
+| `SORA_MCP_DEFER_TOOLS=true`（初期公開の 13 ツール） | 23,302 |
 | `instructions` | 1,667 |
 
 `search_tools` の応答（クエリ「住所」）: 既定 880、`names` 578、`summary` 825、`schema` 3,844 文字（末尾の案内に、REST の同じ名前の操作が MCP のモードを持たないことの一文を足した。前の値は既定 776、`names` 474、`summary` 721、`schema` 3,744〔REST の操作名の一文を足した後〕。その前は既定 681、`names` 377、`summary` 626、`schema` 3,649。その前は既定 649、`names` 390、`summary` 594、`schema` 2,624。当たるのは `get_place_info`・`search_poi`・`lookup_address`）。

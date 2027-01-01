@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { buildSoraMcpInstructions } from '../../mcp.js';
-import { generateOpenApiDocument } from '../../types.js';
+import { generateOpenApiDocument } from '../../openapi.js';
 
 describe('intel contract parity', () => {
   test('REST, OpenAPI, and MCP expose the same research_country_context contract', () => {
