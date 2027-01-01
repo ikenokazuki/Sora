@@ -271,7 +271,7 @@ export const SCRAPE_RESPONSE_MODE_FIELD = IntegratedSearchResponseModeSchema.opt
 export const SCRAPE_INCLUDE_MEDIA_FIELD = z.boolean().optional().describe('画像・動画の URL（本文中の画像、ogImage と media）を応答に含めるか。false で省き、本文の画像は [画像: alt] にする。formats で頼んだ images・rawHtml は変わらない').meta({ default: true });
 
 /** scrape・crawl_site・search_deep 共通の highlightMaxCount */
-export const HIGHLIGHT_MAX_COUNT_FIELD = z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は、合計約 1,400 字（手順・比較の問いは約 3,200 字）まで選ぶ');
+export const HIGHLIGHT_MAX_COUNT_FIELD = z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は、合計約 1,400 字（手順・比較の問いは約 3,200 字）を目安に選ぶ');
 
 /** scrape（url・urls）共通の mode */
 export const SCRAPE_MODE_FIELD = z.enum(['auto', 'fast', 'browser']).optional().describe('"auto": JS 必須・確認画面・取得拒否のページと、formats に screenshot があるときだけブラウザ。"fast": 静的取得だけ (screenshot は撮れず warnings が付く)。"browser": 常にブラウザ').meta({ default: 'auto' });
@@ -552,7 +552,7 @@ export const INTEGRATED_SEARCH_INPUT_SHAPE = {
   realtimeLimit: z.number().int().min(1).max(100).optional().describe('返す X 投稿の上限。公式アカウントの投稿は別枠で加わる（official は 5 件、public は 2 件まで）。省いた件数は realtime.omittedCount。20 より大きくすると取得も増やす（1 回の取得は 40 件まで）').meta({ default: 20 }),
   officialAccountId: z.string().optional().describe('公式XアカウントID (例: "kimisora_JPN")。その最新の投稿を優先して取得し、先頭に置く（realtimeFocus が public のときは後ろに最大 2 件）'),
   // 省略は true と違う（evidence では、各ページの画像の URL を省く）ので、既定値は書かない
-  includeMedia: z.boolean().optional().describe('画像・動画の URL を含めるか。true: 全部（画像の内容が必要な質問）。false: 無し（formats で頼んだ images は残る）。省略時は、evidence では各ページの ogImage・media だけを省く'),
+  includeMedia: z.boolean().optional().describe('画像・動画の URL を含めるか。true: 含める（画像の内容が必要な質問。本文中の画像の URL は responseMode: "full" だけ）。false: 無し（formats で頼んだ images は残る）。省略時は、evidence では各ページの ogImage・media だけを省く'),
   maxChars: z.number().int().min(1).max(50_000).optional().describe('各ページの markdown とハイライトの最大文字数 (html には効かない)').meta({ default: 30000 }),
   noCache: z.boolean().optional().describe('キャッシュを使わずに取り直すか').meta({ default: false }),
   includeDomains: z.array(z.string()).optional().describe('結果をこのドメインだけに絞る'),

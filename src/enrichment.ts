@@ -249,7 +249,7 @@ const MIN_HIGHLIGHTS = 2;
 const MAX_HIGHLIGHTS = 20;
 const ORDINARY_PICK = { chars: 1400, cut: 0.15 };
 const WIDE_PICK = { chars: 3200, cut: 0.02 };
-const WIDE_QUESTION = /手順|流れ(?![るてた星])|方法|やり方|仕方(?!が?な)|作り方|どうやって|(?<!な)どのように|どうすれば|\bhow (?:to|do|can)\b|\bsteps?\b|(?<!間)違[いう]|比較|どちら|\bvs\b|\bdifferences?\b|\bcompar(?:e|ison)\b/i;
+const WIDE_QUESTION = /手順(?![位番])|流れ(?![るてた星])|(?<!地)方法|やり方|仕方(?!が?な)|作り方|どうやって|(?<!な)どのように|どうすれば|\bhow (?:to|do|can)\b|\bsteps?\b|(?<!間|色|勘|すれ)違[いう]|比較(?!的)|どちら|\bvs\b|\bdifferences?\b|\bcompar(?:e|ison)\b/i;
 // maxHighlights を指定したときの足切り（最高点に対する倍率）
 const FIXED_COUNT_CUT = 0.35;
 // 答えはページの前のほうにあることが多いので、点に 1 + exp(-前にある本文の字数 / この字数) を掛ける
@@ -349,7 +349,7 @@ export function extractQueryHighlightDetails(
 
   const scoredCandidates: ScoredCandidate[] = [];
 
-  // 見出しのある節の道筋が、全部同じ題名から始まるときは、題名は最初のハイライトにだけ付ける（節ごとにくり返すと、字数の目安を使う）
+  // 見出しのある節の道筋が、全部同じ題名から始まるときは、題名は 1 つのハイライトにだけ付ける（節ごとにくり返すと、字数の目安を使う）
   const paths = blocks.map((b) => b.headingPath).filter((path) => path.length > 0);
   const title = extend && paths.every((path) => path[0] === paths[0][0]) ? paths[0]?.[0] : undefined;
   const headingPrefixOf = (path: string[]) => (path.length > 0 ? `## ${(title !== undefined && path.length > 1 ? path.slice(1) : path).join(' > ')}\n\n` : '');
@@ -377,7 +377,8 @@ export function extractQueryHighlightDetails(
 
   let charsBefore = 0;
   for (const block of blocks) {
-    const position = extend && !options.timeOrdered ? 1 + Math.exp(-charsBefore / POSITION_DECAY_CHARS) : 1;
+    // 時刻の順に並ぶページは、どの節も先頭と同じに扱う（点はページの間でも比べるので、倍率そのものは掛ける）
+    const position = extend ? 1 + (options.timeOrdered ? 1 : Math.exp(-charsBefore / POSITION_DECAY_CHARS)) : 1;
     charsBefore += block.body.length;
     const score = scorePassage(block, terms, blocks) * answerValueMultiplier(block) * position;
     if (score <= 0) continue;
@@ -478,7 +479,9 @@ export function extractQueryHighlightDetails(
     // 3. 選んだハイライトに無い検索語（採点で外れる 1 字の語も含む）がページにあれば、それを最も多く含む節（同数なら点の高い節）を 1 つ足す。
     //    本文は max(目安の残り, 800) 字まで: 窓で切る節（800 字超）は書き出しと窓で収まり、収まらない表・コード・切れ目の無い長い文の節は
     //    飛ばして次の節を試す（試すのは FILL_MAX_TRIES 節まで。窓の計算は節ごとに全節の IDF を数えるため）
-    const covered = mergeSectionParts(mmrCandidates).map((c) => c.snippet.toLowerCase()).join('\n');
+    //    題名は、見出しのあるハイライトが 1 つでもあれば、そこに付いて見えている
+    const shownTitle = mmrCandidates.some((c) => c.block.headingPath.length > 0) ? title ?? '' : '';
+    const covered = [shownTitle, ...mergeSectionParts(mmrCandidates).map((c) => c.snippet)].join('\n').toLowerCase();
     const missing = coverageWords(query).filter((w) => !covered.includes(w));
     if (missing.length > 0) {
       const chosen = new Set(mmrCandidates.map((c) => c.block));
@@ -505,9 +508,11 @@ export function extractQueryHighlightDetails(
   const selectedItems: HighlightItem[] = [];
   const allTemporalAnchors: TemporalAnchor[] = [];
 
-  for (const cand of mergeSectionParts(mmrCandidates)) {
-    let snippetText = cand.snippet;
-    if (title !== undefined && selectedHighlights.length === 0 && cand.block.headingPath.length > 1) snippetText = `## ${title} > ${snippetText.slice(3)}`;
+  const merged = mergeSectionParts(mmrCandidates);
+  // 題名を付けるのは、見出しのある最初のハイライト（見出しの前の文が先に来ることがある）。それが題名の節なら、見出しがもう題名
+  const titled = title === undefined ? undefined : merged.find((c) => c.block.headingPath.length > 0);
+  for (const cand of merged) {
+    let snippetText = cand === titled && cand.block.headingPath.length > 1 ? `## ${title} > ${cand.snippet.slice(3)}` : cand.snippet;
     const itemAnchors = extractTemporalAnchors(snippetText, options.publishedTime);
     if (itemAnchors.length > 0) {
       allTemporalAnchors.push(...itemAnchors);

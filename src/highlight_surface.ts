@@ -1,3 +1,10 @@
+/** 本文に検索語が無いとき、検索結果の抜粋か説明文から作るハイライトの書き出し。ページの本文の根拠ではない */
+export const SNIPPET_EVIDENCE_PREFIX = '> 📌 **補完証拠 (スニペット)**: ';
+
+/** ハイライトが、ページの本文でなく、検索結果の抜粋か説明文から作ったものか */
+export const isSnippetEvidence = (highlights: readonly unknown[]): boolean =>
+  typeof highlights[0] === 'string' && highlights[0].startsWith(SNIPPET_EVIDENCE_PREFIX);
+
 export interface HighlightTextItem {
   text?: unknown;
 }

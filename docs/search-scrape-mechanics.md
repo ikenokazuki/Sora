@@ -132,7 +132,7 @@ Yahoo 上流の 429 対策として、プロセス全体で 1 つのコントロ
   - `--markdown` を付けて呼びます。付けないと、本文の HTML からリンクが落ちます。
   - 本文の HTML は Sora の変換（turndown）に通します。rs-trafilatura 自身の Markdown は、一覧のページで字下げが残り、トークンが 15〜42% 多くなるためです。
   - 変換の前に、Cookie の案内などを除きます（元のページと同じ処理）。rs-trafilatura の本文には要素の属性が残らないので、見えない要素は、ここでは見分けられません。
-  - rs-trafilatura の本文の HTML には画像が入りません。記事以外の種類で画像のあるページでは、画像の後ろに目印の 1 字を置いた HTML でもう一度取り出し、本文の文字が 1 回目と同じときだけ、目印を画像に戻します（`src/extractor/rs_images.ts`）。`includeMedia: false` のときは戻しません（`scrape`（`url`・`urls`）・`crawl_site` は、この引数を取って渡します。`search_deep` は、`includeMedia` が false のときだけ、ページを取る `scrape` にも false を渡します。`search_deep` の `includeMedia` の既定は true で、省いたときも true として扱います）。画像の一覧（`images`）は、今までどおりページ全体から取ります。
+  - rs-trafilatura の本文の HTML には画像が入りません。記事以外の種類で画像のあるページでは、画像の後ろに目印の 1 字を置いた HTML でもう一度取り出し、本文の文字が 1 回目と同じときだけ、目印を画像に戻します（`src/extractor/rs_images.ts`）。`includeMedia: false` のときは戻しません（`scrape`（`url`・`urls`）・`crawl_site` は、この引数を取って渡します。`search_deep` は、`includeMedia` が false のときだけ、ページを取る `scrape` にも false を渡します。省いたときも、取得では画像を戻します）。画像の一覧（`images`）は、今までどおりページ全体から取ります。
 - 振り分け:
   - 「記事」と判定されたページでは、Readability の本文を使います。Readability の本文が 200 字未満のときと、あとで見せる本文のページ（下）のときだけ、rs-trafilatura の本文に替えます。
   - 抽出のコマンドが動いている間に、Sora は結果を待たない仕事（メタデータ・リンク・画像・表）を進めます。イメージのコマンドは、本文の抽出の前にページの種類を 1 行で出します（`vendor/rs-trafilatura/early-page-type.patch`）。「記事」と分かれば、そこでコマンドを止めて Readability に進みます。Readability の本文が 200 字未満か、文章が少なすぎるとき（下の選び直し）か、あとで見せる本文のページのときだけ、抽出を最後までやり直します。
@@ -170,8 +170,8 @@ Yahoo 上流の 429 対策として、プロセス全体で 1 つのコントロ
   省略時は上位 2 件に、合計約 1,400 字に収まる節を足し（20 件まで）、拾えていない検索語（1 字の語も含む）を含む節も 1 つ足します。
   手順・比較を尋ねる問い（`needsWideEvidence`）では、答えが多くの節に分かれて書かれるので、約 3,200 字まで足します。
   候補にするのは、点が首位の 0.15 倍（手順・比較の問いは 0.02 倍、`highlightMaxCount` の指定時は 0.35 倍）以上の節です。
-  省略時は、ページの前のほうの節ほど点を上げます（1 + exp(−前にある本文の字数 ÷ 2,000) 倍）。動画の字幕（YouTube・TikTok）では上げません。
-  全部の節に共通するページの題名は、最初のハイライトの見出しにだけ付けます。
+  省略時は、ページの前のほうの節ほど点を上げます（1 + exp(−前にある本文の字数 ÷ 2,000) 倍）。動画の字幕（YouTube・TikTok）では、どの節も先頭と同じ 2 倍にします（位置で差を付けません）。
+  全部の節に共通するページの題名は、見出しのある最初のハイライトにだけ付けます。
   長い節は、点数の密度が最も高い連続区間（Dinkelbach 法）に切り出し、節の書き出し（350 字まで）を前に付けます（MMR の重複の判定には使いません）。
   省略時は、1,600 字を超える節の段落を 300 字までの塊に分けて候補にも入れ（点は節の点 × 節の中での比。文で切れずに 600 字を超える塊は入れない）、選んだ窓と塊は節ごとに 1 つのハイライトにまとめます。
   評価は `docs/evaluations/v4-highlights/results.md` の「問いの種類と字数」。
@@ -239,10 +239,12 @@ Yahoo 上流の 429 対策として、プロセス全体で 1 つのコントロ
 - `evidence` の `results` からは、回答に使わない欄と空白も外します（REST・MCP 共通。`projectIntegratedSearchEvidenceItem`）。
   外すのは、`domain`・`directFetch`・`scrapeAttemptIndex`・`twitterHandle`・`socialLinks`、`"web"` の `source`、`"body"` の `contentStatus`、
   各ページの `ogImage` と `media`、本文の根拠がある結果の `description`、ハイライトと全文の空行・表のマスの余白です。
+  検索結果の抜粋から作ったハイライト（「補完証拠」）、説明文だけのページ（`metadata_only`）、読めなかったページ（`unavailable`）は、本文の根拠に数えず、`description` を残します。
   `snippet` は残します（公開日が、検索結果の抜粋にだけ書かれていることがあるため）。
 - `includeMedia: false`（任意）は、画像・動画の URL（X 投稿の `media`、各ページの
   `ogImage` と `media`、本文中の画像記法。alt があれば「[画像: alt]」に置き換え）を応答から省きます。
-  `true` ならすべて含めます。省略時は、`evidence` では各ページの `ogImage` と `media` だけを省き、`full` ではすべて含めます。
+  `true` なら、`evidence` でも各ページの `ogImage` と `media` を含めます。省略時は、`evidence` ではこの 2 つだけを省き、`full` ではすべて含めます。
+  `evidence` のハイライトと全文の中の画像は、`true` でも「[画像: alt]」です。その URL は、`full` か `formats: ["markdown"]` で返します。
   `formats` で明示した `images` と `highlights` は触りません。`false` のときは、ページを取る `scrape` にも false を渡すので、rs-trafilatura が画像を戻す 2 回目の取り出しは走らせません（結果のキャッシュのキーにも入ります）。
 - `scrapeDeadlineMs`（任意、既定は無効）は遅いページの打ち切りです。半数が
   揃ってから 5 秒、または上限で打ち切り、`deadlineExceeded` とスニペットで

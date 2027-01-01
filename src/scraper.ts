@@ -41,7 +41,7 @@ import { markTenantStateUsed, tenantCacheKey, trackTenantState } from './securit
 import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
 import { textFragmentUrl } from './text_fragment.js';
-import { stripHighlightInternals } from './highlight_surface.js';
+import { SNIPPET_EVIDENCE_PREFIX, stripHighlightInternals } from './highlight_surface.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 import { type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
 import { buildSearchDiagnostics } from './search_diagnostics.js';
@@ -492,7 +492,7 @@ export async function finalizeScrapeResult(
     let items: Array<{ text: string; score: number }> = picked.highlightItems.map((item) => ({ text: item.text, score: item.score }));
     // 本文に検索語が無いときは、検索結果のスニペットや説明文を根拠にする
     if (highlights.length === 0 && supplemental.length > 0) {
-      highlights = [`> 📌 **補完証拠 (スニペット)**: ${supplemental[0]}`];
+      highlights = [`${SNIPPET_EVIDENCE_PREFIX}${supplemental[0]}`];
       items = [{ text: highlights[0], score: 0 }];
     }
     if (options.maxChars !== undefined) {

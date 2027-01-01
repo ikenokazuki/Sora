@@ -23,6 +23,11 @@ describe('件数を指定しないときは、ページの前のほうの節を�
     expect(heads(pick(page, 'チケット 受付', { maxHighlights: 2 }))).toEqual(['## 一般', '## 先行']);
     expect(heads(pick(page, 'チケット 受付', { timeOrdered: true }))).toEqual(['## 一般', '## 先行']);
   });
+
+  test('時刻の順に並ぶページの点は、先頭に根拠のあるふつうのページと同じ尺度にする（検索結果の並べ替えで、動画だけを下げない）', () => {
+    const score = (options = {}) => extractQueryHighlightDetails(`${early}\n\n${filler(6)}`, 'チケット 受付', options).highlightItems[0].score;
+    expect(score({ timeOrdered: true })).toBe(score());
+  });
 });
 
 describe('全部の節に付く題名は、最初のハイライトにだけ付ける', () => {
@@ -37,6 +42,24 @@ describe('全部の節に付く題名は、最初のハイライトにだけ付�
   test('題名が 1 つでないページと、件数を指定したときは、道筋を変えない', () => {
     expect(heads(pick(`${page}\n\n# 入場の注意\n\n## 入場の再開\n\n入場は18時からです。`, '入場'))).toContain('## 入場の案内 > 入場の順番');
     expect(heads(pick(page, '入場', { maxHighlights: 4 }))).toContain('## 入場の案内 > 入場の順番');
+  });
+});
+
+describe('題名は、根拠のどこかに必ず見えているものとして扱う', () => {
+  const rule = (k: string) => `## ${k}\n\n${`${k}の利用の細かい決まりを、ここに順番に書いています。`.repeat(40)}`;
+
+  test('見出しの前の文が先に選ばれても、題名は見出しのある最初のハイライトに付ける', () => {
+    const page = `料金の改定のお知らせです。新しい料金は 90,000 円です。\n\n# 山田ホール 利用案内\n\n## 大ホール\n\n1 日の料金は 80,000 円です。\n\n${['設備', '搬入口', '控室'].map(rule).join('\n\n')}`;
+    const found = heads(pick(page, '山田ホール 料金 改定'));
+    expect(found[0]).toStartWith('料金の改定');
+    expect(found[1]).toBe('## 山田ホール 利用案内 > 大ホール');
+    expect(found.filter((h) => h.includes('山田ホール'))).toHaveLength(1);
+  });
+
+  test('題名にある検索語を、取りこぼした語として補わない', () => {
+    const fee = (i: number) => `## 料金の説明${i}\n\n入場の料金は区分${i}ごとに違います。${`区分${i}の細かい決まりを書いています。`.repeat(22)}`;
+    const page = `# 山田ホール\n\n${[1, 2, 3, 4, 5, 6].map(fee).join('\n\n')}`;
+    expect(pick(page, '山田ホール 料金')).toEqual(pick(page, '料金'));
   });
 });
 
@@ -63,6 +86,7 @@ describe('字数の目安は、問いの種類で変える', () => {
     ]) expect(needsWideEvidence(query), query).toBe(true);
     for (const query of [
       '東京ドーム チケット 発売日', '流れる雲', '流れ星 見える 時間', '流れて いく 歌詞', '仕方ない 英語', '仕方がない 意味', '間違い電話 番号', '間違う 漢字', 'りんごなどのように赤い果物', 'どのような人', 'footsteps lyrics', 'show today', 'vsync 設定', '消費税 いくら',
+      '東京 地方法務局 電話番号', '地方法人税 税率', '大会 選手順位', 'ポケモン 色違い', 'すれ違い通信 終了', '勘違い 英語', '比較的 安い ホテル',
     ]) expect(needsWideEvidence(query), query).toBe(false);
   });
 });

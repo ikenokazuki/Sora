@@ -4,6 +4,7 @@ import {
   projectIntegratedSearchEvidenceItem,
   serializeIntegratedSearchMcpResponse,
 } from './integrated_search_host_response.js';
+import { SNIPPET_EVIDENCE_PREFIX } from './highlight_surface.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 
 /** 短いページは全文を返すので、ハイライトを返すページはこの長さを足す */
@@ -541,12 +542,33 @@ describe('evidence の応答（REST と MCP で同じ）は、回答に使わな
     for (const item of [bare, { ...page(), scrapeError: 'timeout' }, { ...page(), isSnippetFallback: true }]) expect(respond(input(item)).results[0].description).toBe('page description');
   });
 
+  test('説明文は、ハイライトや Markdown があっても、ページの本文でなければ残す', () => {
+    const snippetOnly = { ...page(), highlights: [`${SNIPPET_EVIDENCE_PREFIX}search snippet`] };
+    const { highlights: _highlights, ...headerOnly } = { ...page(), markdown: '---\nsiteName: "Fixture Site"\n---', contentStatus: 'metadata_only' };
+    const blocked = { ...page(), highlights: undefined, markdown: 'HTTP 403 が返ったため、本文として扱いません。', contentStatus: 'unavailable' };
+    for (const item of [snippetOnly, headerOnly, blocked]) expect(respond(input(item)).results[0].description).toBe('page description');
+    expect(respond(input({ ...page(), contentStatus: 'structured_data' })).results[0].description).toBeUndefined();
+  });
+
   test('空行と、表のマスの前後の空白を詰める。コードの中と、表のあとの空行は残す', () => {
     const text = '## 料金\n\n前の文です。\n\n\n| 種類 | 料金 |\n| --- | --- |\n| 大人 |  1,000 円 |\n\n| 時間 |\n| --- |\n\n```js\na | b\n\nc\n```\n\n- 後の文です。';
     const squeezed = '## 料金\n前の文です。\n|種類|料金|\n|---|---|\n|大人|1,000 円|\n\n|時間|\n|---|\n\n```js\na | b\n\nc\n```\n- 後の文です。';
     expect(respond(input({ ...page(), highlights: [text] })).results[0].highlights).toEqual([squeezed]);
     // 短いページで、ハイライトの代わりに返す全文も同じ
     expect(respond(input({ ...page(), markdown: text, highlights: ['前の文です。'] })).results[0].markdown).toBe(squeezed);
+  });
+
+  test('空行を外して意味が変わるところは残す: コードの見本の中、見出しの下線に見える --- の前、字下げした表のあと', () => {
+    const squeeze = (text: string) => respond(input({ ...page(), highlights: [text] })).results[0].highlights[0];
+    // 囲みの中の ```python は閉じる行でない（情報の付いた行では閉じない）。長い囲みは、短い囲みでは閉じない
+    const sample = '```\n```python\na = 1\n\nb = 2\n```';
+    const nested = '````md\n```\na\n\nb\n```\n\nc\n````';
+    const tilde = '~~~\n```\n\na\n~~~';
+    for (const code of [sample, nested, tilde]) expect(squeeze(`前の文です。\n\n${code}\n\n後の文です。`)).toBe(`前の文です。\n${code}\n後の文です。`);
+    // 1 行の中で閉じた ``` は囲みでない
+    expect(squeeze('```npm i```\n\n次の文です。\n\nその次です。')).toBe('```npm i```\n次の文です。\nその次です。');
+    expect(squeeze('受付は 9 時です。\n\n---\n\n場所は 1 階です。')).toBe('受付は 9 時です。\n\n---\n場所は 1 階です。');
+    expect(squeeze('- 持ち物\n\n    | 品 | 数 |\n    | --- | --- |\n    | 傘 | 1 |\n\n表のあとの文です。')).toBe('- 持ち物\n|品|数|\n|---|---|\n|傘|1|\n\n表のあとの文です。');
   });
 
   test('頼まれた Markdown・X の投稿・full・verbose は変えない', () => {

@@ -1,6 +1,7 @@
 import { evidenceCondenser, replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
 import { isNavBlock } from './extractor/markdown_sections.js';
 import { splitFrontMatter } from './front_matter.js';
+import { isSnippetEvidence } from './highlight_surface.js';
 import { isXUrl } from './x_source_isolation.js';
 import {
   type ScrapeFormat,
@@ -54,16 +55,29 @@ function wholePageInsteadOfHighlights(item: Record<string, any>, query: string):
 /** evidence で外す欄: 取得の記録・url と重なる値・SNS のアカウント */
 const EVIDENCE_OMITTED_FIELDS = ['scrapeAttemptIndex', 'directFetch', 'domain', 'twitterHandle', 'socialLinks'] as const;
 
-/** 文を変えずに字数を減らす: 空行を外し、表のマスの前後の空白を詰める。コードの中と、表のあとの空行（次の表との区切り）は残す */
+/** コードの囲みの行。1 行の中で閉じた ``` は囲みでない */
+const CODE_FENCE = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
+/** 前の行に続けると、前の行が見出しになる行 */
+const HEADING_UNDERLINE = /^\s*(?:-+|=+)\s*$/;
+
+/** 文を変えずに字数を減らす: 空行を外し、表のマスの前後の空白を詰める。コードの中と、外すと意味の変わる空行（表のあと、--- の前）は残す */
 function squeezeMarkdown(markdown: string): string {
   const out: string[] = [];
-  let inCode = false;
+  let fence = '';
+  let blank = false;
   for (const line of markdown.split('\n')) {
-    const fence = line.trimStart().startsWith('```');
-    if (fence) inCode = !inCode;
-    if (fence || inCode) out.push(line);
-    else if (line.startsWith('|')) out.push(line.split('|').map((cell) => cell.trim()).join('|'));
-    else if (line.trim() || out.at(-1)?.startsWith('|')) out.push(line);
+    if (!fence && !line.trim()) {
+      blank = true;
+      continue;
+    }
+    if (blank && (out.at(-1)?.startsWith('|') || HEADING_UNDERLINE.test(line))) out.push('');
+    blank = false;
+    const [, mark = '', info = ''] = CODE_FENCE.exec(line) ?? [];
+    if (!fence && !mark && line.trimStart().startsWith('|')) out.push(line.split('|').map((cell) => cell.trim()).join('|'));
+    else out.push(line);
+    // 閉じるのは、開いた行と同じ字が同じ数以上並び、ほかに何も無い行だけ
+    if (!fence) fence = mark;
+    else if (mark.startsWith(fence) && !info.trim()) fence = '';
   }
   return out.join('\n');
 }
@@ -166,8 +180,10 @@ export function projectIntegratedSearchEvidenceItem(
     delete item.media;
   }
   if (Array.isArray(item.highlights)) item.highlights = item.highlights.map((h: unknown) => (typeof h === 'string' ? squeezeMarkdown(h) : h));
-  // 説明文は、ページの根拠が無いときだけ返す
-  if (!hasFallbackRisk && (item.markdown || hasCanonicalHighlights(item) || item.highlightsSameAs)) delete item.description;
+  // 説明文は、ページの本文の根拠が無いときだけ返す。検索結果の抜粋から作ったハイライトと、本文を読めなかったページの Markdown は、根拠に数えない
+  const hasPageEvidence = !hasFallbackRisk && item.contentStatus !== 'metadata_only' && item.contentStatus !== 'unavailable' &&
+    (item.markdown || item.highlightsSameAs || (hasCanonicalHighlights(item) && !isSnippetEvidence(item.highlights)));
+  if (hasPageEvidence) delete item.description;
 
   return item;
 }
