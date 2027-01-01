@@ -89,6 +89,8 @@ const SHAZAM_HIT = { matches: [{ id: '900001', offset: 61.25, timeskew: 0.0001, 
 const ITUNES_TRACK = { wrapperType: 'track', kind: 'song', trackId: 1700000001, trackName: 'テスト曲', artistName: 'テスト歌手', trackViewUrl: 'https://music.apple.com/jp/album/x/1?i=1700000001' };
 const SAGAWA_FLIGHT = `0:{"a":"$@1","q":"","i":false,"b":"build"}\n1:${JSON.stringify({ ok: true, results: [{ trackingNumber: '123456789012', status: '輸送中', messageLines: [], dateLines: [], history: [{ status: '↓集荷', date: '12/01 16:37', office: '渋谷営業所' }] }] })}\n`;
 const PAGES: Array<{ match: (u: URL) => boolean; ok: (u: URL) => Response }> = [
+  // 404 で終わる番号は、無い投稿（FxTwitter が 404 のときだけ、X の公式の埋め込みにも尋ねる）
+  { match: (u) => u.hostname === 'publish.x.com' || (u.hostname === 'api.fxtwitter.com' && u.pathname.endsWith('404')), ok: () => new Response('{"status":null}', { status: 404 }) },
   { match: (u) => u.hostname === 'api.fxtwitter.com', ok: (u) => Response.json({ tweet: { id: u.pathname.split('/').at(-1), text: '作り物の投稿', author: { name: 'Someone', screen_name: 'someone' } } }) },
   { match: (u) => u.hostname === 'search.yahoo.co.jp' && u.pathname === '/realtime', ok: () => html('<div id="atkey"><a href="/realtime/search?p=x"><span>1</span><h1>作り物のトレンド</h1></a></div>') },
   { match: (u) => u.hostname === 'laws.e-gov.go.jp' && u.pathname.startsWith('/api/2/law_data/'), ok: () => Response.json(lawDataFixture) },
@@ -518,7 +520,7 @@ const MCP: Record<string, McpCase[]> = {
   crawl_site: [{ args: { url: 'https://example.com/', maxPages: 2, noCache: true }, inResult: REST['POST /crawl'].inResult }, { args: { url: 'https://example.com/', listOnly: true } }],
   search_web: [{ args: { query: 'えむ二', noCache: true } }],
   search_social_posts: [{ args: { platform: 'threads', query: 'えむ' }, inResult: REST['POST /social/search'].inResult }],
-  fetch_social_post: [{ args: { statusId: '1900000000000000002' } }],
+  fetch_social_post: [{ args: { statusId: '1900000000000000002' } }, { args: { statusId: '1900000000000000404' }, free: { status: 'isError', why: '無い投稿（X の公式の埋め込みにも尋ねてから答える）' } }],
   browser_action: [{ args: { url: 'https://example.com/' }, free: { status: 'isError', why: NO_BROWSER.why } }],
   search_media: [{ args: { type: 'image', query: 'えむ三' } }, { args: { type: 'video', query: 'えむ四' } }, { args: { type: 'video', query: 'えむ四d', updated: 'day' }, upstream: yahooVideoPage }, { args: { type: 'news', query: 'えむ五' } }],
   search_chiebukuro: [{ args: { query: 'えむ六' } }],

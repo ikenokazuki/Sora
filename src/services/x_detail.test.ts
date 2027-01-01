@@ -2,7 +2,9 @@
  * X Long-form Detail Provider & Adaptive Enrichment Tests (X1 to X12 & T1 to T6 & Real Fixture)
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { ResourceBusyError } from '../errors.js';
+import * as httpFetcher from '../http_fetcher.js';
 import {
   FxTwitterDetailProvider,
   type XPostDetailProvider,
@@ -865,7 +867,6 @@ describe('FxTwitter の失敗は、見つからないではなく、上流の誤
       fetch: async (req) => {
         const path = new URL(req.url).pathname;
         if (path.startsWith('/busy/')) return new Response('busy', { status: 503 });
-        if (path.startsWith('/missing/')) return new Response('{"code":404}', { status: 404 });
         await new Promise((r) => setTimeout(r, 1000)); // /slow/
         return new Response('{}');
       },
@@ -885,11 +886,9 @@ describe('FxTwitter の失敗は、見つからないではなく、上流の誤
     return new FxTwitterDetailProvider();
   };
 
-  it('503 and timeouts reject with XDetailUpstreamError; 404 is still "not found"', async () => {
+  it('503 and timeouts reject with XDetailUpstreamError', async () => {
     await expect(fetchXPostDetail({ statusId: nextId() }, provider('busy'))).rejects.toBeInstanceOf(XDetailUpstreamError);
     await expect(fetchXPostDetail({ statusId: nextId() }, provider('slow'))).rejects.toBeInstanceOf(XDetailUpstreamError);
-    const statusId = nextId();
-    expect(await fetchXPostDetail({ statusId }, provider('missing'))).toEqual({ found: false, statusId, reason: 'not_found' });
   });
 
   it('the realtime enrichment stays fail-soft on upstream errors', async () => {
@@ -897,5 +896,79 @@ describe('FxTwitter の失敗は、見つからないではなく、上流の誤
     const items = [{ id: nextId(), text: longText }];
     const { items: enriched } = await enrichRealtimeItemsWithXDetail(items, '線香花火 何時', provider('busy'));
     expect(enriched[0].text).toBe(longText);
+  });
+});
+
+// FxTwitter は、X から読めなかったときも、投稿が無いときと同じ 404 を返す（2027-01-01 に、実在する投稿 13 件で起き、数分後には読めた）。
+// 以前は、どちらも「見つからない」にしていた。投稿の有無は、X の公式の埋め込み（oEmbed）の答えで決める
+describe('FxTwitter の答えの番号: 投稿が無いのか、読めなかったのか', () => {
+  let id = 2100871827090700000n;
+  const nextId = () => String(++id);
+  const asked: Array<{ url: URL; timeoutMs: number }> = [];
+  let spy: ReturnType<typeof spyOn>;
+  /** FxTwitter と X の埋め込みの答え（番号・応答・通信の失敗） */
+  const answers = (fx: () => Response | Promise<Response>, embed?: () => Response) => {
+    spy = spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string, timeoutMs: number) => {
+      const u = new URL(url);
+      asked.push({ url: u, timeoutMs });
+      if (u.hostname === 'api.fxtwitter.com') return { response: await fx() };
+      if (u.hostname === 'publish.x.com' && embed) return { response: embed() };
+      throw new Error(`unexpected request: ${url}`);
+    }) as never);
+  };
+  const status = (code: number) => () => new Response('{"status":null}', { status: code });
+  beforeEach(() => { asked.length = 0; });
+  afterEach(() => spy.mockRestore());
+  const fetchPost = async (statusId = nextId()) => fetchXPostDetail({ statusId }, new FxTwitterDetailProvider());
+
+  it('404 で、X の埋め込みも 404 なら、見つからない投稿', async () => {
+    answers(status(404), status(404));
+    const statusId = nextId();
+    expect(await fetchPost(statusId)).toEqual({ found: false, statusId, reason: 'not_found' });
+    expect(asked[1].url.searchParams.get('url')).toBe(`https://x.com/i/status/${statusId}`);
+  });
+
+  const down = () => { throw new TypeError('fetch failed'); };
+  for (const [label, embed] of [['有る（200）', status(200)], ['答えない（503）', status(503)], ['断る（403）', status(403)], ['つながらない', down]] as const) {
+    it(`404 で、X の埋め込みが「${label}」なら、見つからないにせず、番号を書いたやり直せる失敗`, async () => {
+      answers(status(404), embed);
+      const error = await fetchPost().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(XDetailUpstreamError);
+      expect((error as Error).message).toContain('HTTP 404');
+    });
+  }
+
+  it('404 のあと、X の埋め込みへの接続を Sora の側の混み合いで断ったら、提供元の失敗にせず、そのまま投げる', async () => {
+    answers(status(404), () => { throw new ResourceBusyError('外への接続が上限に達しています', 'connection_limit', 5, 'egress'); });
+    expect(await fetchPost().catch((e: unknown) => e)).toBeInstanceOf(ResourceBusyError);
+  });
+
+  it('X の埋め込みに尋ねる時間は、FxTwitter に使った時間の残り（合わせて上限を超えない）', async () => {
+    answers(async () => { await Bun.sleep(60); return status(404)(); }, status(404));
+    await fetchPost();
+    expect(asked[1].timeoutMs).toBeLessThanOrEqual(asked[0].timeoutMs - 50);
+    expect(asked[1].timeoutMs).toBeGreaterThan(0);
+  });
+
+  for (const code of [400, 401]) {
+    it(`${code}（投稿の番号でない・非公開）は、X に尋ねずに、見つからない投稿`, async () => {
+      answers(status(code));
+      expect(await fetchPost()).toMatchObject({ found: false, reason: 'not_found' });
+      expect(asked).toHaveLength(1);
+    });
+  }
+
+  it('403 など、ほかの 4xx は、提供元の失敗', async () => {
+    answers(status(403));
+    const error = await fetchPost().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(XDetailUpstreamError);
+    expect((error as Error).message).toContain('HTTP 403');
+  });
+
+  // FxTwitter は、画像・動画の短縮 URL を本文から外すので、画像だけの投稿の text は空。以前は、いつも「見つからない」にしていた
+  it('画像だけの投稿は、空の本文と画像の URL を返す', async () => {
+    const statusId = nextId();
+    answers(() => Response.json({ code: 200, status: { id: statusId, text: '', author: { name: 'Someone', screen_name: 'someone' }, media: { all: [{ type: 'photo', url: 'https://pbs.twimg.com/media/a.jpg' }] } } }));
+    expect(await fetchPost(statusId)).toMatchObject({ found: true, statusId, detail: { text: '', media: ['https://pbs.twimg.com/media/a.jpg'] } });
   });
 });

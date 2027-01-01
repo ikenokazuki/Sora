@@ -2085,7 +2085,7 @@ export function generateOpenApiDocument() {
                         properties: {
                           provider: { type: 'string', description: '取得元 ("fxtwitter")' },
                           statusId: { type: 'string' },
-                          text: { type: 'string' },
+                          text: { type: 'string', description: '本文（長文の投稿も全文）。画像・動画だけの投稿では空' },
                           isNoteTweet: { type: 'boolean' },
                           author: {
                             type: 'object',
@@ -2105,10 +2105,10 @@ export function generateOpenApiDocument() {
               description: 'statusIdまたは有効なX投稿URLの指定が必要',
             },
             '404': {
-              description: '投稿が見つからない（未検証の推測は返さない）',
+              description: '投稿が見つからない・見られない（FxTwitter が 404 のときは、X の公式の埋め込みも 404 のときだけ。未検証の推測は返さない）',
             },
             '502': {
-              description: 'FxTwitter の失敗（5xx・429・時間切れ・通信の失敗）。code は SEARCH_UPSTREAM_ERROR で、取り直せる（retryable: true）。FxTwitter の Retry-After を付ける',
+              description: 'FxTwitter の失敗（5xx・429・時間切れ・通信の失敗・X にはある投稿の 404）。code は SEARCH_UPSTREAM_ERROR で、取り直せる（retryable: true）。FxTwitter の Retry-After を付ける',
             },
           },
         },

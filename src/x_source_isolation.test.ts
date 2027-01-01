@@ -109,6 +109,34 @@ describe('scrape の X の投稿: 上流が失敗したときの、概要だけ�
     expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith('scrape:'))?.[3]).toBe(CACHE_TTL_EMPTY);
   });
 
+  // FxTwitter の 404 は、投稿が無いのか、X から読めなかったのかを区別しない。以前は「無い」とみなし、アカウントの最近の投稿を、警告なしで 30 分キャッシュしていた
+  test('FxTwitter が 404 でも、X の埋め込みに投稿があれば、警告を付け、1 分だけキャッシュする', async () => {
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+      const host = new URL(url).hostname;
+      if (host === 'publish.x.com') return { response: Response.json({ html: '<blockquote></blockquote>' }) };
+      if (host === 'search.yahoo.co.jp') return { response: Response.json({ timeline: { entry: [{ id: '999', screenName: 'someone', name: 'Someone', displayText: '別の古い投稿', createdAt: 1_700_000_000 }] } }) };
+      return { response: new Response('{"status":null}', { status: 404 }) };
+    }) as never));
+    const set = spyOn(tenantCache, 'setToTenantCache');
+    spies.push(set);
+    const r = await scrapeUrl({ url: 'https://x.com/someone/status/1234567890789', tenantId: 'legacy' });
+    expect(r.warnings?.length).toBe(1);
+    expect((set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith('scrape:'))?.[3]).toBe(CACHE_TTL_EMPTY);
+  });
+
+  // 以前は、画像だけの投稿（FxTwitter の本文が空）を「無い」とみなし、アカウントの最近の投稿を返していた
+  test('画像だけの投稿は、ほかの投稿でなく、その画像を返す', async () => {
+    const hosts: string[] = [];
+    spies.push(spyOn(httpFetcher, 'fetchWithSafeRedirects').mockImplementation((async (url: string) => {
+      hosts.push(new URL(url).hostname);
+      return { response: Response.json({ status: { id: '1234567890790', text: '', author: { name: 'Someone', screen_name: 'someone' }, media: { all: [{ url: 'https://pbs.twimg.com/media/a.jpg' }] } } }) };
+    }) as never));
+    const r = await scrapeUrl({ url: 'https://x.com/someone/status/1234567890790', tenantId: 'legacy' });
+    expect(new Set(hosts)).toEqual(new Set(['api.fxtwitter.com']));
+    expect(r.content).toContain('https://pbs.twimg.com/media/a.jpg');
+    expect(r.title).toBe('Someone (@someone) on X');
+  });
+
   // 以前は、FxTwitter が失敗してリアルタイム検索がアカウントの最近の投稿を返すと、頼んだ投稿を含まないかもしれない一覧を、警告なしで 30 分キャッシュしていた
   for (const withSnippet of [false, true]) {
     test(`FxTwitter が 503 でリアルタイム検索がアカウントの投稿を返したら、警告を付け、1 分だけキャッシュする（概要: ${withSnippet}）`, async () => {

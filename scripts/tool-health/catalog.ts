@@ -776,7 +776,11 @@ export const TOOL_CASES: HealthCase[] = [
   }),
   toolCase('fetch.xpost', ['fetch_social_post'], ['fxtwitter'], true, 90000, async (ctx) => {
     const secret = secretOrDefault(ctx, 'x.post', ['url'], { url: DEFAULT_X_POST.url });
-    const { text: rawJsonText } = await mcpJson(ctx, 'fetch_social_post', { url: secret.url }, 60000);
+    const { text: rawJsonText } = await mcpJson(ctx, 'fetch_social_post', { url: secret.url }, 60000).catch((e: unknown) => {
+      // X にはある投稿の 404 は、FxTwitter が X から読めなかっただけ（候補の故障ではない）
+      if (e instanceof LiveFail && e.message.includes('HTTP 404')) throw new LiveUnavailable(e.message);
+      throw e;
+    });
     const raw = toolPayload(rawJsonText, 'fetch_social_post');
     const text = textOf(raw);
     if (!text.includes('found') && !text.includes(secret.url.split('/').pop() ?? 'status')) {
