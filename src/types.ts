@@ -270,6 +270,9 @@ export const SCRAPE_RESPONSE_MODE_FIELD = IntegratedSearchResponseModeSchema.opt
 /** scrape・crawl_site 共通の includeMedia（search_deep は説明が違うので別に持つ） */
 export const SCRAPE_INCLUDE_MEDIA_FIELD = z.boolean().optional().describe('画像・動画の URL（本文中の画像、ogImage と media）を応答に含めるか。false で省き、本文の画像は [画像: alt] にする。formats で頼んだ images・rawHtml は変わらない').meta({ default: true });
 
+/** scrape・crawl_site・search_deep 共通の highlightMaxCount */
+export const HIGHLIGHT_MAX_COUNT_FIELD = z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は、合計約 1,400 字（手順・比較の問いは約 3,200 字）まで選ぶ');
+
 /** scrape（url・urls）共通の mode */
 export const SCRAPE_MODE_FIELD = z.enum(['auto', 'fast', 'browser']).optional().describe('"auto": JS 必須・確認画面・取得拒否のページと、formats に screenshot があるときだけブラウザ。"fast": 静的取得だけ (screenshot は撮れず warnings が付く)。"browser": 常にブラウザ').meta({ default: 'auto' });
 
@@ -298,7 +301,7 @@ export const ScrapeRequestSchema = z.object({
   removeSelectors: z.array(z.string()).optional().describe('Markdown 変換前に徹底パージする不要要素の CSS セレクタ配列 (例: [".ad", ".comments"])'),
   query: z.string().optional().describe('ハイライト抽出用キーワード'),
   responseMode: SCRAPE_RESPONSE_MODE_FIELD,
-  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
+  highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
   annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
   stripLinks: z.boolean().optional().describe('Markdown 内のリンク [テキスト](url) から URL を除去してプレーンテキスト化し、LLM トークンを削減するか (デフォルト: false)').meta({ default: false }),
   maskPii: SCRAPE_MASK_PII_FIELD,
@@ -323,13 +326,7 @@ export const SCRAPE_BATCH_INPUT_SHAPE = {
     webhookUrl: z.string().url().optional().describe('一括スクレイプ完了時に結果ペイロードを通知する Webhook URL (非同期)'),
     annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
     onlyMainContent: z.boolean().optional().describe('記事本文のみを抽出するか (デフォルト: true)').meta({ default: true }),
-    highlightMaxCount: z
-      .number()
-      .int()
-      .min(1)
-      .max(10)
-      .optional()
-      .describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
+    highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
     includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
     verbose: z.boolean().optional().describe('デバッグ用: quality スコアや evidence 等の内部詳細メタデータを含めるか (デフォルト: false)').meta({ default: false }),
 };
@@ -389,7 +386,7 @@ export const CrawlRequestSchema = z.object({
   onlyMainContent: z.boolean().optional().describe('記事本文のみ抽出するか (デフォルト: true)').meta({ default: true }),
   query: z.string().optional().describe('巡回ページからハイライトを抽出するキーワード'),
   responseMode: SCRAPE_RESPONSE_MODE_FIELD,
-  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
+  highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
   annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
   maxChars: z.number().int().min(1).max(50_000).optional().describe('各ページの最大文字数 (デフォルト: 15000, 上限: 50000)').meta({ default: 15000 }),
   timeoutMs: z.number().int().min(1).max(120_000).optional().describe('タイムアウト時間 (ミリ秒, デフォルト: 15000)').meta({ default: 15000 }),
@@ -554,7 +551,8 @@ export const INTEGRATED_SEARCH_INPUT_SHAPE = {
   realtimeAnchor: z.string().max(100).optional().describe('X 検索で落とさない固有名詞（人名・グループ名・作品名・会場名など、クエリ中の語）。分かる場合は渡す。クエリの語に無ければ無視して推定する'),
   realtimeLimit: z.number().int().min(1).max(100).optional().describe('返す X 投稿の上限。公式アカウントの投稿は別枠で加わる（official は 5 件、public は 2 件まで）。省いた件数は realtime.omittedCount。20 より大きくすると取得も増やす（1 回の取得は 40 件まで）').meta({ default: 20 }),
   officialAccountId: z.string().optional().describe('公式XアカウントID (例: "kimisora_JPN")。その最新の投稿を優先して取得し、先頭に置く（realtimeFocus が public のときは後ろに最大 2 件）'),
-  includeMedia: z.boolean().optional().describe('画像・動画の URL（X 投稿の media、各ページの ogImage と media、本文中の画像）を応答に含めるか。画像の内容が必要な質問では省かない。formats で頼んだ images は false でも残る').meta({ default: true }),
+  // 省略は true と違う（evidence では、各ページの画像の URL を省く）ので、既定値は書かない
+  includeMedia: z.boolean().optional().describe('画像・動画の URL を含めるか。true: 全部（画像の内容が必要な質問）。false: 無し（formats で頼んだ images は残る）。省略時は、evidence では各ページの ogImage・media だけを省く'),
   maxChars: z.number().int().min(1).max(50_000).optional().describe('各ページの markdown とハイライトの最大文字数 (html には効かない)').meta({ default: 30000 }),
   noCache: z.boolean().optional().describe('キャッシュを使わずに取り直すか').meta({ default: false }),
   includeDomains: z.array(z.string()).optional().describe('結果をこのドメインだけに絞る'),
@@ -563,7 +561,7 @@ export const INTEGRATED_SEARCH_INPUT_SHAPE = {
   onlyMainContent: z.boolean().optional().describe('記事の本文だけを抽出するか').meta({ default: true }),
   formats: z.array(ScrapeFormatSchema).optional().describe('返す形式 (例: ["markdown", "tables"])。指定した形式だけを返し、evidence でも残す。X の投稿の結果は指定しなくても本文を残す。タイムラインのページは、realtime に同じアカウントの投稿があるときは本文を省く'),
   annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
-  highlightMaxCount: z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
+  highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
   verbose: z.boolean().optional().describe('デバッグ用の内部メタデータを含めるか。true なら responseMode は "full" になる').meta({ default: false }),
   scrapeDeadlineMs: z.number().int().min(0).max(120_000).optional().describe('遅いページを待つ上限 (ミリ秒。0 は無効、省略時は運用者の既定)。半数が揃って5秒後か上限で打ち切り、deadlineExceeded:true とスニペットで返す。本文のある遅いページも落ちる'),
   videos: z.number().int().min(0).max(5).optional().describe('動画の中身が要るとき、上位の YouTube 動画の字幕を何本読むか。youtube モジュールが無効・scrapeContent: false・query に URL があるときは 0').meta({ default: 0 }),
@@ -1517,7 +1515,7 @@ export const IntegratedSearchResponseSchema = z.object({
   source: z.literal('integrated').describe('ソース ("integrated")'),
   count: z.number().describe('重複統合後の results 件数。同一X投稿は realtime.items 側に集約する'),
   schedule: z.array(ScheduleItemSchema).optional().describe('上位ページの構造化データ（Event）の予定を、日付と名称が同じものにまとめた一覧。開催中・今後は近い順、過去はその後ろ。通常応答では results[].events の代わりにここに入る（verbose では results[].events のまま）。maxTotalChars の対象外'),
-  results: z.array(IntegratedSearchItemSchema).describe('本文取得・整形済みの深層検索結果'),
+  results: z.array(IntegratedSearchItemSchema).describe('本文取得・整形済みの深層検索結果。evidence では、domain・directFetch・scrapeAttemptIndex・twitterHandle・socialLinks、"web" の source、"body" の contentStatus、ogImage と media（includeMedia: true なら返す）、本文の根拠がある結果の description を省く'),
   degraded: z.array(z.enum(['web', 'realtime', 'videos'])).optional().describe('欠けた部分（web: Web 検索が制限中か失敗で、古い結果か空。検索語の失敗のあとの答え（緩めた検索語の答えと、主の検索語の答えが弱いときの追加の検索だけが失敗した答え）も。結果のページの補い（予備の候補・追加取得）が混み合いで断られたときも。realtime: X の検索の失敗・一部の失敗。videos: 動画の検索か読み取りの失敗。Sora の順番・予算で断られたときも）。この応答は 1 分だけキャッシュする（断られたときは、キャッシュしない）'),
   realtime: z.object({
     source: z.literal('x'),
@@ -2828,7 +2826,7 @@ export function generateOpenApiDocument() {
       '/search': {
         post: {
           summary: '万能深層Web検索 (Web + X/Twitter + Clean Markdown 本文一括スクレイプ・最新事実/スケジュール調査)',
-          description: '取得した本文の回答値・対象との関連・日付整合性を用いて証拠を評価します。一律の新着順ではありません。年を省略した月日は次に到来する日付の年を仮定するため、過去の調査では年を明示してください。updated は検索プロバイダーの更新期間指定であり、イベント開催日の指定ではありません。adaptiveScrape は追加取得の明示 opt-in、verbose は診断情報の表示に使用します。応答の contextSufficiency は、取得できた本文・投稿に対して要件語の言及と回答値（時刻・金額・日付など）が揃っているかを示す信号です（no_gap_detected は十分の保証ではありません）。maxTotalChars は本文合計の上限で、明示指定した場合のみ働きます。scrapeDeadlineMs は遅いページの打ち切りで、省略時は運用者の既定（SORA_SEARCH_SCRAPE_DEADLINE_MS。未設定なら無効）です。応答の schedule は上位ページの予定（構造化データの Event）を日付と名称でまとめた一覧です。includeMedia: false で画像・動画の URL を省けます（既定は含める）。realtimeAnchor で X 検索で守る固有名詞（クエリ中の語）を指定できます（省略時は推定）。',
+          description: '取得した本文の回答値・対象との関連・日付整合性を用いて証拠を評価します。一律の新着順ではありません。年を省略した月日は次に到来する日付の年を仮定するため、過去の調査では年を明示してください。updated は検索プロバイダーの更新期間指定であり、イベント開催日の指定ではありません。adaptiveScrape は追加取得の明示 opt-in、verbose は診断情報の表示に使用します。応答の contextSufficiency は、取得できた本文・投稿に対して要件語の言及と回答値（時刻・金額・日付など）が揃っているかを示す信号です（no_gap_detected は十分の保証ではありません）。maxTotalChars は本文合計の上限で、明示指定した場合のみ働きます。scrapeDeadlineMs は遅いページの打ち切りで、省略時は運用者の既定（SORA_SEARCH_SCRAPE_DEADLINE_MS。未設定なら無効）です。応答の schedule は上位ページの予定（構造化データの Event）を日付と名称でまとめた一覧です。既定の応答（responseMode: "evidence"）は、各結果の根拠を highlights（検索語に合う節）か、短いページでは markdown（全文）で返し、回答に使わない欄（description・domain・ogImage・media など）を省きます。全部の欄が要るときは responseMode: "full"、画像の URL が要るときは includeMedia: true を指定してください。realtimeAnchor で X 検索で守る固有名詞（クエリ中の語）を指定できます（省略時は推定）。',
           requestBody: {
             content: {
               'application/json': {

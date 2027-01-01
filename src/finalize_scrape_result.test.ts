@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { HIGHLIGHT_CHAR_BUDGET } from './enrichment.js';
+import { LONG_SECTION_CHARS } from './enrichment.js';
 import { capHighlightItems, finalizeScrapeResult } from './scraper.js';
 import type { ScrapeResult } from './types.js';
 
@@ -227,7 +227,7 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
   }
 
   test('短いハイライトは丸ごと残し、巨大なハイライトをその残りの字数に切る', async () => {
-    // 短い節 2 つのあとに、巨大な表の節（料金だけが合う）が 3 番目に選ばれる
+    // 短い節のあとに、巨大な表の節（料金だけが合う）が 2 番目に選ばれる
     const doc = [
       '# 公演案内',
       '## 当日の案内\n\n開場時間は 17:00、開演は 18:00 です。料金は前売 5,000 円です。',
@@ -237,17 +237,17 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
     ].join('\n\n');
     const run = (extra: Record<string, unknown> = {}) => finalizeScrapeResult(base(doc.slice(0, 15_000)), opts({ query, highlightSource: doc, ...extra }));
     const whole = (await run()).highlights ?? [];
-    expect(whole.map((h) => h.length > 1000)).toEqual([false, false, true]);
+    expect(whole.map((h) => h.length > 1000)).toEqual([false, true]);
 
-    // 前の 2 つは丸ごと、3 番目の表は残りの字数（表の行の途中は落とす）
+    // 前の 1 つは丸ごと、2 番目の表は残りの字数（表の行の途中は落とす）
     const room = 1000;
-    const maxChars = whole[0].length + SEP.length + whole[1].length + SEP.length + room;
+    const maxChars = whole[0].length + SEP.length + room;
     const capped = await run({ maxChars });
-    expect(capped.highlights?.slice(0, 2)).toEqual(whole.slice(0, 2));
-    expect(capped.highlights?.length).toBe(3);
-    expect(whole[2].startsWith(capped.highlights?.[2] ?? '\0')).toBe(true);
-    expect(capped.highlights?.[2].length).toBeLessThanOrEqual(room);
-    expect(capped.highlights?.[2].length).toBeGreaterThan(room - 100);
+    expect(capped.highlights?.[0]).toBe(whole[0]);
+    expect(capped.highlights?.length).toBe(2);
+    expect(whole[1].startsWith(capped.highlights?.[1] ?? '\0')).toBe(true);
+    expect(capped.highlights?.[1].length).toBeLessThanOrEqual(room);
+    expect(capped.highlights?.[1].length).toBeGreaterThan(room - 100);
     expect(sum(capped.highlights)).toBeLessThanOrEqual(maxChars);
     expect(capped.highlightItems?.map((item) => item.text)).toEqual(capped.highlights);
   }, 30_000);
@@ -284,7 +284,7 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
     const run = (extra: Record<string, unknown> = {}) => finalizeScrapeResult(base(doc.slice(0, 15_000)), opts({ query: '開場時間', highlightSource: doc, ...extra }));
     const whole = (await run()).highlights ?? [];
     expect(whole.length).toBe(3);
-    expect(whole.every((h) => h.length <= HIGHLIGHT_CHAR_BUDGET && /ANS\d/.test(h))).toBe(true);
+    expect(whole.every((h) => h.length <= LONG_SECTION_CHARS && /ANS\d/.test(h))).toBe(true);
     const answers = (hs: string[]) => hs.join('').match(/ANS\d/g) ?? [];
 
     // 前の 2 件が丸ごと入り、3 件目は残りの 50 字で切れる（答えは前の 2 件のもの）
@@ -336,8 +336,19 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
   });
 });
 
+describe('動画の字幕のページのハイライト', () => {
+  test('時刻の順に並ぶので、前のほうの段落を優先しない', async () => {
+    const filler = Array.from({ length: 6 }, (_, i) => `### ${i + 1}m00s\n\n${'関係のない話が続きます。'.repeat(80)}`).join('\n\n');
+    const content = `### 0m10s\n\nチケットの先行の受付は3月1日からです。\n\n${filler}\n\n### 9m00s\n\nチケットの一般の受付です。チケットの受付は4月1日からです。`;
+    const first = async (siteName?: string) => (await finalizeScrapeResult({ ...base(content), siteName }, opts({ query: 'チケット 受付' }))).highlights?.[0].split('\n')[0];
+    expect(await first()).toBe('## 0m10s');
+    expect(await first('YouTube')).toBe('## 9m00s');
+    expect(await first('TikTok')).toBe('## 9m00s');
+  });
+});
+
 describe('capHighlightItems: ふつうのハイライトを前から丸ごと確保し、残りを巨大なものに分ける', () => {
-  // HIGHLIGHT_CHAR_BUDGET（1,600 字）以下のふつうのハイライトを、出力の順に丸ごと確保する。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外し）、
+  // LONG_SECTION_CHARS（1,600 字）以下のふつうのハイライトを、出力の順に丸ごと確保する。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外し）、
   // そこでやめる（その後ろのふつうのものは外す）。残りの予算は、それより長いもの（表・コード・1 文の節）に、短いものを先に確保する形で分ける:
   // 長さの短い順に、自分の長さと「残りの予算 ÷ 残りの件数（切り捨て）」の小さいほうを割り当てる。残りが無ければ外す。
   // 区切り（7 字）は残す件数に合わせて数え、並びは変えない。予算（maxChars − 区切り ×（件数 − 1））が件数より小さいときは、先頭の 1 件だけを maxChars で切る
@@ -357,7 +368,7 @@ describe('capHighlightItems: ふつうのハイライトを前から丸ごと確
     [[100, 100, 100], 17, [17]], // 予算（17 − 区切り 14）が件数と同じ 3 なので、ふつうに前から
     [[100, 100, 100], 16, [16]], // 予算 2 が件数 3 より小さい（区切りの分も入らない）ので、先頭の 1 件だけを maxChars で切る
     [[100, 100, 100], 0, []],
-    // 巨大なもの（HIGHLIGHT_CHAR_BUDGET より長い）がある: ふつうのものを丸ごと確保して、残りを巨大なものが使う
+    // 巨大なもの（LONG_SECTION_CHARS より長い）がある: ふつうのものを丸ごと確保して、残りを巨大なものが使う
     [[460, 460, 120_000, 460], 5000, [460, 460, 3599, 460]], // 5000 − ふつう 3 件 1,380 − 区切り 3 つ 21
     [[120_000, 460], 15_000, [14_533, 460]],
     [[2000, 3000, 100], 3000, [1443, 1443, 100]], // 巨大なものが 2 つ: 残りを max-min で分ける
@@ -367,8 +378,8 @@ describe('capHighlightItems: ふつうのハイライトを前から丸ごと確
     [[460, 460, 460, 3000], 1000, [460, 460, 66]], // ふつうのもので予算を使い切ったら、巨大なものは外す
     [[460, 2000], 467, [460]], // 残りが無い（467 − 460 − 区切り 7 = 0）
     [[460, 2000, 3000], 475, [460]], // 残りは 1 字（475 − 460 − 区切り 14）で、巨大なもの 2 件に 1 字ずつは分けられない
-    [[HIGHLIGHT_CHAR_BUDGET, 100], 1000, [1000]], // ちょうど HIGHLIGHT_CHAR_BUDGET の長さはふつうのもの
-    [[HIGHLIGHT_CHAR_BUDGET + 1, 100], 1000, [893, 100]], // 1 字長いと巨大なもの
+    [[LONG_SECTION_CHARS, 100], 1000, [1000]], // ちょうど LONG_SECTION_CHARS の長さはふつうのもの
+    [[LONG_SECTION_CHARS + 1, 100], 1000, [893, 100]], // 1 字長いと巨大なもの
   ] as Array<[number[], number, number[]]>)('長さ %j を maxChars %d に収める → %j', (lengths, maxChars, expected) => {
     const capped = capHighlightItems(make(...lengths), maxChars);
     expect(capped.map((item) => item.text.length)).toEqual(expected);

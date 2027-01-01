@@ -46,7 +46,8 @@ if (args.includes('--select')) {
   let n = 0, k = 0, hlPos = 0, hlHit = 0, bmPos = 0, bmHit = 0;
   for (const q of qs) {
     if (!q.passages.some((p) => p.label > 0)) continue;
-    const md = q.passages.map((p) => `## ${p.title}\n\n${p.text}`).join('\n\n');
+    // データの並びは正解が先に来る。選び方は前のほうの節を上げるので、id のハッシュの順に混ぜる
+    const md = [...q.passages].sort((a, b) => fnv(a.id) - fnv(b.id)).map((p) => `## ${p.title}\n\n${p.text}`).join('\n\n');
     // ハイライトは「## 見出し\n\n本文（長い節は区間を切り出し）」なので、本文の先頭 30 字を含む候補に当てる
     const sel = extractQueryHighlightDetails(md, q.question, {}).highlights
       .map((h) => q.passages.findIndex((p) => p.text.includes(h.replace(/^## .*\n\n/, '').replace(/^\.\.\./, '').slice(0, 30))))

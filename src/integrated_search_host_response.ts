@@ -16,7 +16,7 @@ export interface IntegratedSearchHostResponseOptions {
   verbose?: boolean;
   /** 全結果の markdown 合計文字数の上限。未指定なら制限しない。 */
   maxTotalChars?: number;
-  /** false のとき、画像・動画の URL（ogImage・media・本文中の画像記法）を省く。未指定は従来どおり含める。 */
+  /** false のとき、画像・動画の URL（ogImage・media・本文中の画像記法）を省く。未指定は含める。ただし evidence では、ページの ogImage と media を省く。 */
   includeMedia?: boolean;
 }
 
@@ -34,7 +34,7 @@ function hasCanonicalHighlights(item: Record<string, any>): boolean {
 // 保存した実ページの 76 問では、0.75 から 0.85 に上げても答えの残る結果は変わらず、evidence のトークンが減る
 const MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO = 0.85;
 /**
- * この字数以下のページは、いつも全文を返す。ハイライトの字数の目安（1,600 字）に近い長さのページで節を選ぶと、字数はほとんど減らずに、
+ * この字数以下のページは、いつも全文を返す。ハイライトの字数の目安（1,400 字）に近い長さのページで節を選ぶと、字数はあまり減らずに、
  * 答えの節や条件の書かれた節が落ちる（docs/evaluations/v4-highlights/results.md）
  */
 const WHOLE_PAGE_MAX_CHARS = 2000;
@@ -49,6 +49,23 @@ function wholePageInsteadOfHighlights(item: Record<string, any>, query: string):
   const whole = evidenceCondenser(query)(item.markdown.replace(DUPLICATED_FRONT_MATTER, ''));
   const highlightChars = item.highlights.reduce((n: number, h: unknown) => n + (typeof h === 'string' ? h.length : 0), 0);
   return whole && (whole.length <= WHOLE_PAGE_MAX_CHARS || highlightChars >= whole.length * MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO) ? whole : undefined;
+}
+
+/** evidence で外す欄: 取得の記録・url と重なる値・SNS のアカウント */
+const EVIDENCE_OMITTED_FIELDS = ['scrapeAttemptIndex', 'directFetch', 'domain', 'twitterHandle', 'socialLinks'] as const;
+
+/** 文を変えずに字数を減らす: 空行を外し、表のマスの前後の空白を詰める。コードの中と、表のあとの空行（次の表との区切り）は残す */
+function squeezeMarkdown(markdown: string): string {
+  const out: string[] = [];
+  let inCode = false;
+  for (const line of markdown.split('\n')) {
+    const fence = line.trimStart().startsWith('```');
+    if (fence) inCode = !inCode;
+    if (fence || inCode) out.push(line);
+    else if (line.startsWith('|')) out.push(line.split('|').map((cell) => cell.trim()).join('|'));
+    else if (line.trim() || out.at(-1)?.startsWith('|')) out.push(line);
+  }
+  return out.join('\n');
 }
 
 function itemUrl(item: Record<string, any>): URL | undefined {
@@ -90,8 +107,9 @@ function isXTimelineCoveredByRealtime(item: Record<string, any>, handles: Readon
 /**
  * A conservative, Host-facing evidence projection for one integrated-search item.
  *
- * This function deliberately preserves the existing JSON properties and only
- * considers removing `markdown` (or, in the case below, `highlights`).
+ * It considers removing `markdown` (or, in the case below, `highlights`), then drops the fields a reader does not
+ * need for an answer (EVIDENCE_OMITTED_FIELDS, constant values, page image URLs, `description` next to page evidence)
+ * and the blank lines and table padding of the evidence. `full` and `verbose` keep everything.
  * X posts keep their markdown (a post is its own evidence), except X timeline/profile pages
  * whose account has posts in the same response's realtime.items: those drop the markdown and keep the highlights.
  *
@@ -99,7 +117,7 @@ function isXTimelineCoveredByRealtime(item: Record<string, any>, handles: Readon
  * `highlights` is removed only for a short page, or when it is nearly as long as the page (the whole `markdown` is
  * returned instead, without image and link URLs), unless another result points to it with `highlightsSameAs` (`highlightsReferenced`), `maxTotalChars`
  * may cut that markdown, or the markdown was already cut (`isTruncated`: the highlights are chosen from the full
- * text and may hold an answer the markdown lost); compact mode may replace a duplicate with `highlightsSameAs`.
+ * text and may hold an answer the markdown lost).
  */
 export function projectIntegratedSearchEvidenceItem(
   sourceItem: Record<string, any>,
@@ -133,12 +151,23 @@ export function projectIntegratedSearchEvidenceItem(
       ? wholePageInsteadOfHighlights(item, query)
       : undefined;
     if (whole) {
-      item.markdown = whole;
+      item.markdown = squeezeMarkdown(whole);
       delete item.highlights;
     } else {
       delete item.markdown;
     }
   }
+
+  for (const key of EVIDENCE_OMITTED_FIELDS) delete item[key];
+  if (item.source === 'web') delete item.source;
+  if (item.contentStatus === 'body') delete item.contentStatus;
+  if (options.includeMedia !== true) {
+    delete item.ogImage;
+    delete item.media;
+  }
+  if (Array.isArray(item.highlights)) item.highlights = item.highlights.map((h: unknown) => (typeof h === 'string' ? squeezeMarkdown(h) : h));
+  // 説明文は、ページの根拠が無いときだけ返す
+  if (!hasFallbackRisk && (item.markdown || hasCanonicalHighlights(item) || item.highlightsSameAs)) delete item.description;
 
   return item;
 }
@@ -260,9 +289,8 @@ function applyMarkdownBudget(
  * The MCP search_deep and the REST /search pass `evidence` when the caller omits responseMode
  * (INTEGRATED_SEARCH_INPUT_SHAPE); `full` is only this function's fallback.
  *
- * `evidence` is intentionally query-selective.
- * It preserves the existing JSON envelope/properties and only removes
- * per-result `markdown` when conservative safety conditions allow it.
+ * `evidence` is intentionally query-selective. It keeps the JSON envelope; what it removes from each result is
+ * described at projectIntegratedSearchEvidenceItem.
  */
 export function formatIntegratedSearchHostResponse(
   source: Record<string, any>,

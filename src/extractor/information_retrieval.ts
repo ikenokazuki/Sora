@@ -92,38 +92,26 @@ export function selectMaximalMarginalRelevance<T>(
 
   const selectedIndices: number[] = [];
   const remainingIndices = new Set<number>(candidates.map((_, idx) => idx));
+  // 選択済みのものとの最大の類似度。1 件選ぶたびに、その 1 件とだけ比べて更新する（選択済みの全部と比べ直すと、limit の二乗の時間になる）
+  const maxSimilarity = new Float64Array(candidates.length);
+  const select = (idx: number) => {
+    selectedIndices.push(idx);
+    remainingIndices.delete(idx);
+    if (selectedIndices.length >= limit) return;
+    for (const candIdx of remainingIndices) maxSimilarity[candIdx] = Math.max(maxSimilarity[candIdx], similarity(candIdx, idx));
+  };
 
-  // 1件目は最高スコアのものを採択
-  let bestInitialIdx = 0;
-  let bestInitialScore = -Infinity;
-  for (const idx of remainingIndices) {
-    if (normalizedScores[idx] > bestInitialScore) {
-      bestInitialScore = normalizedScores[idx];
-      bestInitialIdx = idx;
-    }
-  }
-  selectedIndices.push(bestInitialIdx);
-  remainingIndices.delete(bestInitialIdx);
+  // 1件目は最高スコアのものを採択（全部 0 点なら先頭）
+  select(Math.max(normalizedScores.indexOf(1), 0));
 
   // 2件目以降を MMR 基準で貪欲選択
-  while (selectedIndices.length < limit && remainingIndices.size > 0) {
+  while (selectedIndices.length < limit) {
     let bestMmrScore = -Infinity;
     let bestCandidateIdx = -1;
 
     for (const candIdx of remainingIndices) {
-      const candNormScore = normalizedScores[candIdx];
-
-      // すでに選択されたアイテム群との最大類似度を計算
-      let maxSimToSelected = 0;
-      for (const selIdx of selectedIndices) {
-        const sim = similarity(candIdx, selIdx);
-        if (sim > maxSimToSelected) {
-          maxSimToSelected = sim;
-        }
-      }
-
       // MMR 目的関数: λ * Relevance - (1 - λ) * MaxSimilarity
-      const mmrScore = lambda * candNormScore - (1 - lambda) * maxSimToSelected;
+      const mmrScore = lambda * normalizedScores[candIdx] - (1 - lambda) * maxSimilarity[candIdx];
 
       if (mmrScore > bestMmrScore) {
         bestMmrScore = mmrScore;
@@ -131,12 +119,8 @@ export function selectMaximalMarginalRelevance<T>(
       }
     }
 
-    if (bestCandidateIdx >= 0) {
-      selectedIndices.push(bestCandidateIdx);
-      remainingIndices.delete(bestCandidateIdx);
-    } else {
-      break;
-    }
+    if (bestCandidateIdx < 0) break;
+    select(bestCandidateIdx);
   }
 
   return selectedIndices.map((idx) => candidates[idx]);
