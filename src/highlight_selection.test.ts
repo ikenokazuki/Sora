@@ -64,17 +64,17 @@ describe('題名は、根拠のどこかに必ず見えているものとして�
 });
 
 describe('字数の目安は、問いの種類で変える', () => {
-  // どの節にも検索語があり、1 節は約 280 字
-  const page = Array.from({ length: 24 }, (_, i) => `## 掃除${i}\n\n加湿器の掃除の${i}番です。${`タンクの${i}か所めを外して、水で流します。`.repeat(12)}`).join('\n\n');
+  // どの節にも検索語があり、1 節は約 200 字
+  const page = Array.from({ length: 24 }, (_, i) => `## 掃除${i}\n\n加湿器の掃除の${i}番です。${`タンクの${i}か所めを外して、水で流します。`.repeat(8)}`).join('\n\n');
 
-  test('ふつうの問いは約 1,400 字、手順・比較の問いは約 3,200 字まで。件数は 8 件で止めない', () => {
+  test('ふつうの問いは約 1,400 字、手順・比較の問いは約 2,400 字まで。件数は 8 件で止めない', () => {
     const ordinary = pick(page, '加湿器 掃除');
     expect(total(ordinary)).toBeGreaterThan(1100);
     expect(total(ordinary)).toBeLessThanOrEqual(1400);
     for (const query of ['加湿器 掃除 手順', '加湿器 掃除 違い']) {
       const wide = pick(page, query);
-      expect(total(wide)).toBeGreaterThan(2800);
-      expect(total(wide)).toBeLessThanOrEqual(3200);
+      expect(total(wide)).toBeGreaterThan(2100);
+      expect(total(wide)).toBeLessThanOrEqual(2400);
       expect(wide.length).toBeGreaterThan(8);
     }
   });

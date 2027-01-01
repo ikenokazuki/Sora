@@ -271,7 +271,7 @@ export const SCRAPE_RESPONSE_MODE_FIELD = IntegratedSearchResponseModeSchema.opt
 export const SCRAPE_INCLUDE_MEDIA_FIELD = z.boolean().optional().describe('画像・動画の URL（本文中の画像、ogImage と media）を応答に含めるか。false で省き、本文の画像は [画像: alt] にする。formats で頼んだ images・rawHtml は変わらない').meta({ default: true });
 
 /** scrape・crawl_site・search_deep 共通の highlightMaxCount */
-export const HIGHLIGHT_MAX_COUNT_FIELD = z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は、合計約 1,400 字（手順・比較の問いは約 3,200 字）を目安に選ぶ');
+export const HIGHLIGHT_MAX_COUNT_FIELD = z.number().int().min(1).max(10).optional().describe('ハイライトの件数。省略時は、合計約 1,400 字（手順・比較の問いは約 2,400 字）を目安に選ぶ');
 
 /** scrape（url・urls）共通の mode */
 export const SCRAPE_MODE_FIELD = z.enum(['auto', 'fast', 'browser']).optional().describe('"auto": JS 必須・確認画面・取得拒否のページと、formats に screenshot があるときだけブラウザ。"fast": 静的取得だけ (screenshot は撮れず warnings が付く)。"browser": 常にブラウザ').meta({ default: 'auto' });

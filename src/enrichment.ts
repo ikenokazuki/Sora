@@ -248,7 +248,7 @@ export const LONG_SECTION_CHARS = 1600;
 const MIN_HIGHLIGHTS = 2;
 const MAX_HIGHLIGHTS = 20;
 const ORDINARY_PICK = { chars: 1400, cut: 0.15 };
-const WIDE_PICK = { chars: 3200, cut: 0.02 };
+const WIDE_PICK = { chars: 2400, cut: 0.02 };
 const WIDE_QUESTION = /手順(?![位番])|流れ(?![るてた星])|(?<!地)方法|やり方|仕方(?!が?な)|作り方|どうやって|(?<!な)どのように|どうすれば|\bhow (?:to|do|can)\b|\bsteps?\b|(?<!間|色|勘|すれ)違[いう]|比較(?!的)|どちら|\bvs\b|\bdifferences?\b|\bcompar(?:e|ison)\b/i;
 // maxHighlights を指定したときの足切り（最高点に対する倍率）
 const FIXED_COUNT_CUT = 0.35;
