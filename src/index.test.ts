@@ -576,7 +576,7 @@ describe('web-fetcher Core Functions', () => {
     expect(extractQueryHighlightDetails(oneChar, 'カモメ 鳥', { maxHighlights: 3 }).highlights.join('\n')).not.toContain('渡りをする');
   });
 
-  it('extractQueryHighlightDetails: 窓の書き出しは返す文だけに付け、選ぶ節（件数の指定あり・既定の先頭 3 件）は変えない', () => {
+  it('extractQueryHighlightDetails: 窓の書き出しは返す文だけに付け、選ぶ節は変えない（件数の指定があってもなくても）', () => {
     // 長い節の書き出しが「山の話」とほぼ同じ語。書き出しを MMR の類似度に入れると「山の話」が重複扱いで外れる
     const lead = '富士山の標高は3776メートルで静岡県と山梨県にまたがる日本最高峰の火山として古くから信仰の対象である。';
     const md = [
@@ -589,7 +589,8 @@ describe('web-fetcher Core Functions', () => {
     const k3 = extractQueryHighlightDetails(md, '東京ドーム チケット 発売', { maxHighlights: 3 }).highlights;
     expect(headings(k3)).toEqual(['## 長い節', '## 他', '## 山の話']);
     expect(k3[0]).toContain('富士山の標高');
-    expect(headings(extractQueryHighlightDetails(md, '東京ドーム チケット 発売').highlights).slice(0, 3)).toEqual(['## 長い節', '## 他', '## 山の話']);
+    // 指定しないときは、前にある「山の話」が 2 番目（書き出しを類似度に入れると、重複扱いで後ろになる）
+    expect(headings(extractQueryHighlightDetails(md, '東京ドーム チケット 発売').highlights).slice(0, 2)).toEqual(['## 長い節', '## 山の話']);
   });
 
   it('extractQueryHighlightDetails: 目安より長い節は、件数の指定が無ければ窓の外の段落も塊で拾い、節ごとに 1 つにまとめる', () => {
@@ -621,7 +622,7 @@ describe('web-fetcher Core Functions', () => {
     expect(extractQueryHighlightDetails(en, 'Tokyo Dome ticket sale').highlights.join('').length).toBeLessThan(2000);
   });
 
-  it('extractQueryHighlightDetails: 件数の指定が無ければ、足切り（最高点の 0.35 倍）のすぐ下の節も字数の目安の残りで足す', () => {
+  it('extractQueryHighlightDetails: 足切りは、件数の指定があれば最高点の 0.35 倍、無ければ 0.15 倍（手順・比較の問いは 0.02 倍）', () => {
     const query = '東京ドーム チケット 発売';
     const md = [
       '## 発売\n\n東京ドーム チケット 発売の案内。東京ドーム チケット 発売は明日。',
@@ -629,16 +630,21 @@ describe('web-fetcher Core Functions', () => {
       '## 日程\n\n東京ドーム チケット 発売の日程。東京ドーム。',
       ...Array.from({ length: 6 }, (_, i) => `## 雑記${i}\n\n関係のない話${i}。`),
       '## 注意\n\n北口。東京ドーム チケット。',
+      `## 周辺\n\n${'駅の周りには店が多くあります。'.repeat(10)}チケットの話。`,
     ].join('\n\n');
     const headings = (hs: string[]) => hs.map((h) => h.split('\n')[0]);
     const def = extractQueryHighlightDetails(md, query);
     expect(headings(def.highlights)).toEqual(['## 発売', '## 会場', '## 日程', '## 注意']);
-    // 「注意」の点は最高点の 0.25〜0.35 倍
-    const ratio = def.highlightItems[3].score / def.highlightItems[0].score;
-    expect(ratio).toBeGreaterThanOrEqual(0.25);
-    expect(ratio).toBeLessThan(0.35);
-    expect(headings(extractQueryHighlightDetails(md, query, { maxHighlights: 3 }).highlights)).toEqual(['## 発売', '## 会場', '## 日程']);
-    // 本文が同じ節は 1 つだけ足す
+    // 「注意」の点は最高点の 0.15〜0.35 倍、「周辺」は 0.02〜0.15 倍
+    const ratio = (items: Array<{ score: number }>, i: number) => items[i].score / items[0].score;
+    expect(ratio(def.highlightItems, 3)).toBeGreaterThanOrEqual(0.15);
+    expect(ratio(def.highlightItems, 3)).toBeLessThan(0.35);
+    expect(headings(extractQueryHighlightDetails(md, query, { maxHighlights: 10 }).highlights)).toEqual(['## 発売', '## 会場', '## 日程']);
+    const steps = extractQueryHighlightDetails(md, `${query} 手順`);
+    expect(headings(steps.highlights)).toEqual(['## 発売', '## 会場', '## 日程', '## 注意', '## 周辺']);
+    expect(ratio(steps.highlightItems, 4)).toBeGreaterThanOrEqual(0.02);
+    expect(ratio(steps.highlightItems, 4)).toBeLessThan(0.15);
+    // 見出しも本文も同じ節は 1 つだけ足す
     expect(headings(extractQueryHighlightDetails(`${md}\n\n## 注意\n\n北口。東京ドーム チケット。`, query).highlights)).toEqual(['## 発売', '## 会場', '## 日程', '## 注意']);
   });
 

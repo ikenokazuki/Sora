@@ -26,7 +26,7 @@ import {
   replaceMarkdownImages,
   safeTruncateMarkdown,
   truncateMarkdownWithin,
-  HIGHLIGHT_CHAR_BUDGET,
+  LONG_SECTION_CHARS,
   sendWebhookNotification,
   extractTemporalAnchors,
   annotateTextWithTemporalAnchors,
@@ -41,7 +41,7 @@ import { markTenantStateUsed, tenantCacheKey, trackTenantState } from './securit
 import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
 import { textFragmentUrl } from './text_fragment.js';
-import { stripHighlightInternals } from './highlight_surface.js';
+import { SNIPPET_EVIDENCE_PREFIX, stripHighlightInternals } from './highlight_surface.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 import { type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
 import { buildSearchDiagnostics } from './search_diagnostics.js';
@@ -306,7 +306,7 @@ const HIGHLIGHT_SEPARATOR = '\n\n---\n\n';
 /**
  * ハイライトの合計を maxChars に収める。ハイライトは全文から選ぶので、窓で切らないコードの節や文が 1 つの節は、maxChars より大きいことがある。
  * つないだ字数（区切りの分も、残す件数に合わせて数える）が収まるように、次の順で確保する:
- * 1. HIGHLIGHT_CHAR_BUDGET 以下のふつうのハイライトを、出力の順に丸ごと。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外す）、
+ * 1. LONG_SECTION_CHARS 以下のふつうのハイライトを、出力の順に丸ごと。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外す）、
  *    そこでやめる（その後ろのふつうのハイライトは外す）
  * 2. 残りの予算を、それより長いもの（表・コード・1 文の節）に、短いものを先に確保する形（max-min）で分ける: 長さの短い順に、
  *    自分の長さと「残りの予算 ÷ 残りの件数（切り捨て）」の小さいほうを割り当てる。残りが無ければ外す
@@ -326,7 +326,7 @@ export function capHighlightItems<T extends { text: string }>(items: T[], maxCha
   let count = 0;
   let stopped = false;
   items.forEach((item, i) => {
-    if (item.text.length > HIGHLIGHT_CHAR_BUDGET) {
+    if (item.text.length > LONG_SECTION_CHARS) {
       huge.push(i);
       return;
     }
@@ -485,13 +485,14 @@ export async function finalizeScrapeResult(
     // 段落ごとの BM25（見出し階層ボーナス付き）の上位を、MMR で重複を避けて選ぶ（extractQueryHighlightDetails）
     const picked = extractQueryHighlightDetails(highlightSource, options.query, {
       maxHighlights: options.highlightMaxCount,
+      timeOrdered: VIDEO_SHORTCUT_SITES.has(result.siteName),
       ...(options.annotateTemporal ? { annotateTemporal: true, publishedTime: result.publishedTime } : {}),
     });
     let highlights = picked.highlights;
     let items: Array<{ text: string; score: number }> = picked.highlightItems.map((item) => ({ text: item.text, score: item.score }));
     // 本文に検索語が無いときは、検索結果のスニペットや説明文を根拠にする
     if (highlights.length === 0 && supplemental.length > 0) {
-      highlights = [`> 📌 **補完証拠 (スニペット)**: ${supplemental[0]}`];
+      highlights = [`${SNIPPET_EVIDENCE_PREFIX}${supplemental[0]}`];
       items = [{ text: highlights[0], score: 0 }];
     }
     if (options.maxChars !== undefined) {

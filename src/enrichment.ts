@@ -240,19 +240,27 @@ export async function sendWebhookNotification(webhookUrl?: string, payload?: any
   await deliverWebhook(webhookUrl, payload);
 }
 
-// maxHighlights を指定しないときの足し方: 上位 3 件の後、合計がこの字数に収まる限り、窓で切った節を丸ごとに戻し、
-// さらに後ろの候補を足す（最大 8 件）。語を並べた検索語で答えの節が 4 位以下・窓の外になるのを拾う
-export const HIGHLIGHT_CHAR_BUDGET = 1600;
-const BUDGET_MAX_HIGHLIGHTS = 8;
+/** 長い節・長いハイライトとみなす字数。これより長い節は、件数を指定しないとき塊に分けて選ぶ。capHighlightItems は、これより長いハイライトを切る */
+export const LONG_SECTION_CHARS = 1600;
+// maxHighlights を指定しないときの選び方: 上位 MIN_HIGHLIGHTS 件の後、合計が chars 字に収まる限り、窓で切った節を丸ごとに戻し、後ろの候補を足す
+// （MAX_HIGHLIGHTS 件まで）。候補は最高点の cut 倍以上の節。手順・比較の問いは、答えが多くの節に分かれて書かれるので、広く取る。
+// 値は docs/evaluations/v4-highlights/results.md の「問いの種類と字数」
+const MIN_HIGHLIGHTS = 2;
+const MAX_HIGHLIGHTS = 20;
+const ORDINARY_PICK = { chars: 1400, cut: 0.15 };
+const WIDE_PICK = { chars: 2400, cut: 0.02 };
+const WIDE_QUESTION = /手順(?![位番])|流れ(?![るてた星])|(?<!地)方法|やり方|仕方(?!が?な)|作り方|どうやって|(?<!な)どのように|どうすれば|\bhow (?:to|do|can)\b|\bsteps?\b|(?<!間|色|勘|すれ)違[いう]|比較(?!的)|どちら|\bvs\b|\bdifferences?\b|\bcompar(?:e|ison)\b/i;
+// maxHighlights を指定したときの足切り（最高点に対する倍率）
+const FIXED_COUNT_CUT = 0.35;
+// 答えはページの前のほうにあることが多いので、点に 1 + exp(-前にある本文の字数 / この字数) を掛ける
+const POSITION_DECAY_CHARS = 2000;
 // 長い節を窓で切るとき、前に付ける節の書き出しの字数（返す文だけに付け、MMR の類似度には使わない）
 const WINDOW_LEAD_CHARS = 350;
 // 取りこぼした語を補う節を試す数の上限
 const FILL_MAX_TRIES = 5;
-// maxHighlights を指定しないとき、足切り（最高点の 0.35 倍）に届かない節も、この倍率以上なら字数の目安の残りで足す
-const LOW_SCORE_RATIO = 0.25;
-// maxHighlights を指定しないとき、目安より長い節（表・コード以外。丸ごとには戻せない）は、窓に加えて、段落をこの字数までまとめた塊も
+// maxHighlights を指定しないとき、長い節（LONG_SECTION_CHARS 字超。表・コード以外）は、窓に加えて、段落をこの字数までまとめた塊も
 // 候補にする（長い段落は文でまとめる）。答えが窓の外の段落にあるのを拾う。選んだ窓と塊は節ごとに 1 つのハイライトにまとめる。
-// 文で切れずにこの 2 倍を超えた塊（. や ．で文を終える英語・論文の段落など）は候補にしない（先頭 3 件は字数を確かめないので、目安を大きく超える）
+// 文で切れずにこの 2 倍を超えた塊（. や ．で文を終える英語・論文の段落など）は候補にしない（上位の節は字数を確かめないので、目安を大きく超える）
 const SPLIT_CHUNK_CHARS = 300;
 // 表の節は窓で切らないが、この字数を超えたら、書き出しと、点の高い行・段落だけにする（1 つの大きな表が、応答の大半を使うことがあった）
 const TABLE_MAX_CHARS = 3000;
@@ -260,6 +268,9 @@ const TABLE_MAX_CHARS = 3000;
 const HIGHLIGHT_LINK_MAX_CHARS = 160;
 // MMR の重み λ（1 に近いほど関連度を重んじ、0 に近いほど重複を避ける）
 const MMR_LAMBDA = 0.7;
+
+/** 手順・比較を聞く問いか（答えが多くの節に分かれて書かれる） */
+export const needsWideEvidence = (query: string): boolean => WIDE_QUESTION.test(query);
 
 /** 根拠として返す本文から、画像とリンクの URL を外す。続きを開く手がかりになる、検索語を含むリンクの URL は残す */
 export function evidenceCondenser(query: string): (markdown: string) => string {
@@ -270,8 +281,10 @@ export function evidenceCondenser(query: string): (markdown: string) => string {
 
 export interface QueryHighlightDetailsOptions {
   publishedTime?: string;
-  /** 指定すると、その件数まで選ぶ（字数の目安による追加・取りこぼしの補い・長い節の塊をしない）。選ぶ節は件数の目安を入れる前と同じ */
+  /** 指定すると、その件数まで選ぶ（字数の目安による追加・取りこぼしの補い・長い節の塊・前のほうの節の優先をしない） */
   maxHighlights?: number;
+  /** 時刻の順に並ぶページ（動画の字幕）。答えが前のほうにあるとは限らないので、前のほうの節を優先しない */
+  timeOrdered?: boolean;
   annotateTemporal?: boolean;
 }
 
@@ -288,9 +301,9 @@ export function extractQueryHighlightDetails(
   query: string,
   options: QueryHighlightDetailsOptions = {},
 ): QueryHighlightDetailsResult {
-  // 件数を指定されなければ（null も省略と同じ）、上位 3 件の後に字数の目安まで足す。REST は件数を検査しないので、端数は切り上げ、1 未満は 1 にする
+  // 件数を指定されなければ（null も省略と同じ）、上位 2 件の後に字数の目安まで足す。REST は件数を検査しないので、端数は切り上げ、1 未満は 1 にする
   const extend = options.maxHighlights == null;
-  const maxHighlights = extend ? 3 : Math.max(1, Math.ceil(options.maxHighlights as number)) || 1;
+  const maxHighlights = extend ? MIN_HIGHLIGHTS : Math.max(1, Math.ceil(options.maxHighlights as number)) || 1;
 
   if (!query || !content) {
     return {
@@ -336,6 +349,11 @@ export function extractQueryHighlightDetails(
 
   const scoredCandidates: ScoredCandidate[] = [];
 
+  // 見出しのある節の道筋が、全部同じ題名から始まるときは、題名は 1 つのハイライトにだけ付ける（節ごとにくり返すと、字数の目安を使う）
+  const paths = blocks.map((b) => b.headingPath).filter((path) => path.length > 0);
+  const title = extend && paths.every((path) => path[0] === paths[0][0]) ? paths[0]?.[0] : undefined;
+  const headingPrefixOf = (path: string[]) => (path.length > 0 ? `## ${(title !== undefined && path.length > 1 ? path.slice(1) : path).join(' > ')}\n\n` : '');
+
   // 答えの値の倍率: 要件の語の回答値（対象つき）・表の行・定義の組がある節を上げ、最新を問う問いでは古い値を、
   // 日付を問う問いでは年の合わない日付を下げる（倍率は retrieval/evidence_weights の一表）
   const requirements = tokenizeAndSelectTerms(query, sections, 6).terms;
@@ -357,8 +375,12 @@ export function extractQueryHighlightDetails(
     return best * dateYearMultiplier(sentences, dateReqs);
   };
 
+  let charsBefore = 0;
   for (const block of blocks) {
-    const score = scorePassage(block, terms, blocks) * answerValueMultiplier(block);
+    // 時刻の順に並ぶページは、どの節も先頭と同じに扱う（点はページの間でも比べるので、倍率そのものは掛ける）
+    const position = extend ? 1 + (options.timeOrdered ? 1 : Math.exp(-charsBefore / POSITION_DECAY_CHARS)) : 1;
+    charsBefore += block.body.length;
+    const score = scorePassage(block, terms, blocks) * answerValueMultiplier(block) * position;
     if (score <= 0) continue;
 
     let snippetBody = block.body;
@@ -373,12 +395,10 @@ export function extractQueryHighlightDetails(
       similarityText = snippetBody;
     }
 
-    const headingPrefix = block.headingPath.length > 0
-      ? `## ${block.headingPath.join(' > ')}\n\n`
-      : '';
+    const headingPrefix = headingPrefixOf(block.headingPath);
 
-    // 目安より長い節は塊も候補にする（件数を指定しないときだけ）。窓は節の点のまま、塊は節の点 × 節の中での点の比
-    const split = extend && win?.span && block.body.length > HIGHLIGHT_CHAR_BUDGET;
+    // 長い節は塊も候補にする（件数を指定しないときだけ）。窓は節の点のまま、塊は節の点 × 節の中での点の比
+    const split = extend && win?.span && block.body.length > LONG_SECTION_CHARS;
     const leadEnd = win?.leadEnd ?? 0;
     scoredCandidates.push({
       block,
@@ -423,16 +443,21 @@ export function extractQueryHighlightDetails(
 
   scoredCandidates.sort((a, b) => b.score - a.score);
 
-  // 1. スコア閾値 (topScore * 0.35) を満たす候補にフィルタ
-  const validCandidates = scoredCandidates.filter((c, idx) => idx === 0 || c.score >= topScore * 0.35);
+  // 1. 足切り（最高点に対する倍率）を満たす候補にフィルタ。字数の目安まで足すときは、返す文が同じ候補を 1 つにする
+  const { chars: budget, cut } = needsWideEvidence(query) ? WIDE_PICK : ORDINARY_PICK;
+  const snippets = new Set<string>();
+  const validCandidates = scoredCandidates.filter((c, idx) => {
+    if (idx > 0 && c.score < topScore * (extend ? cut : FIXED_COUNT_CUT)) return false;
+    if (extend && snippets.has(c.snippet)) return false;
+    snippets.add(c.snippet);
+    return true;
+  });
 
-  // 2. MMR (Maximal Marginal Relevance) による多様性選択 (同一内容・言い換えの重複排除)
-  // MMR の貪欲な順は上限に依らず、類似度は書き出しを付けない窓で測るので、件数を指定したときの節と、
-  // 指定しないときの先頭 3 件（目安より長い節の塊が入るときを除く）は、目安を入れる前と同じ
+  // 2. MMR (Maximal Marginal Relevance) による多様性選択 (同一内容・言い換えの重複排除)。類似度は、書き出しを付けない窓で測る
   const mmrOrder = selectMaximalMarginalRelevance(validCandidates, {
     getScore: (c) => c.score,
     getText: (c) => c.rawSnippetBody,
-    limit: extend ? BUDGET_MAX_HIGHLIGHTS : maxHighlights,
+    limit: extend ? MAX_HIGHLIGHTS : maxHighlights,
     lambda: MMR_LAMBDA,
   });
   const mmrCandidates = mmrOrder.slice(0, maxHighlights);
@@ -440,26 +465,28 @@ export function extractQueryHighlightDetails(
     let used = mergeSectionParts(mmrCandidates).reduce((n, c) => n + c.snippet.length, 0);
     // 1. 余りがあれば、窓で切った節を丸ごとに戻す（順位の高い順）
     for (const c of mmrCandidates) {
-      if (!c.wholeSnippet || used + c.wholeSnippet.length - c.snippet.length > HIGHLIGHT_CHAR_BUDGET) continue;
+      if (!c.wholeSnippet || used + c.wholeSnippet.length - c.snippet.length > budget) continue;
       used += c.wholeSnippet.length - c.snippet.length;
       c.snippet = c.wholeSnippet;
     }
     // 2. 収まる候補を MMR の順に足す（同じ節の窓・塊はまとめた字数で数える）
     for (const c of mmrOrder.slice(maxHighlights)) {
       const next = c.part ? mergeSectionParts([...mmrCandidates, c]).reduce((n, x) => n + x.snippet.length, 0) : used + c.snippet.length;
-      if (next > HIGHLIGHT_CHAR_BUDGET) continue;
+      if (next > budget) continue;
       mmrCandidates.push(c);
       used = next;
     }
     // 3. 選んだハイライトに無い検索語（採点で外れる 1 字の語も含む）がページにあれば、それを最も多く含む節（同数なら点の高い節）を 1 つ足す。
     //    本文は max(目安の残り, 800) 字まで: 窓で切る節（800 字超）は書き出しと窓で収まり、収まらない表・コード・切れ目の無い長い文の節は
     //    飛ばして次の節を試す（試すのは FILL_MAX_TRIES 節まで。窓の計算は節ごとに全節の IDF を数えるため）
-    const covered = mergeSectionParts(mmrCandidates).map((c) => c.snippet.toLowerCase()).join('\n');
+    //    題名は、見出しのあるハイライトが 1 つでもあれば、そこに付いて見えている
+    const shownTitle = mmrCandidates.some((c) => c.block.headingPath.length > 0) ? title ?? '' : '';
+    const covered = [shownTitle, ...mergeSectionParts(mmrCandidates).map((c) => c.snippet)].join('\n').toLowerCase();
     const missing = coverageWords(query).filter((w) => !covered.includes(w));
     if (missing.length > 0) {
       const chosen = new Set(mmrCandidates.map((c) => c.block));
       const scoreOf = new Map(scoredCandidates.filter((c) => !c.part?.chunk).map((c) => [c.block, c.score]));
-      const cap = Math.max(HIGHLIGHT_CHAR_BUDGET - used, 800);
+      const cap = Math.max(budget - used, 800);
       const fills = blocks
         .filter((b) => !chosen.has(b))
         .map((b) => ({ b, hits: missing.filter((w) => `${b.headingPath.join(' ')}\n${b.body}`.toLowerCase().includes(w)).length }))
@@ -471,23 +498,9 @@ export function extractQueryHighlightDetails(
           ? dinkelbachOptimalWindow(b.body, fillTerms.length > 0 ? fillTerms : terms, blocks, { leadChars: WINDOW_LEAD_CHARS }).withLead
           : b.body;
         if (body.length > cap) continue;
-        const headingPrefix = b.headingPath.length > 0 ? `## ${b.headingPath.join(' > ')}\n\n` : '';
-        const fill = { block: b, score: scoreOf.get(b) ?? 0, snippet: `${headingPrefix}${body}`.trim(), rawSnippetBody: body };
-        mmrCandidates.push(fill);
-        used += fill.snippet.length;
+        mmrCandidates.push({ block: b, score: scoreOf.get(b) ?? 0, snippet: `${headingPrefixOf(b.headingPath)}${body}`.trim(), rawSnippetBody: body });
         break;
       }
-    }
-    // 4. 足切りに届かない、最高点の LOW_SCORE_RATIO 倍以上の節を、点の順に目安の残りに収まる限り足す（8 件まで）。
-    //    取りこぼしの補いの後に足すので、補いの節は変えない。MMR を通らないので、選んだ節と本文が同じ節は飛ばす
-    const chosenBlocks = new Set(mmrCandidates.map((c) => c.block));
-    const chosenBodies = new Set(mmrCandidates.map((c) => c.rawSnippetBody));
-    for (const c of scoredCandidates.slice(validCandidates.length)) {
-      if (mmrCandidates.length >= BUDGET_MAX_HIGHLIGHTS || c.score < topScore * LOW_SCORE_RATIO) break;
-      if (c.part?.chunk || chosenBlocks.has(c.block) || chosenBodies.has(c.rawSnippetBody) || used + c.snippet.length > HIGHLIGHT_CHAR_BUDGET) continue;
-      mmrCandidates.push(c);
-      chosenBodies.add(c.rawSnippetBody);
-      used += c.snippet.length;
     }
   }
 
@@ -495,8 +508,11 @@ export function extractQueryHighlightDetails(
   const selectedItems: HighlightItem[] = [];
   const allTemporalAnchors: TemporalAnchor[] = [];
 
-  for (const cand of mergeSectionParts(mmrCandidates)) {
-    let snippetText = cand.snippet;
+  const merged = mergeSectionParts(mmrCandidates);
+  // 題名を付けるのは、見出しのある最初のハイライト（見出しの前の文が先に来ることがある）。それが題名の節なら、見出しがもう題名
+  const titled = title === undefined ? undefined : merged.find((c) => c.block.headingPath.length > 0);
+  for (const cand of merged) {
+    let snippetText = cand === titled && cand.block.headingPath.length > 1 ? `## ${title} > ${cand.snippet.slice(3)}` : cand.snippet;
     const itemAnchors = extractTemporalAnchors(snippetText, options.publishedTime);
     if (itemAnchors.length > 0) {
       allTemporalAnchors.push(...itemAnchors);

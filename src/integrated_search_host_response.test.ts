@@ -4,6 +4,7 @@ import {
   projectIntegratedSearchEvidenceItem,
   serializeIntegratedSearchMcpResponse,
 } from './integrated_search_host_response.js';
+import { SNIPPET_EVIDENCE_PREFIX } from './highlight_surface.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 
 /** 短いページは全文を返すので、ハイライトを返すページはこの長さを足す */
@@ -17,7 +18,7 @@ function baseItem() {
     snippet: 'search snippet',
     description: 'page description',
     markdown: `# Full source\n\n## Target\nAnswer evidence\n\n## Other\nNon-query detail${LONG}`,
-    highlights: ['## Target\n\nAnswer evidence'],
+    highlights: ['## Target\nAnswer evidence'],
     publishedTime: '2026-09-16T12:00:00Z',
     siteName: 'Fixture Site',
     pageType: 'article',
@@ -62,7 +63,7 @@ describe('integrated search Host response', () => {
     ).toBe(input);
   });
 
-  test('evidence preserves JSON properties and highlights, removing only markdown', () => {
+  test('evidence keeps the envelope, the source of each result and its highlights, and removes the markdown', () => {
     const input = response();
     const before = structuredClone(input);
     const output = formatIntegratedSearchHostResponse(input, {
@@ -83,7 +84,6 @@ describe('integrated search Host response', () => {
     expect(item.title).toBe(source.title);
     expect(item.url).toBe(source.url);
     expect(item.snippet).toBe(source.snippet);
-    expect(item.description).toBe(source.description);
     expect(item.publishedTime).toBe(source.publishedTime);
     expect(item.siteName).toBe(source.siteName);
     expect(item.pageType).toBe(source.pageType);
@@ -112,7 +112,7 @@ describe('integrated search Host response', () => {
   });
 
   test('highlights nearly as long as markdown: markdown kept instead of highlights', () => {
-    const item = { ...baseItem(), markdown: '## Target\nAnswer evidence', highlights: ['## Target\n\nAnswer evidence'] };
+    const item = { ...baseItem(), markdown: '## Target\nAnswer evidence', highlights: ['## Target\nAnswer evidence'] };
     const output = projectIntegratedSearchEvidenceItem(item, { responseMode: 'evidence' });
     expect(output.markdown).toBe(item.markdown);
     expect(output.highlights).toBeUndefined();
@@ -129,8 +129,8 @@ describe('integrated search Host response', () => {
 
   describe('短いページ（画像とリンクの URL を外して 2,000 字以下）は、ハイライトの代わりに全文を返す', () => {
     const page = '# 図書館の案内\n\n![外観の写真](https://example.com/images/library-exterior-2026-large.jpg)\n\n[トップページ](https://example.com/top/index.html?from=guide) へ戻る\n\n## 開館時間\n\n平日は9時から20時までです。\n\n## 休館日\n\n毎週月曜日と年末年始は休みます。\n\n[開館時間の変更](https://example.com/news/hours)';
-    const whole = '# 図書館の案内\n\n[画像: 外観の写真]\n\nトップページ へ戻る\n\n## 開館時間\n\n平日は9時から20時までです。\n\n## 休館日\n\n毎週月曜日と年末年始は休みます。\n\n[開館時間の変更](https://example.com/news/hours)';
-    const item = { ...baseItem(), markdown: page, highlights: ['## 開館時間\n\n平日は9時から20時までです。'] };
+    const whole = '# 図書館の案内\n[画像: 外観の写真]\nトップページ へ戻る\n## 開館時間\n平日は9時から20時までです。\n## 休館日\n毎週月曜日と年末年始は休みます。\n[開館時間の変更](https://example.com/news/hours)';
+    const item = { ...baseItem(), markdown: page, highlights: ['## 開館時間\n平日は9時から20時までです。'] };
     const project = (over: Record<string, unknown> = {}, options = {}) =>
       formatIntegratedSearchHostResponse({ ...response(), query: '図書館 開館時間', results: [{ ...item, ...over }] }, { responseMode: 'evidence', ...options }).results[0];
 
@@ -140,7 +140,7 @@ describe('integrated search Host response', () => {
     });
 
     test('2,000 字ちょうどのページまで', () => {
-      const long = (chars: number) => `# 開館時間\n\n${'あ'.repeat(chars - 8)}`;
+      const long = (chars: number) => `# 開館時間\n${'あ'.repeat(chars - 7)}`;
       expect(long(2000)).toHaveLength(2000);
       expect(project({ markdown: long(2000) }).markdown).toBe(long(2000));
       expect(project({ markdown: long(2001) }).markdown).toBeUndefined();
@@ -156,8 +156,8 @@ describe('integrated search Host response', () => {
 
     test('結果の欄と同じ行だけの先頭のメタデータは外し、価格などがあれば残す', () => {
       expect(project({ markdown: `---\npublishedTime: "2026-09-16T12:00:00Z"\nsiteName: "Fixture Site"\n---\n\n${page}` }).markdown).toBe(whole);
-      const priced = '---\nsiteName: "Fixture Site"\nprice: "5000 JPY"\n---\n\n';
-      expect(project({ markdown: priced + page }).markdown).toBe(priced + whole);
+      const priced = '---\nsiteName: "Fixture Site"\nprice: "5000 JPY"\n---\n';
+      expect(project({ markdown: `${priced}\n${page}` }).markdown).toBe(priced + whole);
     });
 
     test('長いページ・切れたページ・合計の上限（maxTotalChars）があるとき・full では、今までどおり', () => {
@@ -172,8 +172,8 @@ describe('integrated search Host response', () => {
 
   test('a truncated page keeps its highlights even when they are longer than the markdown (they come from beyond the cut)', () => {
     // 本文は maxChars で切れて答えが無く、ハイライトは切れたところより後ろの節から選んでいる（答えは 17:00）
-    const markdown = `# 前書き\n\n${'関係のない文が続きます。'.repeat(200)}`.slice(0, 2000);
-    const highlight = `## 当日の案内\n\n開場時間は 17:00、開演は 18:00 です。${'補足の説明です。'.repeat(400)}`.slice(0, 2500);
+    const markdown = `# 前書き\n${'関係のない文が続きます。'.repeat(200)}`.slice(0, 2000);
+    const highlight = `## 当日の案内\n開場時間は 17:00、開演は 18:00 です。${'補足の説明です。'.repeat(400)}`.slice(0, 2500);
     const truncated = { ...baseItem(), markdown, highlights: [highlight], isTruncated: true };
 
     const kept = projectIntegratedSearchEvidenceItem(truncated, { responseMode: 'evidence' });
@@ -192,7 +192,7 @@ describe('integrated search Host response', () => {
   });
 
   test('highlights nearly as long as markdown but pointed to by highlightsSameAs: highlights kept for the duplicate', () => {
-    const shortPage = { ...baseItem(), markdown: '## Target\nAnswer evidence', highlights: ['## Target\n\nAnswer evidence'] };
+    const shortPage = { ...baseItem(), markdown: '## Target\nAnswer evidence', highlights: ['## Target\nAnswer evidence'] };
     const compact: Record<string, any> = formatCompactIntegratedSearchResponse({
       query: 'Target answer',
       results: [shortPage, { ...shortPage, url: 'https://m.example.com/article' }],
@@ -291,7 +291,7 @@ describe('integrated search Host response', () => {
     });
 
     test('keeps the highlights even when they are nearly as long as the markdown', () => {
-      const short = { ...timeline(), markdown: '## Target\nAnswer evidence', highlights: ['## Target\n\nAnswer evidence'] };
+      const short = { ...timeline(), markdown: '## Target\nAnswer evidence', highlights: ['## Target\nAnswer evidence'] };
       const item = evidence(withRealtime([short], [{ author_handle: 'TokyoSunrockers' }])).results[0];
       expect(item.markdown).toBeUndefined();
       expect(item.highlights).toEqual(short.highlights);
@@ -505,6 +505,79 @@ describe('navigation blocks are cut first', () => {
     expect(r.markdown).toContain('ライブの予定です');
     expect(r.markdown).toContain('10月2日');
     expect(r.markdownTruncated.totalChars).toBe(md.length);
+  });
+});
+
+describe('evidence の応答（REST と MCP で同じ）は、回答に使わない欄と空白を外す', () => {
+  const page = () => ({
+    ...baseItem(),
+    domain: 'example.com', directFetch: true, scrapeAttemptIndex: 3, twitterHandle: 'example', socialLinks: { twitter: 'https://x.com/example' },
+    contentStatus: 'body', ogImage: 'https://example.com/og.png', media: { type: 'video', thumbnail: 'https://example.com/v.jpg' },
+    textFragmentUrl: 'https://example.com/article#:~:text=Answer', author: 'Writer',
+  });
+  const input = (...results: Array<Record<string, any>>) => ({ ...response(), results, realtime: { items: [{ id: '1', text: '投稿', media: ['https://pbs.example/1.jpg'] }] } });
+  const respond = (source: Record<string, any>, options = {}): any => {
+    const rest = formatIntegratedSearchHostResponse(source, { responseMode: 'evidence', ...options });
+    expect(JSON.parse(serializeIntegratedSearchMcpResponse(source, { responseMode: 'evidence', ...options }))).toEqual(rest);
+    return rest;
+  };
+
+  test('取得の記録・URL と重なる値・いつも同じ値・説明文・ページの画像の URL を外し、ほかは残す', () => {
+    const out = respond(input(page()));
+    expect(out.results[0]).toEqual({
+      title: 'Fixture', url: 'https://example.com/article', snippet: 'search snippet', highlights: ['## Target\nAnswer evidence'], publishedTime: '2026-09-16T12:00:00Z',
+      siteName: 'Fixture Site', pageType: 'article', cached: false, textFragmentUrl: 'https://example.com/article#:~:text=Answer', author: 'Writer',
+    });
+    expect(out.realtime.items[0].media).toEqual(['https://pbs.example/1.jpg']);
+    expect(respond(input({ ...page(), source: 'x', contentStatus: 'metadata_only' })).results[0]).toMatchObject({ source: 'x', contentStatus: 'metadata_only' });
+  });
+
+  test('includeMedia: true のときは、ページの画像の URL も返す', () => {
+    expect(respond(input(page()), { includeMedia: true }).results[0]).toMatchObject({ ogImage: 'https://example.com/og.png', media: { type: 'video' } });
+    expect(respond(input(page()), { includeMedia: false }).realtime.items[0].media).toBeUndefined();
+  });
+
+  test('説明文は、ページの根拠が無いとき（取得の失敗・本文を取っていない）は残す', () => {
+    const { markdown: _markdown, highlights: _highlights, ...bare } = page();
+    for (const item of [bare, { ...page(), scrapeError: 'timeout' }, { ...page(), isSnippetFallback: true }]) expect(respond(input(item)).results[0].description).toBe('page description');
+  });
+
+  test('説明文は、ハイライトや Markdown があっても、ページの本文でなければ残す', () => {
+    const snippetOnly = { ...page(), highlights: [`${SNIPPET_EVIDENCE_PREFIX}search snippet`] };
+    const { highlights: _highlights, ...headerOnly } = { ...page(), markdown: '---\nsiteName: "Fixture Site"\n---', contentStatus: 'metadata_only' };
+    const blocked = { ...page(), highlights: undefined, markdown: 'HTTP 403 が返ったため、本文として扱いません。', contentStatus: 'unavailable' };
+    for (const item of [snippetOnly, headerOnly, blocked]) expect(respond(input(item)).results[0].description).toBe('page description');
+    expect(respond(input({ ...page(), contentStatus: 'structured_data' })).results[0].description).toBeUndefined();
+  });
+
+  test('空行と、表のマスの前後の空白を詰める。コードの中と、表のあとの空行は残す', () => {
+    const text = '## 料金\n\n前の文です。\n\n\n| 種類 | 料金 |\n| --- | --- |\n| 大人 |  1,000 円 |\n\n| 時間 |\n| --- |\n\n```js\na | b\n\nc\n```\n\n- 後の文です。';
+    const squeezed = '## 料金\n前の文です。\n|種類|料金|\n|---|---|\n|大人|1,000 円|\n\n|時間|\n|---|\n\n```js\na | b\n\nc\n```\n- 後の文です。';
+    expect(respond(input({ ...page(), highlights: [text] })).results[0].highlights).toEqual([squeezed]);
+    // 短いページで、ハイライトの代わりに返す全文も同じ
+    expect(respond(input({ ...page(), markdown: text, highlights: ['前の文です。'] })).results[0].markdown).toBe(squeezed);
+  });
+
+  test('空行を外して意味が変わるところは残す: コードの見本の中、見出しの下線に見える --- の前、字下げした表のあと', () => {
+    const squeeze = (text: string) => respond(input({ ...page(), highlights: [text] })).results[0].highlights[0];
+    // 囲みの中の ```python は閉じる行でない（情報の付いた行では閉じない）。長い囲みは、短い囲みでは閉じない
+    const sample = '```\n```python\na = 1\n\nb = 2\n```';
+    const nested = '````md\n```\na\n\nb\n```\n\nc\n````';
+    const tilde = '~~~\n```\n\na\n~~~';
+    for (const code of [sample, nested, tilde]) expect(squeeze(`前の文です。\n\n${code}\n\n後の文です。`)).toBe(`前の文です。\n${code}\n後の文です。`);
+    // 1 行の中で閉じた ``` は囲みでない
+    expect(squeeze('```npm i```\n\n次の文です。\n\nその次です。')).toBe('```npm i```\n次の文です。\nその次です。');
+    expect(squeeze('受付は 9 時です。\n\n---\n\n場所は 1 階です。')).toBe('受付は 9 時です。\n\n---\n場所は 1 階です。');
+    expect(squeeze('- 持ち物\n\n    | 品 | 数 |\n    | --- | --- |\n    | 傘 | 1 |\n\n表のあとの文です。')).toBe('- 持ち物\n|品|数|\n|---|---|\n|傘|1|\n\n表のあとの文です。');
+  });
+
+  test('頼まれた Markdown・X の投稿・full・verbose は変えない', () => {
+    const text = '# 本文\n\n| a | b |\n| --- | --- |';
+    expect(respond(input({ ...page(), markdown: text }), { explicitFormats: ['markdown'] }).results[0].markdown).toBe(text);
+    expect(respond(input({ ...page(), url: 'https://x.com/a/status/1', markdown: text })).results[0].markdown).toBe(text);
+    const source = input(page());
+    expect(respond(source, { responseMode: 'full' })).toEqual(source);
+    expect(respond(source, { verbose: true })).toEqual(source);
   });
 });
 

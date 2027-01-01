@@ -41,7 +41,7 @@ curl -s "${auth[@]}" -H 'Content-Type: application/json' \
 - 失敗は HTTP の 4xx / 5xx と、`{ error, code, status, retryable, details? }` の JSON（認証の 401、日次上限の 429、Origin の検査の 403、本文が 10MB を超える 413 も同じ形）。`retryable` が true のときだけ再試行する。
 - OpenAPI（`GET /openapi.json`、既定のモジュールで約 780KB）の各操作には、`operationId`・`tags`（カテゴリ）・共通のエラー応答・認証（Bearer と `X-API-Key`、キー未設定のサーバーは認証なし）を宣言している。スキーマは各操作の中に直接あり（`$ref` なし）、1 つの操作の定義だけで完結する。
 
-Python（標準ライブラリだけ）で、検索結果から題名と URL だけを出す例:
+Python（標準ライブラリだけ）で、検索結果の題名・URL・根拠だけを出す例:
 
 ```python
 import json, os, urllib.error, urllib.request
@@ -59,7 +59,8 @@ def sora(method, path, body=None):
         raise RuntimeError(e.read().decode())
 
 r = sora("POST", "/search/deep", {"query": "TypeScript 5.5 新機能", "limit": 3})
-print("\n\n".join(f"{x['title']}\n{x['url']}" for x in r["results"]))
+for x in r["results"]:                       # 根拠は highlights（検索語に合う節）か、短いページでは markdown（全文）
+    print(x["title"], x["url"], *(x.get("highlights") or [x.get("markdown") or x.get("snippet", "")]), sep="\n", end="\n\n")
 ```
 
 絞り込みと連鎖の例（検索結果から公式ドメインだけを選び、本文の先頭だけを出力する）:
@@ -83,12 +84,12 @@ v2.40.0 から型付き TypeScript クライアントを配っていた `GET /cl
 
 **固定で文脈に載る量（`tools/list`、`bun scripts/measure-context.ts`）**
 
-2026-12-26 に測り直した（説明から、スキーマにある既定値・上限の繰り返しと重複を消し、`annotations` と `search_laws` の `article` を足した後。2026-12-25 の値〔全ツールを見せるのを既定にし、instructions を、分野からツールへの対応表だけに縮めた後〕は、全 33 ツール 61,713・初期公開の 13 ツール 24,779・`instructions` 1,667。ここから後ろの前の値の「既定」は、最初に 13 ツールだけを見せる、今の `SORA_MCP_DEFER_TOOLS=true` のこと。2026-12-23 の値〔`browser_action`・`watch`・国の情報のツールなどの説明に、上限と返却の欄を足した後〕は既定 24,319・全ツール 61,624・`instructions` 8,989。2026-12-22 の値〔`check_regulations` に EUDR の引数、`check_product_compliance` に `tariff` を足し、文書・定義の点検の直しで、instructions・`search_tools` の案内・いくつかのツールの説明を直した後〕は既定 24,262・全ツール 60,917・`instructions` 8,989。2026-12-21 の値〔`lookup_hts` を `lookup_hs` にし、EU の `tariff` と質問の答えの引数〔`attrs`・`skip`〕を足した後〕は既定 24,035・全ツール 59,510・`instructions` 8,922。2026-12-20 の値〔`check_product_compliance` に `htsPrefix` を足した後〕は既定 23,468・全ツール 57,821・`instructions` 8,923。2026-12-17 の値〔REST の操作名が v4 までのツール名のままであることを、instructions と `search_tools` の案内に足した後〕は既定 23,326・全ツール 57,679・`instructions` 8,923。2026-12-06 の値〔4 回目の再監査の直しの後〕は既定 23,326・全ツール 57,681・`instructions` 8,792。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
+2027-01-01 に測り直した（`highlightMaxCount` と `search_deep` の `includeMedia` の説明を直した後。2026-12-26 の値〔説明から、スキーマにある既定値・上限の繰り返しと重複を消し、`annotations` と `search_laws` の `article` を足した後〕は、全 33 ツール 59,490・初期公開の 13 ツール 23,260・`instructions` 1,667。2026-12-25 の値〔全ツールを見せるのを既定にし、instructions を、分野からツールへの対応表だけに縮めた後〕は、全 33 ツール 61,713・初期公開の 13 ツール 24,779・`instructions` 1,667。ここから後ろの前の値の「既定」は、最初に 13 ツールだけを見せる、今の `SORA_MCP_DEFER_TOOLS=true` のこと。2026-12-23 の値〔`browser_action`・`watch`・国の情報のツールなどの説明に、上限と返却の欄を足した後〕は既定 24,319・全ツール 61,624・`instructions` 8,989。2026-12-22 の値〔`check_regulations` に EUDR の引数、`check_product_compliance` に `tariff` を足し、文書・定義の点検の直しで、instructions・`search_tools` の案内・いくつかのツールの説明を直した後〕は既定 24,262・全ツール 60,917・`instructions` 8,989。2026-12-21 の値〔`lookup_hts` を `lookup_hs` にし、EU の `tariff` と質問の答えの引数〔`attrs`・`skip`〕を足した後〕は既定 24,035・全ツール 59,510・`instructions` 8,922。2026-12-20 の値〔`check_product_compliance` に `htsPrefix` を足した後〕は既定 23,468・全ツール 57,821・`instructions` 8,923。2026-12-17 の値〔REST の操作名が v4 までのツール名のままであることを、instructions と `search_tools` の案内に足した後〕は既定 23,326・全ツール 57,679・`instructions` 8,923。2026-12-06 の値〔4 回目の再監査の直しの後〕は既定 23,326・全ツール 57,681・`instructions` 8,792。2026-12-03 の値〔再監査の直しの後〕は既定 23,326・全ツール 57,669・`instructions` 8,792。2026-12-01 の値〔いつも空の欄を消し、説明を直した後〕は既定 23,283・全ツール 57,533・`instructions` 8,792。2026-11-12 の値〔MCP のツールを 33 個にまとめた後〕は既定 23,060・全ツール 57,232・`instructions` 8,685。2026-11-11 の値は既定（14 ツール）22,273・全ツール（53 ツール）63,607・`instructions` 8,989）。
 
 | | 文字数 |
 |---|---|
-| 既定（全 33 ツール） | 59,490 |
-| `SORA_MCP_DEFER_TOOLS=true`（初期公開の 13 ツール） | 23,260 |
+| 既定（全 33 ツール） | 59,493 |
+| `SORA_MCP_DEFER_TOOLS=true`（初期公開の 13 ツール） | 23,272 |
 | `instructions` | 1,667 |
 
 `search_tools` の応答（クエリ「住所」）: 既定 880、`names` 578、`summary` 825、`schema` 3,844 文字（末尾の案内に、REST の同じ名前の操作が MCP のモードを持たないことの一文を足した。前の値は既定 776、`names` 474、`summary` 721、`schema` 3,744〔REST の操作名の一文を足した後〕。その前は既定 681、`names` 377、`summary` 626、`schema` 3,649。その前は既定 649、`names` 390、`summary` 594、`schema` 2,624。当たるのは `get_place_info`・`search_poi`・`lookup_address`）。

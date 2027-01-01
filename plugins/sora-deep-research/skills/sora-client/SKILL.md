@@ -58,12 +58,14 @@ def sora(method, path, body=None):
         raise RuntimeError(e.read().decode())
 
 r = sora("POST", "/search/deep", {"query": "TypeScript 5.5 新機能", "limit": 3})
-print("\n\n".join(f"{x['title']}\n{x['url']}" for x in r["results"]))
+for x in r["results"]:                       # 根拠は highlights（検索語に合う節）か、短いページでは markdown（全文）
+    print(x["title"], x["url"], *(x.get("highlights") or [x.get("markdown") or x.get("snippet", "")]), sep="\n", end="\n\n")
 ```
 
 ## 絞り方の原則
 
 - 結果を丸ごと出力しない。題名・URL・要点など、判断に要る項目だけ出す（`jq` や、各言語の JSON 処理で選ぶ）。
+- `/search/deep` の既定の応答（`responseMode: "evidence"`）は、MCP の `search_deep` と同じ形。根拠は `highlights` か `markdown` のどちらかに入り、`domain`・`ogImage` など回答に使わない欄は無い（`description` は、本文の根拠が無い結果にだけ付く）。全部の欄と、本文中の画像の URL が要るときは `responseMode: "full"`、`ogImage`・`media` だけ要るときは `includeMedia: true` を付ける。
 - 複数の呼び出しはコードで連鎖させる（検索 → 絞り込み → 本文取得）。途中の結果はモデルに戻さない。
 - 失敗は HTTP の 4xx / 5xx と、`{ error, code, status, retryable, details? }` の JSON。`retryable` が true のときだけ、間を置いて再試行する。400 は入力の誤りなので、`GET /tools/<name>` のスキーマと突き合わせて直す。
 - 一覧にある `name` は、OpenAPI の `operationId` と同じ。`GET /openapi.json` は約 780KB あるので、全体は読まない。

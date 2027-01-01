@@ -14,6 +14,7 @@
  */
 
 import { buildSchedule } from './events.js';
+import { isSnippetEvidence } from './highlight_surface.js';
 
 export interface CompactResponseOptions {
   verbose?: boolean;
@@ -192,13 +193,13 @@ export function formatCompactIntegratedSearchResponse<
   const out: Record<string, any> = { ...merged };
   const schedule = Array.isArray(out.results) ? buildSchedule(out.results, options.now) : [];
   if (Array.isArray(out.results)) {
-    // 別ページでも同じハイライト（PC版とスマホ版など）は2回目以降を参照先 URL に置き換える
+    // 別ページでも同じハイライト（PC版とスマホ版など）は2回目以降を参照先 URL に置き換える。検索結果の抜粋から作ったハイライトは、参照先にも根拠が無いので置き換えない
     const firstUrlByHighlights = new Map<string, string>();
     out.results = out.results.map((item: Record<string, any>) => {
       const compact = stripInternalItemKeys(item);
       // 予定は schedule に全て入っているため、ページごとの events は重複として外す
       if (schedule.length > 0) delete compact.events;
-      if (!Array.isArray(compact.highlights) || compact.highlights.length === 0) return compact;
+      if (!Array.isArray(compact.highlights) || compact.highlights.length === 0 || isSnippetEvidence(compact.highlights)) return compact;
       const key = JSON.stringify(compact.highlights);
       const firstUrl = firstUrlByHighlights.get(key);
       if (firstUrl === undefined) {

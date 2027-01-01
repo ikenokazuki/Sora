@@ -4,7 +4,7 @@ import { omitHighlightsInContent } from '../highlight_surface.js';
 import { formatCompactScrapeResult } from '../response_cleaner.js';
 import { SEARCH_WEB_INPUT_SHAPE, searchWebWithFormats } from '../search_web_formats.js';
 import { serializeIntegratedSearchMcpResponse } from '../integrated_search_host_response.js';
-import { ANNOTATE_TEMPORAL_FIELD, INTEGRATED_SEARCH_INPUT_SHAPE, MAP_SINCE_DESCRIPTION, MAP_UNTIL_DESCRIPTION, SCRAPE_BATCH_MAX_CHARS, SCRAPE_HEADERS_FIELD, SCRAPE_INCLUDE_MEDIA_FIELD, SCRAPE_MASK_PII_FIELD, SCRAPE_MODE_FIELD, SCRAPE_RESPONSE_MODE_FIELD, ScrapeFormatSchema, type ScrapeResult } from '../types.js';
+import { ANNOTATE_TEMPORAL_FIELD, HIGHLIGHT_MAX_COUNT_FIELD, INTEGRATED_SEARCH_INPUT_SHAPE, MAP_SINCE_DESCRIPTION, MAP_UNTIL_DESCRIPTION, SCRAPE_BATCH_MAX_CHARS, SCRAPE_HEADERS_FIELD, SCRAPE_INCLUDE_MEDIA_FIELD, SCRAPE_MASK_PII_FIELD, SCRAPE_MODE_FIELD, SCRAPE_RESPONSE_MODE_FIELD, ScrapeFormatSchema, type ScrapeResult } from '../types.js';
 import { SocialPlatformSchema } from '../services/country_intel/types.js';
 import { errorMessage } from '../errors.js';
 import { defaultXDetailProvider, fetchXPostDetail } from '../services/x_detail.js';
@@ -74,13 +74,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
         .describe('base64 の画像を [画像: alt] に置き換えず残すか。url のときだけ').meta({ default: false }),
       includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
       annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
-      highlightMaxCount: z
-        .number()
-        .int()
-        .min(1)
-        .max(10)
-        .optional()
-        .describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
+      highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
     },
     async (args) => {
       // 引数の mode（auto・fast・browser）とは別。url か urls かで決まる（空の urls は指定なし）
@@ -203,13 +197,7 @@ export function registerWebTools(context: ToolRegistrationContext): void {
       query: z.string().optional().describe('巡回ページからハイライトを抽出するキーワード'),
       responseMode: SCRAPE_RESPONSE_MODE_FIELD,
       annotateTemporal: ANNOTATE_TEMPORAL_FIELD,
-      highlightMaxCount: z
-        .number()
-        .int()
-        .min(1)
-        .max(10)
-        .optional()
-        .describe('ハイライトの件数。省略時は上位 3 件と、合計約 1,600 字に収まる節（8 件まで）、拾えていない検索語の節 1 つ'),
+      highlightMaxCount: HIGHLIGHT_MAX_COUNT_FIELD,
       includeMedia: SCRAPE_INCLUDE_MEDIA_FIELD,
     },
     async (args) => {

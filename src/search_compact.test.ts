@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { SNIPPET_EVIDENCE_PREFIX } from './highlight_surface.js';
 import { searchYahooRealtime } from './services/yahoo.js';
 import {
   formatCompactRealtimeResponse,
@@ -408,6 +409,15 @@ describe('formatCompactIntegratedSearchResponse', () => {
     expect(compact.results[1].markdown).toBe('nav');
     expect(compact.results[2].highlights).toEqual(['other']);
     expect(formatCompactIntegratedSearchResponse(response, { verbose: true }).results[1].highlights).toEqual(hl);
+  });
+
+  test('highlights made from the search snippet are not replaced by a pointer (the other page holds no evidence either)', () => {
+    const highlights = [`${SNIPPET_EVIDENCE_PREFIX}公式サイトです。`];
+    const compact: any = formatCompactIntegratedSearchResponse({ count: 2, results: [
+      { url: 'https://example.com/a', highlights, description: '駐車場は 120 台' },
+      { url: 'https://example.com/b', highlights: [...highlights], description: '料金は 800 円' },
+    ] });
+    expect(compact.results[1]).toEqual({ url: 'https://example.com/b', highlights, description: '料金は 800 円' });
   });
 
   test('similar posts with different IDs survive unconditional identity merging', () => {
