@@ -2,12 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import {
   checkTrackingNegative,
   checkTrackingNoCreds,
-  checkProviderItems, checkTrackingResult, checkYoutubeTranscript, classifyProviderError, classifySocialFetch, mcpJson, mustContain, mustHaveItems, secretOrUnverified,
+  TOOL_CASES, checkProviderItems, checkTrackingResult, checkYoutubeTranscript, classifyProviderError, classifySocialFetch, mcpJson, mustContain, mustHaveItems, secretOrUnverified,
 } from './catalog.js';
 import {
   collectKnownCaseIds, gateExit, isGatePass, nonPassLines, redact, registerSecrets, summarize, toJUnit, toMarkdown, validateCasesJson,
 } from './report.js';
 import { ProviderHttpError, ProviderNetworkError } from '../../src/services/country_intel/provider_registry.js';
+import { XDetailUpstreamError } from '../../src/services/x_detail.js';
 import { LiveBlocked, LiveRetryFail, LiveFail, LiveUnavailable, LiveUnverified } from './types.js';
 import { classifyRestStatus, parseArgs, providerRetryDelay } from './run.js';
 
@@ -180,6 +181,16 @@ describe('flaky external sources are told apart from real breakage', () => {
     await expect(mcpJson(callWith('POI search error: OpenPOI request failed: The operation timed out.'), 'search_poi', {}, 1000)).rejects.toThrow(LiveUnavailable);
     await expect(mcpJson(callWith('Lyrics error: Request failed: ECONNRESET'), 'get_lyrics', {}, 1000)).rejects.toThrow(LiveUnavailable);
     await expect(mcpJson(callWith('schema mismatch: field x missing'), 'search_poi', {}, 1000)).rejects.toThrow(LiveFail);
+  });
+
+  // FxTwitter は、X から読めなかったときも 404 を返す。2027-01-01 に、この一時的な失敗でイメージの公開が止まった
+  test('fetch.xpost: a post that FxTwitter could not read is unavailable; a missing post or an unknown answer still fails', async () => {
+    const check = TOOL_CASES.find((c) => c.id === 'fetch.xpost')!;
+    const run = (text: string) => check.run({ ...(callWith(text) as object), secrets: { getCase: () => undefined } } as never);
+    const upstream = (detail: string) => `X post fetch error: ${new XDetailUpstreamError(detail).message}`;
+    await expect(run(upstream('HTTP 404。投稿が無いとは限りません'))).rejects.toThrow(LiveUnavailable);
+    await expect(run(upstream('FxTwitter answered without a post'))).rejects.toThrow(LiveFail);
+    await expect(run('X post not found: not_found')).rejects.toThrow(LiveFail);
   });
 
   test('a social fetch that could not read the post says why, instead of "missing anchors"', () => {

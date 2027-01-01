@@ -2097,12 +2097,14 @@ export async function fetchTweetsForUrlOrUser(
   if (statusId) {
     try {
       const detail = await defaultXDetailProvider.fetchStatus(statusId, { noCache: options.noCache });
-      if (detail?.text) {
+      // 画像・動画だけの投稿は、その URL を本文にする
+      const body = detail?.text || detail?.media?.join('\n');
+      if (detail && body) {
         const author = detail.author
           ? `${detail.author.name} (@${detail.author.screenName})`
           : handle ? `@${handle}` : 'X User';
-        const title = options.contextTitle || `${author} on X: "${detail.text.slice(0, 50)}..."`;
-        const markdown = `# ${title}\n\nURL: ${urlOrHandle}\nAuthor: ${author}\n\n${detail.text}`;
+        const title = options.contextTitle || `${author} on X${detail.text ? `: "${detail.text.slice(0, 50)}..."` : ''}`;
+        const markdown = `# ${title}\n\nURL: ${urlOrHandle}\nAuthor: ${author}\n\n${body}`;
         return {
           title,
           content: markdown.trim(),

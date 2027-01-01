@@ -8,6 +8,8 @@
  *   stores a post only after it has sent the whole answer, so giving up earlier makes every retry start over.
  *   Upstream failures throw XDetailUpstreamError
  *   (the realtime enrichment stays fail-soft; the direct fetch reports them as upstream errors)
+ * - FxTwitter answers 404 both for a missing post and when it could not read X. Only X's own embed endpoint
+ *   (oEmbed) saying 404 makes a post "not found"
  * - Disabled if SORA_X_DETAIL_PROVIDER=off
  */
 
@@ -23,6 +25,7 @@ import { parseRetryAfterMs } from './yahoo_realtime_api.js';
 
 export interface XPostDetail {
   statusId: string;
+  /** 画像・動画だけの投稿では空 */
   text: string;
   isNoteTweet?: boolean;
   author?: {
@@ -35,7 +38,7 @@ export interface XPostDetail {
 }
 
 export interface XPostDetailProvider {
-  /** 見つからない・検証できない投稿は null。提供元の失敗（5xx・429・時間切れ・通信の失敗）は XDetailUpstreamError で投げる。noCache はキャッシュを読まない */
+  /** 見つからない・検証できない投稿は null。提供元の失敗（X にはある投稿の 404・429・5xx・時間切れ・通信の失敗）は XDetailUpstreamError で投げる。noCache はキャッシュを読まない */
   fetchStatus(statusId: string, options?: { noCache?: boolean }): Promise<XPostDetail | null>;
 }
 
@@ -45,6 +48,22 @@ export class XDetailUpstreamError extends Error {
   constructor(message: string, readonly retryAfterMs?: number) {
     super(`FxTwitter から投稿を取得できませんでした（${message}）。時間をおいて再試行してください`);
     this.name = 'XDetailUpstreamError';
+  }
+}
+
+/**
+ * 投稿が X に無いか。X の公式の埋め込み（oEmbed）が 404 を返したときだけ true。
+ * 確かめられないとき（断られた・時間切れ）は false にして、やり直せる失敗として返す
+ */
+async function isMissingOnX(statusId: string, timeoutMs: number): Promise<boolean> {
+  try {
+    const url = `https://publish.x.com/oembed?omit_script=1&url=${encodeURIComponent(`https://x.com/i/status/${statusId}`)}`;
+    const { response } = await fetchWithSafeRedirects(url, Math.max(1, timeoutMs), 2, { Accept: 'application/json' });
+    await response.body?.cancel().catch(() => {});
+    return response.status === 404;
+  } catch (err) {
+    if (err instanceof ResourceBusyError) throw err;
+    return false;
   }
 }
 
@@ -97,22 +116,24 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
       if (doubleCheck) return doubleCheck;
 
       try {
+        const startedAt = Date.now();
         const url = `${this.base}/2/status/${statusId}`;
         // 指紋・間隔・SSRF検証は http_fetcher に集約。独自UAは付けない。
         const { response: res } = await fetchWithSafeRedirects(url, this.timeoutMs, 2, { Accept: 'application/json' });
 
         if (!res.ok) {
           await res.body?.cancel().catch(() => {});
-          // 5xx・429 は提供元の失敗。ほかの 4xx（404 など）は、見つからない・見られない投稿
-          if (res.status >= 500 || res.status === 429) throw new XDetailUpstreamError(`HTTP ${res.status}`, parseRetryAfterMs(res.headers.get('retry-after')));
-          return null;
+          // 400（投稿の番号でない）・401（非公開）は、見られない投稿。404 は、X にも無いときだけ。ほかは提供元の失敗
+          if (res.status === 400 || res.status === 401) return null;
+          if (res.status === 404 && (await isMissingOnX(statusId, this.timeoutMs - (Date.now() - startedAt)))) return null;
+          throw new XDetailUpstreamError(`HTTP ${res.status}${res.status === 404 ? '。投稿が無いとは限りません' : ''}`, parseRetryAfterMs(res.headers.get('retry-after')));
         }
 
         const data = (await readJsonWithLimit(res, DEFAULT_MAX_BODY_BYTES, { timeoutMs: this.timeoutMs })) as any;
         // Support both FxTwitter v2 { tweet: ... } and { status: ... } envelopes
         const tweetObj = data?.tweet || data?.status || data;
-        // 投稿（id のある欄）の無い応答（保守・エラーの知らせ）は、見つからない投稿にせず、提供元の失敗にする（再監査 5 回目）
-        if (!tweetObj || typeof tweetObj !== 'object' || (tweetObj.id === undefined && tweetObj.status_id === undefined)) {
+        // 投稿（id と text の欄）の無い応答（保守・エラーの知らせ）は、見つからない投稿にせず、提供元の失敗にする（再監査 5 回目）
+        if (!tweetObj || typeof tweetObj !== 'object' || (tweetObj.id === undefined && tweetObj.status_id === undefined) || typeof tweetObj.text !== 'string') {
           throw new XDetailUpstreamError('FxTwitter answered without a post');
         }
 
@@ -122,11 +143,7 @@ export class FxTwitterDetailProvider implements XPostDetailProvider {
           return null;
         }
 
-        const text = typeof tweetObj.text === 'string' ? tweetObj.text.trim() : '';
-        if (!text) {
-          return null;
-        }
-
+        const text = tweetObj.text.trim();
         const isNoteTweet = Boolean(tweetObj.is_note_tweet || tweetObj.note_tweet);
         const mediaUrls: string[] = [];
 

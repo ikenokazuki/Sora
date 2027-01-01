@@ -79,7 +79,7 @@ describe('single-flight の合流は、利用者ごと', () => {
         async fetch(request) {
           seen.push(new URL(request.url).pathname);
           await Bun.sleep(100);
-          return new Response('', { status: 404 });
+          return new Response('', { status: 401 }); // 見られない投稿（404 だと、X の公式の埋め込みにも尋ねる）
         },
       });
     });
