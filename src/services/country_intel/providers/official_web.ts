@@ -1,5 +1,6 @@
 import { normalizeEvidence } from '../evidence.js';
 import type { ProviderInput, AcquisitionItem, CountryIntelProvider } from '../provider_registry.js';
+import { splitFrontMatter } from '../../../front_matter.js';
 import { ResourceBusyError } from '../../../errors.js';
 import { rethrowIfBusy } from '../provider_http.js';
 import { ProviderHttpError, ProviderNetworkError } from '../provider_registry.js';
@@ -76,7 +77,7 @@ export function articleBlocks(markdown: string, maxChars = 12000): { blocks: { i
 
 /** アクセス遮断ページやメタデータだけのページを記事本文として採用しない。 */
 export function isUsefulArticleText(markdown: string): boolean {
-  const body = markdown.trim().replace(/^---\s*\n[\s\S]*?\n---\s*/u, '').trim();
+  const body = splitFrontMatter(markdown.trim()).body.trim();
   if (!body) return false;
   return !/^(?:#{1,6}\s*)?(?:why have i been blocked\?|access denied|attention required!?|403 forbidden|verify you are human|just a moment\b)/iu.test(body);
 }

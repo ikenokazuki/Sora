@@ -1,3 +1,5 @@
+import { splitFrontMatter } from '../front_matter.js';
+
 /**
  * Markdown 本文の節への切り分けと、問いから語を選ぶ処理。
  * 段落の点数（hierarchical_bm25 の scorePassage）とハイライト（enrichment の extractQueryHighlightDetails）、
@@ -115,15 +117,20 @@ function dropNavParagraphs(lines: string[]): string[] {
   return out;
 }
 
+/** 見出しの道筋（A > B）に入れる、親の見出しの字数の上限。長い親を節の数だけくり返すと、時間も字数も「長さ × 節の数」になる */
+const PARENT_HEADING_MAX_CHARS = 300;
+const shortParent = (heading: string) => (heading.length > PARENT_HEADING_MAX_CHARS ? `${heading.slice(0, PARENT_HEADING_MAX_CHARS)}…` : heading);
+
 /**
  * Markdown 本文を見出し (H1〜H6) 単位でセクションに分割
  * コードブロック (```) 内の見出し記号 (#) を安全に保護
+ * headingText は、見出しの文を整える処理（見出しごとに 1 回だけ呼ぶ）
  */
-export function parseMarkdownSections(markdown: string): ParsedSection[] {
+export function parseMarkdownSections(markdown: string, headingText: (heading: string) => string = (heading) => heading): ParsedSection[] {
   if (!markdown) return [];
 
   // 1. YAML Frontmatter (--- ... ---) を本文ハイライト候補から除外
-  let cleaned = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n*/, '');
+  let cleaned = splitFrontMatter(markdown).body;
   // 2. システム付与のパンくず・イベント階層行 (> 📍 **階層**: ... 等) からルートタイトルを抽出
   // 行ごとに読み、最後の区切り（> › \）の後ろの字を取る（最後の区間が空の行は飛ばす）。
   // 正規表現で読むと、区切りの多い行や、失敗する行の並びで組み合わせが増えて長く止まった。前の正規表現は、行が区切りで終わると
@@ -134,7 +141,7 @@ export function parseMarkdownSections(markdown: string): ParsedSection[] {
     const m = /^>[^\S\r\n]*📍[^\S\r\n]*\*\*階層\*\*:(.*)$/.exec(line);
     const last = m?.[1].split(/[>›\\]/).pop()?.trim();
     if (last) {
-      rootContext = last;
+      rootContext = shortParent(last);
       break;
     }
   }
@@ -216,7 +223,9 @@ export function parseMarkdownSections(markdown: string): ParsedSection[] {
         while (headingStack.length > 0 && headingStack[headingStack.length - 1].level >= level) {
           headingStack.pop();
         }
-        headingStack.push({ level, heading: rawTitle });
+        const parent = headingStack.at(-1);
+        if (parent) parent.heading = shortParent(parent.heading);
+        headingStack.push({ level, heading: headingText(rawTitle) });
 
         currentLevel = level;
         currentHeading = headingStack.map((h) => h.heading).join(' > ');

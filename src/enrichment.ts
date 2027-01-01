@@ -34,7 +34,7 @@ import { INTENT_ATTRIBUTE_TERMS_LIST } from './retrieval/lexicons/temporal.js';
 
 import { estimateTokens } from './text_tokens.js';
 import { errorKind } from './errors.js';
-import { MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages } from './markdown_links.js';
+import { condenseMarkdown, MD_DEST, markdownLinkChars, removeJsLinks, replaceDataImages, replaceMarkdownImages } from './markdown_links.js';
 export { estimateTokens, replaceMarkdownImages };
 
 /** Markdown 構文（コードブロックやテーブル）を壊さずに安全に切り詰める */
@@ -254,8 +254,19 @@ const LOW_SCORE_RATIO = 0.25;
 // 候補にする（長い段落は文でまとめる）。答えが窓の外の段落にあるのを拾う。選んだ窓と塊は節ごとに 1 つのハイライトにまとめる。
 // 文で切れずにこの 2 倍を超えた塊（. や ．で文を終える英語・論文の段落など）は候補にしない（先頭 3 件は字数を確かめないので、目安を大きく超える）
 const SPLIT_CHUNK_CHARS = 300;
+// 表の節は窓で切らないが、この字数を超えたら、書き出しと、点の高い行・段落だけにする（1 つの大きな表が、応答の大半を使うことがあった）
+const TABLE_MAX_CHARS = 3000;
+// ハイライトに残すリンクの URL の長さの上限（これより長い URL は、検索語を含むリンクでも外す）
+const HIGHLIGHT_LINK_MAX_CHARS = 160;
 // MMR の重み λ（1 に近いほど関連度を重んじ、0 に近いほど重複を避ける）
 const MMR_LAMBDA = 0.7;
+
+/** 根拠として返す本文から、画像とリンクの URL を外す。続きを開く手がかりになる、検索語を含むリンクの URL は残す */
+export function evidenceCondenser(query: string): (markdown: string) => string {
+  const linkWords = coverageWords(query).filter((word) => word.length >= 2);
+  const keepLink = (label: string, url: string) => url.length <= HIGHLIGHT_LINK_MAX_CHARS && linkWords.some((word) => label.toLowerCase().includes(word));
+  return (markdown) => condenseMarkdown(markdown, keepLink);
+}
 
 export interface QueryHighlightDetailsOptions {
   publishedTime?: string;
@@ -293,7 +304,11 @@ export function extractQueryHighlightDetails(
   const terms = extractTermsWithBigrams(query);
   // 節の切り分けは parseMarkdownSections（先頭のメタデータ・「📍 階層」「📅」の目印の行・リンク先のホストが多いリンクだけの段落（言語の一覧など）を外し、
   // リストの中の見出しも見出しとして扱う）
-  const sections = parseMarkdownSections(content);
+  // 点を付ける前に、画像とリンクの URL を外す（URL が字数の目安を使い、答えの節が外れていた）
+  const condense = evidenceCondenser(query);
+  const sections = parseMarkdownSections(content, (heading) => condenseMarkdown(heading))
+    .map((sec) => ({ ...sec, fullText: condense(sec.fullText) }))
+    .filter((sec) => sec.fullText);
   const blocks: HeadingBlock[] = sections.map((sec) => {
     const headingPath = sec.heading ? sec.heading.split(' > ') : [];
     return { headingPath, nearestHeading: headingPath[headingPath.length - 1] ?? '', depth: sec.headingLevel, body: sec.fullText };
@@ -353,6 +368,9 @@ export function extractQueryHighlightDetails(
       win = dinkelbachOptimalWindow(block.body, terms, blocks, { leadChars: WINDOW_LEAD_CHARS });
       snippetBody = win.withLead;
       similarityText = win.passage;
+    } else if (block.body.length > TABLE_MAX_CHARS && !block.body.includes('```')) {
+      snippetBody = trimTableSection(block.body, (text) => scorePassage({ ...block, body: text }, terms, blocks));
+      similarityText = snippetBody;
     }
 
     const headingPrefix = block.headingPath.length > 0
@@ -518,22 +536,48 @@ function mergeSectionParts<T extends { block: HeadingBlock; snippet: string; par
     done.add(c.block);
     const parts = sel.filter((x) => x.part && x.block === c.block).map((x) => x.part!);
     if (parts.length === 1 && !parts[0].chunk) { out.push(c); continue; }
-    const body = c.block.body;
-    const spans = [[0, parts[0].leadEnd] as [number, number], ...parts.map((p) => p.span)].sort((x, y) => x[0] - y[0]);
-    let text = '';
-    let end = 0;
-    for (const [a, b] of spans) {
-      if (b <= end) continue;
-      // 重なり・空白だけの間はそのままつなぐ
-      text += a <= end || !body.slice(end, a).trim() ? body.slice(end, b) : ` ... ${body.slice(a, b)}`;
-      end = b;
-    }
+    const text = joinSpans(c.block.body, [[0, parts[0].leadEnd], ...parts.map((p) => p.span)]);
     out.push({ ...c, snippet: `${c.part.prefix}${text.trim()}`.trim() });
   }
   return out;
 }
 
-/** 本文を [開始, 終了) の塊に分ける: 空行で区切った段落を前から max 字までまとめる。max 字を超える段落は文（。！？!? と改行で区切る）を max 字までまとめてから */
+/** 本文の区間を、本文の順につなぐ。重なりと空白だけの間はそのまま、離れたところは ...（後ろが表の行なら、... だけの行）でつなぐ */
+function joinSpans(body: string, spans: Array<[number, number]>): string {
+  let text = '';
+  let end = 0;
+  for (const [a, b] of spans.sort((x, y) => x[0] - y[0])) {
+    if (b <= end) continue;
+    if (a <= end || !body.slice(end, a).trim()) text += body.slice(end, b);
+    else text = `${body[a] === '|' ? `${text.trimEnd()}\n...\n` : `${text} ... `}${body.slice(a, b)}`;
+    end = b;
+  }
+  return text;
+}
+
+/** 表の見出しの行と、その下の区切りの行 */
+const TABLE_HEAD_RE = /^\|[^\n]*\n\|[ :|-]*\n/gm;
+
+/** 長い表の節を、書き出しと、点の高い行・段落だけにする（TABLE_MAX_CHARS 字まで。いちばん良いものは、長くても入れる）。表の行には、その表の見出しの行も付ける */
+function trimTableSection(body: string, scoreOf: (text: string) => number): string {
+  const heads = [...body.matchAll(TABLE_HEAD_RE)].map((m) => [m.index, m.index + m[0].length] as [number, number]);
+  const lead = body.lastIndexOf('\n', WINDOW_LEAD_CHARS) + 1;
+  const kept: Array<[number, number]> = [[0, lead]];
+  let used = lead;
+  const chunks = chunkSpans(body, SPLIT_CHUNK_CHARS).map((span) => ({ span, score: scoreOf(body.slice(...span).trim()) }));
+  for (const { span } of chunks.sort((x, y) => y.score - x.score)) {
+    const head = body[span[0]] === '|' ? heads.findLast(([start]) => start <= span[0]) : undefined;
+    const added = head && !kept.includes(head) ? [head, span] : [span];
+    const chars = added.reduce((n, [a, b]) => n + b - a, 0);
+    if (kept.length > 1 && used + chars > TABLE_MAX_CHARS) continue;
+    used += chars;
+    kept.push(...added);
+  }
+  const rest = body.slice(Math.max(...kept.map(([, end]) => end))).trim();
+  return `${joinSpans(body, kept).trim()}${rest ? '\n...' : ''}`;
+}
+
+/** 本文を [開始, 終了) の塊に分ける: 空行で区切った段落を前から max 字までまとめる。max 字を超える段落は文（。！？!? と改行で区切る。表の行は 1 行のまま）を max 字までまとめてから */
 function chunkSpans(body: string, max: number): Array<[number, number]> {
   const pieces: Array<[number, number]> = [];
   let start = 0;
@@ -541,7 +585,7 @@ function chunkSpans(body: string, max: number): Array<[number, number]> {
     const end = m ? m.index! : body.length;
     const para = body.slice(start, end);
     if (para.length <= max) pieces.push([start, end]);
-    else pieces.push(...packSpans([...para.matchAll(/[^。！？!?\r\n]+[。！？!?\r\n]*/g)].map((x) => [start + x.index!, start + x.index! + x[0].length] as [number, number]), max));
+    else pieces.push(...packSpans([...para.matchAll(/^\|[^\n]*\n?|[^。！？!?\r\n]+[。！？!?\r\n]*/gm)].map((x) => [start + x.index!, start + x.index! + x[0].length] as [number, number]), max));
     if (m) start = m.index! + m[0].length;
   }
   return packSpans(pieces, max).filter(([a, b]) => body.slice(a, b).trim());
@@ -564,7 +608,7 @@ function isTableOrCode(body: string): boolean {
 }
 
 /** 取りこぼしを確かめる検索語: Segmenter の語（1 字の語も含む）。ひらがなだけの語と記号は除く */
-function coverageWords(query: string): string[] {
+export function coverageWords(query: string): string[] {
   const out = new Set<string>();
   for (const seg of new Intl.Segmenter('ja', { granularity: 'word' }).segment(query)) {
     const w = seg.segment.toLowerCase().trim();
@@ -1012,64 +1056,6 @@ export function rerankByDeepEvidence<T extends {
   });
 }
 
-
-/**
- * W3C Scroll to Text Fragment URL 生成 (Chromium / Google 標準)
- * 形式: https://example.com/page#:~:text=[prefix-,]textStart[,textEnd][,-suffix]
- */
-export function generateTextFragmentUrl(baseUrl: string, snippet: string): string {
-  if (!baseUrl || !snippet) return baseUrl;
-
-  // 1. Markdown 記法・見出し・装飾文字・制御文字をパージ
-  const cleanSnippet = snippet
-    .replace(/^#{1,6}\s+/gm, '')
-    .replace(/[*_`~[\]()]/g, ' ')
-    .replace(/〈|〉|■|・|👏|×\d+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  if (cleanSnippet.length < 5) return baseUrl;
-
-  // 2. 句点・改行・記号で文を分割し、意味のある開始フレーズと終了フレーズを抽出
-  const sentences = cleanSnippet
-    .split(/[。！？!?\n]/)
-    .map((s) => s.trim())
-    .filter((s) => s.length >= 4);
-
-  let textStart = '';
-  let textEnd = '';
-
-  if (sentences.length === 0) {
-    textStart = cleanSnippet.slice(0, 30).trim();
-  } else if (sentences.length === 1) {
-    const s = sentences[0];
-    if (s.length <= 40) {
-      textStart = s;
-    } else {
-      textStart = s.slice(0, 20).trim();
-      textEnd = s.slice(-20).trim();
-    }
-  } else {
-    textStart = sentences[0].slice(0, 25).trim();
-    textEnd = sentences[sentences.length - 1].slice(-25).trim();
-  }
-
-  try {
-    const urlObj = new URL(baseUrl);
-    urlObj.hash = '';
-
-    const startEncoded = encodeURIComponent(textStart);
-    let fragment = `#:~:text=${startEncoded}`;
-    if (textEnd && textEnd !== textStart) {
-      const endEncoded = encodeURIComponent(textEnd);
-      fragment += `,${endEncoded}`;
-    }
-
-    return `${urlObj.href}${fragment}`;
-  } catch {
-    return baseUrl;
-  }
-}
 
 /**
  * 高速インメモリ品質スコアリング

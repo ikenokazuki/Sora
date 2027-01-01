@@ -239,7 +239,7 @@ test('公式 X アカウントの探索が順番・予算で断られても、�
 // 以前は、X の検索の失敗（realtime: { count: 0 }。誤りの印なし）・古い Web の結果・読めなかった動画を含む応答を、共有のキャッシュに 30 分入れていた
 describe('欠けた結果（X の失敗・古い Web・読めなかった動画）は、degraded で知らせ、短くだけキャッシュする', () => {
   const ttlOf = (spy: ReturnType<typeof spyOn>, query: string) =>
-    (spy.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v14:${query}:`))?.[3];
+    (spy.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v15:${query}:`))?.[3];
 
   test('X の検索の失敗', async () => {
     stubWebSearch('degraded-realtime');
@@ -395,7 +395,7 @@ describe('X の投稿の代わりのページ（警告つき）を含む応答�
     try {
       const r = await search(query);
       expect(r.results[0].warnings?.some((w: string) => w.includes('FxTwitter'))).toBe(true);
-      const ttl = (set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v14:${query}:`))?.[3];
+      const ttl = (set.mock.calls as unknown[][]).find((c) => String(c[1]).startsWith(`search:integrated:v15:${query}:`))?.[3];
       expect(ttl).toBe(CACHE_TTL_EMPTY);
     } finally {
       set.mockRestore();

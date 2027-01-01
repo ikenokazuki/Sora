@@ -28,6 +28,7 @@ import { stripMarkdownLinks } from './markdown_links.js';
 import { hasMeaningfulPageContent } from './scrape_content_quality.js';
 import { sortEventsByProximity } from './events.js';
 import { isXUrl } from './x_source_isolation.js';
+import { type ContentCandidate, contentCandidate, holdsPageText, isThinContent, questionButtonsAsText, replaceThinContent } from './extractor/main_content.js';
 import type { RsExtractOptions, RsMainContent } from './extractor/rs_trafilatura.js';
 
 /**
@@ -978,23 +979,31 @@ function largestRepeatedItemList($: cheerio.CheerioAPI): { el: any; chars: numbe
   return best;
 }
 
+interface ReadableContent {
+  html: string;
+  textChars?: number;
+  raw?: ContentCandidate;
+}
+
 /**
  * Readability 結果と意味的コンテナを比較し、本文の劣化を防ぐ。
  * Readability が表/grid 内の本文を落としている場合も考慮し、
  * その構造を含む最も長い意味的コンテナで救済する。先頭要素の無条件
  * 採用や本文全体への無差別拡張はしない。
- * textChars は、Readability の本文をそのまま返すときだけの、本文の字数（空白はまとめる）。呼び出し側が、数えるために読み直さないで済む
+ * textChars は、Readability の本文をそのまま返すときだけの、本文の字数（空白はまとめる）。呼び出し側が、数えるために読み直さないで済む。
+ * raw は、入れ替える前の Readability の本文
  */
-function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): { html: string; textChars?: number } {
+function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): ReadableContent {
   const readability$ = cheerio.load(readabilityHtml);
   const readText = readability$.text().replace(/\s+/g, ' ').trim();
-  const asIs = { html: readabilityHtml, textChars: readText.length };
+  const raw = contentCandidate(readabilityHtml, readability$);
+  const asIs = { html: readabilityHtml, textChars: readText.length, raw };
   // 一覧・まとめ・掲示板: Readability は本文を一つの要素として取るので、カード 1 枚や横の宣伝枠だけになることがある。
   // Readability の本文が短く、同じ形の項目が並ぶ入れ物にその 3 倍以上の文字があれば、そちらに替える
   // （WCXB の評価で、一覧・掲示板の 4 割前後が本文の 3 割も取れていなかった）
   if (readText.length < REPEATED_RESCUE_MAX_READ_CHARS) {
     const list = largestRepeatedItemList($);
-    if (list && list.chars >= Math.max(REPEATED_RESCUE_MIN_CHARS, readText.length * 3)) return { html: $.html(list.el) ?? readabilityHtml };
+    if (list && list.chars >= Math.max(REPEATED_RESCUE_MIN_CHARS, readText.length * 3)) return { html: $.html(list.el) ?? readabilityHtml, raw };
   }
   // レイアウト用の表は救済の対象にしない。対象にすると下でページ全体に戻り、ナビやフッターまで本文に入った
   // （Bevendorff ら 2023 の評価集の L3S-GN1 で精度 0.58。docs/evaluations/main-content/results.md）
@@ -1024,11 +1033,11 @@ function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): { ht
       bestHtml = $.html(el) ?? '';
     }
   });
-  if (bestHtml) return { html: bestHtml };
+  if (bestHtml) return { html: bestHtml, raw };
   if (readability$(STRUCTURED_CONTENT_SELECTOR).length > 0) return asIs;
   // 意味的主領域があるのに表が aside だけの場合、body へ戻さず Readability を維持する。
   // 意味的主領域が無くても、Readability が本文を取れていれば（BODY_FALLBACK_MAX_READ_CHARS 以上）ページ全体には戻さない。
-  if (!hasSemanticContainer && readText.length < BODY_FALLBACK_MAX_READ_CHARS) return { html: $('body').html() || readabilityHtml };
+  if (!hasSemanticContainer && readText.length < BODY_FALLBACK_MAX_READ_CHARS) return { html: $('body').html() || readabilityHtml, raw };
   return asIs;
 }
 
@@ -1037,6 +1046,43 @@ function selectMainContent($: cheerio.CheerioAPI, readabilityHtml: string): { ht
  * 日本語のページで Readability が取り損ねたときは 200 字以下で、短いニュースの記事は 250 字前後でも本文として完結している
  */
 const RS_ARTICLE_MIN_READ_CHARS = 200;
+
+const NOISE_SELECTORS = [
+  'script',
+  'style',
+  'noscript',
+  'iframe',
+  'svg',
+  '.ads',
+  '.advertisement',
+  '#cookie-banner',
+  '.cookie-consent',
+  '.onetrust-pc-dark-filter',
+  '#onetrust-consent-sdk',
+  '#CybotCookiebotDialog',
+  '[aria-hidden="true"]',
+  '[style*="display:none"]',
+  '[style*="display: none"]',
+];
+/** 文字が見えない style。濃さと大きさは、0 と 0.0x と、読めない大きさ（1px・1% に届かないもの、0.3em 未満）だけ。0.8 や 0.9rem は見える */
+const UNSEEN_STYLE = /(?<![\w-])(?:(?:content-)?visibility\s*:\s*hidden|(?:opacity|font-size)\s*:\s*(?:0+(?:\.0\d*)?|\.0\d*)(?![\d.])|font-size\s*:\s*0*\.(?:\d+(?:p[xt]|%)|[0-2]\d*r?em))/i;
+
+/**
+ * 本文にしない要素（スクリプト・広告・Cookie の案内など）と、見えない要素を外す。
+ * hidden・opacity:0 などは、スクリプトがあとで見せる本文にも付く（少しずつ届くページ、ふわっと出す演出）。ページの字のほとんどが
+ * その中にあるときは、外さずに true を返す。display:none と aria-hidden は、閉じた窓やメニューが多いので、いつも外す
+ */
+function removeNoise($: cheerio.CheerioAPI, removeSelectors: string[] = []): boolean {
+  $([...NOISE_SELECTORS, ...removeSelectors].join(', ')).remove();
+  const unseen = $('[hidden], [style]').filter((_, el) => {
+    const { hidden, style = '' } = (el as { attribs: Record<string, string> }).attribs;
+    return hidden !== undefined || UNSEEN_STYLE.test(style);
+  });
+  if (unseen.length === 0) return false;
+  if (holdsPageText($, unseen.get())) return true;
+  unseen.remove();
+  return false;
+}
 
 /**
  * 要素の入れ子がこれより深いページは、Readability を通さない（本文は main・article・body から取る）。Readability は要素ごとに中の文字を
@@ -1299,39 +1345,17 @@ export function prepareHtmlConversion(
   const extracted = extractWithSelectors($, selectors, targetUrl);
 
   // 8. ノイズ要素 & Cookie 同意バナー & 不可視要素等のパージ
-  const noiseSelectors = [
-    'script',
-    'style',
-    'noscript',
-    'iframe',
-    'svg',
-    '.ads',
-    '.advertisement',
-    '#cookie-banner',
-    '.cookie-consent',
-    '.onetrust-pc-dark-filter',
-    '#onetrust-consent-sdk',
-    '#CybotCookiebotDialog',
-    '[hidden]',
-    '[aria-hidden="true"]',
-    '[style*="display:none"]',
-    '[style*="display: none"]',
-    '[style*="visibility:hidden"]',
-    '[style*="visibility: hidden"]',
-    '[style*="font-size:0"]',
-    '[style*="font-size: 0"]',
-    '[style*="opacity:0"]',
-    '[style*="opacity: 0"]',
-  ];
-  if (removeSelectors && removeSelectors.length > 0) {
-    noiseSelectors.push(...removeSelectors);
-  }
-  $(noiseSelectors.join(', ')).remove();
+  const revealsBodyLater = removeNoise($, removeSelectors);
   // Readability は meta の name・property を正規表現で読み、長い空白の並びで二乗の時間になる。これほど長い名前の meta は、どの読み取りにも当たらない
   $('meta').filter((_, el) => {
     const { name = '', property = '' } = (el as { attribs?: Record<string, string> }).attribs ?? {};
     return name.length > META_NAME_MAX_CHARS || property.length > META_NAME_MAX_CHARS;
   }).remove();
+  // Readability が見た目を調べるときに、linkedom は style を正規表現で分け、長い空白の並びで二乗の時間になる
+  $('[style]').each((_, el) => {
+    const { attribs } = el as { attribs: Record<string, string> };
+    attribs.style = attribs.style.replace(/\s+/g, ' ');
+  });
 
   // 8.1 構造化データ（InStock / OutOfStock）および CSS セマンティクスに基づく非表示バッジの剪定
   if (availability === 'InStock') {
@@ -1359,13 +1383,13 @@ export function prepareHtmlConversion(
   // 深すぎるページは Readability を通さない（rs-trafilatura の本文があれば、そちらを使う）
   const tooDeep = onlyMainContent && isDeeperThan($, READABILITY_MAX_DEPTH);
   // Readability の本文（取れなければ、main・article・body）。1 回だけ取り出して、覚える
-  let readable: { html: string; textChars?: number } | undefined;
-  const readArticle = (): { html: string; textChars?: number } => {
+  let readable: ReadableContent | undefined;
+  const readArticle = (): ReadableContent => {
     if (readable) return readable;
     if (!tooDeep) {
       try {
         conversionHooks.beforeHeavyStage?.();
-        const { document } = parseHTML($.html());
+        const { document } = parseHTML(questionButtonsAsText($.html()));
         const reader = new Readability(document);
         const article = reader.parse();
         if (article?.content) readable = selectMainContent($, article.content);
@@ -1380,19 +1404,34 @@ export function prepareHtmlConversion(
     return content.textChars >= RS_ARTICLE_MIN_READ_CHARS;
   };
 
+  const articleContent = (): ContentCandidate => {
+    const { html, raw } = readArticle();
+    return raw?.html === html ? raw : contentCandidate(html);
+  };
+
   const finish = (rsMain?: RsMainContent): HtmlConversion => {
     // 9. 本文の取り出し。rs-trafilatura の本文があれば、ページの種類で振り分ける: 記事と判定され、
-    // Readability の本文が RS_ARTICLE_MIN_READ_CHARS 以上のときだけ Readability、ほかは rs-trafilatura
+    // Readability の本文が RS_ARTICLE_MIN_READ_CHARS 以上のときだけ Readability、ほかは rs-trafilatura。
+    // あとで見せる本文の記事も rs-trafilatura（Readability は、段組みの一部だけを取ることがある）
     // （一覧・予定・掲示板のページで rs-trafilatura が強く、古い記事のページでは Readability が強い。docs/evaluations/main-content/results.md）
     let contentHtml = '';
     if (onlyMainContent) {
-      const tryReadability = !rsMain || (rsMain.pageType === 'article' && !tooDeep);
-      if (tryReadability) contentHtml = readArticle().html;
-      if (rsMain && (!tryReadability || !isArticleLongEnough())) {
+      const isArticle = rsMain?.pageType === 'article';
+      const useReadability = !rsMain || (isArticle && !tooDeep && !revealsBodyLater && isArticleLongEnough());
+      const rsContent = (): ContentCandidate | undefined => {
+        if (!rsMain) return undefined;
         const rs$ = cheerio.load(rsMain.contentHtml, null, false);
-        rs$(noiseSelectors.join(', ')).remove();
-        contentHtml = rs$.html() ?? '';
+        removeNoise(rs$, removeSelectors);
+        return contentCandidate(rs$.html() ?? '', rs$);
+      };
+      let content = (useReadability ? undefined : rsContent()) ?? articleContent();
+      // どちらも本文を取り損ねることがある。本文が少なすぎれば、もう一方と main 要素も比べて選び直す（深すぎるページでは、要素ごとに数えると重いのでしない）。
+      // 記事でないページでは、ページから取り出した本文（articleContent）は比べない（まわりのリンクや宣伝まで入ることがある）
+      if (!tooDeep && isThinContent($, content, isArticle)) {
+        const other = useReadability ? rsContent() : isArticle ? articleContent() : undefined;
+        content = replaceThinContent($, content, [other, readArticle().raw], isArticle);
       }
+      contentHtml = content.html;
     } else {
       contentHtml = $('body').html() || $.html() || '';
     }
@@ -1564,7 +1603,7 @@ export function prepareHtmlConversion(
     };
   };
 
-  return { finish, articleNeedsNoRs: () => !tooDeep && isArticleLongEnough() };
+  return { finish, articleNeedsNoRs: () => !tooDeep && !revealsBodyLater && isArticleLongEnough() && !isThinContent($, articleContent(), true) };
 }
 
 export function convertHtmlToMarkdown(

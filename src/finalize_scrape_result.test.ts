@@ -194,7 +194,8 @@ describe('finalizeScrapeResult: ハイライトの元が長くても（20 万字
 });
 
 describe('finalizeScrapeResult: ハイライトの合計は maxChars に収まる', () => {
-  // ハイライトは全文から選ぶので、窓で切らない表・コードの節や、文が 1 つの節は、全文の字数のまま選ばれる（120,000 字の表の節で 120,000 字のハイライト）。
+  // ハイライトは全文から選ぶので、窓で切らないコードの節や、文が 1 つの節は、全文の字数のまま選ばれる（120,000 字のコードの節で 120,000 字のハイライト。
+  // 表の節は 3,000 字まで。highlight_tables.test.ts）。
   // 要求の maxChars を渡したときは、つないだ字数（区切りの分も数える）が maxChars に収まるように、ふつうのハイライトを前から丸ごと確保して、
   // 残りで巨大なものを切る。maxChars を渡さないときは切らない
   const SEP = '\n\n---\n\n';
@@ -206,7 +207,6 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
     return out;
   };
   const huge: Array<[string, string]> = [
-    ['表の節', `# 公演案内\n\n## 料金表\n\n| 項目 | 内容 |\n|---|---|\n${rows((i) => `| 開場時間 ${i} | 料金 ${i} 円 |`)}`],
     ['コードの節', `# 公演案内\n\n## コード\n\n\`\`\`\n${rows((i) => `開場時間 ${i} 料金 ${i} const x${i} = ${i};`)}\`\`\`\n`],
     ['文が 1 つの節', `# 公演案内\n\n## 長い文\n\n開場時間 料金 ${'あ'.repeat(120_000)}\n`],
   ];
@@ -253,7 +253,7 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
   }, 30_000);
 
   test('点で 1 位の巨大な表があっても、表より前にある短い答えの節を落とさない（表をその残りで切る）', async () => {
-    // 表（開場時間も料金も合う）が 1 位、短い答えの節は表より前の位置。本文を先頭 15,000 字で切って選んでいた base は、この 2 つを両方返していた
+    // 表（開場時間も料金も合う）が 1 位、短い答えの節は表より前の位置
     const doc = [
       '# 公演案内',
       '## 当日の案内\n\n開場時間は 17:00、開演は 18:00 です。料金は前売 5,000 円です。',
@@ -265,14 +265,14 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
     const whole = await run();
     expect(whole.highlights?.map((h) => h.length > 1000)).toEqual([true, false]);
 
-    const capped = await run({ maxChars: 15_000 });
+    const capped = await run({ maxChars: 1500 });
     expect(capped.highlights?.length).toBe(2);
     expect(capped.highlights?.[1]).toBe(whole.highlights?.[1]);
     expect(capped.highlights?.[1]).toContain('17:00');
     expect(whole.highlights?.[0].startsWith(capped.highlights?.[0] ?? '\0')).toBe(true);
     // 表は、短い節と区切りを引いた残りをほぼ使う（表の行の途中は落とす）
-    expect(capped.highlights?.[0].length).toBeGreaterThan(15_000 - SEP.length - (whole.highlights?.[1].length ?? 0) - 100);
-    expect(sum(capped.highlights)).toBeLessThanOrEqual(15_000);
+    expect(capped.highlights?.[0].length).toBeGreaterThan(1500 - SEP.length - (whole.highlights?.[1].length ?? 0) - 100);
+    expect(sum(capped.highlights)).toBeLessThanOrEqual(1500);
     expect(capped.highlightItems?.map((item) => item.text)).toEqual(capped.highlights);
     expect(capped.highlightItems?.map((item) => item.score)).toEqual(whole.highlightItems?.map((item) => item.score));
   }, 30_000);
@@ -322,7 +322,8 @@ describe('finalizeScrapeResult: ハイライトの合計は maxChars に収ま�
     expect(result.highlights?.[0].startsWith('> 📌 **補完証拠 (スニペット)**')).toBe(true);
     expect(result.highlights?.[0].length).toBe(50);
     expect(result.highlightItems?.[0].text).toBe(result.highlights?.[0]);
-    expect(decodeURIComponent(result.textFragmentUrl ?? '')).toContain('補完証拠');
+    // ページの文でないので、飛び先は作らない
+    expect(result.textFragmentUrl).toBeUndefined();
   });
 
   test('ふつうの長さのハイライトは、maxChars があっても変わらない', async () => {

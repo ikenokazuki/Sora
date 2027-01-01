@@ -101,7 +101,7 @@ test('保存済みのセッションを使った応答は、その tenant 自身
   expect(spy).toHaveBeenCalledTimes(1);
 });
 
-test('応答のキー: 共有は search:integrated:v14（古い版の、状態で見える内容が入っているかもしれないキーは読まない）、tenant の分は tenant:<ID>: で始まる', async () => {
+test('応答のキー: 共有は search:integrated:v15（古い版の、状態で見える内容が入っているかもしれないキーは読まない）、tenant の分は tenant:<ID>: で始まる', async () => {
   stubWebSearch('agg-keys');
   const setSpy = spyOn(cache, 'setToCache');
   try {
@@ -110,8 +110,8 @@ test('応答のキー: 共有は search:integrated:v14（古い版の、状態�
     await search('integrated search tenant cache keys', bob);
     const keys = setSpy.mock.calls.map(([key]) => String(key)).filter((key) => key.includes('search:integrated:'));
     expect(keys).toHaveLength(2);
-    expect(keys.filter((key) => key.startsWith(`tenant:${alice}:search:integrated:v14:`))).toHaveLength(1);
-    expect(keys.filter((key) => key.startsWith('search:integrated:v14:'))).toHaveLength(1);
+    expect(keys.filter((key) => key.startsWith(`tenant:${alice}:search:integrated:v15:`))).toHaveLength(1);
+    expect(keys.filter((key) => key.startsWith('search:integrated:v15:'))).toHaveLength(1);
   } finally {
     setSpy.mockRestore();
   }

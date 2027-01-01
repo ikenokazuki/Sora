@@ -54,6 +54,16 @@ describe('extractMainContentWithRs', () => {
     expect((await extractMainContentWithRs('<html></html>', 'https://example.com/', path))?.contentHtml).toContain('--markdown');
   });
 
+  test('よくある質問の、ボタンに入った問いは、文にしてから渡す（コマンドは、ボタンを除く）', async () => {
+    // 偽のコマンドは、受け取った HTML を本文として返す
+    const path = join(dir, 'echo-html');
+    writeFileSync(path, `#!/bin/sh\nprintf '{"page_type":"service","content_html":"%s"}' "$(cat)"\n`);
+    chmodSync(path, 0o755);
+    expect((await extractMainContentWithRs('<h3><button>駐車場はありますか？</button></h3><p>あります。</p><button>送信</button>', 'https://example.com/', path))?.contentHtml).toBe(
+      '<h3><span>駐車場はありますか？</span></h3><p>あります。</p><button>送信</button>',
+    );
+  });
+
   test('returns undefined when the command is not configured or missing, or the content is empty', async () => {
     expect(await extractMainContentWithRs('<html></html>', 'https://example.com/', undefined)).toBeUndefined();
     expect(await extractMainContentWithRs('<html></html>', 'https://example.com/', join(dir, 'missing'))).toBeUndefined();

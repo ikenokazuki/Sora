@@ -1,5 +1,6 @@
-import { replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
+import { evidenceCondenser, replaceMarkdownImages, truncateMarkdownWithin } from './enrichment.js';
 import { isNavBlock } from './extractor/markdown_sections.js';
+import { splitFrontMatter } from './front_matter.js';
 import { isXUrl } from './x_source_isolation.js';
 import {
   type ScrapeFormat,
@@ -30,14 +31,24 @@ function hasCanonicalHighlights(item: Record<string, any>): boolean {
 }
 
 // ハイライトが本文のこの割合以上なら、本文を省いてもほとんど減らない。ハイライトの代わりに本文を返す（窓で切った根拠より答えを落とさない）。
-// 保存した実ページの 76 問では、0.75 から 0.85 に上げても答えの残る結果は変わらず、evidence のトークンが減る。
-// 本文が maxChars で切れた結果（isTruncated）には使わない: ハイライトは切る前の全文から選ぶので、本文に無い答えを持つことがある
+// 保存した実ページの 76 問では、0.75 から 0.85 に上げても答えの残る結果は変わらず、evidence のトークンが減る
 const MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO = 0.85;
+/**
+ * この字数以下のページは、いつも全文を返す。ハイライトの字数の目安（1,600 字）に近い長さのページで節を選ぶと、字数はほとんど減らずに、
+ * 答えの節や条件の書かれた節が落ちる（docs/evaluations/v4-highlights/results.md）
+ */
+const WHOLE_PAGE_MAX_CHARS = 2000;
+/** 先頭のメタデータのうち、結果の欄（publishedTime・author・siteName）と同じ行だけのもの */
+const DUPLICATED_FRONT_MATTER = /^---\n(?:(?:publishedTime|author|siteName): .*\n)+---\n+/;
 
-function highlightsNearlyAsLongAsMarkdown(item: Record<string, any>): boolean {
-  if (typeof item?.markdown !== 'string' || item.markdown.length === 0 || !Array.isArray(item?.highlights)) return false;
+/**
+ * ハイライトの代わりに返す、画像とリンクの URL を外した全文。短いページか、ハイライトとほぼ同じ長さのページだけ
+ */
+function wholePageInsteadOfHighlights(item: Record<string, any>, query: string): string | undefined {
+  if (typeof item.markdown !== 'string' || !Array.isArray(item.highlights)) return undefined;
+  const whole = evidenceCondenser(query)(item.markdown.replace(DUPLICATED_FRONT_MATTER, ''));
   const highlightChars = item.highlights.reduce((n: number, h: unknown) => n + (typeof h === 'string' ? h.length : 0), 0);
-  return highlightChars >= item.markdown.length * MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO;
+  return whole && (whole.length <= WHOLE_PAGE_MAX_CHARS || highlightChars >= whole.length * MARKDOWN_INSTEAD_OF_HIGHLIGHTS_RATIO) ? whole : undefined;
 }
 
 function itemUrl(item: Record<string, any>): URL | undefined {
@@ -85,8 +96,8 @@ function isXTimelineCoveredByRealtime(item: Record<string, any>, handles: Readon
  * whose account has posts in the same response's realtime.items: those drop the markdown and keep the highlights.
  *
  * `markdown` is NEVER overwritten with highlights.
- * `highlights` is removed only when it is nearly as long as `markdown` (the markdown is kept instead),
- * unless another result points to it with `highlightsSameAs` (`highlightsReferenced`), `maxTotalChars`
+ * `highlights` is removed only for a short page, or when it is nearly as long as the page (the whole `markdown` is
+ * returned instead, without image and link URLs), unless another result points to it with `highlightsSameAs` (`highlightsReferenced`), `maxTotalChars`
  * may cut that markdown, or the markdown was already cut (`isTruncated`: the highlights are chosen from the full
  * text and may hold an answer the markdown lost); compact mode may replace a duplicate with `highlightsSameAs`.
  */
@@ -95,6 +106,7 @@ export function projectIntegratedSearchEvidenceItem(
   options: IntegratedSearchHostResponseOptions = {},
   highlightsReferenced = false,
   realtimeAccounts: ReadonlySet<string> = new Set(),
+  query = '',
 ): Record<string, any> {
   const item = { ...sourceItem };
 
@@ -114,12 +126,18 @@ export function projectIntegratedSearchEvidenceItem(
     // 同じハイライトが別の結果にある（highlightsSameAs）場合も、根拠はそちらで足りる
     (hasCanonicalHighlights(item) || typeof item?.highlightsSameAs === 'string');
 
-  // 本文を返してハイライトを消すのは、参照される（highlightsSameAs）ハイライトでなく、本文を切り詰める上限（maxTotalChars）も無く、
-  // 本文が maxChars で切れていない（isTruncated でない）ときだけ
-  if (mayElideMarkdown && !xTimelineCovered && !highlightsReferenced && options.maxTotalChars === undefined && item.isTruncated !== true && highlightsNearlyAsLongAsMarkdown(item)) {
-    delete item.highlights;
-  } else if (mayElideMarkdown) {
-    delete item.markdown;
+  if (mayElideMarkdown) {
+    // 全文を返してハイライトを消すのは、参照される（highlightsSameAs）ハイライトでなく、本文を切り詰める上限（maxTotalChars）も無く、
+    // 本文が maxChars で切れていない（isTruncated でない。ハイライトは切る前の全文から選ぶので、本文に無い答えを持つことがある）ときだけ
+    const whole = !xTimelineCovered && !highlightsReferenced && options.maxTotalChars === undefined && item.isTruncated !== true
+      ? wholePageInsteadOfHighlights(item, query)
+      : undefined;
+    if (whole) {
+      item.markdown = whole;
+      delete item.highlights;
+    } else {
+      delete item.markdown;
+    }
   }
 
   return item;
@@ -163,7 +181,7 @@ function stripMedia(result: Record<string, any>): Record<string, any> {
  */
 function dropNavBlocksFirst(markdown: string, quota: number): string {
   if (markdown.includes('```')) return markdown;
-  const front = markdown.match(/^---\n[\s\S]*?\n---(?:\n{2,}|\n?$)/)?.[0] ?? '';
+  const { front } = splitFrontMatter(markdown);
   const restLen = quota - front.length;
   const blocks = markdown.slice(front.length).split(/\n{2,}/);
   let leadNav = 0;
@@ -270,7 +288,7 @@ export function formatIntegratedSearchHostResponse(
     responseMode: 'evidence',
     results: Array.isArray(result?.results)
       ? result.results.map((item: Record<string, any>) =>
-          projectIntegratedSearchEvidenceItem(item, options, referenced.has(item?.url || item?.link || ''), accounts),
+          projectIntegratedSearchEvidenceItem(item, options, referenced.has(item?.url || item?.link || ''), accounts, typeof result.query === 'string' ? result.query : ''),
         )
       : result?.results,
   });

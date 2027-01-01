@@ -126,7 +126,6 @@ import {
   fetchTweetsForUrlOrUser,
   extractOfficialXHandleFromWebResults,
   mergeRealtimeItemsWithDedup,
-  generateTextFragmentUrl,
   resolveCityId,
   executeBrowserActions,
   resolveChromiumPath,
@@ -650,14 +649,6 @@ describe('web-fetcher Core Functions', () => {
     expect(hs.join('\n')).toContain('渡りをする');
     expect(hs.join('\n')).not.toContain('鳥199');
     expect(hs.reduce((n, h) => n + h.length, 0)).toBeLessThanOrEqual(1600);
-  });
-
-  it('generateTextFragmentUrl should create valid W3C Scroll-to-Text Fragment URLs', () => {
-    const baseUrl = 'https://note.com/kimisora_mix/n/nd94f3a06fe8f';
-    const snippet = '## ・ソライロ\n\n〈イントロ〉スタンダード\nタイガー ファイヤー\n銀河口上 愛してる';
-    const fragmentUrl = generateTextFragmentUrl(baseUrl, snippet);
-    expect(fragmentUrl).toContain('https://note.com/kimisora_mix/n/nd94f3a06fe8f#:~:text=');
-    expect(fragmentUrl).toContain(encodeURIComponent('スタンダード'));
   });
 
   it('scrapeUrl should include source: "web" in the response', async () => {

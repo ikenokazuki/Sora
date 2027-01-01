@@ -38,3 +38,13 @@ export function stripHighlightInternals(
   delete clean.highlightDiagnostics;
   return clean;
 }
+
+/**
+ * responseMode: 'evidence' で content がハイライトになったページから、同じ文の highlights を外す。
+ * LLM が読む MCP の応答だけに使う（REST の応答の形は変えない）
+ */
+export function omitHighlightsInContent<T extends Record<string, any>>(page: T, responseMode?: string): T {
+  if (responseMode !== 'evidence' || !page.content || !page.highlights) return page;
+  const { highlights: _highlights, ...rest } = page;
+  return rest as unknown as T;
+}

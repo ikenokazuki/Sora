@@ -22,7 +22,6 @@ import {
   calculateContentStats,
   estimateTokens,
   rerankByDeepEvidence,
-  generateTextFragmentUrl,
   maskPiiInText,
   replaceMarkdownImages,
   safeTruncateMarkdown,
@@ -41,6 +40,7 @@ import { getFromTenantCache, setToTenantCache } from './security/tenant_cache.js
 import { markTenantStateUsed, tenantCacheKey, trackTenantState } from './security/tenant_state.js';
 import { incrementSecurityCounter } from './security/metrics.js';
 import { tokenizeAndSelectTerms, parseMarkdownSections } from './extractor/markdown_sections.js';
+import { textFragmentUrl } from './text_fragment.js';
 import { stripHighlightInternals } from './highlight_surface.js';
 import { formatCompactScrapeResult } from './response_cleaner.js';
 import { type ConvertWant, CONVERTED_IN_PROCESS_WARNING, convertPage, rememberLast } from './html_convert.js';
@@ -48,6 +48,7 @@ import { buildSearchDiagnostics } from './search_diagnostics.js';
 import { formatCompactIntegratedSearchResponse } from './search_compact.js';
 import { projectRequestedScrapeFormats } from './search_format_projection.js';
 import { hasMeaningfulPageContent } from './scrape_content_quality.js';
+import { splitFrontMatter } from './front_matter.js';
 import {
   defaultXDetailProvider,
   enrichRealtimeItemsWithXDetail,
@@ -303,7 +304,7 @@ export function unreadablePageReason(result: Pick<ScrapeResult, 'contentStatus' 
 const HIGHLIGHT_SEPARATOR = '\n\n---\n\n';
 
 /**
- * ハイライトの合計を maxChars に収める。ハイライトは全文から選ぶので、窓で切らない表・コードの節や文が 1 つの節は maxChars より大きい。
+ * ハイライトの合計を maxChars に収める。ハイライトは全文から選ぶので、窓で切らないコードの節や文が 1 つの節は、maxChars より大きいことがある。
  * つないだ字数（区切りの分も、残す件数に合わせて数える）が収まるように、次の順で確保する:
  * 1. HIGHLIGHT_CHAR_BUDGET 以下のふつうのハイライトを、出力の順に丸ごと。丸ごと入らないものが出たら、残りの字数で切り（空白だけなら外す）、
  *    そこでやめる（その後ろのふつうのハイライトは外す）
@@ -502,8 +503,9 @@ export async function finalizeScrapeResult(
     if (options.verbose) {
       result.highlightDiagnostics = picked.diagnostics;
     }
-    if (result.highlights.length > 0) {
-      result.textFragmentUrl = generateTextFragmentUrl(result.url, result.highlights[0].replace(/ \[\d{4}-\d{2}-\d{2}\]/g, ''));
+    // 補完の証拠（スニペット・説明文）はページの文でないので、飛び先を作らない
+    if (picked.highlights.length > 0) {
+      result.textFragmentUrl = textFragmentUrl(result.url, picked.highlights[0].replace(/ \[\d{4}-\d{2}-\d{2}\]/g, ''), options.query);
     }
   }
   const isHighlightOnlyMode = options.shouldOnlyHighlights === true;
@@ -733,7 +735,7 @@ export function buildScrapeCacheKey(
     // 時間の予算は結果の中身を変える（描画の途中のページ・ブラウザの時間切れの代わりの静的な結果）。予算の違う取得とは、キャッシュを分ける
     timeoutMs: options.timeoutMs ?? DEFAULT_SCRAPE_TIMEOUT_MS,
   });
-  return `scrape:v11:${options.url}:${digest}`;
+  return `scrape:v12:${options.url}:${digest}`;
 }
 
 /**
@@ -935,7 +937,7 @@ export async function scrapeUrl(options: {
         { html, url: finalUrl, maxChars, isRendered: true, onlyMainContent, selectors: options.selectors, removeSelectors: options.removeSelectors, stripLinks: options.stripLinks, keepDataImages: options.keepDataImages },
         { tenantId, want: NO_LARGE_FIELDS },
       );
-      return !isRenderStillBlockedOrBlank({ html, bodyOnlyMarkdown: content.markdown.replace(/^---[\s\S]*?---\n*/, '').trim() });
+      return !isRenderStillBlockedOrBlank({ html, bodyOnlyMarkdown: splitFrontMatter(content.markdown).body.trim() });
     });
     const renderInBrowser = (message: string) => {
       try { incrementSecurityCounter('sora_browser_launch_total'); } catch {}
@@ -1020,7 +1022,7 @@ export async function scrapeUrl(options: {
         { tenantId, mainContent: onlyMainContent ? { removeSelectors: options.removeSelectors, includeMedia: options.includeMedia } : undefined, want: convertWantFor(formats) },
       );
 
-      const bodyOnlyMarkdown = parsed.markdown.replace(/^---[\s\S]*?---\n*/, '').trim();
+      const bodyOnlyMarkdown = splitFrontMatter(parsed.markdown).body.trim();
 
       const chromePath = resolveChromiumPath();
       // ブラウザを頼まれたのに静的に取得したのは、.pdf の URL が HTML だったときだけ。頼まれたとおり、ブラウザで描画する
@@ -2186,7 +2188,7 @@ async function integratedSearchTracked(options: {
     scrapeBudget,
     videos,
   });
-  const cacheKey = `search:integrated:v14:${query}:${digest}`;
+  const cacheKey = `search:integrated:v15:${query}:${digest}`;
   /** 応答を置く。読んだページが tenant の状態を使ったなら tenant のキー、使わなければ共有のキー */
   const cacheResponse = (response: unknown) => setToTenantCache(requestTenantId, cacheKey, response, videoWithoutCaptions ? CACHE_TTL_EMPTY : integratedSearchCacheTtl(finalResponse));
   if (!noCache) {

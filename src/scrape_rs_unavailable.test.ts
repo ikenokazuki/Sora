@@ -23,7 +23,8 @@ describe('本文の抽出が使えないことが、scrape の応答で分かる
     chmodSync(path, 0o755);
     return path;
   };
-  const listing = script('listing-rs', `cat > /dev/null\nprintf '{"page_type":"listing","content_html":"<p>rs-body</p>"}'`);
+  // ページの文章に比べて少なすぎる本文は使わないので、偽の本文にも、それなりの長さを持たせる
+  const listing = script('listing-rs', `cat > /dev/null\nprintf '{"page_type":"listing","content_html":"<p>${'rs-body '.repeat(30)}</p>"}'`);
   const deny = script('deny-launch', 'cat > /dev/null\nexit 126');
   const page = `<!doctype html><html><head><title>案内</title></head><body><main><h1>案内</h1><p>${'公演の案内の長い本文の文です。'.repeat(30)}</p><img src="https://example.com/a.jpg" alt="a"></main></body></html>`;
 
