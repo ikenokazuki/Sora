@@ -19,6 +19,8 @@ export interface ContentCandidate {
   prose: number;
   /** 全部の字の数 */
   all: number;
+  /** いちばん長い、一続きの文（空白を除く）。ページのどこから来たかを見分けるのに使う */
+  longest: string;
 }
 
 const NOT_TEXT = new Set(['script', 'style', 'noscript', 'template']);
@@ -43,18 +45,22 @@ const UNSEEN_BODY_RATIO = { prose: 0.85, all: 0.7 };
 const MIN_PROSE_CHARS = 200;
 /** いちばん文章の多い候補の、この割合以上を持つ候補のうち、いちばん小さいものを選ぶ（ページ全体に近い候補を避ける） */
 const KEEP_RATIO = 0.5;
+/** 候補の文がどこにあるかを探すときの字数。長いままだと、似た文の続くページで、探す時間が長さの二乗に近づく */
+const TRACE_CHARS = 200;
 
 /**
  * 文章（リンクの外の字）と全部の字の数。空白とコメント欄は数えない。skipOutside なら、ナビ・フッターなど本文の外の領域も数えない。
  * marked を渡すと、どの領域も飛ばさずに数え、marked の要素の中にある数も返す
  */
-function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unknown>): { prose: number; all: number; markedProse: number; markedAll: number } {
-  const count = { prose: 0, all: 0, markedProse: 0, markedAll: 0 };
+function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unknown>): { prose: number; all: number; longest: string; markedProse: number; markedAll: number } {
+  const count = { prose: 0, all: 0, longest: '', markedProse: 0, markedAll: 0 };
   const stack = [{ node: root, inLink: false, inMain: false, inMarked: false }];
   for (let top = stack.pop(); top; top = stack.pop()) {
     for (const child of top.node.children ?? []) {
       if (child.type === 'text') {
-        const chars = (child.data ?? '').replace(/\s+/g, '').length;
+        const text = (child.data ?? '').replace(/\s+/g, '');
+        const chars = text.length;
+        if (chars > count.longest.length) count.longest = text;
         count.all += chars;
         if (top.inMarked) count.markedAll += chars;
         if (top.inLink) continue;
@@ -80,8 +86,7 @@ function countText(root: DomNode, skipOutside = false, marked?: ReadonlySet<unkn
 
 /** html の字数を数えた候補。読み込み済みの木（$）があれば、読み直さない */
 export function contentCandidate(html: string, $: cheerio.CheerioAPI = cheerio.load(html, null, false)): ContentCandidate {
-  const { prose, all } = countText($.root()[0] as unknown as DomNode);
-  return { html, prose, all };
+  return { html, ...countText($.root()[0] as unknown as DomNode) };
 }
 
 /** elements が、ページ全体の文章と字のほとんどを持つか。数えない所があると、見える文がそこだけにあるページ（リンクの一覧・口コミなど）で、隠した文を本文と取り違える */
@@ -100,21 +105,25 @@ export function isThinContent($: cheerio.CheerioAPI, content: ContentCandidate, 
 
 /** main・article などのうち、文章がいちばん多いもの（補助の領域の中は見ない） */
 function richestMainElement($: cheerio.CheerioAPI): ContentCandidate | undefined {
-  let best: { el: unknown; prose: number; all: number } | undefined;
+  let best: { el: unknown; count: ReturnType<typeof countText> } | undefined;
   $('main, [role="main"], article, #content, #main').each((_, el) => {
     if ($(el).closest('aside, nav, [role="navigation"], [role="complementary"]').length > 0) return;
-    const { prose, all } = countText(el as unknown as DomNode);
-    if (prose > (best?.prose ?? 0)) best = { el, prose, all };
+    const count = countText(el as unknown as DomNode);
+    if (count.prose > (best?.count.prose ?? 0)) best = { el, count };
   });
-  return best && { html: $.html(best.el as never), prose: best.prose, all: best.all };
+  return best && { html: $.html(best.el as never), ...best.count };
 }
 
 /**
  * 取り損ねた本文を、ほかの候補と main 要素のうち、文章を十分に持つ、いちばん小さいものに替える。無ければ、そのまま返す。
- * いまより字の少ない候補は、記事のページ（isArticle）でだけ使う。一覧のページでは、リンクの並びが本文で、短い文章は宣伝枠のことがある
+ * 記事でないページ（一覧・商品など）では、リンクの並びや値段が本文で、長い文章は宣伝や送料の案内のことがある。いまより字の少ない候補と、
+ * いまの本文が main 要素の中にあるときの、その外の候補は使わない
  */
 export function replaceThinContent($: cheerio.CheerioAPI, chosen: ContentCandidate, others: Array<ContentCandidate | undefined>, isArticle: boolean): ContentCandidate {
-  const candidates = [chosen, ...[...others, richestMainElement($)].filter((c) => c !== undefined && (isArticle || c.all >= chosen.all)) as ContentCandidate[]];
+  const main = isArticle ? '' : $('main, [role="main"]').text().replace(/\s+/g, '');
+  const isInMain = ({ longest }: ContentCandidate) => longest !== '' && main.includes(longest.slice(0, TRACE_CHARS));
+  const fits = (c: ContentCandidate) => isArticle || (c.all >= chosen.all && (isInMain(c) || !isInMain(chosen)));
+  const candidates = [chosen, ...[...others, richestMainElement($)].filter((c) => c !== undefined && fits(c)) as ContentCandidate[]];
   const most = Math.max(...candidates.map((c) => c.prose));
   if (most < MIN_PROSE_CHARS) return chosen;
   return candidates.filter((c) => c.prose >= most * KEEP_RATIO).reduce((a, b) => (b.all < a.all ? b : a));

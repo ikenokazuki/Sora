@@ -564,6 +564,15 @@ describe('見えない文字の除去', () => {
     const { markdown } = prepareHtmlConversion(html, 'https://example.com/blog', 100000).finish({ pageType: 'article', contentHtml: rs });
     for (const n of [1, 12]) expect(markdown).toContain(`候補${n}の説明です。`);
   });
+
+  it('商品の一覧を、送料の案内などの長い文に替えない', () => {
+    const banner = Array.from({ length: 14 }, (_, i) => `<p>地域${i + 1}では、${i + 3},000円以上のお買い上げで送料が無料になります。送料と届くまでの日数は、配送の案内のページで確かめてください。</p>`).join('');
+    const list = `<h1>お手入れのセット</h1><ul>${Array.from({ length: 4 }, (_, i) => `<li><h3><a href="/products/${i + 1}">商品${i + 1}</a></h3><p>通常価格 ${i + 2},980円</p></li>`).join('')}</ul>`;
+    const html = `<html><head><title>お手入れのセット</title></head><body><div class="bar"><div class="rte">${banner}</div></div><main>${list}</main></body></html>`;
+    const { markdown } = prepareHtmlConversion(html, 'https://example.com/collections/sets', 100000).finish({ pageType: 'collection', contentHtml: list });
+    expect(markdown).toContain('商品4');
+    expect(markdown).not.toContain('送料が無料');
+  });
 });
 
 describe('table rows', () => {
